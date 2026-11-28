@@ -1,7 +1,8 @@
 // slash-commands.js — SillyTavern's slash commands, where VectFox adds its own (§2 of InternalProject/Vectfox/plans/
 // slash-commands.md): one command built from SillyTavern's own classes and added to its parser, with the `return=`
 // argument SillyTavern's own commands take, and a command's value given back as that argument asks, through
-// SillyTavern's return helper. No other file reads those classes.
+// SillyTavern's return helper. SillyTavern shows an argument's default in its help but hands a command only the
+// arguments a script gives, so each one left out reaches the command at its default. No other file reads those classes.
 //
 // SillyTavern's context comes from its page global, read at each call; its return helper is a module of its own.
 import { slashCommandReturnHelper } from '../../../../../slash-commands/SlashCommandReturnHelper.js';
@@ -18,7 +19,8 @@ const ARGUMENT_TYPE_KEYS = Object.freeze({ string: 'STRING', number: 'NUMBER', b
  * @param {string} command.helpString - What /help says of it
  * @param {string} command.returns - What it gives the pipe, as /help says it
  * @param {(named: Record<string, unknown>, unnamed: string) => (string|Promise<string>)} command.callback - Runs it,
- *   given its named arguments by name and the text after them, and answers what goes to the pipe
+ *   given its named arguments by name, each one left out at its default, and the text after them, and answers what
+ *   goes to the pipe
  * @param {Array<{name: string, description: string, type: 'string'|'number'|'boolean', isRequired?: boolean,
  *   defaultValue?: string, choices?: Array<{value: string, description: string}>}>} [command.namedArguments] - Choices
  *   are the only values the argument takes
@@ -51,13 +53,17 @@ export function registerVectFoxCommand({ name, helpString, returns, callback, na
     const unnamedArgumentList = unnamedArgument
         ? [SlashCommandArgument.fromProps({ description: unnamedArgument.description, typeList: typeListOf(unnamedArgument.type), isRequired: unnamedArgument.isRequired ?? false })]
         : [];
+    const defaultValues = Object.fromEntries([
+        ...namedArguments.filter(argument => typeof argument.defaultValue === 'string').map(argument => [argument.name, argument.defaultValue]),
+        ...(returnArgument ? [['return', returnArgument.defaultValue]] : []),
+    ]);
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name,
         helpString,
         returns,
         namedArgumentList,
         unnamedArgumentList,
-        callback: (named, unnamed) => callback(named, typeof unnamed === 'string' ? unnamed : String(unnamed ?? '')),
+        callback: (named, unnamed) => callback({ ...defaultValues, ...named }, typeof unnamed === 'string' ? unnamed : String(unnamed ?? '')),
     }));
 }
 

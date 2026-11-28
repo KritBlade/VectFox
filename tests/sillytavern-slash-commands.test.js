@@ -1,8 +1,8 @@
 /**
  * The host's slash commands (src/sillytavern/slash-commands.js, §2 of InternalProject/Vectfox/plans/slash-commands.md):
  * a VectFox command built from SillyTavern's own classes and added to its parser, its named arguments with their types
- * and choices, SillyTavern's return= argument with its own choices, the text after the arguments handed over as a
- * string, and a value given back through SillyTavern's return helper.
+ * and choices, SillyTavern's return= argument with its own choices, an argument left out handed over at its default,
+ * the text after the arguments handed over as a string, and a value given back through SillyTavern's return helper.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -85,6 +85,22 @@ describe('registerVectFoxCommand', () => {
         expect(callback).toHaveBeenLastCalledWith({ times: '2' }, 'fog');
         host.added[0].callback({}, undefined);
         expect(callback).toHaveBeenLastCalledWith({}, '');
+    });
+
+    it('hands the callback each argument the script left out at its default, as SillyTavern only shows it in the help', () => {
+        const callback = vi.fn(() => '');
+        registerVectFoxCommand({
+            name: 'vf-harbor', helpString: 'h', returns: 'r', callback,
+            namedArguments: [
+                { name: 'times', description: 'How many rings', type: 'number', defaultValue: '1' },
+                { name: 'tone', description: 'Which bell', type: 'string' },
+            ],
+            returnArgument: { defaultValue: 'toast-text', isObjectAllowed: true },
+        });
+        host.added[0].callback({}, '');
+        expect(callback).toHaveBeenLastCalledWith({ times: '1', return: 'toast-text' }, '');
+        host.added[0].callback({ times: '3', tone: 'low', return: 'object' }, '');
+        expect(callback).toHaveBeenLastCalledWith({ times: '3', tone: 'low', return: 'object' }, '');
     });
 });
 

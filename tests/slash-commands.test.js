@@ -2,7 +2,7 @@
  * VectFox's slash commands (src/features/slash-commands/slash-commands.js, InternalProject/Vectfox/plans/
  * slash-commands.md): each registered once with its help; /vf-browser opening the Database Browser as the Action page's
  * button does, a failed open logged in red; /vf-status reading the open chat as the AutoSync page does, the backend
- * asked only while VectFox is on, its value given back as return= asks, JSON by default.
+ * asked only while VectFox is on, its value given back as return= asks, in a toast by default.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -50,8 +50,8 @@ describe('the commands registered', () => {
         }
     });
 
-    it('give /vf-status SillyTavern\'s return= argument, JSON when it is left out', () => {
-        expect(host.commands.get('vf-status').returnArgument).toEqual({ defaultValue: 'object', isObjectAllowed: true });
+    it('give /vf-status SillyTavern\'s return= argument, a toast when it is left out, JSON for a script', () => {
+        expect(host.commands.get('vf-status').returnArgument).toEqual({ defaultValue: 'toast-text', isObjectAllowed: true });
         expect(host.commands.get('vf-browser').returnArgument).toBeUndefined();
     });
 });
@@ -72,8 +72,8 @@ describe('/vf-browser', () => {
 });
 
 describe('/vf-status', () => {
-    it('gives the open chat\'s status as JSON, read as the AutoSync page reads it', async () => {
-        const answer = await host.commands.get('vf-status').callback({}, '');
+    it('gives the open chat\'s status as JSON with return=object, read as the AutoSync page reads it', async () => {
+        const answer = await host.commands.get('vf-status').callback({ return: 'object' }, '');
         expect(host.getChatAutoSyncStatus).toHaveBeenCalledWith(host.settings.vectfox, { shouldProbeBackend: true });
         expect(JSON.parse(answer)).toEqual({
             isVectFoxOn: true, state: 'behind', collectionName: 'Harbor chat', isAutoSyncOn: true,
@@ -83,7 +83,7 @@ describe('/vf-status', () => {
 
     it('asks the backend nothing while VectFox is off, as the AutoSync page does', async () => {
         host.settings.vectfox = { enabled: false };
-        const answer = await host.commands.get('vf-status').callback({}, '');
+        const answer = await host.commands.get('vf-status').callback({ return: 'object' }, '');
         expect(host.getChatAutoSyncStatus).toHaveBeenCalledWith(host.settings.vectfox, { shouldProbeBackend: false });
         expect(JSON.parse(answer).isVectFoxOn).toBe(false);
     });

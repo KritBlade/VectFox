@@ -34,9 +34,11 @@ export function registerSlashCommands() {
         name: 'vf-status',
         helpString: 'Where the open chat stands in VectFox, as its AutoSync page shows it: whether VectFox is on, the '
             + 'collection in use and its auto-sync, the chat\'s messages, how many EventBase has read and not read, and the '
-            + 'windows that failed. As JSON by default, for a script; return=toast-text shows it as one line.',
-        returns: 'the status as JSON, or as one line of text',
-        returnArgument: { defaultValue: 'object', isObjectAllowed: true },
-        callback: async named => commandReturnOf(String(named.return ?? 'object'), await readChatStatus(), chatStatusText),
+            + 'windows that failed. Shown as one line in a toast; return=object gives it to a script as JSON. Its counts '
+            + 'are null with no collection in use or before EventBase is known to have read anything, so a script checks '
+            + 'a count is not null before comparing it with a number.',
+        returns: 'the status as JSON with return=object, or as one line with return=pipe',
+        returnArgument: { defaultValue: 'toast-text', isObjectAllowed: true },
+        callback: async named => commandReturnOf(String(named.return), await readChatStatus(), chatStatusText),
     });
 }
