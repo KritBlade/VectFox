@@ -114,7 +114,8 @@ const NAMED_BOOK_COUNT = 3;
 /**
  * The question before another extension has LoreBase write what selected entries lack: who asks, in which lorebooks,
  * how many entries lack keys, each one call to LoreBase's model, once, and how many lack vectors, which the embedding
- * model writes. It opens on Cancel, as it sends a model call for each entry without keys.
+ * model writes, each of those two lines only when an entry lacks it. It opens on Cancel, as it sends a model call for
+ * each entry without keys.
  * @param {string} owner - The extension that asks
  * @param {{bookNames: string[], count: number, missingKeyCount: number, missingVectorCount: number}} writing -
  *   bookNames: the books with something to write; count: the entries lacking either, each once
@@ -127,11 +128,11 @@ export function writeMissingQuestionOf(owner, { bookNames, count, missingKeyCoun
         lines: [
             { parts: [{ name: owner }, { text: ` wants LoreBase to write what ${counted(count, 'selected entry lacks', 'selected entries lack')}.` }] },
             { text: 'Lorebooks:', name: more > 0 ? `${named}; and ${more} more` : named },
-            { text: `Keys: ${counted(missingKeyCount, 'call')} to LoreBase's model, one for each entry without keys, once.` },
-            { text: `Vectors: ${counted(missingVectorCount, 'entry', 'entries')}, from VectFox's embedding model.` },
+            missingKeyCount ? { text: `Keys: ${counted(missingKeyCount, 'call')} to LoreBase's model, one for each entry without keys, once.` } : null,
+            missingVectorCount ? { text: `Vectors: ${counted(missingVectorCount, 'entry', 'entries')}, from VectFox's embedding model.` } : null,
             { text: 'A progress panel shows the writing, and its Stop drops what is not yet sent.' },
             { text: 'Write starts it. Cancel writes nothing.' },
-        ],
+        ].filter(Boolean),
         okButton: 'Write',
         cancelButton: 'Cancel',
         isCostly: true,

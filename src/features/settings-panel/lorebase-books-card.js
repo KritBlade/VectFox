@@ -399,7 +399,7 @@ export function bindLoreBaseBooksCard(settings) {
     onLoreBookChatLocksMoved(() => void refreshLoreBaseBooks());
     // A listed book's selections, locks or keys changed, through the public API or another page, and the changes
     // settled: the list is drawn again. While a run writes, its place and its end draw the list, and while the selection
-    // screen is open, its closing does.
+    // screen is open, its closing does, once any question the closing asks is answered (chooseEntries).
     onLoreBookChange((bookName) => {
         if (isLoreBaseWriting() || selectionScreenBookName()) return;
         if (shownStatus?.books.some(book => book.bookName === bookName)) void refreshLoreBaseBooks();

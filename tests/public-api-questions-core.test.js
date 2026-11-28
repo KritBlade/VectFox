@@ -294,13 +294,25 @@ describe("LoreBase's writing question", () => {
             .toEqual({ okButton: 'Write', cancelButton: 'Cancel', isCostly: true });
     });
 
-    it('counts one of each as one, and names every book when there are 3 or fewer', () => {
+    it('counts one of each as one, names every book when there are 3 or fewer, and leaves out the vectors when none lacks them', () => {
         const question = writeMissingQuestionOf('Lore Organizer', { bookNames: ['Harbor Atlas'], count: 1, missingKeyCount: 1, missingVectorCount: 0 });
-        expect(question.lines.slice(0, 4).map(lineText)).toEqual([
+        expect(question.lines.map(lineText)).toEqual([
             'Lore Organizer wants LoreBase to write what 1 selected entry lacks.',
             'Lorebooks: Harbor Atlas',
             "Keys: 1 call to LoreBase's model, one for each entry without keys, once.",
-            "Vectors: 0 entries, from VectFox's embedding model.",
+            'A progress panel shows the writing, and its Stop drops what is not yet sent.',
+            'Write starts it. Cancel writes nothing.',
+        ]);
+    });
+
+    it("leaves out the keys when every entry has them, so a run of vectors alone names no call to LoreBase's model", () => {
+        const question = writeMissingQuestionOf('Lore Organizer', { bookNames: ['Harbor Atlas', 'Tide Tables'], count: 4, missingKeyCount: 0, missingVectorCount: 4 });
+        expect(question.lines.map(lineText)).toEqual([
+            'Lore Organizer wants LoreBase to write what 4 selected entries lack.',
+            'Lorebooks: Harbor Atlas; Tide Tables',
+            "Vectors: 4 entries, from VectFox's embedding model.",
+            'A progress panel shows the writing, and its Stop drops what is not yet sent.',
+            'Write starts it. Cancel writes nothing.',
         ]);
     });
 });
