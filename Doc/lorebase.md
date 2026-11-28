@@ -78,13 +78,13 @@ The reply goes on without that lore, and a toast tells you what happened. A fail
 
 I tested both on the same book, with 313 entries turned on, on 14 scenes of one chat. Each one ran at the numbers the dropdown sets.
 
-Fast and Cheap cost about $0.0004 a reply, and the whole step took about 1.8 seconds. The search was 1.3 seconds of that. High Accuracy cost about $0.0009 a reply, with about 2 in 3 of its prompt read from the cache, and the reply waited about 4 seconds for its pick.
+Fast and Cheap cost about $0.0004 a reply, and the whole step took about 1.8 seconds. The search was 1.3 seconds of that. High Accuracy cost about $0.001 a reply, with about 2 in 3 of its prompt read from the cache, and the reply waited about 4 seconds for its pick.
 
 Then I had a judge model grade every entry they sent against its scene. About half of what High Accuracy sent was needed. For Fast and Cheap, it was about 4 in 10.
 
 But Fast and Cheap sends more entries, so it catches a bit more. Of the 94 entries those 14 scenes needed, Fast and Cheap sent 48, and High Accuracy 40.
 
-High Accuracy also sent fewer tokens: about 3,300 lore tokens a reply, where Fast and Cheap sent about 4,100. Your chat model reads every one of those tokens. So with a chat model of about $0.60 per million input tokens or more, High Accuracy came out the cheaper one in all.
+High Accuracy also sent fewer tokens: about 3,300 lore tokens a reply, where Fast and Cheap sent about 4,100. Your chat model reads every one of those tokens. So with a chat model of about $0.80 per million input tokens or more, High Accuracy came out the cheaper one in all.
 
 So, Fast and Cheap is the quick one, and it costs about the same on a small book or a huge one. High Accuracy takes about 2 seconds more, and more of what it sends is what the reply needs.
 
