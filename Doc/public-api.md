@@ -447,7 +447,7 @@ Everything in an answer is frozen.
 
 ### What a search costs
 
-The same as a reply's search: an embedding call for the text, and with Agent Mode on, its planner's LLM call too. So search when you need the answer, not on every keystroke. The retrieval popups the user switched on are for replies, so a search shows none of them.
+The same as a reply's search. That's an embedding call for the text, more for a long one, and the LLM calls the user's modes make on a reply. With StoryArc mode on, that's its router's call, plus up to two more for a question about the story's past: picking its threads and cutting a long block. With StoryArc mode off and Agent Mode on, it's the planner's call. So search when you need the answer, not on every keystroke. The retrieval popups the user switched on are for replies, so a search shows none of them.
 
 ### When a search says no
 
