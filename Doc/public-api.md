@@ -17,7 +17,7 @@ And why not just import the files? Because files move. When I reorganize VectFox
 - [Reading EventBase](#reading-eventbase): a chat's events, then only what changed
 - [Reading LoreBase](#reading-lorebase): the lorebooks LoreBase picks entries from, and where each entry stands
 - [Reading Entity-Lore](#reading-entity-lore): the open chat's characters, and where each one's entry stands
-- [Writing to VectFox](#writing-to-vectfox): editing events, LoreBase's selections and keys, and Entity-Lore's entries, after the user says yes
+- [Writing to VectFox](#writing-to-vectfox): editing events, LoreBase's selections, pins, locks and keys, and Entity-Lore's entries, after the user says yes
 - [Message sources](#message-sources): for summarizers, so VectFox still reads the story right
 - [What VectFox does on each generation](#what-vectfox-does-on-each-generation): replies, quiet generations and slash commands
 - [VectFox's own LLM calls](#vectfoxs-own-llm-calls): for usage trackers
@@ -33,8 +33,8 @@ A few words come up a lot, so here's what I mean by each.
 - **A window**: the few messages EventBase reads in one go. It reads a chat window by window.
 - **A run**: EventBase reading a chat, window by window, until it's done or stopped. Auto-sync starts one as the chat grows, and so does Vectorize Content on the Action page.
 - **A summarizer**: another extension that swaps old messages for a summary. VectFox's own Summarizer Injection is something else. It sends EventBase's latest events every turn, and it never touches the chat.
-- **LoreBase**: the part of VectFox that picks which lorebook entries each reply gets, out of the entries the user selected for it.
-- **A selection**: the entries of one lorebook the user selected for LoreBase, with its pins and locks. A book can have several.
+- **LoreBase**: the part of VectFox that picks which lorebook entries each reply gets, out of the entries selected for it.
+- **A selection**: the entries of one lorebook selected for LoreBase, on its selection screen or through `setSelection`, with its pins and locks. A book can have several.
 - **Entity-Lore**: the part of VectFox that writes a lorebook entry for each person the story names often, into the chat's own lorebook, and catches it up as their story grows. This page calls each of those people a **character**, which isn't SillyTavern's character card.
 
 ## Getting the object
@@ -248,7 +248,7 @@ if (answer.ok) {
 
 ### The settings snapshot
 
-`getSettingsSnapshot()` answers `{ ok: true, settings }`. It's a frozen copy of the settings that decide what VectFox does to the prompt, how often it reads the chat, and whether it marks its LLM requests.
+`getSettingsSnapshot()` answers `{ ok: true, settings }`. It's a frozen copy of the settings that decide what VectFox does to the prompt, how often it reads the chat, whether it marks its LLM requests, and whether other extensions' writes ask the user first.
 
 It's a copy of the moment you ask, and the user can change a setting any time. So ask again for every request instead of keeping one. It's like checking the weather in the morning instead of trusting last week's forecast.
 
@@ -421,7 +421,7 @@ Both read what VectFox's own pages read, the books card on the WorldInfo page an
 
 ### The books and their selections
 
-`loreBase.listBooks()` answers `{ ok: true, books }`, one for each lorebook LoreBase has a record of. That's every book the user ever selected, pinned or locked something in, or opened in the selection screen. Each book is `{ bookName, selections }`.
+`loreBase.listBooks()` answers `{ ok: true, books }`, one for each lorebook LoreBase has a record of. That's every book the user ever selected, pinned or locked something in, or opened in the selection screen, and every book an extension changed through the calls of Changing LoreBase below. Each book is `{ bookName, selections }`.
 
 A book can have several selections, and a chat uses ONE of them: the one locked to the chat, or else the one locked to its character. Think of an album with 2 playlists, one for the gym and one for the car. Same songs to pick from, and the car plays the car one.
 
@@ -429,13 +429,13 @@ A book can have several selections, and a chat uses ONE of them: the one locked 
 |---|---|
 | `selectionId` | The selection's ID, never used twice in its book |
 | `name` | What VectFox's pages call it |
-| `entryUids` | The `uid` of each entry the user selected in it |
+| `entryUids` | The `uid` of each entry selected in it |
 | `pinnedSections` | The section names whose parts are always kept when their entry is picked |
 | `lockedToChatFileNames` | The chats it's locked to, each by SillyTavern's chat file name, as `SillyTavern.getContext().getCurrentChatId()` gives it. That's NOT the `chatId` the rest of this page uses, which is the chat's `chat_metadata.integrity` |
 | `lockedToCharacterAvatars` | The characters it's locked to, each by its avatar file name, like `'Mira.png'` |
 | `isInUse` | `true` for the one the open chat uses right now, the same one the WorldInfo page shows. With no chat open, none is |
 
-`entryUids` is what the user selected, as saved. An entry deleted since can still be in it, until the selection screen opens that book again. `listBooks` isn't async, as it only reads VectFox's settings.
+`entryUids` is the selection as it was saved, by the selection screen or a `setSelection`. An entry deleted since can still be in it, until the selection screen opens that book again or a `setSelection` sets the whole list. `listBooks` isn't async, as it only reads VectFox's settings.
 
 ```js
 const answer = VectFox.loreBase.listBooks();
@@ -541,16 +541,24 @@ It says `'no-chat'` with no chat open, and `'entitylore-blocked'` while Entity-L
 
 Your extension can change what VectFox keeps too. `eventBase.updateEvent()` edits an event, and `eventBase.deleteEvents()` deletes events: `capabilities` has `'eventbase.write'` when this VectFox has them. The `loreBase` calls change LoreBase's selections, pins, locks and keys, and write what selected entries lack, see Changing LoreBase below: `capabilities` has `'lorebase.write'` when this VectFox has them. The `entityLore` calls lock characters, allow them again, and write their entries, see Changing Entity-Lore below: `capabilities` has `'entitylore.write'` when this VectFox has them.
 
-Each write goes through the exact same code as VectFox's own pages: the Database Browser's Save and Delete for an event, the selection screen's for LoreBase, and the Entity-Lore card's buttons for Entity-Lore. So VectFox's own pages see your change. Every reader of the feed gets an event's edit with a new `cursor`, in every tab, a LoreBase change sends `vectfox_lorebase_book_changed`, and an Entity-Lore one `vectfox_entitylore_changed`.
+Each write goes through the exact same code as VectFox's own pages: the Database Browser's Save and Delete for an event, the selection screen's for LoreBase, and the Entity-Lore card's buttons for Entity-Lore. So VectFox's own pages see your change. Every reader of the feed gets an event's edit with a new `cursor`, in every tab. A LoreBase change sends `vectfox_lorebase_book_changed`, and an Entity-Lore one `vectfox_entitylore_changed`.
 
 ### The user says yes first
 
 SillyTavern gives every extension the same access, so VectFox can't tell your extension from any other one. What it can do is ask the user. The first time your extension writes, VectFox opens its own question:
 
 > Lore Organizer wants to change your EventBase events.
+>
 > It can change them until you reload SillyTavern.
+>
+> Allow lets it. Deny refuses this change and the next ones.
 
-VectFox asks once for each kind of change: EventBase's events; LoreBase's selections, pins, locks and keys, which its question calls "your LoreBase selections, pins, locks and keys"; and Entity-Lore's characters and entries, "your Entity-Lore characters and their entries". So the user can let your extension sort lorebook entries and still say no to its event edits.
+VectFox asks once for each kind of change. There are 3, and here's how the question names each one:
+- EventBase's events: "your EventBase events".
+- LoreBase's selections, pins, locks and keys: "your LoreBase selections, pins, locks and keys".
+- Entity-Lore's characters and entries: "your Entity-Lore characters and their entries".
+
+So the user can let your extension sort lorebook entries and still say no to its event edits.
 
 Allow, and every later write of that kind from your extension goes through with no question, until SillyTavern reloads or the user turns it off on VectFox's PublicAPI page (see below). Deny, or closing the question, and that write and every later one of that kind answers `{ ok: false, reason: 'declined' }` right away, with no question. A reload forgets every answer, so after one, your next write asks again.
 
@@ -805,7 +813,7 @@ VectFox does its work in a generation interceptor, the step SillyTavern runs rig
 | A quiet generation, like another extension's background job | No | No |
 | A send of slash commands only | Nothing runs | Nothing runs |
 
-EventBase memory is the search, Summarizer Injection and ghosting, each one when the user has it on. LoreBase lore is LoreBase's pick from the lorebook entries the user selected for it.
+EventBase memory is the search, Summarizer Injection and ghosting, each one when the user has it on. LoreBase lore is LoreBase's pick from the lorebook entries selected for it.
 
 A reply gets everything. VectFox searches the chat's events, sends the most recent ones, takes out the messages it has already read, and LoreBase picks the lore for the scene.
 
@@ -835,7 +843,7 @@ If you need VectFox's memory in a quiet generation of your own, there's no switc
 
 ## VectFox's own LLM calls
 
-VectFox makes its own LLM calls: EventBase reading the chat, Agent Mode planning a search, StoryArc linking events, LoreBase picking lore. To SillyTavern, a lot of them look just like the story reply. So if you track what a chat costs, you need to tell my calls apart, and VectFox gives you 2 ways: an event after every call, and a mark on each call's request once the user switches it on.
+VectFox makes its own LLM calls: EventBase reading the chat, Agent Mode planning a search, StoryArc linking events, LoreBase picking lore and writing keys, and Entity-Lore writing its entries. To SillyTavern, a lot of them look just like the story reply. So if you track what a chat costs, you need to tell my calls apart, and VectFox gives you 2 ways: an event after every call, and a mark on each call's request once the user switches it on.
 
 ### The event after every call
 
@@ -843,7 +851,7 @@ VectFox makes its own LLM calls: EventBase reading the chat, Agent Mode planning
 
 | Field | What it is |
 |---|---|
-| `feature` | Who made the call: `'eventbase'`, `'lorebase'`, `'storyarc'` or `'agent'` |
+| `feature` | Who made the call: `'eventbase'`, `'lorebase'`, `'storyarc'` or `'agent'`. Entity-Lore runs on LoreBase's model, so its calls are `'lorebase'` too, your `writeNow`, `catchUp` and `runNow` included |
 | `connection` | `'profile'`, a SillyTavern connection profile, or `'manual'`, a provider set in VectFox itself |
 | `profileName` | The profile's name, `null` on a manual connection |
 | `provider` | The provider, like `'openrouter'` or `'custom'` |
@@ -898,7 +906,7 @@ A lot of what people forked VectFox for, it already does on its own. So before y
 
 ### Lorebook entries SillyTavern switched off stay off
 
-LoreBase only touches the lorebook entries the user selected for it, and NEVER one that SillyTavern has disabled. So if your extension keeps its own entries switched off and sends the ones it picks itself, VectFox won't send them behind your back.
+LoreBase only touches the lorebook entries selected for it, and NEVER one that SillyTavern has disabled. So if your extension keeps its own entries switched off and sends the ones it picks itself, VectFox won't send them behind your back.
 
 For a book whose entries are all disabled, LoreBase writes no entry keys and stores no vectors, and its selection screen marks each of those entries Disabled.
 
