@@ -2,16 +2,16 @@
  * The public API's contract (A3 of InternalProject/Vectfox/plans/executed/vectfox-public-api.md): every name another extension
  * reads, pinned in CONTRACT. The test goes red when a member of the `VectFox` object or of one of its groups, an event, a
  * payload field, a capability, a reason, a field of a call's answer, a setting of the snapshot, a field of an EventBase
- * event listEvents gives or of a collection listCollections gives, a field of a write's request, one it may give, one
- * that names an entry, or a change updateEvent takes, a field of a book or selection listBooks gives or of an entry
- * readBook gives, a state an entry's keys or vectors stand in, a field of a character listCharacters gives or of its
- * entry, a state a character stands in, a field of a read's request, a value an LLM call's
- * report names, a field of a message source or of what it is asked with,
- * how deep story order opens summaries, or the key, place, fields or label of the mark on VectFox's own requests is
- * renamed, removed or added, when `apiVersion` differs from the contract's, and when the developer page
- * (Doc/public-api.md) leaves a name out or names an event VectFox does not emit. A change to CONTRACT follows the version
- * rule (§4.4, D3): an added name raises apiVersion's minor version; a removed, renamed or changed one raises its major
- * version.
+ * event listEvents gives or of a collection listCollections gives, a field of a read's or a write's request, one it may
+ * give, one that names an entry, or a change updateEvent takes, a field of a book or selection listBooks gives or of an
+ * entry readBook gives, a state an entry's keys or vectors stand in, a field of a character listCharacters gives or of
+ * its entry, a state a character stands in, a value an LLM call's report names, a field of a message source or of what
+ * it is asked with, how deep story order opens summaries, or the key, place, fields or label of the mark on VectFox's own
+ * requests is renamed, removed or added, when `apiVersion` differs from the contract's, and when the developer page
+ * (Doc/public-api.md) leaves a name out or names an event VectFox does not emit. A field a request may give is checked
+ * with a value it can hold and with one it cannot, so a rename of it goes red as one of a field it needs does. A change
+ * to CONTRACT follows the version rule (§4.4, D3): an added name raises apiVersion's minor version; a removed, renamed
+ * or changed one raises its major version.
  */
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
@@ -102,8 +102,10 @@ const CONTRACT = Object.freeze({
         'waiting', 'due', 'written', 'catch-up-due', 'rewrite-due', 'edited-by-user', 'deleted-by-user', 'not-named', 'same-as', 'in-lorebook',
         'excluded', 'locked',
     ],
-    // The fields of each read's request that takes one, every one needed.
+    // The fields of each read's request that takes one, every one needed; and the fields a read's request may give,
+    // all that listEvents and listCollections take.
     readRequests: { readBook: ['bookName'] },
+    readRequestOptions: { listEvents: ['chatId', 'collectionId', 'after'], listCollections: ['chatId'] },
     // The fields of each write's request, every one needed; the fields a request may give beside them, newSelection's
     // selection to copy and setLock's character in place of its chat; the fields that name an entry, in setSelection's
     // entries; and the changes updateEvent() takes, by their public names.
@@ -285,6 +287,12 @@ vi.mock('../src/features/entity-lore/index.js', async () => {
 const LANTERN_UUID = 'cccccccc-3333-4333-8333-cccccccccccc';
 const LANTERN_EVENTS = `vf_eventbase_qdrant_wren_lantern_${LANTERN_UUID}`;
 
+/**
+ * A value no field a request may give can hold, as each takes a string or, `after`, a whole number of 0 or more: a
+ * call given it in one rejects with a TypeError, which shows the call reads that field by its name.
+ */
+const IMPOSSIBLE_OPTION_VALUE = -1;
+
 /** What every write of the contract's checks names: who writes, and the collection. */
 const LAMP_WRITE = Object.freeze({ owner: 'Lantern Keeper', collectionId: LANTERN_EVENTS });
 
@@ -292,6 +300,11 @@ const LAMP_WRITE = Object.freeze({ owner: 'Lantern Keeper', collectionId: LANTER
 const LANTERN_EVENT = Object.freeze({
     event_id: 'evt-lamp', summary: 'Wren trims the lantern wick', cause: '', result: '', characters: ['Wren'], locations: ['the lighthouse'],
     importance: 4, DateTime: null, scene_time: '', source_window_start: 2, source_window_end: 3, change_number: 8,
+});
+
+/** EventBase's feed of the collection, holding that event and one removed. */
+const LANTERN_FEED = Object.freeze({
+    supported: true, schemaVersion: 1.3, events: [LANTERN_EVENT], removedEventIds: ['evt-wick'], emptied: false, cursor: 8, hasMore: false,
 });
 
 /** A made-up lorebook as SillyTavern loads it, and one of its entries as LoreBase's reader gives it. */
@@ -353,6 +366,13 @@ const ENTITY_LORE_WRITE_REQUESTS = Object.freeze({
     catchUp: { owner: 'Lantern Keeper', name: 'Oren' },
     runNow: { owner: 'Lantern Keeper' },
 });
+
+/**
+ * A call's answer as a promise, so a call that is not async rejects with its TypeError as an async one does.
+ * @param {() => unknown} call
+ * @returns {Promise<unknown>}
+ */
+const answerOf = async call => call();
 
 /** The modules fresh, as a page load gives them, and the object published. */
 async function loadPublishedApi() {
@@ -494,7 +514,7 @@ describe('the contract of the calls', () => {
         host.feedError = new Error('Qdrant not initialized');
         refusals.push(await calls.listEvents());
         host.feedError = null;
-        host.feed = { supported: true, schemaVersion: 1.3, events: [LANTERN_EVENT], removedEventIds: ['evt-wick'], emptied: false, cursor: 8, hasMore: false };
+        host.feed = LANTERN_FEED;
         refusals.push(await calls.updateEvent(), calls.listBooks(), await calls.readBook());
         store.vector_backend = 'qdrant';
         refusals.push(await calls.readBook());
@@ -557,11 +577,18 @@ describe('the contract of the calls', () => {
         }
     });
 
-    it('names where an entry\'s keys and vectors stand, and where a character stands, with exactly the contract\'s states, and needs every field of each read\'s request', async () => {
+    it('names where an entry\'s keys and vectors stand, and where a character stands, with exactly the contract\'s states, needs every field of each read\'s request, and reads each field it may give', async () => {
         const { api, core, publicApi } = await loadPublishedApi();
         await publicApi.announcePublicApiReady({ enabled: true, vector_backend: 'qdrant' });
         host.bookStates = { [LANTERN_BOOK.bookName]: [LANTERN_ENTRY_STATE] };
+        host.inUse = { chatId: LANTERN_UUID, collectionId: LANTERN_EVENTS };
+        host.feed = LANTERN_FEED;
         const requests = { readBook: { bookName: LANTERN_BOOK.bookName } };
+        // Each read's request with every field it may give, each a value it holds: the open chat and its collection.
+        const given = {
+            listEvents: { chatId: LANTERN_UUID, collectionId: LANTERN_EVENTS, after: 0 },
+            listCollections: { chatId: LANTERN_UUID },
+        };
 
         expect({ keyState: sorted(Object.values(core.PUBLIC_KEY_STATES)), vectorState: sorted(Object.values(core.PUBLIC_VECTOR_STATES)) })
             .toEqual({ keyState: sorted(CONTRACT.entryStates.keyState), vectorState: sorted(CONTRACT.entryStates.vectorState) });
@@ -574,9 +601,18 @@ describe('the contract of the calls', () => {
                 await expect(api.loreBase[name](without), `${name} without ${field}`).rejects.toThrow(TypeError);
             }
         }
+        expect(sorted(Object.keys(given))).toEqual(sorted(Object.keys(CONTRACT.readRequestOptions)));
+        for (const [name, request] of Object.entries(given)) {
+            expect(sorted(Object.keys(request)), name).toEqual(sorted(CONTRACT.readRequestOptions[name]));
+            expect((await answerOf(() => api.eventBase[name](request))).ok, name).toBe(true);
+            for (const field of CONTRACT.readRequestOptions[name]) {
+                await expect(answerOf(() => api.eventBase[name]({ ...request, [field]: IMPOSSIBLE_OPTION_VALUE })), `${name} with a ${field} it cannot hold`)
+                    .rejects.toThrow(TypeError);
+            }
+        }
     });
 
-    it('takes exactly the contract\'s changes in updateEvent, needs every field of each write\'s request, takes the fields it may give, and needs both of an entry\'s', async () => {
+    it('takes exactly the contract\'s changes in updateEvent, needs every field of each write\'s request, reads each field it may give, and needs both of an entry\'s', async () => {
         const { api, core, publicApi } = await loadPublishedApi();
         await publicApi.announcePublicApiReady({ enabled: true, vector_backend: 'qdrant' });
         host.storedEvents = { 'evt-lamp': { hash: 8, summary: LANTERN_EVENT.summary, metadata: { event_id: 'evt-lamp' } } };
@@ -598,13 +634,18 @@ describe('the contract of the calls', () => {
                 await expect(api[group][name](without), `${name} without ${field}`).rejects.toThrow(TypeError);
             }
         }
+        // Each write's request with the fields it may give, each a value it holds: setLock's character in place of its chat.
         const given = {
             newSelection: { ...LORE_WRITE_REQUESTS.newSelection, fromSelectionId: 'first' },
             setLock: { ...LANTERN_LORE_WRITE, selectionId: 'first', characterAvatar: 'Wren.png', isLocked: false },
         };
+        expect(sorted(Object.keys(given))).toEqual(sorted(Object.keys(CONTRACT.writeRequestOptions)));
         for (const [name, request] of Object.entries(given)) {
             expect(CONTRACT.writeRequestOptions[name].every(field => Object.hasOwn(request, field)), name).toBe(true);
             expect((await api.loreBase[name](request)).ok, name).toBe(true);
+            for (const field of CONTRACT.writeRequestOptions[name]) {
+                await expect(api.loreBase[name]({ ...request, [field]: IMPOSSIBLE_OPTION_VALUE }), `${name} with a ${field} it cannot hold`).rejects.toThrow(TypeError);
+            }
         }
         for (const field of CONTRACT.entryNameFields) {
             const { [field]: _left, ...entry } = LORE_WRITE_REQUESTS.setSelection.entries[0];
@@ -719,6 +760,7 @@ describe('the developer page', () => {
             ...CONTRACT.characterEntryFields,
             ...CONTRACT.characterStates.map(quoted),
             ...Object.values(CONTRACT.readRequests).flat(),
+            ...Object.values(CONTRACT.readRequestOptions).flat(),
             ...Object.values(CONTRACT.writeRequests).flat(),
             ...Object.values(CONTRACT.writeRequestOptions).flat(),
             ...CONTRACT.entryNameFields,
