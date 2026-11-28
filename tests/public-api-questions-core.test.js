@@ -4,15 +4,17 @@
  * or a question closed, answering no with no question after; a call that asks every time asking after Allow too, and
  * declined with no question after Deny; questions opened one at a time, in the order the writes came; Suppress all
  * warnings skipping every question and keeping no answer, a Deny given before it still holding; a group added to the
- * table asked and suppressed with no other change; LoreBase's group asked apart from EventBase's; and the lines each
- * question shows: a delete of events, a delete of a LoreBase selection in the selection delete's own words, and
- * LoreBase's writing of what selected entries lack, which opens on Cancel as it costs model calls.
+ * table asked and suppressed with no other change; LoreBase's group asked apart from EventBase's; the PublicAPI page's
+ * list of the page load's answers, a Deny at once from its switch, and the group's question asked again in its turn
+ * (§2.2); and the lines each question shows: a delete of events, a delete of a LoreBase selection in the selection
+ * delete's own words, and LoreBase's writing of what selected entries lack, which opens on Cancel as it costs model
+ * calls.
  */
 
 import { describe, expect, it } from 'vitest';
 import {
-    PUBLIC_WRITE_GROUPS, createWriteQuestions, deleteEventsQuestionOf, deleteSelectionQuestionOf, entityLoreQuestionOf, groupQuestionOf, writeMissingQuestionOf,
-    writeOwnerOf,
+    PUBLIC_WRITE_GROUPS, createWriteQuestions, deleteEventsQuestionOf, deleteSelectionQuestionOf, entityLoreQuestionOf, groupQuestionOf,
+    writeMissingQuestionOf, writeOwnerOf,
 } from '../src/features/public-api/public-api-questions-core.js';
 import { deleteSelectionLines } from '../src/features/lorebase/lorebase-selection-markup.js';
 
@@ -34,9 +36,12 @@ function userAnswering(answer) {
     return user;
 }
 
-/** The questions over the table given, the user and Suppress all warnings as the test sets them. */
-function questionsFor(user, { groups = PUBLIC_WRITE_GROUPS, suppressed = { isOn: false } } = {}) {
-    return createWriteQuestions({ groups, askUser: user.askUser, isSuppressed: () => suppressed.isOn });
+/**
+ * The questions over the table given, the user and Suppress all warnings as the test sets them, and the listener told
+ * as each answer is kept.
+ */
+function questionsFor(user, { groups = PUBLIC_WRITE_GROUPS, suppressed = { isOn: false }, onAnswerChange } = {}) {
+    return createWriteQuestions({ groups, askUser: user.askUser, isSuppressed: () => suppressed.isOn, onAnswerChange });
 }
 
 /** Let every question that can open do so. */
@@ -391,5 +396,110 @@ describe('the owner a write names', () => {
         for (const owner of [undefined, '', '   ', 7, {}]) {
             expect(() => writeOwnerOf(owner, 'VectFox.eventBase.updateEvent()'), String(owner)).toThrow(TypeError);
         }
+    });
+});
+
+describe("the PublicAPI page's answers (§2.2)", () => {
+    const EVENTBASE = { id: 'eventbase', label: 'EventBase', changes: 'your EventBase events' };
+    const LOREBASE = { id: 'lorebase', label: 'LoreBase', changes: 'your LoreBase selections, pins, locks and keys' };
+    const ENTITYLORE = { id: 'entitylore', label: 'Entity-Lore', changes: 'your Entity-Lore characters and their entries' };
+
+    it('lists each extension that got an answer, in the order each first got one, its groups in the table\'s order, telling each answer kept', async () => {
+        const user = userAnswering(true);
+        let told = 0;
+        const questions = questionsFor(user, { onAnswerChange: () => { told += 1; } });
+        await questions.mayWrite('Lore Organizer', 'eventbase');
+        user.answer = false;
+        await questions.mayWrite('Lore Organizer', 'lorebase');
+        user.answer = true;
+        await questions.mayWrite('Tide Sorter', 'entitylore');
+        await questions.mayRunAfterAsking('Quiet Helper', 'eventbase', DELETE_QUESTION);
+
+        expect(questions.listAnswers()).toEqual([
+            { owner: 'Lore Organizer', groups: [{ ...LOREBASE, isAllowed: false }, { ...EVENTBASE, isAllowed: true }] },
+            { owner: 'Tide Sorter', groups: [{ ...ENTITYLORE, isAllowed: true }] },
+        ]);
+        expect(told).toBe(3);
+        expect(PUBLIC_WRITE_GROUPS.map(group => group.label)).toEqual(['LoreBase', 'Entity-Lore', 'EventBase']);
+    });
+
+    it('denies a group at once with no question, so the extension\'s next write and delete answer no with no question', async () => {
+        const user = userAnswering(true);
+        let told = 0;
+        const questions = questionsFor(user, { onAnswerChange: () => { told += 1; } });
+        await questions.mayWrite('Lore Organizer', 'eventbase');
+
+        questions.denyGroup('Lore Organizer', 'eventbase');
+
+        expect(await questions.mayWrite('Lore Organizer', 'eventbase')).toBe(false);
+        expect(await questions.mayRunAfterAsking('Lore Organizer', 'eventbase', DELETE_QUESTION)).toBe(false);
+        expect(user.asked).toHaveLength(1);
+        expect(questions.listAnswers()).toEqual([{ owner: 'Lore Organizer', groups: [{ ...EVENTBASE, isAllowed: false }] }]);
+        expect(told).toBe(2);
+    });
+
+    it('asks the group\'s question again, keeping its answer as the first: Allow lets the next write through, Deny keeps it denied', async () => {
+        const user = userAnswering(false);
+        const questions = questionsFor(user);
+        await questions.mayWrite('Lore Organizer', 'eventbase');
+
+        user.answer = true;
+        expect(await questions.askGroupQuestion('Lore Organizer', 'eventbase')).toBe(true);
+        expect(await questions.mayWrite('Lore Organizer', 'eventbase')).toBe(true);
+        expect(user.asked.map(question => question.text[0])).toEqual([
+            'Lore Organizer wants to change your EventBase events.', 'Lore Organizer wants to change your EventBase events.',
+        ]);
+        expect(user.asked[1].okButton).toBe('Allow');
+
+        questions.denyGroup('Lore Organizer', 'eventbase');
+        user.answer = false;
+        expect(await questions.askGroupQuestion('Lore Organizer', 'eventbase')).toBe(false);
+        expect(await questions.mayWrite('Lore Organizer', 'eventbase')).toBe(false);
+        expect(user.asked).toHaveLength(3);
+        expect(questions.listAnswers()[0].groups[0].isAllowed).toBe(false);
+    });
+
+    it('asks nothing for a group already allowed, and with Suppress all warnings on allows a denied group with no question, the answer kept', async () => {
+        const user = userAnswering(true);
+        const suppressed = { isOn: false };
+        const questions = questionsFor(user, { suppressed });
+        await questions.mayWrite('Lore Organizer', 'eventbase');
+        expect(await questions.askGroupQuestion('Lore Organizer', 'eventbase')).toBe(true);
+        expect(user.asked).toHaveLength(1);
+
+        questions.denyGroup('Lore Organizer', 'eventbase');
+        suppressed.isOn = true;
+        expect(await questions.askGroupQuestion('Lore Organizer', 'eventbase')).toBe(true);
+        suppressed.isOn = false;
+        expect(await questions.mayWrite('Lore Organizer', 'eventbase')).toBe(true);
+        expect(user.asked).toHaveLength(1);
+        expect(questions.listAnswers()[0].groups[0].isAllowed).toBe(true);
+    });
+
+    it('waits its turn behind a question already open, then asks', async () => {
+        const user = userAnswering(false);
+        const questions = questionsFor(user);
+        await questions.mayWrite('Lore Organizer', 'eventbase');
+        user.answer = null;
+
+        const sorter = questions.mayWrite('Tide Sorter', 'eventbase');
+        const again = questions.askGroupQuestion('Lore Organizer', 'eventbase');
+        await settle();
+        expect(user.asked.map(question => question.text[0])).toEqual([
+            'Lore Organizer wants to change your EventBase events.', 'Tide Sorter wants to change your EventBase events.',
+        ]);
+
+        user.asked[1].answer(true);
+        expect(await sorter).toBe(true);
+        await settle();
+        expect(user.asked).toHaveLength(3);
+        user.asked[2].answer(true);
+        expect(await again).toBe(true);
+    });
+
+    it('names only the groups of the table: another is a bug in VectFox', () => {
+        const questions = questionsFor(userAnswering(true));
+        expect(() => questions.denyGroup('Lore Organizer', 'storyarc')).toThrow("'storyarc' is not a group of writes");
+        expect(() => questions.askGroupQuestion('Lore Organizer', 'storyarc')).toThrow("'storyarc' is not a group of writes");
     });
 });

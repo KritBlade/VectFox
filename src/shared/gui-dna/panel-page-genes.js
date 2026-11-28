@@ -7,8 +7,9 @@
  * does not build: a nav item, a page's header, a card's header, a switch row, a slider
  * with its number box, a button found by its id, an action card and the danger zone
  * (mvu-helper/devdoc/gui-dna.md §5). Each takes the id its page's wiring finds the
- * control by. Every word passed in is escaped; `actions` and `status` are markup from
- * the builders. Pure: builds strings.
+ * control by; a switch row that a renderer draws again takes `data` hooks instead.
+ * Every word passed in is escaped; `actions` and `status` are markup from the
+ * builders. Pure: builds strings.
  * ============================================================================
  */
 
@@ -76,14 +77,22 @@ export function cardHeader({ icon, title, description = '', actions = '', isColl
 }
 
 /**
- * A switch row: the switch, its title and its one-line description. `isSpan` takes the grid's whole row.
+ * A switch row: the switch, its title and its one-line description. `isSpan` takes the grid's whole row. A page's
+ * static switch has the `id` its wiring finds it by. A row a renderer draws again, one for each of a list's members,
+ * has its `data` hooks instead, `{ 'answer-group': 'lorebase' }` giving ` data-answer-group="lorebase"` (null and
+ * undefined values left out), with its state drawn in by `isChecked` and `isDisabled`.
  *
- * @param {{id: string, title: string, description: string, isSpan?: boolean}} row
+ * @param {{id?: string, title: string, description: string, isSpan?: boolean, isChecked?: boolean, isDisabled?: boolean,
+ *   data?: object}} row
  * @returns {string}
  */
-export function switchRow({ id, title, description, isSpan = false }) {
+export function switchRow({ id = '', title, description, isSpan = false, isChecked = false, isDisabled = false, data = {} }) {
+    const hooks = Object.entries(data)
+        .filter(([, value]) => value !== undefined && value !== null)
+        .map(([name, value]) => ` data-${escape(name)}="${escape(String(value))}"`)
+        .join('');
     return `<label class="vfx-switch-row${isSpan ? ' vfx-span' : ''}">`
-        + `<input type="checkbox" role="switch" id="${escape(id)}" class="vfx-switch">`
+        + `<input type="checkbox" role="switch"${id ? ` id="${escape(id)}"` : ''} class="vfx-switch"${isChecked ? ' checked' : ''}${isDisabled ? ' disabled' : ''}${hooks}>`
         + `<span class="vfx-switch-title">${escape(title)}</span>`
         + `<span class="vfx-switch-desc">${escape(description)}</span>`
         + '</label>';

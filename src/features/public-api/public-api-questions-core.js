@@ -1,11 +1,11 @@
 /**
  * The question another extension's write waits on (§2 of InternalProject/Vectfox/plans/public-api-writes.md): the
- * groups of writes, each asked once per extension and group for the page load; the page load's answers; the calls
- * that ask every time, a delete of events or of a LoreBase selection, LoreBase's writing of what selected entries lack,
- * Entity-Lore's Run now, and a rewrite or catch-up of an entry the user edited, each with its own question; and the
- * queue that opens one question at a time. Suppress all warnings skips every question and makes no answer, so a Deny
- * given before it still holds. No host imports: public-api.js opens the questions in SillyTavern's popup and reads the
- * setting.
+ * groups of writes, each asked once per extension and group for the page load; the page load's answers, which the
+ * PublicAPI page lists, turns off at once and asks again (§2.2); the calls that ask every time, a delete of events or of
+ * a LoreBase selection, LoreBase's writing of what selected entries lack, and Entity-Lore's Run now and Write now, each
+ * with its own question; and the queue that opens one question at a time. Suppress all warnings skips every question
+ * and makes no answer, so a Deny given before it still holds. No host imports: public-api.js opens the questions in
+ * SillyTavern's popup and reads the setting.
  */
 
 import { counted } from '../../shared/counted.js';
@@ -13,13 +13,14 @@ import { textPreview } from '../../shared/text-preview.js';
 
 /**
  * The groups of writes, each one question for each extension (§2.1). Each row: its ID, which the calls of the group
- * name, and what its question says the extension wants to change. The question and Suppress all warnings read this
- * table, so a new group is one row and its own calls.
+ * name; its label, which the PublicAPI page shows by its switch; and what its question says the extension wants to
+ * change. The question, the PublicAPI page and Suppress all warnings read this table, so a new group is one row and its
+ * own calls.
  */
 export const PUBLIC_WRITE_GROUPS = Object.freeze([
-    Object.freeze({ id: 'lorebase', changes: 'your LoreBase selections, pins, locks and keys' }),
-    Object.freeze({ id: 'entitylore', changes: 'your Entity-Lore characters and their entries' }),
-    Object.freeze({ id: 'eventbase', changes: 'your EventBase events' }),
+    Object.freeze({ id: 'lorebase', label: 'LoreBase', changes: 'your LoreBase selections, pins, locks and keys' }),
+    Object.freeze({ id: 'entitylore', label: 'Entity-Lore', changes: 'your Entity-Lore characters and their entries' }),
+    Object.freeze({ id: 'eventbase', label: 'EventBase', changes: 'your EventBase events' }),
 ]);
 
 /** An answer the user gave a group's question this page load. */
@@ -144,8 +145,8 @@ export function writeMissingQuestionOf(owner, { bookNames, count, missingKeyCoun
 /**
  * A question Entity-Lore asks the user itself, asked for another extension: who asks and what it wants, then
  * Entity-Lore's own lines and action, opening on Cancel. Run now's every time (runNowQuestion), as it spends model calls
- * on every entry due, and that of Rewrite anyway or Catch up anyway (anywayQuestionOf), as it writes over the user's
- * own text.
+ * on every entry due, and Write now's every time (writeNowQuestion), as what it costs grows with the character's
+ * events, destructive when it writes over an entry the user edited.
  * @param {string} owner - The extension that asks
  * @param {{wants: string, lines: object[], okButton: string, isDestructive?: boolean}} question - wants: what it wants
  *   Entity-Lore to do, as "run now"; isDestructive for one that writes over the user's text, else it is costly
@@ -163,16 +164,20 @@ export function entityLoreQuestionOf(owner, { wants, lines, okButton, isDestruct
 /**
  * The page load's answers to the write questions, and the queue that opens them one at a time, in the order the
  * writes came, so two extensions writing at once never stack two questions. The answers live as long as this object,
- * which public-api.js keeps for the page load, so a reload forgets every one.
+ * which public-api.js keeps for the page load, so a reload forgets every one. The PublicAPI page lists them, denies a
+ * group at once, and asks a group's question again (§2.2).
  * @param {object} parts
- * @param {ReadonlyArray<{id: string, changes: string}>} parts.groups - The group table, PUBLIC_WRITE_GROUPS
+ * @param {ReadonlyArray<{id: string, label: string, changes: string}>} parts.groups - The group table, PUBLIC_WRITE_GROUPS
  * @param {(question: {lines: object[], okButton: string, cancelButton: string, isDestructive?: boolean, isCostly?: boolean}) => Promise<unknown>} parts.askUser -
  *   Opens one question and answers truthy only on its action button; closing it answers no
  * @param {() => boolean} parts.isSuppressed - Whether Suppress all warnings is on now
+ * @param {() => void} [parts.onAnswerChange] - Told each time an answer is kept, as the PublicAPI page draws them
  * @returns {{mayWrite: (owner: string, groupId: string) => Promise<boolean>,
- *   mayRunAfterAsking: (owner: string, groupId: string, question: object) => Promise<boolean>}}
+ *   mayRunAfterAsking: (owner: string, groupId: string, question: object) => Promise<boolean>,
+ *   listAnswers: () => Array<{owner: string, groups: Array<{id: string, label: string, changes: string, isAllowed: boolean}>}>,
+ *   denyGroup: (owner: string, groupId: string) => void, askGroupQuestion: (owner: string, groupId: string) => Promise<boolean>}}
  */
-export function createWriteQuestions({ groups, askUser, isSuppressed }) {
+export function createWriteQuestions({ groups, askUser, isSuppressed, onAnswerChange = () => {} }) {
     /** @type {Map<string, Map<string, string>>} Each owner's answer for each group it asked. */
     const answers = new Map();
     let lastQuestion = Promise.resolve();
@@ -186,6 +191,12 @@ export function createWriteQuestions({ groups, askUser, isSuppressed }) {
     const keepAnswer = (owner, groupId, answer) => {
         if (!answers.has(owner)) answers.set(owner, new Map());
         answers.get(owner).set(groupId, answer);
+        onAnswerChange();
+    };
+    const askGroup = async (owner, group) => {
+        const isAllowed = Boolean(await askUser(groupQuestionOf(group, owner)));
+        keepAnswer(owner, group.id, isAllowed ? ANSWER.allowed : ANSWER.denied);
+        return isAllowed;
     };
 
     /**
@@ -218,11 +229,7 @@ export function createWriteQuestions({ groups, askUser, isSuppressed }) {
             const answer = answerOf(owner, groupId);
             if (answer) return answer === ANSWER.allowed;
             return isSuppressed() ? true : null;
-        }, async () => {
-            const isAllowed = Boolean(await askUser(groupQuestionOf(group, owner)));
-            keepAnswer(owner, groupId, isAllowed ? ANSWER.allowed : ANSWER.denied);
-            return isAllowed;
-        });
+        }, () => askGroup(owner, group));
     }
 
     /**
@@ -241,5 +248,47 @@ export function createWriteQuestions({ groups, askUser, isSuppressed }) {
         }, async () => Boolean(await askUser(question)));
     }
 
-    return { mayWrite, mayRunAfterAsking };
+    /**
+     * Each extension's answers this page load, for the PublicAPI page: the extensions in the order each first got one,
+     * each with the groups it was answered for, in the table's order.
+     * @returns {Array<{owner: string, groups: Array<{id: string, label: string, changes: string, isAllowed: boolean}>}>}
+     */
+    function listAnswers() {
+        return [...answers].map(([owner, byGroup]) => ({
+            owner,
+            groups: groups.filter(group => byGroup.has(group.id))
+                .map(({ id, label, changes }) => ({ id, label, changes, isAllowed: byGroup.get(id) === ANSWER.allowed })),
+        }));
+    }
+
+    /**
+     * A Deny of a group for an extension at once, with no question, as its switch on the PublicAPI page is turned off:
+     * its next write of the group answers no.
+     * @param {string} owner
+     * @param {string} groupId
+     */
+    function denyGroup(owner, groupId) {
+        groupOf(groupId);
+        keepAnswer(owner, groupId, ANSWER.denied);
+    }
+
+    /**
+     * The group's question for an extension again, in its turn, as its switch on the PublicAPI page is turned on; its
+     * answer is kept as the first one was. A group already allowed asks nothing, and so does Suppress all warnings,
+     * which allows it with no question.
+     * @param {string} owner
+     * @param {string} groupId
+     * @returns {Promise<boolean>} Whether the group is allowed now
+     */
+    function askGroupQuestion(owner, groupId) {
+        const group = groupOf(groupId);
+        return answerOrAsk(() => {
+            if (answerOf(owner, groupId) === ANSWER.allowed) return true;
+            if (!isSuppressed()) return null;
+            keepAnswer(owner, groupId, ANSWER.allowed);
+            return true;
+        }, () => askGroup(owner, group));
+    }
+
+    return { mayWrite, mayRunAfterAsking, listAnswers, denyGroup, askGroupQuestion };
 }

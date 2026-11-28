@@ -552,9 +552,11 @@ SillyTavern gives every extension the same access, so VectFox can't tell your ex
 
 VectFox asks once for each kind of change: EventBase's events; LoreBase's selections, pins, locks and keys, which its question calls "your LoreBase selections, pins, locks and keys"; and Entity-Lore's characters and entries, "your Entity-Lore characters and their entries". So the user can let your extension sort lorebook entries and still say no to its event edits.
 
-Allow, and every later write of that kind from your extension goes through with no question, until the page reloads. Deny, or closing the question, and that write and every later one of that kind answers `{ ok: false, reason: 'declined' }` right away, with no question. A reload forgets every answer, so after one, your next write asks again.
+Allow, and every later write of that kind from your extension goes through with no question, until SillyTavern reloads or the user turns it off on VectFox's PublicAPI page (see below). Deny, or closing the question, and that write and every later one of that kind answers `{ ok: false, reason: 'declined' }` right away, with no question. A reload forgets every answer, so after one, your next write asks again.
 
 Think of a hotel key card. Reception checks you in once, and the card opens your door for the whole stay. When you check out, the card stops working, and next time you go to reception again.
+
+The user can change an answer without a reload too. VectFox's PublicAPI page, under Development, lists every extension that asked since SillyTavern loaded, with a switch for each kind of change it asked for: on after Allow, off after Deny. Turning a switch off is a Deny right away, so your next write of that kind answers `'declined'`. Turning it back on asks the question again.
 
 `owner` is the name the question shows, so give your extension's real name, the same in every call. Every write needs it, and the console says which `owner` made each write and what it changed.
 
@@ -577,7 +579,9 @@ The user's answer counts for that one call. And after a Deny of that kind of cha
 
 ### Suppress all warnings
 
-VectFox has one setting that switches every one of these questions off, deletes, `writeMissing`, `runNow` and `writeNow` included: Suppress all warnings. While it's on, every write goes through with no question. A Deny the user already gave still holds, as that's an answer, not a question.
+VectFox has one setting that switches every one of these questions off, deletes, `writeMissing`, `runNow` and `writeNow` included: Suppress all warnings. It's on the PublicAPI page too, OFF until the user turns it on, and turning it on asks first, as it lets every extension delete with no question. It's a setting, not an answer, so it stays on across reloads.
+
+While it's on, every write goes through with no question. A Deny the user already gave still holds, as that's an answer, not a question. Turning that extension's switch back on then lets it through with no question.
 
 `getSettingsSnapshot()` gives it as `writeQuestionsSuppressed`. So if it's on, you can tell your users that nothing stands between your extension and their events, lorebook selections and Entity-Lore entries but your own code.
 

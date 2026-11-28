@@ -38,6 +38,7 @@ import { autoSyncCollectionMarkup, autoSyncPageMarkup, autoSyncStatusMarkup } fr
 import { corePageMarkup } from './core-page-markup.js';
 import { chatHistoryPageMarkup } from './chathistory-page-markup.js';
 import { publicApiPageMarkup } from './publicapi-page-markup.js';
+import { bindPublicApiWritesCard, refreshPublicApiWritesCard } from './publicapi-writes-card.js';
 import { ragPageMarkup } from './rag-page-markup.js';
 import { bindEntityLoreCard, refreshEntityLoreCard } from './entity-lore-card.js';
 import { bindLoreBaseBooksCard, refreshLoreBaseBooks } from './lorebase-books-card.js';
@@ -101,6 +102,8 @@ function panelMarkup() {
  * @param {object} callbacks - Object containing callback functions
  * @param {Function} callbacks.runNetworkStartup - Re-runs the off-box startup work (src/app/network-startup.js) when
  *     the master switch turns back on
+ * @param {object} callbacks.publicApiWrites - The public API's answers to other extensions' writes and its reader of
+ *     Suppress all warnings, for the PublicAPI page (bindPublicApiWritesCard)
  */
 export function mountSettingsPanel(containerId, settings, callbacks) {
     // Ensure extension_settings.vectfox exists before any UI event handlers fire
@@ -141,6 +144,7 @@ function panelTabsWithHooks() {
             },
             onClose: hideStoryArcPage,
         },
+        publicapi: { onOpen: refreshPublicApiWritesCard },
     };
     return PANEL_TABS.map(tab => ({ name: tab.name, ...hooks[tab.name] }));
 }
@@ -806,6 +810,8 @@ function bindSettingsEvents(settings, callbacks) {
             Object.assign(extension_settings.vectfox, settings);
             saveSettingsDebounced();
         });
+    // Suppress all warnings and the page load's answers to other extensions' writes.
+    bindPublicApiWritesCard(settings, callbacks.publicApiWrites);
 
     $('#VectFox_agentic_model')
         .val(settings.agent_model || '')

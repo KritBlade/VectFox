@@ -11,8 +11,9 @@
  * OpenRouter and vLLM with the store itself, unshown on an install that never saw it (row N1);
  * that it hands the LLM calls the public API's marker for VectFox's own requests, its switch off on a new install
  * (U1); that it hands LoreBase's notification of a changed book the public API's announcement (W4 of
- * InternalProject/Vectfox/plans/public-api-writes.md); and that it hands story order the public API's message sources
- * (H4).
+ * InternalProject/Vectfox/plans/public-api-writes.md); that it hands the panel's PublicAPI page the public API's
+ * answers to other extensions' writes, with Suppress all warnings off on a new install (W7); and that it hands story
+ * order the public API's message sources (H4).
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -80,7 +81,7 @@ vi.mock('../src/app/network-startup.js', () => ({
     runNetworkStartup: vi.fn(),
 }));
 vi.mock('../src/features/settings-panel/index.js', () => ({
-    mountSettingsPanel: (_containerId, settings) => { panel.settings = settings; },
+    mountSettingsPanel: (_containerId, settings, callbacks) => { panel.settings = settings; panel.callbacks = callbacks; },
     mountWandMenu: vi.fn(),
     refreshAutoSyncCheckbox: vi.fn(),
     scheduleManualConnectionNotice: (settings) => { panel.noticeSettings = settings; },
@@ -97,8 +98,13 @@ vi.mock('../src/features/public-api/index.js', () => ({
     announceLoreBookChanged: vi.fn(),
     announcePublicApiReady: vi.fn(async () => {}),
     announcePurgedCollection: vi.fn(),
+    areWriteQuestionsSuppressed: vi.fn(),
     askMessageSources: vi.fn(),
+    askWriteGroupQuestion: vi.fn(),
+    denyWriteGroup: vi.fn(),
+    listWriteAnswers: vi.fn(),
     markOwnRequestWhenSwitchedOn: vi.fn(),
+    onWriteAnswersChange: vi.fn(),
     publishPublicApi: vi.fn(),
 }));
 vi.mock('../src/shared/chat-messages.js', async importOriginal => ({ ...(await importOriginal()), setMessageSource: vi.fn() }));
@@ -303,6 +309,29 @@ describe('the mark on VectFox\'s own requests at start-up', () => {
     it('starts the switch off on a new install, and keeps an install\'s saved switch', async () => {
         expect((await loadPage({})).extension_settings.vectfox.own_request_mark_enabled).toBe(false);
         expect((await loadPage({ own_request_mark_enabled: true })).extension_settings.vectfox.own_request_mark_enabled).toBe(true);
+    });
+});
+
+describe("the PublicAPI page's writes card at start-up", () => {
+    beforeEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it("hands the settings panel the public API's answers to other extensions' writes and its reader of Suppress all warnings", async () => {
+        await loadPage({});
+        const publicApi = await import('../src/features/public-api/index.js');
+        expect(panel.callbacks.publicApiWrites).toEqual({
+            listWriteAnswers: publicApi.listWriteAnswers,
+            denyWriteGroup: publicApi.denyWriteGroup,
+            askWriteGroupQuestion: publicApi.askWriteGroupQuestion,
+            onWriteAnswersChange: publicApi.onWriteAnswersChange,
+            areWriteQuestionsSuppressed: publicApi.areWriteQuestionsSuppressed,
+        });
+    });
+
+    it('starts Suppress all warnings off on a new install, and keeps an install\'s saved switch', async () => {
+        expect((await loadPage({})).extension_settings.vectfox.public_api_write_questions_suppressed).toBe(false);
+        expect((await loadPage({ public_api_write_questions_suppressed: true })).extension_settings.vectfox.public_api_write_questions_suppressed).toBe(true);
     });
 });
 

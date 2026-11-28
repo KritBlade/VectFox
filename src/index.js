@@ -67,8 +67,9 @@ import {
 } from './features/entity-lore/index.js';
 import {
     announceCollectionInUseChanged, announceEntityLoreChanged, announceEventBaseEventsRemoved, announceEventBaseRunEnded,
-    announceLlmCallFinished, announceLoreBookChanged, announcePublicApiReady, announcePurgedCollection, askMessageSources,
-    markOwnRequestWhenSwitchedOn, publishPublicApi,
+    announceLlmCallFinished, announceLoreBookChanged, announcePublicApiReady, announcePurgedCollection, areWriteQuestionsSuppressed,
+    askMessageSources, askWriteGroupQuestion, denyWriteGroup, listWriteAnswers, markOwnRequestWhenSwitchedOn, onWriteAnswersChange,
+    publishPublicApi,
 } from './features/public-api/index.js';
 import { CJK_TOKENIZER_MODES, setCjkTokenizerMode, ensureJiebaTokenizerLoaded, ensureJiebaTwLoaded } from './features/keyword-search/index.js';
 
@@ -654,8 +655,12 @@ jQuery(async () => {
         });
     }
 
-    // The settings panel, in SillyTavern's Extensions drawer
-    mountSettingsPanel('extensions_settings2', settings, { runNetworkStartup });
+    // The settings panel, in SillyTavern's Extensions drawer, its PublicAPI page handed the public API's answers to
+    // other extensions' writes and its reader of Suppress all warnings, as no feature imports the public API.
+    mountSettingsPanel('extensions_settings2', settings, {
+        runNetworkStartup,
+        publicApiWrites: { listWriteAnswers, denyWriteGroup, askWriteGroupQuestion, onWriteAnswersChange, areWriteQuestionsSuppressed },
+    });
 
     // VectFox's row in SillyTavern's wand menu: Menu opens the panel, Last reply's lore the latest reply's entries
     mountWandMenu();

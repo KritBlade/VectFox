@@ -5,7 +5,8 @@
  * group, the feed of a collection's events and removals (R2, §5.3), which answer `not-ready` until then; and the marker
  * that marks the LLM calls' requests while the PublicAPI page's switch is on (U1). Its writes (W2 and W6 of
  * InternalProject/Vectfox/plans/public-api-writes.md): the open chat's collections, an event's edit and delete, each
- * after the user's answer, and Suppress all warnings. Its LoreBase reads (W3): every book with a record and its
+ * after the user's answer, and Suppress all warnings; and the answers the PublicAPI page lists, denies at once and asks
+ * again (W7). Its LoreBase reads (W3): every book with a record and its
  * selections, and one book's entries with where their keys and vectors stand. The emitter here behaves as
  * SillyTavern's does: it awaits each listener in turn. EventBase's feed, its route for an edit of its events, LoreBase's
  * records and its reader of a book's entries, and SillyTavern's popup are stand-ins.
@@ -1121,6 +1122,52 @@ describe('Suppress all warnings (§2.3 of the writes plan)', () => {
         expect(host.questions).toHaveLength(1);
         expect(host.fieldWrites).toEqual([]);
         expect(host.deletes).toEqual([]);
+    });
+});
+
+describe("the PublicAPI page's answers (§2.2 of the writes plan)", () => {
+    beforeEach(() => {
+        host.storedEvents = { 'eb-1': storedEvent(1, 'Harbor event 1') };
+    });
+
+    it('lists each answer as it is kept, denies a group at once with no question, and asks its question again', async () => {
+        const { api, askWriteGroupQuestion, denyWriteGroup, listWriteAnswers, onWriteAnswersChange } = await writableApi();
+        const told = [];
+        const stop = onWriteAnswersChange(() => told.push(listWriteAnswers()[0].groups[0].isAllowed));
+        expect(listWriteAnswers()).toEqual([]);
+
+        const allowed = await api.eventBase.updateEvent(pierEdit({ eventId: 'eb-1' }));
+        expect(listWriteAnswers()).toEqual([
+            { owner: 'Lore Organizer', groups: [{ id: 'eventbase', label: 'EventBase', changes: 'your EventBase events', isAllowed: true }] },
+        ]);
+        denyWriteGroup('Lore Organizer', 'eventbase');
+        const denied = await api.eventBase.updateEvent(pierEdit({ eventId: 'eb-1' }));
+        expect(host.questions).toHaveLength(1);
+        const askedAgain = await askWriteGroupQuestion('Lore Organizer', 'eventbase');
+        const allowedAgain = await api.eventBase.updateEvent(pierEdit({ eventId: 'eb-1' }));
+
+        expect([allowed, denied, askedAgain, allowedAgain]).toEqual([{ ok: true }, { ok: false, reason: 'declined' }, true, { ok: true }]);
+        expect(host.questions.map(question => question.text[0])).toEqual([
+            'Lore Organizer wants to change your EventBase events.', 'Lore Organizer wants to change your EventBase events.',
+        ]);
+        expect(host.fieldWrites).toHaveLength(2);
+        expect(told).toEqual([true, false, true]);
+        stop();
+        denyWriteGroup('Lore Organizer', 'eventbase');
+        expect(told).toHaveLength(3);
+    });
+
+    it('says in the console when a listener throws, and still tells the others', async () => {
+        const { denyWriteGroup, log, onWriteAnswersChange } = await writableApi();
+        const failure = new Error('the page was taken down');
+        let told = 0;
+        onWriteAnswersChange(() => { throw failure; });
+        onWriteAnswersChange(() => { told += 1; });
+
+        denyWriteGroup('Lore Organizer', 'eventbase');
+
+        expect(told).toBe(1);
+        expect(log.warn).toHaveBeenCalledWith("VectFox public API: a listener to the write questions' answers failed:", failure);
     });
 });
 
