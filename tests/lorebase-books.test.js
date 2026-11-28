@@ -16,7 +16,7 @@ const { extension_settings, saveSettingsDebounced } = await import('../src/silly
 const { loadWorldInfo } = await import('../src/sillytavern/world-info.js');
 const {
     cleanUpLoreBookLocks, deleteLoreSelection, ensureLoreSelection, getLoreBook, getLoreSelection, loadDecidedEntries, loreBookRecordCounts,
-    loreSelectionsOf, newLoreSelection, onLoreBookChatLocksMoved, renameLoreBookCharacter, renameLoreBookChat, renameLoreSelection, selectedLoreBookNames,
+    loreBookRecords, loreSelectionsOf, newLoreSelection, onLoreBookChatLocksMoved, renameLoreBookCharacter, renameLoreBookChat, renameLoreSelection, selectedLoreBookNames,
     selectionInUse, setLoreBookPins, setLoreBookSeenEntries, setLoreBookSelection, setLoreSelectionLock,
 } = await import('../src/features/lorebase/lorebase-books.js');
 
@@ -175,6 +175,18 @@ describe('the book record', () => {
             'Tide Tables': { selectedCount: 0, selectionCount: 1 },
         });
         expect(selectedLoreBookNames()).toEqual([BOOK]);
+    });
+
+    it('lists every book with a record, each with its selections in the order they were made, and none before any record', () => {
+        expect(loreBookRecords()).toEqual([]);
+        setLoreBookSelection(BOOK, firstOf(BOOK), ['1', '2']);
+        const night = newLoreSelection(BOOK, firstOf(BOOK));
+        firstOf('Tide Tables');
+        expect(loreBookRecords()).toEqual([
+            { bookName: BOOK, selections: [getLoreSelection(BOOK, firstOf(BOOK)), night] },
+            { bookName: 'Tide Tables', selections: loreSelectionsOf('Tide Tables') },
+        ]);
+        expect(loreBookRecords()[0].selections.map(selection => selection.selectedEntries)).toEqual([['1-2'], ['1-2']]);
     });
 });
 

@@ -2,8 +2,9 @@
  * LoreBase's storage: the one module every page calls to count, write, export, import or delete the keys and vectors of
  * LoreBase's books (§3.1 of InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md), so a change to how one
  * kind is written or deleted reaches each page. The WorldInfo page's books card, the selection screen, turning LoreBase
- * on and the Database Browser all call it. It counts what the selected entries lack (selectedEntriesNotReady) and what
- * each book's selected entries have, are ready with, lack or failed to get (storedCountsOfBooks); runs the progress
+ * on, the Database Browser and the public API's LoreBase reads all call it. It counts what the selected entries lack
+ * (selectedEntriesNotReady) and what each book's selected entries have, are ready with, lack or failed to get
+ * (storedCountsOfBooks); reads where each entry of one book stands, selected or not (readBookEntryStates); runs the progress
  * panel's writing of keys, vectors or both (writeMissing), and Regenerate keys, one run at a time, brought to the front
  * with its Stop, which drops what is not yet sent, telling the books card the book it writes and how far it is
  * (onWritingProgress); and deletes every book's keys or vectors (deleteStored). For the Database Browser it reads a Keys row and
@@ -279,6 +280,36 @@ export async function storedCountsOfBooks(books, settings) {
             failure,
         };
     }))]));
+}
+
+/**
+ * Where each entry of a book stands, selected or not, for the public API's readBook (§3.1 of
+ * InternalProject/Vectfox/plans/public-api-writes.md): whether LoreBase decides it in any of the book's selections
+ * (loadDecidedEntries), the keys stored for it, where its keys and its vectors stand, and whether it is ready
+ * (isEntryReady). Its keys are read from Similharity and its vectors from Qdrant now, as the selection screen reads them
+ * when it opens a book, so the books card and the selection screen then count from the same read. Reads only Qdrant's
+ * vectors: the caller checks the backend first.
+ * @param {string} bookName
+ * @param {object} settings - VectFox settings
+ * @returns {Promise<Array<{entry: object, isDecided: boolean, keys: string[], keyState: {status: string},
+ *   vectorState: {status: string}, isReady: boolean}>|null>} Each entry in the book's own order; null when SillyTavern
+ *   has no book of that name
+ * @throws {Error} When SillyTavern cannot load the book, or Similharity cannot read its keys or vectors
+ */
+export async function readBookEntryStates(bookName, settings) {
+    if (!world_names.includes(bookName)) return null;
+    // One after the other: the first load keeps the book in SillyTavern's cache, which the second reads.
+    const entries = await loadBookEntries(bookName);
+    const decidedUids = new Set((await loadDecidedEntries(bookName)).map(uidOf));
+    const [storedKeys] = await Promise.all([readBookKeys([bookName]), readBookVectors([bookName], settings)]);
+    return entries.map(entry => ({
+        entry,
+        isDecided: decidedUids.has(uidOf(entry)),
+        keys: storedKeys[bookName][uidOf(entry)] ?? [],
+        keyState: keyStateOf(bookName, uidOf(entry)),
+        vectorState: vectorStateOf(bookName, entry, settings),
+        isReady: isEntryReady(bookName, entry, settings),
+    }));
 }
 
 /**

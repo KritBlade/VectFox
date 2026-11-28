@@ -1,7 +1,8 @@
 /**
  * LoreBase's storage module (src/features/lorebase/lorebase-storage.js, §3.1 of InternalProject/Vectfox/plans/
  * executed/vectfox-multi-collection-per-chat.md): what the selected entries of every book with a selection lack, and how many of
- * each book's selected entries have keys and vectors; the progress panel's run of keys, vectors or both (§4.3 of
+ * each book's selected entries have keys and vectors; where each entry of one book stands, selected or not, for the
+ * public API's readBook; the progress panel's run of keys, vectors or both (§4.3 of
  * InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md), each entry counted once, whose Stop drops what is not yet
  * sent, telling its run listeners as it starts and ends, and Regenerate keys there; one run at a time. A run that
  * writes missing keys reads where to lock as it starts and then locks the books it wrote keys for there (§6.1); a run
@@ -298,6 +299,41 @@ describe("each book's keys and vectors, counted", () => {
         expect(await storage.storedCountsOfBooks(shownBooks(BOOK), { ...QDRANT, enabled: false })).toEqual(new Map());
         expect(globalThis.fetch).not.toHaveBeenCalled();
         expect(loadWorldInfo).not.toHaveBeenCalled();
+    });
+});
+
+describe("where each entry of one book stands, for the public API's readBook", () => {
+    it('gives every entry, selected or not, with whether LoreBase decides it, its stored keys and where its keys and vectors stand, read now', async () => {
+        await selectBooks();
+        host.worldNames.push(BOOK);
+        const vectorsModule = await import('../src/features/lorebase/lorebase-vectors.js');
+
+        const states = await storage.readBookEntryStates(BOOK, QDRANT);
+
+        const unwritten = { isDecided: false, keys: [], keyState: { status: 'missing' }, vectorState: { status: 'missing' }, isReady: false };
+        expect(states.map(({ entry, ...state }) => ({ uid: entry.uid, ...state }))).toEqual([
+            { uid: 0, isDecided: true, keys: ['old keys'], keyState: { status: 'ready', keys: ['old keys'] }, vectorState: { status: 'ready' }, isReady: true },
+            { ...unwritten, uid: 1, isDecided: true, vectorState: { status: 'ready' } },
+            { ...unwritten, uid: 2 },
+            { ...unwritten, uid: 3 },
+        ]);
+        expect(vectorsModule.readBookVectors).toHaveBeenCalledWith([BOOK], QDRANT);
+        expect(vectorsModule.bookVectors).not.toHaveBeenCalled();
+        expect(routeCalls.map(call => call.request)).toEqual([{ books: [BOOK] }]);
+    });
+
+    it('gives none for a book SillyTavern lacks, reading nothing', async () => {
+        const loadWorldInfo = await selectBooks();
+        expect(await storage.readBookEntryStates('Lost Atlas', QDRANT)).toBeNull();
+        expect(loadWorldInfo).not.toHaveBeenCalled();
+        expect(globalThis.fetch).not.toHaveBeenCalled();
+    });
+
+    it("throws when Similharity cannot read the book's keys", async () => {
+        await selectBooks();
+        host.worldNames.push(BOOK);
+        globalThis.fetch = vi.fn(async () => ({ ok: false, status: 500, statusText: 'Server Error', text: async () => '{"error":"Qdrant is down"}' }));
+        await expect(storage.readBookEntryStates(BOOK, QDRANT)).rejects.toThrow("Similharity could not read LoreBase's keys (HTTP 500)");
     });
 });
 

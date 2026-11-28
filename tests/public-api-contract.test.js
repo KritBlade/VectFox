@@ -3,7 +3,9 @@
  * reads, pinned in CONTRACT. The test goes red when a member of the `VectFox` object or of one of its groups, an event, a
  * payload field, a capability, a reason, a field of a call's answer, a setting of the snapshot, a field of an EventBase
  * event listEvents gives or of a collection listCollections gives, a field of a write's request or a change
- * updateEvent takes, a value an LLM call's report names, a field of a message source or of what it is asked with,
+ * updateEvent takes, a field of a book or selection listBooks gives or of an entry readBook gives, a state an entry's
+ * keys or vectors stand in, a field of a read's request, a value an LLM call's report names, a field of a message
+ * source or of what it is asked with,
  * how deep story order opens summaries, or the key, place, fields or label of the mark on VectFox's own requests is
  * renamed, removed or added, when `apiVersion` differs from the contract's, and when the developer page
  * (Doc/public-api.md) leaves a name out or names an event VectFox does not emit. A change to CONTRACT follows the version
@@ -28,18 +30,22 @@ const CONTRACT = Object.freeze({
         chat: 'group',
         getSettingsSnapshot: 'method',
         eventBase: 'group',
+        loreBase: 'group',
     },
     // Each group's members.
     groups: {
         chat: { getChatId: 'method', getCollectionInUse: 'method', registerMessageSource: 'method' },
         eventBase: { listEvents: 'method', listCollections: 'method', updateEvent: 'method', deleteEvents: 'method' },
+        loreBase: { listBooks: 'method', readBook: 'method' },
     },
-    capabilities: ['events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write'],
+    capabilities: [
+        'events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write', 'lorebase.read',
+    ],
     // A message source (§5.4): the fields registerMessageSource takes, the fields of what originalsOf is asked with
     // beside the message, and how many summaries deep story order opens.
     messageSource: { registration: ['owner', 'originalsOf'], asked: ['chatMetadata'], maxSummaryDepth: 64 },
     // Why a call answers no (§4.2, and §5 of the writes plan).
-    reasons: ['not-ready', 'no-chat', 'no-collection', 'backend-unsupported', 'read-failed', 'declined', 'no-event', 'write-failed'],
+    reasons: ['not-ready', 'no-chat', 'no-collection', 'backend-unsupported', 'read-failed', 'declined', 'no-event', 'write-failed', 'no-book'],
     // The fields of each answer: a refusal, and each call's answer of yes.
     answers: {
         refusal: ['ok', 'reason'],
@@ -50,9 +56,22 @@ const CONTRACT = Object.freeze({
         listCollections: ['ok', 'chatId', 'collections'],
         updateEvent: ['ok'],
         deleteEvents: ['ok'],
+        listBooks: ['ok', 'books'],
+        readBook: ['ok', 'bookName', 'entries'],
     },
     // The fields of each collection listCollections() gives.
     collectionFields: ['collectionId', 'name', 'isInUse'],
+    // The fields of each book listBooks() gives, of each of its selections, and of each entry readBook() gives, with the
+    // states an entry's keys and vectors stand in.
+    bookFields: ['bookName', 'selections'],
+    selectionFields: ['selectionId', 'name', 'entryUids', 'pinnedSections', 'lockedToChatFileNames', 'lockedToCharacterAvatars', 'isInUse'],
+    entryFields: ['uid', 'title', 'isDecided', 'keys', 'keyState', 'vectorState', 'isReady'],
+    entryStates: {
+        keyState: ['ready', 'writing', 'failed', 'missing'],
+        vectorState: ['ready', 'writing', 'failed', 'other-model', 'missing', 'unknown'],
+    },
+    // The fields of each read's request that takes one, every one needed.
+    readRequests: { readBook: ['bookName'] },
     // The fields of each write's request, every one needed, and the changes updateEvent() takes, by their public names.
     writeRequests: {
         updateEvent: ['owner', 'collectionId', 'eventId', 'changes'],
@@ -92,7 +111,7 @@ const CONTRACT = Object.freeze({
 
 const host = vi.hoisted(() => ({
     listeners: {}, chatMetadata: {}, context: {}, inUse: { chatId: null, collectionId: null }, feed: null, feedError: null,
-    ownCollections: [], storedEvents: {}, writeError: null, answer: true,
+    ownCollections: [], storedEvents: {}, writeError: null, answer: true, loreBooks: [], bookStates: {}, bookReadError: null,
 }));
 
 vi.mock('../src/sillytavern/events.js', () => ({
@@ -133,6 +152,18 @@ vi.mock('../src/features/eventbase/index.js', () => ({
 vi.mock('../src/features/collections/index.js', () => ({ collectionNameOf: () => 'Lantern events' }));
 // SillyTavern's popup, its every question answered with host.answer.
 vi.mock('../src/sillytavern/popup.js', () => ({ confirmPopup: async () => host.answer }));
+// LoreBase's records and its reader of a book's entries, a selection's uids and an entry's title read as LoreBase reads them.
+vi.mock('../src/features/lorebase/index.js', async () => ({
+    isLoreBaseBackend: settings => settings?.vector_backend === 'qdrant',
+    loreBookRecords: () => host.loreBooks,
+    selectionInUseHere: () => null,
+    selectedUidsOf: (await import('../src/features/lorebase/lorebase-selections-core.js')).selectedUidsOf,
+    entryTitle: (await import('../src/features/lorebase/lorebase-splitter.js')).entryTitle,
+    readBookEntryStates: async (bookName) => {
+        if (host.bookReadError) throw host.bookReadError;
+        return host.bookStates[bookName] ?? null;
+    },
+}));
 
 const LANTERN_UUID = 'cccccccc-3333-4333-8333-cccccccccccc';
 const LANTERN_EVENTS = `vf_eventbase_qdrant_wren_lantern_${LANTERN_UUID}`;
@@ -144,6 +175,16 @@ const LAMP_WRITE = Object.freeze({ owner: 'Lantern Keeper', collectionId: LANTER
 const LANTERN_EVENT = Object.freeze({
     event_id: 'evt-lamp', summary: 'Wren trims the lantern wick', cause: '', result: '', characters: ['Wren'], locations: ['the lighthouse'],
     importance: 4, DateTime: null, scene_time: '', source_window_start: 2, source_window_end: 3, change_number: 8,
+});
+
+/** A made-up lorebook's LoreBase record, and one of its entries as LoreBase's reader gives it. */
+const LANTERN_BOOK = Object.freeze({
+    bookName: 'Lantern Atlas',
+    selections: [{ id: 'first', name: 'Lantern Atlas', selectedEntries: ['0'], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [] }],
+});
+const LANTERN_ENTRY_STATE = Object.freeze({
+    entry: { uid: 0, comment: 'Lantern wick', content: 'Wren trims the wick each night.' },
+    isDecided: true, keys: ['wick'], keyState: { status: 'ready', keys: ['wick'] }, vectorState: { status: 'ready' }, isReady: true,
 });
 
 /** The modules fresh, as a page load gives them, and the object published. */
@@ -198,6 +239,9 @@ beforeEach(() => {
     host.storedEvents = {};
     host.writeError = null;
     host.answer = true;
+    host.loreBooks = [];
+    host.bookStates = {};
+    host.bookReadError = null;
     delete globalThis.VectFox;
 });
 
@@ -250,7 +294,7 @@ describe('the contract of the calls', () => {
         expect(sorted(Object.values(core.PUBLIC_API_REASONS))).toEqual(sorted(CONTRACT.reasons));
     });
 
-    it('answers each call with exactly the contract\'s fields, frozen, the snapshot with exactly its settings and an event with exactly its fields', async () => {
+    it('answers each call with exactly the contract\'s fields, frozen, the snapshot with exactly its settings, and an event, a collection, a book, a selection and an entry with exactly theirs', async () => {
         const { api, publicApi } = await loadPublishedApi();
         const calls = {
             getChatId: () => api.chat.getChatId(),
@@ -260,6 +304,8 @@ describe('the contract of the calls', () => {
             listCollections: () => api.eventBase.listCollections(),
             updateEvent: () => api.eventBase.updateEvent({ ...LAMP_WRITE, eventId: 'evt-lamp', changes: { importance: 5 } }),
             deleteEvents: () => api.eventBase.deleteEvents({ ...LAMP_WRITE, eventIds: ['evt-lamp'] }),
+            listBooks: () => api.loreBase.listBooks(),
+            readBook: () => api.loreBase.readBook({ bookName: LANTERN_BOOK.bookName }),
         };
         const refusals = await Promise.all(Object.values(calls).map(call => call()));
         const store = { enabled: true };
@@ -275,8 +321,11 @@ describe('the contract of the calls', () => {
         refusals.push(await calls.listEvents());
         host.feedError = null;
         host.feed = { supported: true, schemaVersion: 1.3, events: [LANTERN_EVENT], removedEventIds: ['evt-wick'], emptied: false, cursor: 8, hasMore: false };
-        refusals.push(await calls.updateEvent());
+        refusals.push(await calls.updateEvent(), calls.listBooks(), await calls.readBook());
         store.vector_backend = 'qdrant';
+        refusals.push(await calls.readBook());
+        host.bookStates = { [LANTERN_BOOK.bookName]: [LANTERN_ENTRY_STATE] };
+        host.loreBooks = [LANTERN_BOOK];
         refusals.push(await calls.deleteEvents());
         host.storedEvents = { 'evt-lamp': { hash: 8, summary: LANTERN_EVENT.summary, metadata: { event_id: 'evt-lamp' } } };
         host.answer = false;
@@ -306,6 +355,30 @@ describe('the contract of the calls', () => {
         const [collection] = calls.listCollections().collections;
         expect(sorted(Object.keys(collection))).toEqual(sorted(CONTRACT.collectionFields));
         expect(Object.isFrozen(collection)).toBe(true);
+        const [book] = calls.listBooks().books;
+        const [entry] = (await calls.readBook()).entries;
+        for (const [name, given, fields] of [['book', book, CONTRACT.bookFields], ['selection', book.selections[0], CONTRACT.selectionFields], ['entry', entry, CONTRACT.entryFields]]) {
+            expect(sorted(Object.keys(given)), name).toEqual(sorted(fields));
+            expect(Object.isFrozen(given), name).toBe(true);
+        }
+    });
+
+    it('names where an entry\'s keys and vectors stand with exactly the contract\'s states, and needs every field of each read\'s request', async () => {
+        const { api, core, publicApi } = await loadPublishedApi();
+        await publicApi.announcePublicApiReady({ enabled: true, vector_backend: 'qdrant' });
+        host.bookStates = { [LANTERN_BOOK.bookName]: [LANTERN_ENTRY_STATE] };
+        const requests = { readBook: { bookName: LANTERN_BOOK.bookName } };
+
+        expect({ keyState: sorted(Object.values(core.PUBLIC_KEY_STATES)), vectorState: sorted(Object.values(core.PUBLIC_VECTOR_STATES)) })
+            .toEqual({ keyState: sorted(CONTRACT.entryStates.keyState), vectorState: sorted(CONTRACT.entryStates.vectorState) });
+        for (const [name, request] of Object.entries(requests)) {
+            expect(sorted(Object.keys(request)), name).toEqual(sorted(CONTRACT.readRequests[name]));
+            expect((await api.loreBase[name](request)).ok, name).toBe(true);
+            for (const field of CONTRACT.readRequests[name]) {
+                const { [field]: _left, ...without } = request;
+                await expect(api.loreBase[name](without), `${name} without ${field}`).rejects.toThrow(TypeError);
+            }
+        }
     });
 
     it('takes exactly the contract\'s changes in updateEvent, and needs every field of each write\'s request', async () => {
@@ -416,7 +489,7 @@ describe('the developer page', () => {
     const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const isNamed = name => inlineCode.some(code => new RegExp(`(^|[^A-Za-z0-9_])${escaped(name)}($|[^A-Za-z0-9_])`).test(code));
 
-    it('names every member, group member, capability, reason, answer field, collection field, write request field, change, setting, event field, event, payload field, value, message source field and mark of the contract', () => {
+    it('names every member, group member, capability, reason, answer field, collection, book, selection and entry field, entry state, request field, change, setting, event field, event, payload field, value, message source field and mark of the contract', () => {
         const quoted = value => `'${value}'`;
         const names = [
             ...Object.keys(CONTRACT.members),
@@ -427,6 +500,11 @@ describe('the developer page', () => {
             ...CONTRACT.reasons.map(quoted),
             ...Object.values(CONTRACT.answers).flat(),
             ...CONTRACT.collectionFields,
+            ...CONTRACT.bookFields,
+            ...CONTRACT.selectionFields,
+            ...CONTRACT.entryFields,
+            ...Object.values(CONTRACT.entryStates).flat().map(quoted),
+            ...Object.values(CONTRACT.readRequests).flat(),
             ...Object.values(CONTRACT.writeRequests).flat(),
             ...CONTRACT.eventChanges,
             ...CONTRACT.settings,

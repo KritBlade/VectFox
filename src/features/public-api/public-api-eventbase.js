@@ -13,7 +13,9 @@ import { collectionNameOf } from '../collections/index.js';
 import {
     chatOwnCollections, deleteEventPoints, openChatCollectionInUse, readEventFeed, readEventsById, writeEventFields,
 } from '../eventbase/index.js';
-import { PUBLIC_API_REASONS, collectionsAnswer, eventChangesOf, eventFeedAnswer, refusal, writtenAnswer } from './public-api-core.js';
+import {
+    PUBLIC_API_REASONS, collectionsAnswer, eventChangesOf, eventFeedAnswer, refusal, requestObjectOf, writtenAnswer,
+} from './public-api-core.js';
 import { deleteEventsQuestionOf, writeOwnerOf } from './public-api-questions-core.js';
 
 /** The group of writes an event's edit and delete ask under (PUBLIC_WRITE_GROUPS). */
@@ -39,19 +41,6 @@ export function isEventBaseCollection(collectionId) {
  */
 export function chatIdOfCollection(collectionId) {
     return parseCollectionId(collectionId).chatUUID ?? null;
-}
-
-/**
- * A call's request, which must be an object.
- * @param {unknown} request
- * @param {string} call - The call, as its TypeError names it
- * @param {string} shape - What it takes, as its TypeError names it
- * @returns {object}
- * @throws {TypeError}
- */
-function requestObjectOf(request, call, shape) {
-    if (!request || typeof request !== 'object' || Array.isArray(request)) throw new TypeError(`${call}: pass an object, ${shape}`);
-    return request;
 }
 
 /**

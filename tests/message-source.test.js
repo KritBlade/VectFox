@@ -33,6 +33,10 @@ vi.mock('../src/features/eventbase/index.js', () => ({ openChatCollectionInUse: 
 // The public API's writes, which these tests never make, ask in SillyTavern's popup and name a collection as the Database Browser does.
 vi.mock('../src/sillytavern/popup.js', () => ({ confirmPopup: vi.fn() }));
 vi.mock('../src/features/collections/index.js', () => ({ collectionNameOf: vi.fn() }));
+vi.mock('../src/features/lorebase/index.js', () => ({
+    entryTitle: vi.fn(), isLoreBaseBackend: vi.fn(), loreBookRecords: vi.fn(() => []), readBookEntryStates: vi.fn(), selectedUidsOf: vi.fn(),
+    selectionInUseHere: vi.fn(),
+}));
 
 const { hashSourceMessage } = await import('../src/features/eventbase/eventbase-message-hash.js');
 

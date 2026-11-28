@@ -9,7 +9,8 @@
  * book's others (setLoreSelectionLock). One record per book, keyed by the book's exact name, in VectFox's settings:
  * never a key per entry (§3.3), and never in the lorebook file. A book's selected entries LoreBase decides are read here
  * too, against the book as SillyTavern loads it (loadDecidedEntries): what the reply sends from, and the one count of
- * them every LoreBase page shows (decidedCountOf). Clean up locks,
+ * them every LoreBase page shows (decidedCountOf). The public API lists every book's record with its selections
+ * (loreBookRecords). Clean up locks,
  * on the Action page, drops the locks on chats and characters that no longer exist, and Remove from LoreBase deletes a
  * book's record once its keys and vectors are deleted.
  */
@@ -145,6 +146,15 @@ export function loreBookRecordCounts() {
         selectedCount: selectedUidsOf(unionOfSelections(record)).length,
         selectionCount: record?.selections?.length ?? 0,
     }]));
+}
+
+/**
+ * Every book with a record, by name, each with its selections in the order they were made: the books the public API's
+ * listBooks gives (§3.1 of InternalProject/Vectfox/plans/public-api-writes.md).
+ * @returns {Array<{bookName: string, selections: LoreSelection[]}>}
+ */
+export function loreBookRecords() {
+    return Object.keys(extension_settings.vectfox[BOOKS_KEY] ?? {}).map(bookName => ({ bookName, selections: loreSelectionsOf(bookName) }));
 }
 
 /**

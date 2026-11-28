@@ -15,6 +15,7 @@ And why not just import the files? Because files move. When I reorganize VectFox
 - [Events](#events): what VectFox tells you, and when
 - [The chat, its collection and the settings](#the-chat-its-collection-and-the-settings): what VectFox sees right now
 - [Reading EventBase](#reading-eventbase): a chat's events, then only what changed
+- [Reading LoreBase](#reading-lorebase): the lorebooks LoreBase picks entries from, and where each entry stands
 - [Writing to VectFox](#writing-to-vectfox): editing and deleting events, after the user says yes
 - [Message sources](#message-sources): for summarizers, so VectFox still reads the story right
 - [What VectFox does on each generation](#what-vectfox-does-on-each-generation): replies, quiet generations and slash commands
@@ -31,6 +32,8 @@ A few words come up a lot, so here's what I mean by each.
 - **A window**: the few messages EventBase reads in one go. It reads a chat window by window.
 - **A run**: EventBase reading a chat, window by window, until it's done or stopped. Auto-sync starts one as the chat grows, and so does Vectorize Content on the Action page.
 - **A summarizer**: another extension that swaps old messages for a summary. VectFox's own Summarizer Injection is something else. It sends EventBase's latest events every turn, and it never touches the chat.
+- **LoreBase**: the part of VectFox that picks which lorebook entries each reply gets, out of the entries the user selected for it.
+- **A selection**: the entries of one lorebook the user selected for LoreBase, with its pins and locks. A book can have several.
 
 ## Getting the object
 
@@ -66,12 +69,13 @@ Once you have the object, `await VectFox.whenReady()` does the same wait as a pr
 | `extensionVersion` | VectFox's own version from its manifest, like `'3.6.249'`, once VectFox is ready. `null` before that, or when VectFox could not read its manifest (the console says why) |
 | `isReady()` | `true` once VectFox has finished starting up |
 | `whenReady()` | A promise that resolves when VectFox has finished starting up. It's the same promise every time you ask |
-| `capabilities` | The groups of the API this VectFox serves, like `['events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write']` |
+| `capabilities` | The groups of the API this VectFox serves, like `['events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write', 'lorebase.read']` |
 | `on(name, handler)` | Calls your handler every time VectFox sends that event. Returns a function that stops it |
 | `off(name, handler)` | Stops calling your handler for that event |
 | `chat` | The open chat: `chat.getChatId()` and `chat.getCollectionInUse()`, see The chat, its collection and the settings below. And `chat.registerMessageSource()`, for a summarizer, see Message sources below |
 | `getSettingsSnapshot()` | A frozen copy of the settings that decide what VectFox does to the prompt, whether it marks its LLM requests, and whether other extensions' writes ask the user. Also below |
 | `eventBase` | The events VectFox reads out of a chat: `eventBase.listEvents()`, see Reading EventBase below. The open chat's collections: `eventBase.listCollections()`. And `eventBase.updateEvent()` and `eventBase.deleteEvents()`, see Writing to VectFox below |
+| `loreBase` | The lorebooks LoreBase picks entries from: `loreBase.listBooks()` and `loreBase.readBook()`, see Reading LoreBase below |
 
 The object is frozen, so you can't change it or add to it.
 
@@ -122,11 +126,12 @@ Think of calling a shop. "Sold out" and "we're closed" are normal answers, not a
 | `'not-ready'` | VectFox hasn't finished starting up. Every call but `on`, `off` and `registerMessageSource` says this until `vectfox_ready`, so wait for it and ask again |
 | `'no-chat'` | No chat is open. From `listEvents` and `listCollections`, it can also mean the chat you named isn't the open one |
 | `'no-collection'` | A chat is open, but it uses no EventBase collection. From `listEvents`, it can also mean the collection you named isn't the chat's you named |
-| `'backend-unsupported'` | The chat's events live somewhere with no change numbers, so there's no feed to read, and `updateEvent` and `deleteEvents` don't write there either. See Reading EventBase |
+| `'backend-unsupported'` | The chat's events live somewhere with no change numbers, so there's no feed to read, and `updateEvent` and `deleteEvents` don't write there either. See Reading EventBase. From `listBooks` and `readBook`, it means VectFox isn't on Qdrant, the one place LoreBase keeps its keys and vectors |
 | `'read-failed'` | The read didn't get through, like Qdrant being down or SillyTavern having just restarted. The console says why. Ask again in a bit |
 | `'declined'` | The user said no to this write, or to your extension's writes this page load. See Writing to VectFox |
 | `'no-event'` | The collection holds no event with the `eventId` you named. It may have gone since you read it, so read the feed again |
 | `'write-failed'` | The write didn't get through, like Qdrant being down or the embedding provider failing. The console says why. Ask again in a bit |
+| `'no-book'` | SillyTavern has no lorebook with the `bookName` you named. `listBooks` lists every book LoreBase has a record of, so it can name one SillyTavern no longer has |
 
 ```js
 const answer = VectFox.chat.getChatId();
@@ -381,6 +386,86 @@ The numbers live on the server, in the Similharity plugin, not in your page. So 
 `'read-failed'` means the read didn't get through, like Qdrant being down, or SillyTavern having just restarted. The console says why, and asking again in a bit usually works.
 
 `listEvents` only rejects for a call that can't be right, with a `TypeError`: a request that's there but isn't an object, a `collectionId` that isn't shaped like an EventBase collection's ID, a `chatId` that's empty or isn't a string, or an `after` that isn't a whole number of 0 or more. Leaving any of them out is fine, and so is `undefined`, which is how the first read passes `after`.
+
+## Reading LoreBase
+
+`loreBase.listBooks()` gives you the lorebooks LoreBase knows, with their selections. `loreBase.readBook()` gives you one book's entries, and where each one stands. `capabilities` has `'lorebase.read'` when this VectFox has them.
+
+Both read what VectFox's own pages read, the books card on the WorldInfo page and the selection screen. So an extension that sorts or groups entries counts the exact same thing the user sees there. Reading asks the user nothing.
+
+### The books and their selections
+
+`loreBase.listBooks()` answers `{ ok: true, books }`, one for each lorebook LoreBase has a record of. That's every book the user ever selected, pinned or locked something in, or opened in the selection screen. Each book is `{ bookName, selections }`.
+
+A book can have several selections, and a chat uses ONE of them: the one locked to the chat, or else the one locked to its character. Think of an album with 2 playlists, one for the gym and one for the car. Same songs to pick from, and the car plays the car one.
+
+| Field | What it is |
+|---|---|
+| `selectionId` | The selection's ID, never used twice in its book |
+| `name` | What VectFox's pages call it |
+| `entryUids` | The `uid` of each entry the user selected in it |
+| `pinnedSections` | The section names whose parts are always kept when their entry is picked |
+| `lockedToChatFileNames` | The chats it's locked to, each by SillyTavern's chat file name, as `SillyTavern.getContext().getCurrentChatId()` gives it. That's NOT the `chatId` the rest of this page uses, which is the chat's `chat_metadata.integrity` |
+| `lockedToCharacterAvatars` | The characters it's locked to, each by its avatar file name, like `'Mira.png'` |
+| `isInUse` | `true` for the one the open chat uses right now, the same one the WorldInfo page shows. With no chat open, none is |
+
+`entryUids` is what the user selected, as saved. An entry deleted since can still be in it, until the selection screen opens that book again. `listBooks` isn't async, as it only reads VectFox's settings.
+
+```js
+const answer = VectFox.loreBase.listBooks();
+if (answer.ok) {
+    for (const { bookName, selections } of answer.books) {
+        const inUse = selections.find(selection => selection.isInUse);
+        console.log(`${bookName}: ${selections.length} selections, ${inUse ? `${inUse.name} in use here` : 'none in use here'}`);
+    }
+}
+```
+
+### One book's entries
+
+`loreBase.readBook({ bookName })` answers `{ ok: true, bookName, entries }`: every entry of the book as SillyTavern loads it now, selected or not, in the book's own order. It's async, so `await` it.
+
+| Field | What it is |
+|---|---|
+| `uid` | The entry's `uid` in SillyTavern's book |
+| `title` | The entry's title, the way LoreBase keys it: its comment, without a category prefix like `[Places]`. An entry with no comment is `'entry 4'` |
+| `isDecided` | `true` when LoreBase picks for it in at least one selection: it's selected there, SillyTavern has it switched on, and it's an entry LoreBase can pick. Constant, sticky and cooldown entries, ones with an `@@activate` or `@@dont_activate` decorator, and empty ones are left to SillyTavern |
+| `keys` | The keys LoreBase stored for it, `[]` with none |
+| `keyState` | Where its keys stand, see below |
+| `vectorState` | Where its vectors stand, see below |
+| `isReady` | `true` when it has its keys AND its vectors from the embedding model set now. A reply only sends ready entries |
+
+| `keyState` | What it means |
+|---|---|
+| `'ready'` | Its keys are stored. `keys` can still be `[]`: the model found nothing in the entry to key, and LoreBase doesn't ask again |
+| `'writing'` | LoreBase is writing its keys right now |
+| `'failed'` | Writing its keys failed this page load. The selection screen says why |
+| `'missing'` | It has no keys |
+
+| `vectorState` | What it means |
+|---|---|
+| `'ready'` | Every part of it is stored, by the embedding model set now |
+| `'writing'` | LoreBase is writing its vectors right now |
+| `'failed'` | Writing its vectors failed this page load. The selection screen says why |
+| `'other-model'` | Its vectors were made by another embedding model, so they don't count until they're made again |
+| `'missing'` | It has no vectors |
+| `'unknown'` | VectFox let go of its read of the book's vectors as it answered, like when the book was edited right then. Read the book again |
+
+`readBook` reads the keys and vectors fresh every time, as the selection screen does when it opens a book. So each call is a Similharity request and a Qdrant listing of the whole book. Read a book when you need it, not in a loop. And `'writing'` and `'failed'` are this tab's own, since a write runs in the tab that started it.
+
+```js
+const answer = await VectFox.loreBase.readBook({ bookName: 'Harbor Atlas' });
+if (answer.ok) {
+    const waiting = answer.entries.filter(entry => entry.isDecided && !entry.isReady);
+    console.log(`${waiting.length} entries of ${answer.bookName} are selected but not ready yet`);
+}
+```
+
+### When a read says no
+
+Both say `'backend-unsupported'` when VectFox isn't on Qdrant, as LoreBase keeps its keys and vectors there only. `readBook` says `'no-book'` when SillyTavern has no lorebook by that name, and `'read-failed'` when the book, its keys or its vectors couldn't be read, like Similharity being down. The console says why.
+
+`readBook` only rejects for a call that can't be right, with a `TypeError`: a request that isn't an object, or a `bookName` that's empty or isn't a string.
 
 ## Writing to VectFox
 

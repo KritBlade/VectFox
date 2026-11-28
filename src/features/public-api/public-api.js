@@ -4,7 +4,8 @@
  * evaluated, so it exists before VectFox's initialization ends, and announces readiness when that ends, handing over
  * the settings store the calls answer from (§5.2): until then every call answers `not-ready`. The `eventBase` group
  * (public-api-eventbase.js) reads EventBase's feed (§5.3) and the open chat's collections, and edits and deletes
- * events. Another extension's write first waits on the user's answer (§2 of
+ * events; the `loreBase` group (public-api-lorebase.js) reads LoreBase's books and one book's entries (§3.1 of
+ * InternalProject/Vectfox/plans/public-api-writes.md). Another extension's write first waits on the user's answer (§2 of
  * InternalProject/Vectfox/plans/public-api-writes.md): the write questions kept here for the page load, opened in
  * SillyTavern's popup one at a time, so a reload forgets every answer. `chat.registerMessageSource` keeps the message
  * sources story order asks about each message it reads (§5.4), which src/index.js hands src/shared/chat-messages.js as
@@ -27,6 +28,7 @@ import {
     refusal, settingsSnapshotAnswer,
 } from './public-api-core.js';
 import { chatIdOfCollection, createEventBaseGroup, isEventBaseCollection } from './public-api-eventbase.js';
+import { createLoreBaseGroup } from './public-api-lorebase.js';
 import { PUBLIC_WRITE_GROUPS, createWriteQuestions } from './public-api-questions-core.js';
 
 const readiness = createReadiness();
@@ -201,6 +203,7 @@ export function publishPublicApi() {
         readiness, readExtensionVersion: () => extensionVersion, on, off, chat: { getChatId, getCollectionInUse, registerMessageSource },
         getSettingsSnapshot,
         eventBase: createEventBaseGroup({ isReady: readiness.isReady, readSettings: () => settingsStore, writeQuestions }),
+        loreBase: createLoreBaseGroup({ isReady: readiness.isReady, readSettings: () => settingsStore }),
     });
 }
 
