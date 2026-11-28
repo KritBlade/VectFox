@@ -1,7 +1,8 @@
 /**
  * Where the open chat stands, as /vf-status gives it (src/features/slash-commands/slash-commands-core.js, §3.2 of
  * InternalProject/Vectfox/plans/slash-commands.md): each AutoSync state in the words a script reads, the counts of a
- * collection in use and none without one, and the status as one line.
+ * collection in use and none without one, and the status as one line, with the AutoSync page's note on a latest turn
+ * waiting to settle.
  */
 import { describe, expect, it } from 'vitest';
 import { chatStatusOf, chatStatusText } from '../src/features/slash-commands/slash-commands-core.js';
@@ -53,6 +54,14 @@ describe('chatStatusText', () => {
         expect(chatStatusText(chatStatusOf({ isVectFoxOn: true, status: BEHIND }))).toBe(
             'VectFox is on. Collection in use: Harbor chat, auto-sync on. Chat: 40 messages, read: 30, not read: 10, failed windows: 2. Behind.',
         );
+    });
+
+    it('says the latest turn waits to settle when the chat is up to date but for it, as the AutoSync page does', () => {
+        const settling = { ...BEHIND, state: 'fully-vectorized', chatMessageCount: 40, readMessageCount: 38, unfinishedWindowCount: 0 };
+        expect(chatStatusText(chatStatusOf({ isVectFoxOn: true, status: settling }))).toBe(
+            'VectFox is on. Collection in use: Harbor chat, auto-sync on. Chat: 40 messages, read: 38, not read: 2, failed windows: 0. Up to date. The latest turn waits to settle.',
+        );
+        expect(chatStatusText(chatStatusOf({ isVectFoxOn: true, status: { ...settling, readMessageCount: 40 } }))).toMatch(/Up to date\.$/);
     });
 
     it('says only whether VectFox is on and the state without a collection in use', () => {

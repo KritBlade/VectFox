@@ -52,7 +52,7 @@ export function chatStatusOf({ isVectFoxOn, status }) {
 
 /**
  * The status as one line: VectFox on or off, the collection in use with its auto-sync, the counts, then the state as
- * the AutoSync page says it.
+ * the AutoSync page says it, with its note that the latest turn waits to settle when the chat is up to date but for it.
  * @param {ReturnType<typeof chatStatusOf>} chatStatus
  * @returns {string}
  */
@@ -66,5 +66,6 @@ export function chatStatusText(chatStatus) {
         parts.push(`Chat: ${chatStatus.messageCount} messages, ${read}, failed windows: ${chatStatus.failedWindowCount}.`);
     }
     parts.push(STATE_LINES[chatStatus.state] ?? chatStatus.state);
+    if (chatStatus.state === 'up-to-date' && chatStatus.unreadMessageCount > 0) parts.push('The latest turn waits to settle.');
     return parts.join(' ');
 }
