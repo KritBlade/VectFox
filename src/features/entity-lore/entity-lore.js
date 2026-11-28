@@ -44,6 +44,14 @@
  * save, which writes its vectors, then has its keys written again. The book's saves go one
  * at a time, as each saves a loaded copy of the whole book. Switching chats or
  * Stop ends a run once the entries under way are written.
+ *
+ * Run now, a row's Write now and Catch up answer once their run ends, with
+ * what it wrote, caught up, rewrote and failed; Run now asks its question
+ * through the asker it is given, as the public API asks it through its write
+ * questions. Each run's end, and each change to the record outside a run
+ * (Allow again, Lock, a merge or a split), is told to the change listeners
+ * with the chat's UUID (onEntityLoreChange): the card reads its characters
+ * again, and the public API sends vectfox_entitylore_changed.
  * ============================================================================
  */
 
@@ -54,6 +62,7 @@ import { confirmPopup } from '../../sillytavern/popup.js';
 import { extension_settings } from '../../sillytavern/settings.js';
 import { createLorebook, createLorebookEntry, loadWorldInfo, saveLorebookEntry, world_names } from '../../sillytavern/world-info.js';
 import { chatMessages } from '../../shared/chat-messages.js';
+import { getChatUUID } from '../../shared/collection-ids.js';
 import { counted } from '../../shared/counted.js';
 import { isInvalidModelConfigError, notifyInvalidModel } from '../../shared/model-config-notifier.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
@@ -103,6 +112,8 @@ let isRunAgain = false;
 /** @type {{chatId: string, text: string, isClean: boolean}|null} */
 let lastRun = null;
 const runEndedListeners = new Set();
+// Who hears each change of a chat's Entity-Lore (onEntityLoreChange).
+const changeListeners = new Set();
 // What StoryArc's Entity tab changed of the names during a run, merges and splits, each made the record's once the run
 // ends, as the run saves the record it read.
 const nameChangesAfterRun = [];
@@ -117,6 +128,14 @@ const storedRecordOf = collectionKey => readEntityLoreRecord(getCollectionMeta(c
  * caught up or rewritten as the button says (ENTRY_UPDATE).
  * @typedef {{pickFrom: (states: object[]) => object[], dueToCheck: (states: object[]) => object[]}} RunScope
  */
+
+/**
+ * What a run wrote, as its progress panel ended on it: the summary and whether nothing failed, the entries written new,
+ * caught up and rewritten, those whose call failed, and why the book could not be saved, which stops the run.
+ * @typedef {{text: string, isClean: boolean, written: number, caughtUp: number, rewritten: number, failed: number,
+ *   bookProblem: string|null}} RunOutcome
+ */
+
 const isDue = each => each.state === ENTITY_STATE.due;
 const wholeRun = limit => ({ pickFrom: states => entriesForRun(states, limit), dueToCheck: states => states.filter(isDue) });
 const oneNameRun = (name, update) => ({
@@ -143,10 +162,11 @@ export function entityLoreBlocker(settings = extension_settings.vectfox) {
 
 /**
  * Why Entity-Lore does not run now, or null when it does: its switch on, and nothing else keeping it (entityLoreBlocker).
+ * The public API reads it before it asks the user about a write that runs.
  * @param {object} settings - VectFox settings
  * @returns {string|null}
  */
-function entityLoreProblem(settings) {
+export function entityLoreProblem(settings) {
     if (!isEntityLoreOn(settings)) return 'Use Entity-Lore is off.';
     return entityLoreBlocker(settings)?.fix ?? null;
 }
@@ -169,20 +189,23 @@ export function onEventBaseRunEnded({ collectionId, eventsAdded }) {
 
 /**
  * Run now (§4.1): every entry due, once the user says yes to Run now's question, which says what it writes, into which
- * lorebook, and the requests it makes, and opens on Cancel, as yes spends them. During a run, its progress panel comes to
- * the front instead.
- * @returns {Promise<{problem: string|null, isNothingDue?: boolean}>} Why nothing ran, or null when the run ran or the
- *   user said no; isNothingDue when no entry was due, which turning the switch on says nothing of
+ * lorebook, and the requests it makes, and opens on Cancel, as yes spends them. The question opens in VectFox's popup,
+ * or goes to the asker given, as the public API asks it through its write questions. During a run, its progress panel
+ * comes to the front instead.
+ * @param {{askToRun?: (lines: object[], options: {okButton: string, isCostly: boolean}) => Promise<unknown>}} [options] -
+ *   askToRun: asks the question in place of the popup, the run starting on a truthy answer
+ * @returns {Promise<{problem: string|null, isNothingDue?: boolean, isDeclined?: boolean, outcome?: RunOutcome|null}>}
+ *   Why nothing ran, with isNothingDue when no entry was due, which turning the switch on says nothing of; else null,
+ *   with isDeclined when the answer was no, or the run's outcome once it ended (runEntityLore)
  */
-export async function runEntityLoreNow() {
+export async function runEntityLoreNow({ askToRun = confirmPopup } = {}) {
     const { problem, settings, chat } = await chatToRunNow();
     if (problem) return { problem };
     const counts = dueCounts(chat.states);
     if (!counts.newCount && !counts.catchUpCount && !counts.rewriteCount) return { problem: 'No entry is due now.', isNothingDue: true };
     const question = runNowQuestion({ ...counts, bookName: chat.record.bookName || npcBookName(getCurrentChatId()), isBookMade: Boolean(chat.record.bookName) });
-    if (!await confirmPopup(question, { okButton: runNowButtonOf(counts), isCostly: true })) return { problem: null };
-    await runEntityLore(settings, wholeRun(Number.POSITIVE_INFINITY));
-    return { problem: null };
+    if (!await askToRun(question, { okButton: runNowButtonOf(counts), isCostly: true })) return { problem: null, isDeclined: true };
+    return { problem: null, outcome: await runEntityLore(settings, wholeRun(Number.POSITIVE_INFINITY)) };
 }
 
 /** Run now's yes: Catch up or Rewrite when that is all it does, else Write. */
@@ -224,14 +247,14 @@ async function chatToRunNow() {
  * or rewritten, due or not, from the entry as it stands and every event naming the character, as the user left it for
  * one they edited (D4). Nothing for a row in another state. During a run, its progress panel comes to the front instead.
  * @param {string} name - The row's kept name
- * @returns {Promise<{problem: string|null}>} Why nothing ran, or null once the run ended
+ * @returns {Promise<{problem: string|null, outcome?: RunOutcome|null}>} Why nothing ran, or null with the run's outcome
+ *   once it ended (runEntityLore)
  */
 export async function writeEntityLoreEntryNow(name) {
     const settings = extension_settings.vectfox;
     const problem = whyNoRunNow(settings);
     if (problem) return { problem };
-    await runEntityLore(settings, oneNameRun(name, ENTRY_UPDATE.rewrite));
-    return { problem: null };
+    return { problem: null, outcome: await runEntityLore(settings, oneNameRun(name, ENTRY_UPDATE.rewrite)) };
 }
 
 /**
@@ -240,15 +263,15 @@ export async function writeEntityLoreEntryNow(name) {
  * none, nothing is asked of the model, and the user is told why. Nothing for a row in another state. During a run, its
  * progress panel comes to the front instead.
  * @param {string} name - The row's kept name
- * @returns {Promise<{problem: string|null}>} Why nothing ran, or null once the run ended
+ * @returns {Promise<{problem: string|null, outcome?: RunOutcome|null}>} Why nothing ran, or null with the run's outcome
+ *   once it ended (runEntityLore)
  */
 export async function catchUpEntityLoreEntryNow(name) {
     const { problem, settings, chat } = await chatToRunNow();
     if (problem) return { problem };
     const [pick] = entriesForName(chat.states, name, ENTRY_UPDATE.catchUp);
     if (pick && !eventsToRead(chat, chat.record, pick).length) return { problem: `No event names ${pick.name} since their entry was last written.` };
-    await runEntityLore(settings, oneNameRun(name, ENTRY_UPDATE.catchUp));
-    return { problem: null };
+    return { problem: null, outcome: await runEntityLore(settings, oneNameRun(name, ENTRY_UPDATE.catchUp)) };
 }
 
 /**
@@ -263,6 +286,17 @@ async function changeChatRecord(change) {
     const { collection } = collectionInUse(extension_settings.vectfox);
     if (!collection) return { problem: 'This chat has no collection in use.' };
     return inTurn(recordTurn, () => change(collection.registryKey));
+}
+
+/**
+ * Save a chat's record changed outside a run, by Allow again, Lock, or a merge or split of StoryArc's Entity tab, and
+ * tell the change listeners, with the open chat's UUID. A run saves its own (saveRecord), and tells them once it ends.
+ * @param {string} collectionKey - The collection's registry key
+ * @param {object} record
+ */
+function saveChatRecord(collectionKey, record) {
+    setCollectionMeta(collectionKey, { entityLore: record });
+    tellChanged(getChatUUID() ?? null);
 }
 
 /**
@@ -289,7 +323,7 @@ async function allowAgainIn(collectionKey, name) {
         const allowed = withNameAllowedAgain(book?.record ?? storedRecordOf(collectionKey), name, book?.bookEntries.map(entry => entry.uid) ?? []);
         if (allowed.matchedEntryUid) await saveKeyedWithout(book, allowed.matchedEntryUid, name);
         if (allowed.lorebookEntry) await setNamesInLoreBaseKeys([{ ...allowed.lorebookEntry, name, isHeld: false }]);
-        setCollectionMeta(collectionKey, { entityLore: allowed.record });
+        saveChatRecord(collectionKey, allowed.record);
         if (allowed.keptApartFrom) {
             log.lifecycle(`${LOG} ${name}: allowed again and kept apart from ${allowed.keptApartFrom}`
                 + `${allowed.matchedEntryUid ? ', whose entry is keyed without it and written afresh at the next run' : ''}`
@@ -312,7 +346,7 @@ async function allowAgainIn(collectionKey, name) {
  */
 export function lockEntityLoreCharacter(row, isLocked) {
     return changeChatRecord((collectionKey) => {
-        setCollectionMeta(collectionKey, { entityLore: withCharacterLocked(storedRecordOf(collectionKey), row, isLocked) });
+        saveChatRecord(collectionKey, withCharacterLocked(storedRecordOf(collectionKey), row, isLocked));
         return { problem: null };
     });
 }
@@ -341,37 +375,66 @@ export function lastEntityLoreRun() {
 }
 
 /**
- * Hear each run end, whatever it wrote: the card reads the states again.
+ * Hear each run end, whatever it wrote: the card clears the line of its last button.
  * @param {() => void} listener
  */
 export function onEntityLoreRunEnded(listener) {
     runEndedListeners.add(listener);
 }
 
-function tellRunEnded() {
-    for (const listener of runEndedListeners) {
+/**
+ * Hear each change of a chat's Entity-Lore, with the chat's UUID, null with no chat: a run's end, whatever it wrote,
+ * with the chat it ran in, and each change to the record outside a run, by Allow again, Lock, or a merge or split of
+ * StoryArc's Entity tab, with the open chat. The card reads its characters again; the public API sends
+ * vectfox_entitylore_changed.
+ * @param {(chatId: string|null) => void} listener
+ * @returns {() => void} Stops it
+ */
+export function onEntityLoreChange(listener) {
+    changeListeners.add(listener);
+    return () => changeListeners.delete(listener);
+}
+
+/**
+ * Whether a run writes now, which refuses Run now, a row's buttons and the public API's writes until it ends.
+ * @returns {boolean}
+ */
+export function isEntityLoreWriting() {
+    return activeRun !== null;
+}
+
+/** Tell each of a set of listeners; one that throws is logged, the others still told. */
+function tellEach(listeners, what, ...args) {
+    for (const listener of listeners) {
         try {
-            listener();
+            listener(...args);
         } catch (error) {
-            log.warn(`${LOG} A listener to a run's end failed:`, error);
+            log.warn(`${LOG} A listener to ${what} failed:`, error);
         }
     }
 }
 
+const tellRunEnded = () => tellEach(runEndedListeners, "a run's end");
+const tellChanged = chatId => tellEach(changeListeners, "Entity-Lore's changes", chatId);
+
 /**
- * One run, then the merges and splits StoryArc's Entity tab made during it, in the record's turn, then one more run
- * when an EventBase run ended during it. Never throws: what fails is logged.
+ * One run, then the merges and splits StoryArc's Entity tab made during it, in the record's turn, then its end told,
+ * to the run's listeners and to the change listeners with the chat it ran in, then one more run when an EventBase run
+ * ended during it. Never throws: what fails is logged.
  * @param {object} settings - VectFox settings
  * @param {RunScope} scope - What it writes
+ * @returns {Promise<RunOutcome|null>} What this run wrote, as its progress panel ended on it; null when nothing was due,
+ *   the chat could not be read, or it failed
  */
 async function runEntityLore(settings, scope) {
-    const run = { isStopped: false, chatId: getCurrentChatId() };
+    const run = { isStopped: false, chatId: getCurrentChatId(), chatUUID: getChatUUID() ?? null };
     activeRun = run;
     const stop = () => { run.isStopped = true; };
     eventSource.on(event_types.CHAT_CHANGED, stop);
+    let outcome = null;
     try {
-        const outcome = await writeDueEntries(settings, run, scope);
-        if (outcome) lastRun = { chatId: run.chatId, ...outcome };
+        outcome = await writeDueEntries(settings, run, scope);
+        if (outcome) lastRun = { chatId: run.chatId, text: outcome.text, isClean: outcome.isClean };
     } catch (error) {
         log.error(`${LOG} The run failed:`, error);
     } finally {
@@ -381,9 +444,12 @@ async function runEntityLore(settings, scope) {
     for (const adopt of nameChangesAfterRun.splice(0)) void inTurn(recordTurn, adopt);
     await recordTurn.last;
     tellRunEnded();
-    if (!isRunAgain) return;
-    isRunAgain = false;
-    if (!entityLoreProblem(settings)) await runEntityLore(settings, wholeRun(ENTRIES_PER_AUTOMATIC_RUN));
+    tellChanged(run.chatUUID);
+    if (isRunAgain) {
+        isRunAgain = false;
+        if (!entityLoreProblem(settings)) await runEntityLore(settings, wholeRun(ENTRIES_PER_AUTOMATIC_RUN));
+    }
+    return outcome;
 }
 
 /**
@@ -428,7 +494,7 @@ async function adoptMergedEntry({ collectionKey, keptName, otherNames }) {
         if (comment !== entry.comment || keys.length !== (entry.key ?? []).length) {
             await saveLorebookEntry(bookName, merged.uid, { comment, content: entry.content, keys });
         }
-        setCollectionMeta(collectionKey, { entityLore: merged.record });
+        saveChatRecord(collectionKey, merged.record);
         log.lifecycle(`${LOG} ${keptName}: its entry${merged.movedFrom === null ? '' : `, written as ${merged.movedFrom},`} is keyed by every merged name, and due again`);
         if (merged.alsoWritten.length) {
             // toastr is SillyTavern's page global, absent where no page is loaded.
@@ -491,7 +557,7 @@ async function adoptSplitName({ collectionKey, keptName, splitName }, isWrittenA
             log.lifecycle(`${LOG} ${keptName}: ${splitName} split off, so its entry is keyed without it and kept as it is, as the user chose`);
             return;
         }
-        setCollectionMeta(collectionKey, { entityLore: split.record });
+        saveChatRecord(collectionKey, split.record);
         log.lifecycle(`${LOG} ${keptName}: ${splitName} split off, so its entry is keyed without it and written afresh at the next run`);
     } catch (error) {
         log.warn(`${LOG} ${keptName}: after ${splitName} split off, its entry could not be keyed without it:`, error);
@@ -604,9 +670,10 @@ function loreEntryOf(bookName, entry, decidedUids) {
 /**
  * The run's steps on the progress panel: the name check, then each entry, then LoreBase's keys and vectors.
  * @param {object} settings - VectFox settings
- * @param {{isStopped: boolean, chatId: string}} run
+ * @param {{isStopped: boolean, chatId: string, chatUUID: string|null}} run
  * @param {RunScope} scope
- * @returns {Promise<{text: string, isClean: boolean}|null>} What the panel said, null when no entry was due
+ * @returns {Promise<RunOutcome|null>} What the panel said and the run's counts, null when no entry was due or the chat
+ *   could not be read
  */
 async function writeDueEntries(settings, run, scope) {
     const chat = await readChatEntities(settings);
@@ -633,7 +700,7 @@ async function writeDueEntries(settings, run, scope) {
 
 /**
  * The run's name check and entries under the progress panel, with its Stop.
- * @returns {Promise<{text: string, isClean: boolean}>} The summary the panel ends on, and whether nothing failed
+ * @returns {Promise<RunOutcome>} The summary the panel ends on, whether nothing failed, and the run's counts
  */
 async function writeOnPanel(job, { planned, due, scope }) {
     const { run, outcome } = job;
@@ -671,7 +738,7 @@ async function writeOnPanel(job, { planned, due, scope }) {
     const isClean = !outcome.failed && !outcome.bookProblem;
     progressTracker.complete(isClean, summary);
     log.lifecycle(`${LOG} ${summary}${run.isStopped ? ' (stopped)' : ''}`);
-    return { text: summary, isClean };
+    return { text: summary, isClean, ...outcome };
 }
 
 /**

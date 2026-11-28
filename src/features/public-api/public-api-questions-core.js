@@ -1,10 +1,11 @@
 /**
  * The question another extension's write waits on (§2 of InternalProject/Vectfox/plans/public-api-writes.md): the
  * groups of writes, each asked once per extension and group for the page load; the page load's answers; the calls
- * that ask every time, a delete of events or of a LoreBase selection and LoreBase's writing of what selected entries
- * lack, each with its own question; and the queue that opens one question at a time. Suppress all warnings skips every question
- * and makes no answer, so a Deny given before it still holds. No host imports: public-api.js opens the questions in
- * SillyTavern's popup and reads the setting.
+ * that ask every time, a delete of events or of a LoreBase selection, LoreBase's writing of what selected entries lack,
+ * Entity-Lore's Run now, and a rewrite or catch-up of an entry the user edited, each with its own question; and the
+ * queue that opens one question at a time. Suppress all warnings skips every question and makes no answer, so a Deny
+ * given before it still holds. No host imports: public-api.js opens the questions in SillyTavern's popup and reads the
+ * setting.
  */
 
 import { counted } from '../../shared/counted.js';
@@ -17,6 +18,7 @@ import { textPreview } from '../../shared/text-preview.js';
  */
 export const PUBLIC_WRITE_GROUPS = Object.freeze([
     Object.freeze({ id: 'lorebase', changes: 'your LoreBase selections, pins, locks and keys' }),
+    Object.freeze({ id: 'entitylore', changes: 'your Entity-Lore characters and their entries' }),
     Object.freeze({ id: 'eventbase', changes: 'your EventBase events' }),
 ]);
 
@@ -136,6 +138,25 @@ export function writeMissingQuestionOf(owner, { bookNames, count, missingKeyCoun
         okButton: 'Write',
         cancelButton: 'Cancel',
         isCostly: true,
+    };
+}
+
+/**
+ * A question Entity-Lore asks the user itself, asked for another extension: who asks and what it wants, then
+ * Entity-Lore's own lines and action, opening on Cancel. Run now's every time (runNowQuestion), as it spends model calls
+ * on every entry due, and that of Rewrite anyway or Catch up anyway (anywayQuestionOf), as it writes over the user's
+ * own text.
+ * @param {string} owner - The extension that asks
+ * @param {{wants: string, lines: object[], okButton: string, isDestructive?: boolean}} question - wants: what it wants
+ *   Entity-Lore to do, as "run now"; isDestructive for one that writes over the user's text, else it is costly
+ * @returns {{lines: object[], okButton: string, cancelButton: string, isDestructive?: boolean, isCostly?: boolean}}
+ */
+export function entityLoreQuestionOf(owner, { wants, lines, okButton, isDestructive = false }) {
+    return {
+        lines: [{ parts: [{ name: owner }, { text: ` wants Entity-Lore to ${wants}.` }] }, ...lines],
+        okButton,
+        cancelButton: 'Cancel',
+        ...(isDestructive ? { isDestructive: true } : { isCostly: true }),
     };
 }
 

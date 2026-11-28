@@ -1,6 +1,7 @@
 /**
  * The public API's pure parts: its version, the events it emits, the groups it serves, the reasons, settings,
- * EventBase events and LoreBase books, entries and writes its calls answer with, the changes an event's edit takes,
+ * EventBase events, LoreBase books, entries and writes, and Entity-Lore characters and runs its calls answer with, the
+ * changes an event's edit takes,
  * what a message source's answer says, the mark on VectFox's own requests, readiness and the shape of the `VectFox`
  * object (§4, §5.2, §5.3 and §5.4 of InternalProject/Vectfox/plans/executed/vectfox-public-api.md, and §3 to §6 of
  * InternalProject/Vectfox/plans/public-api-writes.md). No host imports: public-api.js publishes the object, answers its
@@ -23,12 +24,13 @@ export const PUBLIC_EVENTS = Object.freeze({
     eventBaseCollectionChanged: 'vectfox_eventbase_collection_changed',
     llmCallFinished: 'vectfox_llm_call_finished',
     loreBaseBookChanged: 'vectfox_lorebase_book_changed',
+    entityLoreChanged: 'vectfox_entitylore_changed',
 });
 
 /** The groups this build serves, so a consumer checks once instead of probing each method. */
 export const PUBLIC_API_CAPABILITIES = Object.freeze([
     'events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write', 'lorebase.read',
-    'lorebase.write',
+    'lorebase.write', 'entitylore.read', 'entitylore.write',
 ]);
 
 /**
@@ -38,7 +40,9 @@ export const PUBLIC_API_CAPABILITIES = Object.freeze([
  * the book; the user said no to this write, or to its group this page load; the collection holds no event of the ID
  * named; the write did not get through; SillyTavern has no lorebook of the name given; LoreBase is writing, or the
  * selection screen shows the book; the book has no selection of the ID given; the book has no entry of the uid given,
- * or that uid now holds an entry of another title; or the selection is the book's last.
+ * or that uid now holds an entry of another title; the selection is the book's last; Entity-Lore cannot do it now, as it
+ * is off or blocked, writing already, or the character's state offers no such button; or the open chat's Entity-Lore
+ * counts no character of the name given.
  */
 export const PUBLIC_API_REASONS = Object.freeze({
     notReady: 'not-ready',
@@ -55,6 +59,8 @@ export const PUBLIC_API_REASONS = Object.freeze({
     noEntry: 'no-entry',
     entryChanged: 'entry-changed',
     lastSelection: 'last-selection',
+    entityLoreBlocked: 'entitylore-blocked',
+    noCharacter: 'no-character',
 });
 
 /**
@@ -161,6 +167,15 @@ export function eventBaseCollectionChangedPayload({ chatId, collectionId }) {
  */
 export function loreBaseBookChangedPayload({ bookName }) {
     return Object.freeze({ bookName });
+}
+
+/**
+ * The payload of `vectfox_entitylore_changed`: a chat's Entity-Lore changed, as a run ended or its record changed.
+ * @param {{chatId: string|null}} change - chatId: the chat's UUID, null with no chat open
+ * @returns {Readonly<object>}
+ */
+export function entityLoreChangedPayload({ chatId }) {
+    return Object.freeze({ chatId: chatId ?? null });
 }
 
 /**
@@ -427,14 +442,28 @@ export const PUBLIC_VECTOR_STATES = Object.freeze({
 });
 
 /**
- * The public name of one of LoreBase's states.
- * @param {Readonly<Record<string, string>>} states - PUBLIC_KEY_STATES or PUBLIC_VECTOR_STATES
- * @param {string} status - The state as LoreBase gives it
+ * Where a character of the open chat stands for Entity-Lore, each of its states (ENTITY_STATE in
+ * features/entity-lore/entity-lore-core.js) by its public name: too few events yet; due its first entry; written; due to
+ * catch up; due to be rewritten, as its names changed; edited by the user; deleted by the user; not a named character;
+ * another name of another character; another name of an entry in another book; left out, as the chat's own character,
+ * the persona, in a lorebook or in a character card; or locked. A public name stays when its state is renamed inside
+ * VectFox.
+ */
+export const PUBLIC_ENTITY_STATES = Object.freeze({
+    waiting: 'waiting', due: 'due', written: 'written', catch_up_due: 'catch-up-due', rewrite_due: 'rewrite-due',
+    edited_by_user: 'edited-by-user', deleted_by_user: 'deleted-by-user', not_named: 'not-named', same_as: 'same-as',
+    in_lorebook: 'in-lorebook', excluded: 'excluded', locked: 'locked',
+});
+
+/**
+ * The public name of one of LoreBase's or Entity-Lore's states.
+ * @param {Readonly<Record<string, string>>} states - PUBLIC_KEY_STATES, PUBLIC_VECTOR_STATES or PUBLIC_ENTITY_STATES
+ * @param {string} status - The state as LoreBase or Entity-Lore gives it
  * @returns {string}
  * @throws {Error} For a state with no public name, a bug in VectFox
  */
 function publicStateOf(states, status) {
-    if (!Object.hasOwn(states, status)) throw new Error(`VectFox public API: LoreBase gave the state '${status}', which has no public name`);
+    if (!Object.hasOwn(states, status)) throw new Error(`VectFox public API: the state '${status}' has no public name`);
     return states[status];
 }
 
@@ -487,6 +516,46 @@ export function loreBookAnswer({ bookName, entries }) {
             isReady: entry.isReady,
         }))),
     });
+}
+
+/**
+ * The answer of `entityLore.listCharacters()`: the open chat's characters as the Entity-Lore card reads them, each with
+ * its names, how many events name it, its state by its public name, whether it is locked, and its entry by its book
+ * and uid, frozen throughout.
+ * @param {{chatId: string, bookName: string, isBookMade: boolean, characters: Array<{name: string, otherNames: string[],
+ *   eventCount: number, state: string, entry: {bookName: string, uid: number}|null}>}} reading - chatId: the chat's UUID;
+ *   bookName: the chat's own book, the one its first entry makes while isBookMade is false
+ * @returns {Readonly<object>} `{ ok: true, chatId, bookName, isBookMade, characters }`
+ * @throws {Error} For a state with no public name, a bug in VectFox
+ */
+export function entityLoreCharactersAnswer({ chatId, bookName, isBookMade, characters }) {
+    return Object.freeze({
+        ok: true,
+        chatId,
+        bookName,
+        isBookMade,
+        characters: Object.freeze(characters.map((character) => {
+            const state = publicStateOf(PUBLIC_ENTITY_STATES, character.state);
+            return Object.freeze({
+                name: character.name,
+                otherNames: Object.freeze([...character.otherNames]),
+                eventCount: character.eventCount,
+                state,
+                isLocked: state === PUBLIC_ENTITY_STATES.locked,
+                entry: character.entry ? Object.freeze({ bookName: character.entry.bookName, uid: character.entry.uid }) : null,
+            });
+        })),
+    });
+}
+
+/**
+ * The answer of `entityLore.writeNow()`, `catchUp()` and `runNow()` once their run ends: how many entries it wrote new,
+ * caught up and rewrote, and how many failed, frozen.
+ * @param {{written: number, caughtUp: number, rewritten: number, failed: number}} outcome - As the run counts them
+ * @returns {Readonly<object>} `{ ok: true, written, caughtUp, rewritten, failed }`
+ */
+export function entityLoreRunAnswer({ written, caughtUp, rewritten, failed }) {
+    return Object.freeze({ ok: true, written, caughtUp, rewritten, failed });
 }
 
 /** How many characters an event's scene time holds, as EventBase stores it (validateEvent). */
@@ -579,7 +648,7 @@ export function createReadiness() {
 }
 
 /**
- * The frozen `VectFox` object (§4.1, §5.2, §5.3, §5.4, and §3.1, §3.3, §4.1 and §4.3 of the writes plan). `extensionVersion`
+ * The frozen `VectFox` object (§4.1, §5.2, §5.3, §5.4, and §3.1 to §3.3 and §4.1 to §4.3 of the writes plan). `extensionVersion`
  * is read when asked: the manifest's version once start-up has read it, null before then or when it could not be read.
  * @param {object} parts
  * @param {ReturnType<typeof createReadiness>} parts.readiness
@@ -595,9 +664,11 @@ export function createReadiness() {
  * @param {{listBooks: () => object, readBook: (request: object) => Promise<object>, setSelection: Function,
  *   setPins: Function, setLock: Function, newSelection: Function, renameSelection: Function, deleteSelection: Function,
  *   setKeys: Function, regenerateKeys: Function, writeMissing: Function}} parts.loreBase - The `loreBase` group's calls
+ * @param {{listCharacters: () => Promise<object>, lock: Function, allowAgain: Function, writeNow: Function,
+ *   catchUp: Function, runNow: Function}} parts.entityLore - The `entityLore` group's calls
  * @returns {Readonly<object>}
  */
-export function buildPublicApi({ readiness, readExtensionVersion, on, off, chat, getSettingsSnapshot, eventBase, loreBase }) {
+export function buildPublicApi({ readiness, readExtensionVersion, on, off, chat, getSettingsSnapshot, eventBase, loreBase, entityLore }) {
     return Object.freeze({
         apiVersion: PUBLIC_API_VERSION,
         get extensionVersion() {
@@ -632,6 +703,14 @@ export function buildPublicApi({ readiness, readExtensionVersion, on, off, chat,
             setKeys: loreBase.setKeys,
             regenerateKeys: loreBase.regenerateKeys,
             writeMissing: loreBase.writeMissing,
+        }),
+        entityLore: Object.freeze({
+            listCharacters: entityLore.listCharacters,
+            lock: entityLore.lock,
+            allowAgain: entityLore.allowAgain,
+            writeNow: entityLore.writeNow,
+            catchUp: entityLore.catchUp,
+            runNow: entityLore.runNow,
         }),
     });
 }

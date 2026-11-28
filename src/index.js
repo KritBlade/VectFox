@@ -62,12 +62,13 @@ import {
 } from './features/lorebase/index.js';
 import { initializeReplyLore } from './features/reply-lore/index.js';
 import {
-    CATCH_UP_EVERY_EVENTS, ENTITY_LORE_SETTING, WRITE_AT_EVENTS, onEntityNameSplit, onEntityNamesMerged, onEventBaseRunEnded,
+    CATCH_UP_EVERY_EVENTS, ENTITY_LORE_SETTING, WRITE_AT_EVENTS, onEntityLoreChange, onEntityNameSplit, onEntityNamesMerged,
+    onEventBaseRunEnded,
 } from './features/entity-lore/index.js';
 import {
-    announceCollectionInUseChanged, announceEventBaseEventsRemoved, announceEventBaseRunEnded, announceLlmCallFinished,
-    announceLoreBookChanged, announcePublicApiReady, announcePurgedCollection, askMessageSources, markOwnRequestWhenSwitchedOn,
-    publishPublicApi,
+    announceCollectionInUseChanged, announceEntityLoreChanged, announceEventBaseEventsRemoved, announceEventBaseRunEnded,
+    announceLlmCallFinished, announceLoreBookChanged, announcePublicApiReady, announcePurgedCollection, askMessageSources,
+    markOwnRequestWhenSwitchedOn, publishPublicApi,
 } from './features/public-api/index.js';
 import { CJK_TOKENIZER_MODES, setCjkTokenizerMode, ensureJiebaTokenizerLoaded, ensureJiebaTwLoaded } from './features/keyword-search/index.js';
 
@@ -75,10 +76,10 @@ import { CJK_TOKENIZER_MODES, setCjkTokenizerMode, ensureJiebaTokenizerLoaded, e
 setDeletedOrImportedCollectionCleanup(clearCachesForDeletedOrImportedCollection);
 setEventBaseWindowsForExport(windowsReadForExport);
 setInsertedCollectionRegistrar(registerCollection);
-// What EventBase, the vector backend, LoreBase and the LLM calls tell the public API, which sends it on as vectfox_*
-// events, the public API's mark on the signal of each LLM call's request, written while the PublicAPI page's switch is
-// on, and the message sources other extensions register, which story order asks about each message it reads. An
-// EventBase run that ends is told to Entity-Lore too, which writes the entries it made due, the public API's failure
+// What EventBase, the vector backend, LoreBase, Entity-Lore and the LLM calls tell the public API, which sends it on as
+// vectfox_* events, the public API's mark on the signal of each LLM call's request, written while the PublicAPI page's
+// switch is on, and the message sources other extensions register, which story order asks about each message it reads.
+// An EventBase run that ends is told to Entity-Lore too, which writes the entries it made due, the public API's failure
 // leaving it told; and names merged on StoryArc's Entity tab, or split off there, are told to Entity-Lore alone, which
 // keys the entity's entry to match and has it written again.
 setEventBaseListeners({
@@ -96,6 +97,7 @@ setEventBaseListeners({
 });
 setPurgedCollectionListener(announcePurgedCollection);
 onLoreBookChange(announceLoreBookChanged);
+onEntityLoreChange(announceEntityLoreChanged);
 setLlmCallFinishedListener(announceLlmCallFinished);
 setOwnRequestMarker(markOwnRequestWhenSwitchedOn);
 setMessageSource(askMessageSources);

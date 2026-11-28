@@ -16,7 +16,9 @@
  *   - the list pages 20 rows at a time, its page kept within the pages there are, and says why it is empty,
  *   - the notice says what to turn on first while Entity-Lore is off, that it is paused while it is on, and offers the
  *     button to where it is fixed; LoreBase or StoryArc not acting disables the switch, the model not set does not,
- *   - the book line names the book before its first entry, once made, and once unlinked from the chat.
+ *   - the book line names the book before its first entry, once made, and once unlinked from the chat,
+ *   - each state's actions are the row's buttons in their order, which the public API's writes take too, and the
+ *     question before Rewrite anyway or Catch up anyway says what it does to the user's text, none for another action.
  *
  * Names are made up and match no story.
  */
@@ -25,8 +27,8 @@ import { describe, expect, it } from 'vitest';
 
 import { ENTITY_LORE_FIX_AT, ENTITY_LORE_NEED, ENTITY_STATE, EXCLUSION, NAMES_CHANGED_BY } from '../src/features/entity-lore/entity-lore-core.js';
 import {
-    ENTITY_LORE_ACTION, ENTITY_LORE_ROWS_PER_PAGE, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup, entityLoreNoticeMarkup,
-    entityLoreProblemMarkup, isSwitchGatedBy,
+    ENTITY_LORE_ACTION, ENTITY_LORE_ROWS_PER_PAGE, anywayQuestionOf, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup,
+    entityLoreNoticeMarkup, entityLoreProblemMarkup, entityLoreRowActions, isSwitchGatedBy,
 } from '../src/features/entity-lore/entity-lore-ui.js';
 
 const drawn = (markup) => {
@@ -198,5 +200,36 @@ describe('the book line and the last run', () => {
 
     it("says the last run's outcome as the progress panel ended on it", () => {
         expect(entityLoreLastRunText({ text: '3 entries written, 1 rewritten, 1 failed (see the console)' })).toBe('Last run: 3 entries written, 1 rewritten, 1 failed (see the console).');
+    });
+});
+
+describe("a row's actions, which the public API's writes take too", () => {
+    it.each(Object.values(ENTITY_STATE))('%s: the actions of its buttons, in their order', (state) => {
+        const extra = { uid: '3', writtenAtEvents: 30, sameAs: 'Tamsin Vale', lorebookEntry: YSOLDE, exclusion: EXCLUSION.persona, writeAt: 10 };
+        const actions = [...drawn(entityLoreListMarkup({ rows: [row('Tamsin', state, extra)], pageIndex: 0, isSearching: false }).list)
+            .querySelectorAll('[data-entity-lore-action]')].map(button => button.dataset.entityLoreAction);
+        expect(entityLoreRowActions(row('Tamsin', state, extra))).toEqual(actions);
+    });
+
+    it('offers Open entry only once a row has an entry, and Lock as Unlock while locked', () => {
+        expect(entityLoreRowActions(row('Tamsin', ENTITY_STATE.locked))).toEqual([ENTITY_LORE_ACTION.unlock]);
+        expect(entityLoreRowActions(row('Tamsin', ENTITY_STATE.locked, { uid: '3' }))).toEqual([ENTITY_LORE_ACTION.openEntry, ENTITY_LORE_ACTION.unlock]);
+        expect(entityLoreRowActions(row('Tamsin', ENTITY_STATE.excluded, { exclusion: EXCLUSION.persona }))).toEqual([]);
+    });
+
+    it('asks before Rewrite anyway or Catch up anyway, saying what each does to the text the user edited, and asks nothing for another action', () => {
+        const lineTexts = question => question.lines.map(line => line.text ?? line.name);
+        const rewrite = anywayQuestionOf(ENTITY_LORE_ACTION.rewriteAnyway, 'Tamsin');
+        expect(lineTexts(rewrite)).toEqual([
+            'Rewrite this entry anyway?', 'Tamsin', 'You edited it. It is written again from the entry as you left it and from their events, in new words.',
+        ]);
+        expect(rewrite.okButton).toBe('Rewrite');
+        const catchUp = anywayQuestionOf(ENTITY_LORE_ACTION.catchUpAnyway, 'Tamsin');
+        expect(lineTexts(catchUp)).toEqual([
+            'Catch up this entry anyway?', 'Tamsin', 'You edited it. It is written again from the entry as you left it and the events since it was last written, in new words.',
+        ]);
+        expect(catchUp.okButton).toBe('Catch up');
+        expect(anywayQuestionOf(ENTITY_LORE_ACTION.rewrite, 'Tamsin')).toBeNull();
+        expect(anywayQuestionOf(ENTITY_LORE_ACTION.lock, 'Tamsin')).toBeNull();
     });
 });

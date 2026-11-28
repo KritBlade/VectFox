@@ -16,7 +16,8 @@ And why not just import the files? Because files move. When I reorganize VectFox
 - [The chat, its collection and the settings](#the-chat-its-collection-and-the-settings): what VectFox sees right now
 - [Reading EventBase](#reading-eventbase): a chat's events, then only what changed
 - [Reading LoreBase](#reading-lorebase): the lorebooks LoreBase picks entries from, and where each entry stands
-- [Writing to VectFox](#writing-to-vectfox): editing events and LoreBase's selections and keys, after the user says yes
+- [Reading Entity-Lore](#reading-entity-lore): the open chat's characters, and where each one's entry stands
+- [Writing to VectFox](#writing-to-vectfox): editing events, LoreBase's selections and keys, and Entity-Lore's entries, after the user says yes
 - [Message sources](#message-sources): for summarizers, so VectFox still reads the story right
 - [What VectFox does on each generation](#what-vectfox-does-on-each-generation): replies, quiet generations and slash commands
 - [VectFox's own LLM calls](#vectfoxs-own-llm-calls): for usage trackers
@@ -34,6 +35,7 @@ A few words come up a lot, so here's what I mean by each.
 - **A summarizer**: another extension that swaps old messages for a summary. VectFox's own Summarizer Injection is something else. It sends EventBase's latest events every turn, and it never touches the chat.
 - **LoreBase**: the part of VectFox that picks which lorebook entries each reply gets, out of the entries the user selected for it.
 - **A selection**: the entries of one lorebook the user selected for LoreBase, with its pins and locks. A book can have several.
+- **Entity-Lore**: the part of VectFox that writes a lorebook entry for each person the story names often, into the chat's own lorebook, and catches it up as their story grows. This page calls each of those people a **character**, which isn't SillyTavern's character card.
 
 ## Getting the object
 
@@ -69,13 +71,14 @@ Once you have the object, `await VectFox.whenReady()` does the same wait as a pr
 | `extensionVersion` | VectFox's own version from its manifest, like `'3.6.249'`, once VectFox is ready. `null` before that, or when VectFox could not read its manifest (the console says why) |
 | `isReady()` | `true` once VectFox has finished starting up |
 | `whenReady()` | A promise that resolves when VectFox has finished starting up. It's the same promise every time you ask |
-| `capabilities` | The groups of the API this VectFox serves, like `['events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write', 'lorebase.read', 'lorebase.write']` |
+| `capabilities` | The groups of the API this VectFox serves, like `['events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write', 'lorebase.read', 'lorebase.write', 'entitylore.read', 'entitylore.write']` |
 | `on(name, handler)` | Calls your handler every time VectFox sends that event. Returns a function that stops it |
 | `off(name, handler)` | Stops calling your handler for that event |
 | `chat` | The open chat: `chat.getChatId()` and `chat.getCollectionInUse()`, see The chat, its collection and the settings below. And `chat.registerMessageSource()`, for a summarizer, see Message sources below |
 | `getSettingsSnapshot()` | A frozen copy of the settings that decide what VectFox does to the prompt, whether it marks its LLM requests, and whether other extensions' writes ask the user. Also below |
 | `eventBase` | The events VectFox reads out of a chat: `eventBase.listEvents()`, see Reading EventBase below. The open chat's collections: `eventBase.listCollections()`. And `eventBase.updateEvent()` and `eventBase.deleteEvents()`, see Writing to VectFox below |
 | `loreBase` | The lorebooks LoreBase picks entries from: `loreBase.listBooks()` and `loreBase.readBook()`, see Reading LoreBase below. And their selections, pins, locks and keys: `loreBase.setSelection()` and the other calls of Changing LoreBase below |
+| `entityLore` | The open chat's characters, as Entity-Lore's card on the WorldInfo page lists them: `entityLore.listCharacters()`, see Reading Entity-Lore below. And their locks and entries: `entityLore.lock()` and the other calls of Changing Entity-Lore below |
 
 The object is frozen, so you can't change it or add to it.
 
@@ -124,19 +127,21 @@ Think of calling a shop. "Sold out" and "we're closed" are normal answers, not a
 | `reason` | What it means |
 |---|---|
 | `'not-ready'` | VectFox hasn't finished starting up. Every call but `on`, `off` and `registerMessageSource` says this until `vectfox_ready`, so wait for it and ask again |
-| `'no-chat'` | No chat is open. From `listEvents` and `listCollections`, it can also mean the chat you named isn't the open one |
+| `'no-chat'` | No chat is open. From `listEvents` and `listCollections`, it can also mean the chat you named isn't the open one, and from an `entityLore` call, that another chat opened while it waited |
 | `'no-collection'` | A chat is open, but it uses no EventBase collection. From `listEvents`, it can also mean the collection you named isn't the chat's you named |
 | `'backend-unsupported'` | The chat's events live somewhere with no change numbers, so there's no feed to read, and `updateEvent` and `deleteEvents` don't write there either. See Reading EventBase. From the `loreBase` calls, it means VectFox isn't on Qdrant, the one place LoreBase keeps its keys and vectors |
 | `'read-failed'` | The read didn't get through, like Qdrant being down or SillyTavern having just restarted. The console says why. Ask again in a bit |
 | `'declined'` | The user said no to this write, or to your extension's writes this page load. See Writing to VectFox |
 | `'no-event'` | The collection holds no event with the `eventId` you named. It may have gone since you read it, so read the feed again |
-| `'write-failed'` | The write didn't get through, like Qdrant being down, the embedding provider failing, or LoreBase's model not set yet. The console says why. Ask again in a bit |
+| `'write-failed'` | The write didn't get through, like Qdrant being down, the embedding provider failing, LoreBase's model not set yet, or an Entity-Lore run that couldn't save the chat's lorebook. The console says why. Ask again in a bit |
 | `'no-book'` | SillyTavern has no lorebook with the `bookName` you named. `listBooks` lists every book LoreBase has a record of, so it can name one SillyTavern no longer has |
 | `'busy'` | LoreBase is writing keys or vectors right now, or the user has the selection screen open on that book. Ask again once it's done |
 | `'no-selection'` | The book has no selection with the `selectionId` you named. Read `listBooks` again |
 | `'no-entry'` | The book has no entry with the `uid` you named. Read the book again |
 | `'entry-changed'` | The entry with that `uid` now has another title, so it's most likely another entry. Read the book again |
 | `'last-selection'` | You asked to delete a book's only selection. Remove from LoreBase, on VectFox's pages, removes a whole book |
+| `'entitylore-blocked'` | Entity-Lore can't do it now: it's off, or something it needs is, like StoryArc mode, a run of it is writing, or the character's state doesn't take that call. The console says which. See Changing Entity-Lore |
+| `'no-character'` | Entity-Lore counts no character by the `name` you gave in the open chat. Read `listCharacters` again |
 
 ```js
 const answer = VectFox.chat.getChatId();
@@ -171,6 +176,7 @@ stop();
 | `vectfox_eventbase_collection_changed` | `{ chatId, collectionId }` | The collection the open chat uses changed, or another chat opened |
 | `vectfox_llm_call_finished` | `{ feature, connection, profileName, provider, model, durationMs, outcome, usage }` | One of VectFox's own LLM calls ended. See VectFox's own LLM calls below |
 | `vectfox_lorebase_book_changed` | `{ bookName }` | A lorebook's selections, pins, locks or keys changed in this tab. See The one about LoreBase below |
+| `vectfox_entitylore_changed` | `{ chatId }` | A chat's Entity-Lore changed in this tab: a run ended, or a character's lock or record changed. See The one about Entity-Lore below |
 
 ### The ones about EventBase
 
@@ -191,6 +197,14 @@ When you hear it, read the feed from your cursor (Reading EventBase below). That
 `vectfox_lorebase_book_changed` comes when a lorebook's LoreBase record or its entries' keys changed: a selection's entries, pins or locks, a selection made, renamed or deleted, a book removed from LoreBase, or keys written, edited, deleted or starting to be written. It comes for changes on VectFox's own pages AND through the API, yours included, about a second after the last change of a burst. So a key run over 300 entries doesn't send 300 events back to back, and a `setSelection`, a `setPins` and a `setLock` one after another send one.
 
 When you hear it, read again what you show: `listBooks` for the selections, `readBook` for the entries. Vectors being written don't send it, so read the book again once a `writeMissing` answers. Like the EventBase ones, you only hear it in the tab that made the change.
+
+### The one about Entity-Lore
+
+`vectfox_entitylore_changed` comes when an Entity-Lore run ends, whatever it wrote, and when a character's record changes outside a run: a Lock or Unlock, an Allow again, or names merged or split on StoryArc's Entity tab. It comes for changes on VectFox's own pages AND through the API, yours included.
+
+`chatId` is the chat's `chat_metadata.integrity`, as in the EventBase ones. For a run, it's the chat the run started in, which isn't always the open one: a run started on one chat can end after you opened another. For the rest, it's the open chat.
+
+When you hear it for the open chat, read `listCharacters` again. A run writes into the chat's lorebook and its LoreBase selection too, so you also hear `vectfox_lorebase_book_changed` for that book. Like the others, you only hear it in the tab that made the change.
 
 ### How VectFox sends them
 
@@ -479,11 +493,55 @@ Both say `'backend-unsupported'` when VectFox isn't on Qdrant, as LoreBase keeps
 
 `readBook` only rejects for a call that can't be right, with a `TypeError`: a request that isn't an object, or a `bookName` that's empty or isn't a string.
 
+## Reading Entity-Lore
+
+`entityLore.listCharacters()` gives you the open chat's characters, as the Entity-Lore card on the WorldInfo page lists them: the people StoryArc counts in the chat's events, each with where their entry stands. `capabilities` has `'entitylore.read'` when this VectFox has it. Reading asks the user nothing.
+
+It answers `{ ok: true, chatId, bookName, isBookMade, characters }`. `chatId` is the open chat's `chat_metadata.integrity`, `bookName` the chat's own lorebook, the one Entity-Lore writes into, and `isBookMade` is `false` until its first entry makes it. The most events first, each character is:
+
+| Field | What it is |
+|---|---|
+| `name` | The name most of its events tag it by, the one Entity-Lore keeps it under |
+| `otherNames` | Its other names, as StoryArc's Entity tab merged them |
+| `eventCount` | How many of the chat's events name it |
+| `state` | Where its entry stands, see below |
+| `isLocked` | `true` when the user locked it, so Entity-Lore leaves its entry as it is |
+| `entry` | Its entry, `{ bookName, uid }`: the one Entity-Lore wrote in the chat's lorebook, or the one of another lorebook that already holds this character. `null` with none |
+
+| `state` | What it means |
+|---|---|
+| `'waiting'` | Too few events name it yet to write its entry |
+| `'due'` | Its first entry is due |
+| `'written'` | Its entry is written |
+| `'catch-up-due'` | Enough new events name it that its entry is due to catch up |
+| `'rewrite-due'` | Its names changed, so its entry is due to be written again |
+| `'edited-by-user'` | The user edited its entry, so Entity-Lore leaves it alone unless asked |
+| `'deleted-by-user'` | The user deleted its entry |
+| `'not-named'` | Entity-Lore's model found it isn't a named character |
+| `'same-as'` | It's another name of another character in the list |
+| `'in-lorebook'` | It's another name of a character whose entry is in another lorebook |
+| `'excluded'` | Left out: it's the chat's own character, the persona, already in a lorebook, or in the character card |
+| `'locked'` | The user locked it |
+
+```js
+const answer = await VectFox.entityLore.listCharacters();
+if (answer.ok) {
+    const due = answer.characters.filter(character => character.state === 'due');
+    console.log(`${due.length} characters are due their first entry in ${answer.bookName}`);
+}
+```
+
+It reads the chat's stored events every time, as the card does when it opens, so read it when you need it, not in a loop.
+
+### When it says no
+
+It says `'no-chat'` with no chat open, and `'entitylore-blocked'` while Entity-Lore can't run, like StoryArc mode or LoreBase being off, or when the chat can't be read for it yet, like a chat with no stored events. The console says why. `'read-failed'` means the read didn't get through, so ask again in a bit.
+
 ## Writing to VectFox
 
-Your extension can change what VectFox keeps too. `eventBase.updateEvent()` edits an event, and `eventBase.deleteEvents()` deletes events: `capabilities` has `'eventbase.write'` when this VectFox has them. The `loreBase` calls change LoreBase's selections, pins, locks and keys, and write what selected entries lack, see Changing LoreBase below: `capabilities` has `'lorebase.write'` when this VectFox has them.
+Your extension can change what VectFox keeps too. `eventBase.updateEvent()` edits an event, and `eventBase.deleteEvents()` deletes events: `capabilities` has `'eventbase.write'` when this VectFox has them. The `loreBase` calls change LoreBase's selections, pins, locks and keys, and write what selected entries lack, see Changing LoreBase below: `capabilities` has `'lorebase.write'` when this VectFox has them. The `entityLore` calls lock characters, allow them again, and write their entries, see Changing Entity-Lore below: `capabilities` has `'entitylore.write'` when this VectFox has them.
 
-Each write goes through the exact same code as VectFox's own pages: the Database Browser's Save and Delete for an event, the selection screen's for LoreBase. So VectFox's own pages see your change. Every reader of the feed gets an event's edit with a new `cursor`, in every tab, and a LoreBase change sends `vectfox_lorebase_book_changed`.
+Each write goes through the exact same code as VectFox's own pages: the Database Browser's Save and Delete for an event, the selection screen's for LoreBase, and the Entity-Lore card's buttons for Entity-Lore. So VectFox's own pages see your change. Every reader of the feed gets an event's edit with a new `cursor`, in every tab, a LoreBase change sends `vectfox_lorebase_book_changed`, and an Entity-Lore one `vectfox_entitylore_changed`.
 
 ### The user says yes first
 
@@ -492,7 +550,7 @@ SillyTavern gives every extension the same access, so VectFox can't tell your ex
 > Lore Organizer wants to change your EventBase events.
 > It can change them until you reload SillyTavern.
 
-VectFox asks once for each kind of change: EventBase's events, and LoreBase's selections, pins, locks and keys, which its question calls "your LoreBase selections, pins, locks and keys". So the user can let your extension sort lorebook entries and still say no to its event edits.
+VectFox asks once for each kind of change: EventBase's events; LoreBase's selections, pins, locks and keys, which its question calls "your LoreBase selections, pins, locks and keys"; and Entity-Lore's characters and entries, "your Entity-Lore characters and their entries". So the user can let your extension sort lorebook entries and still say no to its event edits.
 
 Allow, and every later write of that kind from your extension goes through with no question, until the page reloads. Deny, or closing the question, and that write and every later one of that kind answers `{ ok: false, reason: 'declined' }` right away, with no question. A reload forgets every answer, so after one, your next write asks again.
 
@@ -508,18 +566,20 @@ A GUI in its own browser window never shows the question, as the question opens 
 
 ### Some calls ask every time
 
-3 calls ask every single time, even after Allow:
+Some calls ask every single time, even after Allow:
 - `deleteEvents`, because a delete can't be undone. Its question names how many events go, from which collection, and the first 3 by their summaries.
 - `loreBase.deleteSelection`, for the same reason. It names the book, then asks in the words the selection screen's own Delete uses.
 - `loreBase.writeMissing`, because it can send hundreds of calls to the user's model. Its question names the books, how many calls go to LoreBase's model, and how many entries the embedding model writes vectors for.
+- `entityLore.runNow`, because it writes an entry for every character due, each a few calls to the user's model. Its question names who asks, then asks the Run now question of Entity-Lore's card, with how many entries it writes, catches up and rewrites.
+- `entityLore.writeNow` and `entityLore.catchUp`, on a character whose entry the user edited, because they write over the user's own text. Their question names who asks, then asks what the card's Rewrite anyway and Catch up anyway ask.
 
 The user's answer counts for that one call. And after a Deny of that kind of change, each of them answers `'declined'` right away too, with no question.
 
 ### Suppress all warnings
 
-VectFox has one setting that switches every one of these questions off, deletes and `writeMissing` included: Suppress all warnings. While it's on, every write goes through with no question. A Deny the user already gave still holds, as that's an answer, not a question.
+VectFox has one setting that switches every one of these questions off, deletes, `writeMissing` and `runNow` included: Suppress all warnings. While it's on, every write goes through with no question. A Deny the user already gave still holds, as that's an answer, not a question.
 
-`getSettingsSnapshot()` gives it as `writeQuestionsSuppressed`. So if it's on, you can tell your users that nothing stands between your extension and their events and lorebook selections but your own code.
+`getSettingsSnapshot()` gives it as `writeQuestionsSuppressed`. So if it's on, you can tell your users that nothing stands between your extension and their events, lorebook selections and Entity-Lore entries but your own code.
 
 ### Editing an event
 
@@ -591,11 +651,43 @@ A call that can't be right rejects with a `TypeError`: no `owner` or `bookName`,
 
 Another tab of SillyTavern holding older settings can save over your change, as it can over the user's own edits on VectFox's pages. So change LoreBase from the tab your user works in.
 
+### Changing Entity-Lore
+
+Every `entityLore` write takes `owner`, works on the open chat only, and names a character by its `name`, as `listCharacters` gives it, in any case. Each does what the same button of the Entity-Lore card does, and only for a character whose row shows that button: for any other, it answers `'entitylore-blocked'` and changes nothing.
+
+| Call | What it does | The card's button | The states it takes |
+|---|---|---|---|
+| `lock({ owner, name, isLocked })` | Locks a character, so Entity-Lore leaves its entry as it is, or unlocks it with `isLocked: false` | Lock | `'waiting'`, `'due'`, `'written'`, `'catch-up-due'`, `'rewrite-due'`, `'edited-by-user'` and `'locked'` |
+| `allowAgain({ owner, name })` | Forgets what Entity-Lore decided about the name, so it's counted as new | Allow again | `'deleted-by-user'`, `'not-named'`, `'same-as'` and `'in-lorebook'` |
+| `writeNow({ owner, name })` | Writes a due character's first entry, or writes a written one again from every event naming it | Write now, Rewrite now, Rewrite anyway | `'due'`, `'written'`, `'catch-up-due'`, `'rewrite-due'` and `'edited-by-user'` |
+| `catchUp({ owner, name })` | Catches a written entry up from the events since it was last written | Catch up now, Catch up anyway | `'written'`, `'catch-up-due'` and `'edited-by-user'` |
+| `runNow({ owner })` | Writes every entry due: new ones, catch-ups and rewrites. Asks every time | Run now | Any |
+
+`lock` and `allowAgain` answer `{ ok: true }`. `writeNow`, `catchUp` and `runNow` answer once their run ends, with what it did: `{ ok: true, written, caughtUp, rewritten, failed }`, each a count of entries. `written` counts new entries, and `failed` the entries whose call to the model failed, the console saying why. A due character's first entry starts with the model checking that the name is a character to write, so a `writeNow` can end with `written: 0` and `failed: 0`: read its `state` in `listCharacters`. `runNow` with nothing due asks nothing and answers zeros.
+
+```js
+const answer = await VectFox.entityLore.catchUp({ owner: 'Lore Organizer', name: 'Mira' });
+if (answer.ok) console.log(`${answer.caughtUp} entry caught up`);
+else console.log(`Not caught up: ${answer.reason}`);
+```
+
+Each entry costs calls to LoreBase's model: the entry itself, more for a long story, and LoreBase's keys for it, then the embedding for its vectors. A run writes into the chat's lorebook, which the first entry makes and adds to the chat, so it changes LoreBase too, and you hear `vectfox_lorebase_book_changed` for that book. A run shows on VectFox's progress panel, where the user can stop it: what it wrote by then is counted, the rest isn't.
+
+One run goes at a time, so every `entityLore` write answers `'entitylore-blocked'` while one writes, and so do `writeNow`, `catchUp` and `runNow` while Entity-Lore is off or something it needs is. `lock` and `allowAgain` still go through then, as the card's buttons do. `catchUp` answers `'entitylore-blocked'` too when no event names the character since its entry was last written, and asks the model nothing.
+
+A question waits as long as the user does. So a write answers `'no-chat'` when another chat opened meanwhile, and refuses again if what it was about changed: a character gone answers `'no-character'`, and an entry the user edited while the question waited answers `'entitylore-blocked'`, so their text is never written over without the question about it.
+
+A call that can't be right rejects with a `TypeError`: no `owner`, a `name` that isn't a name on one line, or an `isLocked` that isn't `true` or `false`.
+
+Entity-Lore keeps its record in VectFox's settings, so as with LoreBase, change it from the tab your user works in.
+
 ### When a write says no
 
-Every write works on Qdrant only, where the feed is and where LoreBase keeps its keys and vectors, and answers `'backend-unsupported'` anywhere else. `'no-event'` means the event isn't there anymore, maybe because another tab deleted it, so read the feed again. `'write-failed'` means it didn't get through, like Qdrant being down, the embedding provider failing on an edit, or LoreBase's model not being set yet for keys. The console says why, and asking again in a bit usually works.
+Every `eventBase` and `loreBase` write works on Qdrant only, where the feed is and where LoreBase keeps its keys and vectors, and answers `'backend-unsupported'` anywhere else. An `entityLore` write answers `'entitylore-blocked'` there, as Entity-Lore runs on LoreBase and StoryArc. `'no-event'` means the event isn't there anymore, maybe because another tab deleted it, so read the feed again. `'write-failed'` means it didn't get through, like Qdrant being down, the embedding provider failing on an edit, LoreBase's model not being set yet for keys, or an Entity-Lore run that couldn't save the chat's lorebook. The console says why, and asking again in a bit usually works.
 
 A LoreBase write answers `'busy'`, with no question, while LoreBase writes keys or vectors, so 2 writings never cross. A change to a book's selections answers `'busy'` too while the user has the selection screen open on that book: the screen saves its own view of the selection at the user's next click, and that would undo yours. Keys aren't held back by the screen, as it shows new keys as they come. Ask again once the screen closes or the run ends. `'no-book'`, `'no-selection'`, `'no-entry'` and `'entry-changed'` mean what you named isn't there as you read it, so read again. `'last-selection'` means you asked to delete a book's only selection.
+
+An `entityLore` write answers `'entitylore-blocked'` when Entity-Lore can't do it now, see Changing Entity-Lore, and `'no-character'` when the open chat counts no character by that name, so read `listCharacters` again.
 
 ### What the question doesn't stop
 

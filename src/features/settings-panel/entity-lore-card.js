@@ -7,7 +7,9 @@
  * status line, often out of view; and the open chat's characters, each with its state and the buttons that state
  * offers, Lock among them, a toggle that locks and unlocks its character, searched by name and paged. The switch and the
  * notice are drawn as the page opens, as LoreBase's switch changes and as the chat changes; the characters are read
- * only while the card is shown, again as its tab opens, as the chat changes, as either count is set and as a run ends.
+ * only while the card is shown, again as its tab opens, as the chat changes, as either count is set, and as Entity-Lore
+ * changes (onEntityLoreChange): a run's end, or its record changed by a row's button, StoryArc's Entity tab or the
+ * public API.
  */
 import { getCurrentChatId } from '../../sillytavern/chat.js';
 import { log } from '../../sillytavern/log.js';
@@ -15,10 +17,10 @@ import { confirmPopup } from '../../sillytavern/popup.js';
 import { extension_settings, saveSettingsDebounced } from '../../sillytavern/settings.js';
 import { showSubTab } from '../../shared/gui-dna/gene-behaviours.js';
 import {
-    ENTITY_LORE_ACTION, ENTITY_LORE_FIX_AT, ENTITY_LORE_SETTING, allowEntityLoreAgain, catchUpEntityLoreEntryNow, catchUpEveryEventsOf,
-    entityLoreBlocker, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup, entityLoreNoticeMarkup, entityLoreProblemMarkup,
-    isEntityLoreOn, isSwitchGatedBy, lastEntityLoreRun, lockEntityLoreCharacter, onEntityLoreRunEnded, readEntityLoreCharacters,
-    runEntityLoreNow, writeAtEventsOf, writeEntityLoreEntryNow,
+    ENTITY_LORE_ACTION, ENTITY_LORE_FIX_AT, ENTITY_LORE_SETTING, allowEntityLoreAgain, anywayQuestionOf, catchUpEntityLoreEntryNow,
+    catchUpEveryEventsOf, entityLoreBlocker, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup, entityLoreNoticeMarkup,
+    entityLoreProblemMarkup, isEntityLoreOn, isSwitchGatedBy, lastEntityLoreRun, lockEntityLoreCharacter, onEntityLoreChange,
+    onEntityLoreRunEnded, readEntityLoreCharacters, runEntityLoreNow, writeAtEventsOf, writeEntityLoreEntryNow,
 } from '../entity-lore/index.js';
 import { filterEntities } from '../eventbase/index.js';
 import { editLoreBookEntry, onLoreBaseSwitchChange } from '../lorebase/index.js';
@@ -150,16 +152,6 @@ async function turnEntityLore(isOn) {
     if (isOn) await runNow({ isTurningOn: true });
 }
 
-const REWRITE_ANYWAY_LINES = name => [
-    { icon: 'fa-user-pen', text: 'Rewrite this entry anyway?' },
-    { name },
-    { text: 'You edited it. It is written again from the entry as you left it and from their events, in new words.' },
-];
-const CATCH_UP_ANYWAY_LINES = name => [
-    { icon: 'fa-user-pen', text: 'Catch up this entry anyway?' },
-    { name },
-    { text: 'You edited it. It is written again from the entry as you left it and the events since it was last written, in new words.' },
-];
 // The actions that write or rewrite a row's entry, and those that catch it up.
 const WRITE_ACTIONS = new Set([ENTITY_LORE_ACTION.write, ENTITY_LORE_ACTION.rewrite, ENTITY_LORE_ACTION.rewriteAnyway]);
 const CATCH_UP_ACTIONS = new Set([ENTITY_LORE_ACTION.catchUp, ENTITY_LORE_ACTION.catchUpAnyway]);
@@ -180,19 +172,18 @@ async function runAction({ entityLoreAction: action, name, uid, fixAt }) {
         if (await editLoreBookEntry(card.characters.bookName, uid)) await readCharacters();
         return;
     }
+    // Allow again and Lock read the characters again through Entity-Lore's change once the record is saved.
     if (action === ENTITY_LORE_ACTION.allowAgain) {
         showRowMessage((await allowEntityLoreAgain(name)).problem);
-        await readCharacters();
         return;
     }
     if (action === ENTITY_LORE_ACTION.lock || action === ENTITY_LORE_ACTION.unlock) {
         const row = card.characters?.states?.find(each => each.name === name) ?? { name, otherNames: [] };
         showRowMessage((await lockEntityLoreCharacter(row, action === ENTITY_LORE_ACTION.lock)).problem);
-        await readCharacters();
         return;
     }
-    if (action === ENTITY_LORE_ACTION.rewriteAnyway && !await confirmPopup(REWRITE_ANYWAY_LINES(name), { okButton: 'Rewrite' })) return;
-    if (action === ENTITY_LORE_ACTION.catchUpAnyway && !await confirmPopup(CATCH_UP_ANYWAY_LINES(name), { okButton: 'Catch up' })) return;
+    const anyway = anywayQuestionOf(action, name);
+    if (anyway && !await confirmPopup(anyway.lines, { okButton: anyway.okButton })) return;
     if (WRITE_ACTIONS.has(action)) showRowMessage((await writeEntityLoreEntryNow(name)).problem);
     if (CATCH_UP_ACTIONS.has(action)) showRowMessage((await catchUpEntityLoreEntryNow(name)).problem);
 }
@@ -207,7 +198,7 @@ function readAfterCountChange() {
 
 /**
  * Wire the card: its switch, its two counts, Run now, its buttons, the search, the opening of its tab, LoreBase's
- * switch and each run's end. Called once, as the panel is mounted.
+ * switch, each run's end and each change of Entity-Lore. Called once, as the panel is mounted.
  * @param {object} settings - VectFox settings
  */
 export function bindEntityLoreCard(settings) {
@@ -242,6 +233,8 @@ export function bindEntityLoreCard(settings) {
     onEntityLoreRunEnded(() => {
         card.message = null;
         paintStatus();
+    });
+    onEntityLoreChange(() => {
         if (isCardShown()) void readCharacters();
     });
     paintStanding();

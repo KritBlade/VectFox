@@ -90,6 +90,7 @@ vi.mock('../src/features/reply-lore/index.js', () => ({
 }));
 vi.mock('../src/features/public-api/index.js', () => ({
     announceCollectionInUseChanged: vi.fn(),
+    announceEntityLoreChanged: vi.fn(),
     announceEventBaseEventsRemoved: vi.fn(),
     announceEventBaseRunEnded: vi.fn(),
     announceLlmCallFinished: vi.fn(),
@@ -116,6 +117,7 @@ vi.mock('../src/features/entity-lore/index.js', () => ({
     ENTITY_LORE_SETTING: { enabled: 'entity_lore_enabled', writeAtEvents: 'entity_lore_write_at_events', catchUpEveryEvents: 'entity_lore_catch_up_every_events' },
     CATCH_UP_EVERY_EVENTS: { default: 30 },
     WRITE_AT_EVENTS: { default: 10 },
+    onEntityLoreChange: vi.fn(),
     onEntityNameSplit: vi.fn(),
     onEntityNamesMerged: vi.fn(),
     onEventBaseRunEnded: vi.fn(),
@@ -314,6 +316,19 @@ describe("LoreBase's changed books at start-up", () => {
         const { onLoreBookChange } = await import('../src/features/lorebase/index.js');
         const { announceLoreBookChanged } = await import('../src/features/public-api/index.js');
         expect(onLoreBookChange).toHaveBeenCalledWith(announceLoreBookChanged);
+    });
+});
+
+describe("Entity-Lore's changes at start-up", () => {
+    beforeEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it("hands Entity-Lore's notification of a changed chat the public API's announcement, which sends it on as vectfox_entitylore_changed", async () => {
+        await loadPage({});
+        const { onEntityLoreChange } = await import('../src/features/entity-lore/index.js');
+        const { announceEntityLoreChanged } = await import('../src/features/public-api/index.js');
+        expect(onEntityLoreChange).toHaveBeenCalledWith(announceEntityLoreChanged);
     });
 });
 

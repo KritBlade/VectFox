@@ -125,6 +125,8 @@ vi.mock('../src/features/lorebase/index.js', async () => {
     };
 });
 // SillyTavern's popup: each question kept with its lines as the dialog shows them.
+// Entity-Lore, none of whose calls this file makes: its buttons' names, which the entityLore group reads as it loads.
+vi.mock('../src/features/entity-lore/index.js', async () => ({ ENTITY_LORE_ACTION: (await import('../src/features/entity-lore/entity-lore-ui.js')).ENTITY_LORE_ACTION }));
 vi.mock('../src/sillytavern/popup.js', () => ({
     confirmPopup: (lines, options) => new Promise((resolve) => {
         const text = lines.map(line => (line.parts ? line.parts.map(part => part.text ?? part.name).join('') : [line.text, line.name].filter(Boolean).join(' ')));

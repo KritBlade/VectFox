@@ -35,6 +35,9 @@
  *     character: the name check is told, and reads a same_as between them as named; each with no model call and
  *     whatever is switched off, after a run under way ends, in order; a split changes nothing for a name the name check
  *     matched; a failed Allow again says why,
+ *   - each change of a chat's Entity-Lore is told with the chat's UUID: a run's end, whatever it wrote, and Lock, Allow
+ *     again, a merge and a split once the record is saved, none for a change refused; a listener stopped hears no
+ *     more, and one that throws is logged, the others still told; and whether a run writes is said while it does,
  *   - the changes to the record made outside a run go one at a time, Lock's too, and a run reads the record once they
  *     are made,
  *   - the name check is shown the titles of the chat's other books, and a name it says is another name of one's
@@ -54,10 +57,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const host = vi.hoisted(() => ({
     settings: {}, chatId: '', worldNames: [], books: {}, collectionMeta: {}, events: [], merges: {}, chatBooks: [], characters: [],
     selections: {}, chatChangeHandlers: new Set(), isYes: true, isLoreBaseWriting: false, inUseCollectionId: '', ask: null, loreBaseKeys: {},
+    chatMetadata: { integrity: 'harbor-uuid' },
 }));
 
 vi.mock('../src/sillytavern/log.js', () => ({ log: { warn: vi.fn(), error: vi.fn(), lifecycle: vi.fn(), verbose: vi.fn() } }));
-vi.mock('../src/sillytavern/chat.js', () => ({ getContext: () => ({ name1: 'Wren' }), getCurrentChatId: () => host.chatId }));
+// The open chat's metadata, its UUID the one the change listeners are told.
+vi.mock('../src/sillytavern/chat.js', () => ({ getContext: () => ({ name1: 'Wren' }), getCurrentChatId: () => host.chatId, chat_metadata: host.chatMetadata }));
 vi.mock('../src/sillytavern/events.js', () => ({
     event_types: { CHAT_CHANGED: 'chat_id_changed' },
     eventSource: { on: vi.fn((_name, handler) => host.chatChangeHandlers.add(handler)), removeListener: vi.fn((_name, handler) => host.chatChangeHandlers.delete(handler)) },
@@ -176,8 +181,8 @@ const { readChatStoryEvents } = await import('../src/features/eventbase/index.js
 const { selectedUidsOf } = await import('../src/features/lorebase/lorebase-selections-core.js');
 const { addLoreBookToChat, regenerateKeysOfEntries, saveEntryWithVectors, setNamesInLoreBaseKeys, writeMissing } = await import('../src/features/lorebase/index.js');
 const {
-    allowEntityLoreAgain, catchUpEntityLoreEntryNow, lastEntityLoreRun, lockEntityLoreCharacter, onEntityLoreRunEnded, onEntityNameSplit, onEntityNamesMerged,
-    onEventBaseRunEnded, readEntityLoreCharacters, runEntityLoreNow, writeEntityLoreEntryNow,
+    allowEntityLoreAgain, catchUpEntityLoreEntryNow, isEntityLoreWriting, lastEntityLoreRun, lockEntityLoreCharacter, onEntityLoreChange, onEntityLoreRunEnded,
+    onEntityNameSplit, onEntityNamesMerged, onEventBaseRunEnded, readEntityLoreCharacters, runEntityLoreNow, writeEntityLoreEntryNow,
 } = await import('../src/features/entity-lore/index.js');
 const { entryContentHash } = await import('../src/features/entity-lore/entity-lore-core.js');
 
@@ -493,10 +498,10 @@ describe('a run (§4.2 to §4.6)', () => {
 });
 
 describe('Run now (§4.1)', () => {
-    it('asks how many it writes, then writes every one; no writes nothing', async () => {
+    it('asks how many it writes, then writes every one, answering what it wrote; no writes nothing', async () => {
         host.events = ['Ash', 'Bryn', 'Cole', 'Dara', 'Esme', 'Finn', 'Gale'].flatMap((name, index) => eventsNaming(name, 10 + index));
         host.isYes = false;
-        expect(await runEntityLoreNow()).toEqual({ problem: null });
+        expect(await runEntityLoreNow()).toEqual({ problem: null, isDeclined: true });
         const [question, buttons] = confirmPopup.mock.calls[0];
         expect(question[0].parts).toEqual([{ text: 'Write lorebook entries for ' }, { name: '7' }, { text: ' characters' }, { text: '?' }]);
         expect(question[1].parts).toEqual([{ text: "One entry per character, from the story's events about them, into a new lorebook for this chat, " }, { name: BOOK }, { text: '.' }]);
@@ -504,8 +509,26 @@ describe('Run now (§4.1)', () => {
         expect(host.ask).not.toHaveBeenCalled();
 
         host.isYes = true;
-        await runEntityLoreNow();
+        expect(await runEntityLoreNow()).toEqual({
+            problem: null,
+            outcome: { text: '7 entries written', isClean: true, written: 7, caughtUp: 0, rewritten: 0, failed: 0, bookProblem: null },
+        });
         expect(createLorebookEntry).toHaveBeenCalledTimes(7);
+    });
+
+    it('asks through the asker it is given, in place of its popup, with the same question; a no runs nothing', async () => {
+        host.events = ['Ash', 'Bryn'].flatMap((name, index) => eventsNaming(name, 10 + index));
+        const askToRun = vi.fn(async () => false);
+        expect(await runEntityLoreNow({ askToRun })).toEqual({ problem: null, isDeclined: true });
+        const [question, buttons] = askToRun.mock.calls[0];
+        expect(question[0].parts).toEqual([{ text: 'Write lorebook entries for ' }, { name: '2' }, { text: ' characters' }, { text: '?' }]);
+        expect(buttons).toEqual({ okButton: 'Write', isCostly: true });
+        expect(confirmPopup).not.toHaveBeenCalled();
+        expect(host.ask).not.toHaveBeenCalled();
+
+        askToRun.mockResolvedValueOnce(true);
+        expect((await runEntityLoreNow({ askToRun })).outcome).toMatchObject({ written: 2, failed: 0 });
+        expect(confirmPopup).not.toHaveBeenCalled();
     });
 
     it('asks about the catch-ups alone, with Catch up, and the rewrites alone, with Rewrite, when no new entry is due', async () => {
@@ -571,7 +594,10 @@ describe("the card's rows (§3)", () => {
 
     it("writes one due character's entry now, after the name check on that name alone", async () => {
         host.events = [...eventsNaming('Tamsin', 12), ...eventsNaming('Ash', 15)];
-        expect(await writeEntityLoreEntryNow('tamsin')).toEqual({ problem: null });
+        expect(await writeEntityLoreEntryNow('tamsin')).toEqual({
+            problem: null,
+            outcome: { text: '1 entry written', isClean: true, written: 1, caughtUp: 0, rewritten: 0, failed: 0, bookProblem: null },
+        });
         expect(checkedNames()).toEqual(['Tamsin']);
         expect(createLorebookEntry.mock.calls.map(([, fields]) => fields.comment)).toEqual(['Tamsin']);
         expect(record().entries.Ash).toBeUndefined();
@@ -613,14 +639,17 @@ describe("the card's rows (§3)", () => {
             Tamsin: { state: 'written', uid: '0', writtenAtEvents: 12, lastReadEventSortKey: host.events[11].timeline_sort_key, contentHash: entryContentHash('Tamsin trades salt.') },
             Hollis: { state: 'written', uid: '1', writtenAtEvents: 10, lastReadEventSortKey: host.events[23].timeline_sort_key, contentHash: entryContentHash('Hollis sells maps.') },
         } } };
-        expect(await catchUpEntityLoreEntryNow('Tamsin')).toEqual({ problem: null });
+        expect(await catchUpEntityLoreEntryNow('Tamsin')).toEqual({
+            problem: null,
+            outcome: { text: '0 entries written, 1 caught up', isClean: true, written: 0, caughtUp: 1, rewritten: 0, failed: 0, bookProblem: null },
+        });
         const catchUp = host.ask.mock.calls.at(-1)[0][1].content;
         expect(catchUp.match(/^- #(\d+): /gmu).map(line => Number(line.slice(3, -2)))).toEqual([host.events[12].timeline_sort_key, host.events[13].timeline_sort_key]);
         expect(catchUp).toContain("Tamsin's entry as it stands:\n\nTamsin trades salt.");
         expect(record().entries.Tamsin).toMatchObject({ writtenAtEvents: 14, lastReadEventSortKey: host.events[13].timeline_sort_key });
         expect(lastEntityLoreRun()).toEqual({ chatId: CHAT_ID, text: '0 entries written, 1 caught up', isClean: true });
 
-        expect(await catchUpEntityLoreEntryNow('Hollis')).toEqual({ problem: null });
+        expect((await catchUpEntityLoreEntryNow('Hollis')).outcome).toMatchObject({ caughtUp: 1, failed: 0 });
         const edited = host.ask.mock.calls.at(-1)[0][1].content;
         expect(edited).toContain("Hollis's entry as it stands:\n\nHollis sells maps, as the user wrote.");
         expect(edited.match(/^- #\d+: /gmu)).toHaveLength(2);
@@ -634,15 +663,15 @@ describe("the card's rows (§3)", () => {
         host.collectionMeta[REGISTRY_KEY] = { entityLore: { bookName: BOOK, entries: { Tamsin: tamsin } } };
         expect(await catchUpEntityLoreEntryNow('Tamsin')).toEqual({ problem: 'No event names Tamsin since their entry was last written.' });
         host.collectionMeta[REGISTRY_KEY] = { entityLore: { bookName: BOOK, entries: { Tamsin: { ...tamsin, lastReadEventSortKey: host.events[9].timeline_sort_key, namesChangedBy: 'merge' } } } };
-        expect(await catchUpEntityLoreEntryNow('Tamsin')).toEqual({ problem: null });
+        expect(await catchUpEntityLoreEntryNow('Tamsin')).toEqual({ problem: null, outcome: null });
         expect(host.ask).not.toHaveBeenCalled();
         expect(progressTracker.show).not.toHaveBeenCalled();
     });
 
     it('writes nothing for a name in no state a button writes, and says why while Entity-Lore cannot run', async () => {
         host.events = [...eventsNaming('Tamsin', 4), ...eventsNaming('Wren', 11)];
-        expect(await writeEntityLoreEntryNow('Tamsin')).toEqual({ problem: null });
-        expect(await writeEntityLoreEntryNow('Wren')).toEqual({ problem: null });
+        expect(await writeEntityLoreEntryNow('Tamsin')).toEqual({ problem: null, outcome: null });
+        expect(await writeEntityLoreEntryNow('Wren')).toEqual({ problem: null, outcome: null });
         expect(host.ask).not.toHaveBeenCalled();
         expect(progressTracker.show).not.toHaveBeenCalled();
         host.settings.lorebase_enabled = false;
@@ -708,6 +737,49 @@ describe("the card's rows (§3)", () => {
         expect(ended).toHaveBeenCalledTimes(1);
         expect(lastEntityLoreRun()).toBe(before);
     });
+
+    it("tells each change of the chat's Entity-Lore with its UUID: a run's end, Lock and Allow again, none for a change refused, and none once stopped; and says while a run writes", async () => {
+        const heard = vi.fn();
+        const stop = onEntityLoreChange(heard);
+        host.events = [...eventsNaming('Tamsin', 4), ...eventsNaming('the ferryman', 12)];
+        host.collectionMeta[REGISTRY_KEY] = { entityLore: { bookName: '', entries: { 'The Ferryman': { state: 'not_named' } } } };
+        await runAfterEventBase();
+        expect(heard.mock.calls).toEqual([['harbor-uuid']]);
+        await lockEntityLoreCharacter({ name: 'Tamsin', otherNames: [] }, true);
+        await allowEntityLoreAgain('the ferryman');
+        expect(heard.mock.calls).toEqual([['harbor-uuid'], ['harbor-uuid'], ['harbor-uuid']]);
+
+        // A run held at its name check: it writes, and a Lock then is refused, telling nothing.
+        let release;
+        const held = new Promise((resolve) => { release = resolve; });
+        host.ask = vi.fn(async () => { await held; return JSON.stringify({ names: [] }); });
+        expect(isEntityLoreWriting()).toBe(false);
+        onEventBaseRunEnded({ collectionId: 'harbor-collection', eventsAdded: 1 });
+        await vi.waitFor(() => expect(host.ask).toHaveBeenCalled());
+        expect(isEntityLoreWriting()).toBe(true);
+        expect((await lockEntityLoreCharacter({ name: 'Tamsin', otherNames: [] }, false)).problem).toBe('Entity-Lore is writing already; the progress panel shows it.');
+        expect(heard).toHaveBeenCalledTimes(3);
+        release();
+        await settle();
+        expect(isEntityLoreWriting()).toBe(false);
+        expect(heard).toHaveBeenCalledTimes(4);
+
+        stop();
+        await lockEntityLoreCharacter({ name: 'Tamsin', otherNames: [] }, false);
+        expect(heard).toHaveBeenCalledTimes(4);
+    });
+
+    it('logs a change listener that throws, the others still told', async () => {
+        const failure = new Error('the card was taken down');
+        const stopThrowing = onEntityLoreChange(() => { throw failure; });
+        const heard = vi.fn();
+        const stop = onEntityLoreChange(heard);
+        await lockEntityLoreCharacter({ name: 'Tamsin', otherNames: [] }, true);
+        stopThrowing();
+        stop();
+        expect(heard.mock.calls).toEqual([['harbor-uuid']]);
+        expect(log.warn).toHaveBeenCalledWith("[VectFox-EntityLore] A listener to Entity-Lore's changes failed:", failure);
+    });
 });
 
 describe("names merged or split on StoryArc's Entity tab, and a matched name allowed again (D14, D17)", () => {
@@ -734,6 +806,21 @@ describe("names merged or split on StoryArc's Entity tab, and a matched name all
         host.merges = { Tamsin: ['Marrow'] };
         const { states } = await readEntityLoreCharacters(host.settings);
         expect(states.map(({ name, state }) => [name, state])).toEqual([['Tamsin', 'rewrite_due']]);
+    });
+
+    it("tell the change listeners with the chat's UUID once the record is saved, a merge and a split each", async () => {
+        const heard = vi.fn();
+        const stop = onEntityLoreChange(heard);
+        bookOf([{ uid: 0, comment: 'Tamsin', key: ['Tamsin'], content: entryAbout('Tamsin') }]);
+        host.collectionMeta[REGISTRY_KEY] = { entityLore: { bookName: BOOK, entries: { Tamsin: writtenAs('Tamsin', 0) } } };
+        onEntityNamesMerged(MERGE);
+        await settle();
+        expect(heard.mock.calls).toEqual([['harbor-uuid']]);
+        onEntityNameSplit(SPLIT);
+        await settle();
+        stop();
+        expect(heard.mock.calls).toEqual([['harbor-uuid'], ['harbor-uuid']]);
+        expect(record().entries.Tamsin.namesChangedBy).toBe('split');
     });
 
     it("rewrite a merged entity's entry at the next run from the entry as it stands, with every name's events", async () => {

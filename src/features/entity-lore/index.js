@@ -4,23 +4,27 @@
 // grows, or rewritten from their whole story.
 // src/index.js tells it of each EventBase run that ends (onEventBaseRunEnded), after which it writes at most 5 entries,
 // and of names merged on StoryArc's Entity tab (onEntityNamesMerged), which make an entry under any of them the kept name's,
-// or split off there (onEntityNameSplit), which has the entity's entry written afresh without that name.
+// or split off there (onEntityNameSplit), which has the entity's entry written afresh without that name; and hands each
+// change of a chat's Entity-Lore (onEntityLoreChange) to the public API, which sends it on.
 // The WorldInfo page's Entity-Lore card turns it on, sets its two counts, runs it now (runEntityLoreNow), and lists the
 // open chat's characters (readEntityLoreCharacters), each row drawn here (entity-lore-ui.js) with its state and the
-// buttons that state offers: one entry written or rewritten now (writeEntityLoreEntryNow) or caught up now
-// (catchUpEntityLoreEntryNow), Allow again (allowEntityLoreAgain), Lock and Unlock (lockEntityLoreCharacter). It runs
-// while its switch, StoryArc mode and LoreBase are on (entityLoreBlocker), and imports EventBase and LoreBase through
-// their barrels, neither of which imports it.
+// buttons that state offers (entityLoreRowActions): one entry written or rewritten now (writeEntityLoreEntryNow) or
+// caught up now (catchUpEntityLoreEntryNow), Allow again (allowEntityLoreAgain), Lock and Unlock
+// (lockEntityLoreCharacter). The public API's `entityLore` calls take the same functions, and the same buttons a
+// character's state offers. It runs while its switch, StoryArc mode and LoreBase are on (entityLoreBlocker,
+// entityLoreProblem), and imports EventBase and LoreBase through their barrels, neither of which imports it.
 //
 // Re-exports only. Code outside this folder imports the feature here, never its files (.dependency-cruiser.cjs).
 export {
-    allowEntityLoreAgain, catchUpEntityLoreEntryNow, entityLoreBlocker, lastEntityLoreRun, lockEntityLoreCharacter, onEntityLoreRunEnded,
-    onEntityNameSplit, onEntityNamesMerged, onEventBaseRunEnded, readEntityLoreCharacters, runEntityLoreNow, writeEntityLoreEntryNow,
+    allowEntityLoreAgain, catchUpEntityLoreEntryNow, entityLoreBlocker, entityLoreProblem, isEntityLoreWriting, lastEntityLoreRun,
+    lockEntityLoreCharacter, onEntityLoreChange, onEntityLoreRunEnded, onEntityNameSplit, onEntityNamesMerged, onEventBaseRunEnded,
+    readEntityLoreCharacters, runEntityLoreNow, writeEntityLoreEntryNow,
 } from './entity-lore.js';
 export {
-    CATCH_UP_EVERY_EVENTS, ENTITY_LORE_FIX_AT, ENTITY_LORE_SETTING, WRITE_AT_EVENTS, catchUpEveryEventsOf, isEntityLoreOn, writeAtEventsOf,
+    CATCH_UP_EVERY_EVENTS, ENTITY_LORE_FIX_AT, ENTITY_LORE_SETTING, ENTITY_STATE, WRITE_AT_EVENTS, catchUpEveryEventsOf, isEntityLoreOn,
+    isSameName, writeAtEventsOf,
 } from './entity-lore-core.js';
 export {
-    ENTITY_LORE_ACTION, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup, entityLoreNoticeMarkup, entityLoreProblemMarkup,
-    isSwitchGatedBy,
+    ENTITY_LORE_ACTION, anywayQuestionOf, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup, entityLoreNoticeMarkup,
+    entityLoreProblemMarkup, entityLoreRowActions, isSwitchGatedBy,
 } from './entity-lore-ui.js';

@@ -31,6 +31,8 @@ vi.mock('../src/sillytavern/chat.js', () => ({ getContext: () => host.context, g
 vi.mock('../src/sillytavern/settings.js', () => ({ extension_settings: {} }));
 vi.mock('../src/features/eventbase/index.js', () => ({ openChatCollectionInUse: () => ({ chatId: null, collectionId: null }), readEventFeed: vi.fn() }));
 // The public API's writes, which these tests never make, ask in SillyTavern's popup and name a collection as the Database Browser does.
+// Entity-Lore, none of whose calls this file makes: its buttons' names, which the entityLore group reads as it loads.
+vi.mock('../src/features/entity-lore/index.js', async () => ({ ENTITY_LORE_ACTION: (await import('../src/features/entity-lore/entity-lore-ui.js')).ENTITY_LORE_ACTION }));
 vi.mock('../src/sillytavern/popup.js', () => ({ confirmPopup: vi.fn() }));
 vi.mock('../src/features/collections/index.js', () => ({ collectionNameOf: vi.fn() }));
 vi.mock('../src/features/lorebase/index.js', () => ({

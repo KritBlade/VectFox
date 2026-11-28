@@ -11,7 +11,8 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-    PUBLIC_WRITE_GROUPS, createWriteQuestions, deleteEventsQuestionOf, deleteSelectionQuestionOf, groupQuestionOf, writeMissingQuestionOf, writeOwnerOf,
+    PUBLIC_WRITE_GROUPS, createWriteQuestions, deleteEventsQuestionOf, deleteSelectionQuestionOf, entityLoreQuestionOf, groupQuestionOf, writeMissingQuestionOf,
+    writeOwnerOf,
 } from '../src/features/public-api/public-api-questions-core.js';
 import { deleteSelectionLines } from '../src/features/lorebase/lorebase-selection-markup.js';
 
@@ -258,7 +259,47 @@ describe("LoreBase's group", () => {
             'Lore Organizer wants to change your EventBase events.',
             'Lore Organizer wants to change your LoreBase selections, pins, locks and keys.',
         ]);
-        expect(PUBLIC_WRITE_GROUPS.map(group => group.id)).toEqual(['lorebase', 'eventbase']);
+        expect(PUBLIC_WRITE_GROUPS.map(group => group.id)).toEqual(['lorebase', 'entitylore', 'eventbase']);
+    });
+});
+
+describe("Entity-Lore's group", () => {
+    it("asks its own question, apart from LoreBase's and EventBase's, naming Entity-Lore's characters and their entries", async () => {
+        const user = userAnswering(true);
+        const questions = questionsFor(user);
+        await questions.mayWrite('Lore Organizer', 'lorebase');
+        user.answer = false;
+
+        expect(await questions.mayWrite('Lore Organizer', 'entitylore')).toBe(false);
+        expect(await questions.mayWrite('Lore Organizer', 'lorebase')).toBe(true);
+        expect(user.asked.map(question => question.text[0])).toEqual([
+            'Lore Organizer wants to change your LoreBase selections, pins, locks and keys.',
+            'Lore Organizer wants to change your Entity-Lore characters and their entries.',
+        ]);
+    });
+});
+
+describe("a question Entity-Lore asks, asked for another extension", () => {
+    const RUN_NOW_LINES = [{ text: 'Write lorebook entries for 2 characters?' }, { text: "They go into this chat's lorebook." }];
+
+    it("names the extension and what it wants Entity-Lore to do, then Entity-Lore's own lines and action, opening on Cancel as it costs", () => {
+        const question = entityLoreQuestionOf('Lore Organizer', { wants: 'run now', lines: RUN_NOW_LINES, okButton: 'Write' });
+
+        expect(question.lines.map(lineText)).toEqual([
+            'Lore Organizer wants Entity-Lore to run now.',
+            'Write lorebook entries for 2 characters?',
+            "They go into this chat's lorebook.",
+        ]);
+        expect(question).toMatchObject({ okButton: 'Write', cancelButton: 'Cancel', isCostly: true });
+        expect(question.isDestructive).toBeUndefined();
+    });
+
+    it("opens as a destructive question for one that writes over the user's own text", () => {
+        const question = entityLoreQuestionOf('Lore Organizer', { wants: 'rewrite an entry you edited', lines: [{ text: 'Rewrite this entry anyway?' }], okButton: 'Rewrite', isDestructive: true });
+
+        expect(question.lines.map(lineText)).toEqual(['Lore Organizer wants Entity-Lore to rewrite an entry you edited.', 'Rewrite this entry anyway?']);
+        expect(question).toMatchObject({ okButton: 'Rewrite', cancelButton: 'Cancel', isDestructive: true });
+        expect(question.isCostly).toBeUndefined();
     });
 });
 

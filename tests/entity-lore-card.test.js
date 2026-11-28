@@ -8,15 +8,16 @@
  * Guards that:
  *   - the switch shows as saved, disabled while StoryArc or LoreBase keeps it off, free while it is on, with the notice;
  *     turning it on saves it and asks Run now's question, saying nothing when nothing is due,
- *   - the characters are read only while the card is shown, again as its tab opens, and drawn with the book line,
- *     searched by name and paged,
+ *   - the characters are read only while the card is shown, again as its tab opens and as Entity-Lore changes, through
+ *     the card or outside it, as the public API changes it, and drawn with the book line, searched by name and paged,
  *   - each row's button does what its state offers: Write now and Rewrite now write that entry, Catch up now catches it
  *     up, Rewrite anyway and Catch up anyway ask first, Allow again forgets the name, Lock locks the row's character and,
  *     pressed once locked, unlocks it, Open entry opens LoreBase's editor,
- *     each reading the characters again; one
+ *     each reading the characters again, Allow again and Lock through Entity-Lore's change; one
  *     that did nothing says why in a toast as well as on the status line, which sits above the rows, often out of view,
  *   - the notice's button opens the StoryArc page or the Main tab,
- *   - the status line says why a button did nothing, else this chat's last run, and a run's end reads the rows again.
+ *   - the status line says why a button did nothing, else this chat's last run, which a run's end shows, and the change
+ *     Entity-Lore tells at a run's end reads the rows again.
  *
  * Names are made up and match no story.
  */
@@ -26,6 +27,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const host = vi.hoisted(() => ({
     settings: {}, chatId: 'Harbor Tales - 2026-01-01', characters: null, lastRun: null, runEnded: null, loreBaseSwitchChanged: null,
     isYes: true, isEntrySaved: true,
+    // The card's listener to Entity-Lore's changes, which Allow again and Lock tell once they save the record.
+    entityLoreChanged: null,
 }));
 
 vi.mock('../src/sillytavern/chat.js', () => ({ getCurrentChatId: () => host.chatId }));
@@ -48,9 +51,15 @@ vi.mock('../src/features/entity-lore/index.js', async () => {
     return {
         ...core,
         ...ui,
-        allowEntityLoreAgain: vi.fn(async () => ({ problem: null })),
+        allowEntityLoreAgain: vi.fn(async () => {
+            host.entityLoreChanged?.('harbor-uuid');
+            return { problem: null };
+        }),
         catchUpEntityLoreEntryNow: vi.fn(async () => ({ problem: null })),
-        lockEntityLoreCharacter: vi.fn(async () => ({ problem: null })),
+        lockEntityLoreCharacter: vi.fn(async () => {
+            host.entityLoreChanged?.('harbor-uuid');
+            return { problem: null };
+        }),
         entityLoreBlocker: settings => core.entityLoreBlocker({
             loreBaseReason: settings.lorebase_enabled ? null : 'Use LoreBase is off.',
             isLoreBaseSwitchedOn: settings.lorebase_enabled === true,
@@ -59,6 +68,10 @@ vi.mock('../src/features/entity-lore/index.js', async () => {
         }),
         lastEntityLoreRun: () => host.lastRun,
         onEntityLoreRunEnded: (listener) => { host.runEnded = listener; },
+        onEntityLoreChange: (listener) => {
+            host.entityLoreChanged = listener;
+            return () => {};
+        },
         readEntityLoreCharacters: vi.fn(async () => host.characters),
         runEntityLoreNow: vi.fn(async () => ({ problem: 'No entry is due now.', isNothingDue: true })),
         writeEntityLoreEntryNow: vi.fn(async () => ({ problem: null })),
@@ -166,6 +179,19 @@ describe('the switch and the notice', () => {
 });
 
 describe('the characters', () => {
+    it('are read again as Entity-Lore changes outside the card, as the public API changes it, only while the card is shown', async () => {
+        host.entityLoreChanged('harbor-uuid');
+        await settle();
+        expect(readEntityLoreCharacters).not.toHaveBeenCalled();
+
+        showCard();
+        host.characters.states[0] = character('Tamsin', 'locked');
+        host.entityLoreChanged('harbor-uuid');
+        await settle();
+        expect(readEntityLoreCharacters).toHaveBeenCalledTimes(1);
+        expect(buttonFor('Tamsin', "Lock: Entity-Lore leaves this character's entry as it is").getAttribute('aria-pressed')).toBe('true');
+    });
+
     it('are read only while the card is shown, and again as its tab opens', async () => {
         refreshEntityLoreCard();
         expect(readEntityLoreCharacters).not.toHaveBeenCalled();
@@ -313,7 +339,7 @@ describe("a row's buttons", () => {
 });
 
 describe('the status line', () => {
-    it("says why a button did nothing, else this chat's last run, and reads the rows again as a run ends", async () => {
+    it("says why a button did nothing, else this chat's last run, and reads the rows again as Entity-Lore tells a run's end", async () => {
         host.lastRun = { chatId: 'Another Chat', text: '2 entries written', isClean: true };
         refreshEntityLoreCard();
         expect(status().hidden).toBe(true);
@@ -332,6 +358,9 @@ describe('the status line', () => {
         host.runEnded();
         await settle();
         expect(status().textContent).toBe('Last run: 1 entry written, 1 failed (see the console).');
-        expect(readEntityLoreCharacters).toHaveBeenCalled();
+        expect(readEntityLoreCharacters).not.toHaveBeenCalled();
+        host.entityLoreChanged('harbor-uuid');
+        await settle();
+        expect(readEntityLoreCharacters).toHaveBeenCalledTimes(1);
     });
 });

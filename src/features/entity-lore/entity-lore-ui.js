@@ -14,7 +14,10 @@
  * this chat. Where Entity-Lore would write the character, and once it is
  * locked, Lock is a toggle whose padlock shows which: open in the success
  * ink, or closed and pressed. A button carries data-entity-lore-action, and a
- * row's its character's name and entry uid. Pure: builds strings.
+ * row's its character's name and entry uid. What each state's row offers is
+ * one table (entityLoreRowActions), which the public API's writes on a
+ * character take too, as they ask the question before Rewrite anyway or Catch
+ * up anyway (anywayQuestionOf). Pure: builds strings.
  * ============================================================================
  */
 
@@ -133,7 +136,7 @@ const catchUpButton = (row, action = ENTITY_LORE_ACTION.catchUp) => button({
 const rewriteButton = (row, action = ENTITY_LORE_ACTION.rewrite) => button({
     text: action === ENTITY_LORE_ACTION.rewriteAnyway ? 'Rewrite anyway' : 'Rewrite now', icon: 'fa-rotate', data: actionData(row, action),
 });
-const allowAgainButton = row => [button({ text: 'Allow again', icon: 'fa-rotate-left', data: actionData(row, ENTITY_LORE_ACTION.allowAgain) })];
+const allowAgainButton = row => button({ text: 'Allow again', icon: 'fa-rotate-left', data: actionData(row, ENTITY_LORE_ACTION.allowAgain) });
 // Lock, a toggle whose padlock shows the character's state (D16): open, in the success ink, while Entity-Lore writes its
 // entry; closed and pressed once it is locked, when pressing it unlocks. Its title, the toggle's name, stays the same, as
 // aria-pressed says which.
@@ -148,26 +151,71 @@ const lockToggle = row => {
     });
 };
 
-// Each state's buttons (§3's table); a state with none is left out. An entry due to be rewritten for a change of its
-// names offers no catch-up, which would read none of the events that change brings (D17).
+// Each state's actions, in the order of their buttons (§3's table); a state with none is left out. An entry due to be
+// rewritten for a change of its names offers no catch-up, which would read none of the events that change brings (D17).
+const { write, catchUp, rewrite, catchUpAnyway, rewriteAnyway, openEntry, allowAgain, lock, unlock } = ENTITY_LORE_ACTION;
 const STATE_ACTIONS = {
-    [ENTITY_STATE.waiting]: row => [lockToggle(row)],
-    [ENTITY_STATE.due]: row => [button({ text: 'Write now', icon: 'fa-pen-nib', data: actionData(row, ENTITY_LORE_ACTION.write) }), lockToggle(row)],
-    [ENTITY_STATE.written]: row => [openEntryButton(row), catchUpButton(row), rewriteButton(row), lockToggle(row)],
-    [ENTITY_STATE.catchUpDue]: row => [openEntryButton(row), catchUpButton(row), rewriteButton(row), lockToggle(row)],
-    [ENTITY_STATE.rewriteDue]: row => [openEntryButton(row), rewriteButton(row), lockToggle(row)],
-    [ENTITY_STATE.editedByUser]: row => [
-        openEntryButton(row),
-        catchUpButton(row, ENTITY_LORE_ACTION.catchUpAnyway),
-        rewriteButton(row, ENTITY_LORE_ACTION.rewriteAnyway),
-        lockToggle(row),
-    ],
-    [ENTITY_STATE.locked]: row => [...(row.uid === undefined ? [] : [openEntryButton(row)]), lockToggle(row)],
-    [ENTITY_STATE.deletedByUser]: allowAgainButton,
-    [ENTITY_STATE.notNamed]: allowAgainButton,
-    [ENTITY_STATE.sameAs]: allowAgainButton,
-    [ENTITY_STATE.inLorebook]: allowAgainButton,
+    [ENTITY_STATE.waiting]: [lock],
+    [ENTITY_STATE.due]: [write, lock],
+    [ENTITY_STATE.written]: [openEntry, catchUp, rewrite, lock],
+    [ENTITY_STATE.catchUpDue]: [openEntry, catchUp, rewrite, lock],
+    [ENTITY_STATE.rewriteDue]: [openEntry, rewrite, lock],
+    [ENTITY_STATE.editedByUser]: [openEntry, catchUpAnyway, rewriteAnyway, lock],
+    [ENTITY_STATE.locked]: [openEntry, unlock],
+    [ENTITY_STATE.deletedByUser]: [allowAgain],
+    [ENTITY_STATE.notNamed]: [allowAgain],
+    [ENTITY_STATE.sameAs]: [allowAgain],
+    [ENTITY_STATE.inLorebook]: [allowAgain],
 };
+
+// Each action's button on a row.
+const ACTION_BUTTONS = {
+    [write]: row => button({ text: 'Write now', icon: 'fa-pen-nib', data: actionData(row, write) }),
+    [openEntry]: openEntryButton,
+    [catchUp]: row => catchUpButton(row),
+    [catchUpAnyway]: row => catchUpButton(row, catchUpAnyway),
+    [rewrite]: row => rewriteButton(row),
+    [rewriteAnyway]: row => rewriteButton(row, rewriteAnyway),
+    [allowAgain]: allowAgainButton,
+    [lock]: lockToggle,
+    [unlock]: lockToggle,
+};
+
+/**
+ * What a row's buttons do, in their order (§3's table), as its state offers them: Open entry only once the row has an
+ * entry, and Lock as Unlock while it is locked. The card draws a button for each, and the public API's writes on a
+ * character take only these.
+ * @param {{state: string, uid?: string|number}} row - A character from readEntityLoreCharacters
+ * @returns {string[]} ENTITY_LORE_ACTION values
+ */
+export function entityLoreRowActions(row) {
+    const actions = STATE_ACTIONS[row.state] ?? [];
+    return row.uid === undefined ? actions.filter(action => action !== openEntry) : actions;
+}
+
+/**
+ * The question before Rewrite anyway or Catch up anyway writes over an entry the user edited (D4): what it does to their
+ * text, and its action. The card asks it as the button is pressed, and the public API under a line naming who asks.
+ * @param {string} action - An ENTITY_LORE_ACTION
+ * @param {string} name - The row's kept name
+ * @returns {{lines: object[], okButton: string}|null} null for an action that writes over no edit
+ */
+export function anywayQuestionOf(action, name) {
+    if (action !== rewriteAnyway && action !== catchUpAnyway) return null;
+    const isCatchUp = action === catchUpAnyway;
+    return {
+        lines: [
+            { icon: 'fa-user-pen', text: isCatchUp ? 'Catch up this entry anyway?' : 'Rewrite this entry anyway?' },
+            { name },
+            {
+                text: isCatchUp
+                    ? 'You edited it. It is written again from the entry as you left it and the events since it was last written, in new words.'
+                    : 'You edited it. It is written again from the entry as you left it and from their events, in new words.',
+            },
+        ],
+        okButton: isCatchUp ? 'Catch up' : 'Rewrite',
+    };
+}
 
 // The entry of another book a row's name is in (E3 of entity-lore-names-across-languages.md), by its title as the book
 // writes it, or by its uid, as LoreBase names an entry with none.
@@ -203,7 +251,7 @@ function characterRow(row) {
         name: row.name,
         sub,
         pills: [statusPill({ name: eventsText(row.eventCount) }), statusPill(STATE_PILLS[row.state](row))],
-        actions: STATE_ACTIONS[row.state]?.(row) ?? [],
+        actions: entityLoreRowActions(row).map(action => ACTION_BUTTONS[action](row)),
     });
 }
 

@@ -7,6 +7,7 @@
 // Re-exports only. Code outside this folder imports the feature here, never its files (.dependency-cruiser.cjs).
 export {
     announceCollectionInUseChanged,
+    announceEntityLoreChanged,
     announceEventBaseEventsRemoved,
     announceEventBaseRunEnded,
     announceLlmCallFinished,
