@@ -271,7 +271,6 @@ export async function refreshAutoSyncCheckbox(settings) {
     const $status = $('#VectFox_autosync_status');
 
     const { chatOwnCollections, getChatAutoSyncStatus } = await import('../eventbase/index.js');
-    const { isCollectionAutoSyncEnabled } = await import('../collections/index.js');
 
     // While VectFox is disabled this refresh only reads cached state: no backend call,
     // no diagnostics. It still runs so the checkbox matches the current chat — the
@@ -295,16 +294,13 @@ export async function refreshAutoSyncCheckbox(settings) {
     }
 
     // The chat's collection in use (collectionInUse, through getChatAutoSyncStatus): the switch shows its auto-sync.
-    // Metadata is keyed by registry-key form ("backend:id").
-    const isOnForChat = isCollectionAutoSyncEnabled(status.registryKey || status.collectionId);
+    const isOnForChat = status.isAutoSyncOn;
     $checkbox.prop('checked', isOnForChat);
 
-    // How far vectorization reaches: the live tip (max source_window_end + 1, kept current by
-    // the ingestion loop) before the marker, which stays where auto-sync was turned on. The
-    // marker stands in only while the tip cache is empty and the probe found no events.
-    const vectorizedCount = (typeof status.vectorizationTip === 'number')
-        ? status.vectorizationTip
-        : (typeof status.markerValue === 'number' ? status.markerValue : null);
+    // How far vectorization reaches (getChatAutoSyncStatus's readMessageCount): the live tip, kept current by the
+    // ingestion loop, before the marker, which stays where auto-sync was turned on and stands in only while the tip
+    // cache is empty and the probe found no events.
+    const vectorizedCount = status.readMessageCount;
     // Settle/commit lag: when fully synced, the active last turn is held back (it is already in
     // live context), so vectorization can sit one turn behind the chat without being a backlog.
     // See InternalProject/Vectfox/plans/executed/autosync-settle-lag.md.

@@ -8,8 +8,10 @@
  * tests lock in that `shouldProbeBackend: false` reads only the cached tip while the
  * default probes; that the collection is the one route's answer (collectionInUse);
  * that a chat with collections but none in use is told from one with none, with why
- * (§2.2 and D18 of vectfox-multi-collection-per-chat.md); and that a run on such a
- * chat writes nothing.
+ * (§2.2 and D18 of vectfox-multi-collection-per-chat.md); that a run on such a
+ * chat writes nothing; and that a collection in use comes with its name, its auto-sync
+ * and how far EventBase has read, as the AutoSync page and /vf-status read them (§3.2 of
+ * slash-commands.md).
  *
  * eventbase-workflow.js transitively imports ST modules that don't resolve under
  * vitest, so the whole graph is stubbed. Same harness as eventbase-settle-lag.test.js.
@@ -146,6 +148,24 @@ describe('getChatAutoSyncStatus — the collection it reports on', () => {
     it('is the open chat\'s collection in use, from the one route', async () => {
         await getChatAutoSyncStatus({});
         expect(mocks.collectionInUse).toHaveBeenCalledWith({}, { chatUUID: 'uuid-1', chatId: 'chat-1' });
+    });
+
+    it('carries its name, its auto-sync and how far EventBase has read: the tip, else the marker, else nothing known', async () => {
+        mocks.collectionInUse.mockReturnValue({
+            collection: { collectionId: 'vf_eventbase_c1', registryKey: 'qdrant:vf_eventbase_c1', name: 'Harbor Keeper', isAutoSyncOn: true },
+            reason: null, collections: [], lockedElsewhere: [],
+        });
+        expect(await getChatAutoSyncStatus({})).toMatchObject({ collectionName: 'Harbor Keeper', isAutoSyncOn: true, readMessageCount: 4 });
+        const { getAutoSyncMarker } = await import('../src/features/eventbase/eventbase-store.js');
+        mocks.getVectorizationTip.mockReturnValue(undefined);
+        getAutoSyncMarker.mockReturnValue(3);
+        try {
+            expect((await getChatAutoSyncStatus({}, { shouldProbeBackend: false })).readMessageCount).toBe(3);
+            getAutoSyncMarker.mockReturnValue(undefined);
+            expect((await getChatAutoSyncStatus({}, { shouldProbeBackend: false })).readMessageCount).toBeNull();
+        } finally {
+            getAutoSyncMarker.mockReset();
+        }
     });
 });
 

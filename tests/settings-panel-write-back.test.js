@@ -12,8 +12,9 @@
  * that it hands the LLM calls the public API's marker for VectFox's own requests, its switch off on a new install
  * (U1); that it hands LoreBase's notification of a changed book the public API's announcement (W4 of
  * InternalProject/Vectfox/plans/executed/public-api-writes.md); that it hands the panel's PublicAPI page the public API's
- * answers to other extensions' writes, with Suppress all warnings off on a new install (W7); and that it hands story
- * order the public API's message sources (H4).
+ * answers to other extensions' writes, with Suppress all warnings off on a new install (W7); that it hands story
+ * order the public API's message sources (H4); and that it registers VectFox's slash commands once (C1 of
+ * InternalProject/Vectfox/plans/slash-commands.md).
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -88,6 +89,9 @@ vi.mock('../src/features/settings-panel/index.js', () => ({
 }));
 vi.mock('../src/features/reply-lore/index.js', () => ({
     initializeReplyLore: vi.fn(),
+}));
+vi.mock('../src/features/slash-commands/index.js', () => ({
+    registerSlashCommands: vi.fn(),
 }));
 vi.mock('../src/features/public-api/index.js', () => ({
     announceCollectionInUseChanged: vi.fn(),
@@ -371,5 +375,18 @@ describe('the message sources at start-up', () => {
         const { setMessageSource } = await import('../src/shared/chat-messages.js');
         const { askMessageSources } = await import('../src/features/public-api/index.js');
         expect(setMessageSource).toHaveBeenCalledWith(askMessageSources);
+    });
+});
+
+describe('the slash commands at start-up', () => {
+    beforeEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it('registers VectFox\'s slash commands once', async () => {
+        const { registerSlashCommands } = await import('../src/features/slash-commands/index.js');
+        registerSlashCommands.mockClear();
+        await loadPage({});
+        expect(registerSlashCommands).toHaveBeenCalledTimes(1);
     });
 });

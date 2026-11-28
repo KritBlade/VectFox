@@ -1436,6 +1436,11 @@ export function isChatFullyVectorized(messages, settings, registryKey, windowSiz
  *     markerValue?, vectorizationTip? }                                — collection exists, last window already extracted
  *                                                                       and none on the unfinished record
  *
+ * Each of the last three also carries the collection's name (collectionName) and whether auto-sync is on for it
+ * (isAutoSyncOn), as the AutoSync page shows them, and how many of the chat's messages EventBase has read
+ * (readMessageCount), as that page counts them: the tip, else the auto-sync marker while no tip is known, null with
+ * neither. /vf-status reads the same.
+ *
  * @param {object} settings - extension_settings.vectfox
  * @param {object} [options]
  * @param {boolean} [options.shouldProbeBackend=true] - false = never query the backend for the tip
@@ -1499,10 +1504,13 @@ export async function getChatAutoSyncStatus(settings, { shouldProbeBackend = tru
         state,
         collectionId: match.collectionId,
         registryKey: match.registryKey,
+        collectionName: match.name,
+        isAutoSyncOn: match.isAutoSyncOn,
         chatMessageCount,
         commitBoundary,
         unfinishedWindowCount: getUnfinishedWindowFingerprints(match.registryKey, getAutoSyncWindowSize(settings)).size,
         markerValue: typeof markerValue === 'number' ? markerValue : undefined,
         vectorizationTip: typeof vectorizationTip === 'number' ? vectorizationTip : undefined,
+        readMessageCount: typeof vectorizationTip === 'number' ? vectorizationTip : (typeof markerValue === 'number' ? markerValue : null),
     };
 }

@@ -1,0 +1,70 @@
+/**
+ * VectFox's slash commands, the part that needs no host (§3 of InternalProject/Vectfox/plans/slash-commands.md): where
+ * the open chat stands, as /vf-status gives it, in the words the AutoSync page says it in, and as one line of text for
+ * a toast, a popup or the chat. Pure: no SillyTavern, no network.
+ */
+
+/** The AutoSync page's states (getChatAutoSyncStatus), in the words a script reads them in. */
+const STATE_WORDS = Object.freeze({
+    'no-chat': 'no-chat',
+    'no-collection': 'not-vectorized',
+    'none-locked': 'none-in-use',
+    partial: 'behind',
+    'fully-vectorized': 'up-to-date',
+    'vectorization-ahead': 'read-past-chat-end',
+});
+
+/** Each state as the AutoSync page's status line says it. */
+const STATE_LINES = Object.freeze({
+    'no-chat': 'No chat open.',
+    'not-vectorized': 'Not vectorized yet.',
+    'none-in-use': 'None of its collections is in use here.',
+    behind: 'Behind.',
+    'up-to-date': 'Up to date.',
+    'read-past-chat-end': 'EventBase read further than the chat now goes.',
+});
+
+/**
+ * Where the open chat stands, as /vf-status gives it: whether VectFox is on, the state in the AutoSync page's words,
+ * and with a collection in use, its name, whether auto-sync is on for it, the chat's messages, how many EventBase has
+ * read, how many it has not and how many windows failed; each of those null without one.
+ * @param {{isVectFoxOn: boolean, status: {state: string, collectionName?: string, isAutoSyncOn?: boolean,
+ *   chatMessageCount?: number, readMessageCount?: number|null, unfinishedWindowCount?: number}}} read - status: from
+ *   getChatAutoSyncStatus
+ * @returns {{isVectFoxOn: boolean, state: string, collectionName: string|null, isAutoSyncOn: boolean|null,
+ *   messageCount: number|null, readMessageCount: number|null, unreadMessageCount: number|null,
+ *   failedWindowCount: number|null}}
+ */
+export function chatStatusOf({ isVectFoxOn, status }) {
+    const hasCollectionInUse = typeof status.chatMessageCount === 'number';
+    const readMessageCount = hasCollectionInUse && typeof status.readMessageCount === 'number' ? status.readMessageCount : null;
+    return {
+        isVectFoxOn,
+        state: STATE_WORDS[status.state] ?? status.state,
+        collectionName: hasCollectionInUse ? status.collectionName ?? null : null,
+        isAutoSyncOn: hasCollectionInUse ? status.isAutoSyncOn === true : null,
+        messageCount: hasCollectionInUse ? status.chatMessageCount : null,
+        readMessageCount,
+        unreadMessageCount: readMessageCount === null ? null : Math.max(0, status.chatMessageCount - readMessageCount),
+        failedWindowCount: hasCollectionInUse ? status.unfinishedWindowCount ?? 0 : null,
+    };
+}
+
+/**
+ * The status as one line: VectFox on or off, the collection in use with its auto-sync, the counts, then the state as
+ * the AutoSync page says it.
+ * @param {ReturnType<typeof chatStatusOf>} chatStatus
+ * @returns {string}
+ */
+export function chatStatusText(chatStatus) {
+    const parts = [chatStatus.isVectFoxOn ? 'VectFox is on.' : 'VectFox is off.'];
+    if (chatStatus.messageCount !== null) {
+        parts.push(`Collection in use: ${chatStatus.collectionName ?? 'unnamed'}, auto-sync ${chatStatus.isAutoSyncOn ? 'on' : 'off'}.`);
+        const read = chatStatus.readMessageCount === null
+            ? 'read: not known yet'
+            : `read: ${chatStatus.readMessageCount}, not read: ${chatStatus.unreadMessageCount}`;
+        parts.push(`Chat: ${chatStatus.messageCount} messages, ${read}, failed windows: ${chatStatus.failedWindowCount}.`);
+    }
+    parts.push(STATE_LINES[chatStatus.state] ?? chatStatus.state);
+    return parts.join(' ');
+}

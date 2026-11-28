@@ -1,0 +1,67 @@
+/**
+ * Where the open chat stands, as /vf-status gives it (src/features/slash-commands/slash-commands-core.js, §3.2 of
+ * InternalProject/Vectfox/plans/slash-commands.md): each AutoSync state in the words a script reads, the counts of a
+ * collection in use and none without one, and the status as one line.
+ */
+import { describe, expect, it } from 'vitest';
+import { chatStatusOf, chatStatusText } from '../src/features/slash-commands/slash-commands-core.js';
+
+const BEHIND = Object.freeze({
+    state: 'partial', collectionId: 'vf_eventbase_c1', collectionName: 'Harbor chat', isAutoSyncOn: true,
+    chatMessageCount: 40, readMessageCount: 30, unfinishedWindowCount: 2,
+});
+
+describe('chatStatusOf', () => {
+    it('gives a collection in use with its counts', () => {
+        expect(chatStatusOf({ isVectFoxOn: true, status: BEHIND })).toEqual({
+            isVectFoxOn: true, state: 'behind', collectionName: 'Harbor chat', isAutoSyncOn: true,
+            messageCount: 40, readMessageCount: 30, unreadMessageCount: 10, failedWindowCount: 2,
+        });
+    });
+
+    it('names every state in the AutoSync page\'s words', () => {
+        const words = {
+            'no-chat': 'no-chat', 'no-collection': 'not-vectorized', 'none-locked': 'none-in-use', partial: 'behind',
+            'fully-vectorized': 'up-to-date', 'vectorization-ahead': 'read-past-chat-end',
+        };
+        for (const [state, word] of Object.entries(words)) {
+            expect(chatStatusOf({ isVectFoxOn: true, status: { state } }).state, state).toBe(word);
+        }
+    });
+
+    it('gives no counts without a collection in use', () => {
+        const noneInUse = { state: 'none-locked', collections: [{ registryKey: 'qdrant:vf_eventbase_c1', name: 'Harbor chat' }], noneInUseText: 'None in use here.' };
+        expect(chatStatusOf({ isVectFoxOn: false, status: noneInUse })).toEqual({
+            isVectFoxOn: false, state: 'none-in-use', collectionName: null, isAutoSyncOn: null,
+            messageCount: null, readMessageCount: null, unreadMessageCount: null, failedWindowCount: null,
+        });
+    });
+
+    it('counts nothing unread once EventBase read past the chat\'s end, and leaves both counts unknown with no tip or marker', () => {
+        expect(chatStatusOf({ isVectFoxOn: true, status: { ...BEHIND, state: 'vectorization-ahead', readMessageCount: 52 } }).unreadMessageCount).toBe(0);
+        const unknown = chatStatusOf({ isVectFoxOn: true, status: { ...BEHIND, readMessageCount: null } });
+        expect([unknown.readMessageCount, unknown.unreadMessageCount]).toEqual([null, null]);
+    });
+
+    it('reads auto-sync as off unless the status says it is on', () => {
+        expect(chatStatusOf({ isVectFoxOn: true, status: { ...BEHIND, isAutoSyncOn: undefined } }).isAutoSyncOn).toBe(false);
+    });
+});
+
+describe('chatStatusText', () => {
+    it('says the status in one line, the state last as the AutoSync page says it', () => {
+        expect(chatStatusText(chatStatusOf({ isVectFoxOn: true, status: BEHIND }))).toBe(
+            'VectFox is on. Collection in use: Harbor chat, auto-sync on. Chat: 40 messages, read: 30, not read: 10, failed windows: 2. Behind.',
+        );
+    });
+
+    it('says only whether VectFox is on and the state without a collection in use', () => {
+        expect(chatStatusText(chatStatusOf({ isVectFoxOn: false, status: { state: 'no-chat' } }))).toBe('VectFox is off. No chat open.');
+    });
+
+    it('says the read count is not known yet when neither a tip nor a marker is', () => {
+        expect(chatStatusText(chatStatusOf({ isVectFoxOn: true, status: { ...BEHIND, state: 'fully-vectorized', readMessageCount: null } }))).toBe(
+            'VectFox is on. Collection in use: Harbor chat, auto-sync on. Chat: 40 messages, read: not known yet, failed windows: 2. Up to date.',
+        );
+    });
+});

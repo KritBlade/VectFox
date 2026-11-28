@@ -61,6 +61,7 @@ import {
     KEY_CALLS_AT_ONCE_DEFAULT, LORE_BUDGET_DEFAULT, PICK_LIMIT_DEFAULT, initializeLoreBase, onLoreBookChange, prepareLoreBesideRetrieval,
 } from './features/lorebase/index.js';
 import { initializeReplyLore } from './features/reply-lore/index.js';
+import { registerSlashCommands } from './features/slash-commands/index.js';
 import {
     CATCH_UP_EVERY_EVENTS, ENTITY_LORE_SETTING, WRITE_AT_EVENTS, onEntityLoreChange, onEntityNameSplit, onEntityNamesMerged,
     onEventBaseRunEnded,
@@ -685,6 +686,9 @@ jQuery(async () => {
 
     // The latest reply's lorebook entries, for the wand menu's Last reply's lore
     initializeReplyLore();
+
+    // VectFox's slash commands (/vf-*), for a Quick Reply or an STscript
+    registerSlashCommands();
 
     // Off-box startup work (discovery, EventBase index backfill, plugin version check).
     // Master switch OFF → skip it entirely; the switch re-runs this when turned back ON,
