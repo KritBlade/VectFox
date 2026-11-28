@@ -1,10 +1,11 @@
 /**
  * The windows EventBase reads a chat in (src/features/eventbase/eventbase-window-grid-core.js): full windows on the
- * chat's grid, a short tail left for later, and a stretch snapped outward to the windows that hold its ends.
+ * chat's grid, a short tail left for later, a stretch snapped outward to the windows that hold its ends, and the grid a
+ * window size and the settings' overlap make.
  */
 
 import { describe, it, expect } from 'vitest';
-import { chatWindowsOf, windowsInStretch } from '../src/features/eventbase/eventbase-window-grid-core.js';
+import { chatWindowsOf, stretchWindowsOf, windowStepOf, windowsInStretch } from '../src/features/eventbase/eventbase-window-grid-core.js';
 
 describe('chatWindowsOf', () => {
     it('cuts a chat into full windows from its first message, leaving a tail shorter than a window', () => {
@@ -44,5 +45,16 @@ describe('windowsInStretch', () => {
 
     it('holds no window when the end comes before the start', () => {
         expect(windowsInStretch(windows, { startFromMessage: 9, endAtMessage: 4 })).toEqual([]);
+    });
+});
+
+describe("a stretch's windows on the settings' grid", () => {
+    it('steps windows by their size less the overlap, the overlap held from 0 to one below the size', () => {
+        expect([windowStepOf(4, 1), windowStepOf(4, 0), windowStepOf(4, undefined), windowStepOf(4, 9), windowStepOf(4, -2)]).toEqual([3, 4, 4, 1, 4]);
+    });
+
+    it("takes the whole windows that hold the stretch's ends, on that grid, and the chat's from its first message", () => {
+        expect(stretchWindowsOf({ messageCount: 12, windowSize: 4, overlap: 1, startFromMessage: 5, endAtMessage: 8 })).toEqual([{ start: 3, end: 6 }, { start: 6, end: 9 }]);
+        expect(stretchWindowsOf({ messageCount: 12, windowSize: 4 })).toEqual([{ start: 0, end: 3 }, { start: 4, end: 7 }, { start: 8, end: 11 }]);
     });
 });

@@ -3,18 +3,26 @@
  * calls the route its button calls. /vf-browser opens the Database Browser, as the Action page's button does;
  * /vf-status gives where the open chat stands, as the AutoSync page reads it; /vf-enable turns VectFox on or off, as
  * the Action page's master switch does; /vf-search gives the text a reply would inject from EventBase, from the
- * reply's own retrieval, as the public API's eventBase.search() does.
+ * reply's own retrieval, as the public API's eventBase.search() does; /vf-sync reads what EventBase has not read of
+ * the open chat, as the Action page's Sync chat does; /vf-vectorize reads a stretch of it named by message IDs, as
+ * Vectorize Content reads one.
  */
 import { commandReturnOf, registerVectFoxCommand } from '../../sillytavern/slash-commands.js';
 import { getCurrentChatId } from '../../sillytavern/chat.js';
 import { extension_settings } from '../../sillytavern/settings.js';
 import { log } from '../../sillytavern/log.js';
+import { chatMessages } from '../../shared/chat-messages.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import { publicEventOf } from '../../shared/public-event-fields.js';
 import { openDatabaseBrowser } from '../database-browser/index.js';
-import { getChatAutoSyncStatus, searchEventBaseAsReply } from '../eventbase/index.js';
+import { READ_OUTCOME, getChatAutoSyncStatus, searchEventBaseAsReply, syncOpenChat, vectorizeOpenChatStretch } from '../eventbase/index.js';
 import { setVectFoxEnabled } from '../settings-panel/index.js';
-import { chatStatusOf, chatStatusText, enabledText, enableRequestOf, isEnabledAfter } from './slash-commands-core.js';
+import {
+    chatStatusOf, chatStatusText, enabledText, enableRequestOf, isEnabledAfter, isReadingAgainOf, messageRangeOf,
+} from './slash-commands-core.js';
+
+/** How /vf-sync and /vf-vectorize say a read went, as their help lists it. */
+const READ_OUTCOME_WORDS = Object.values(READ_OUTCOME).join(', ');
 
 /** /vf-enable's words, offered as it is typed; true and false are read as on and off too. */
 const ENABLE_CHOICES = Object.freeze([
@@ -32,13 +40,14 @@ async function readChatStatus() {
 }
 
 /**
- * A command that did nothing says why in a toast, as its button does, and gives the pipe nothing.
+ * A command that did nothing says why in a toast, as its button does, and gives the pipe its answer for it.
  * @param {string} why
+ * @param {string} [answer] - What goes to the pipe; nothing unless given
  * @returns {string}
  */
-function nothingDone(why) {
+function nothingDone(why, answer = '') {
     toastr.info(why, 'VectFox');
-    return '';
+    return answer;
 }
 
 /** Add VectFox's slash commands to SillyTavern's, once at start-up. */
@@ -95,6 +104,46 @@ export function registerSlashCommands() {
             if (found.failureMessage) throw new Error(`/vf-search: a search failed, so it gives nothing: ${found.failureMessage}`);
             if (found.searchedCollectionCount === 0) return nothingDone('This chat has no EventBase collection to search, so /vf-search gives nothing.');
             return commandReturnOf(String(named.return), found.events.map(publicEventOf), () => found.injectionText);
+        },
+    });
+    registerVectFoxCommand({
+        name: 'vf-sync',
+        helpString: 'Reads what EventBase has not read of the open chat, as the Action page\'s Sync chat does: it asks '
+            + 'first, with the count, then reads on the EventBase model under the progress panel, whose Stop ends the '
+            + 'run. A chat up to date says so, and one with nothing stored opens Vectorize Content. It answers once the '
+            + `run ends, in one word: ${READ_OUTCOME_WORDS}.`,
+        returns: `how the read went: ${READ_OUTCOME_WORDS}`,
+        callback: () => syncOpenChat(),
+    });
+    registerVectFoxCommand({
+        name: 'vf-vectorize',
+        helpString: 'Reads the open chat from message start= to message end=, by the IDs SillyTavern shows on messages, '
+            + 'as /hide takes them: the windows that hold them which EventBase has not read, after a question with their '
+            + 'count, as Sync chat asks. again=true reads every one of those windows again, each replacing its events, '
+            + 'after Vectorize Content\'s red question with what that replaces and costs. It answers once the run ends, '
+            + 'in /vf-sync\'s words.',
+        returns: `how the read went: ${READ_OUTCOME_WORDS}`,
+        namedArguments: [
+            { name: 'start', description: 'the ID of the first message to read', type: 'number', isRequired: true },
+            { name: 'end', description: 'the ID of the last message to read; {{lastMessageId}} is the chat\'s last', type: 'number', isRequired: true },
+            {
+                name: 'again',
+                description: 'true reads the windows already read again, each replacing its events',
+                type: 'boolean',
+                defaultValue: 'false',
+                choices: [
+                    { value: 'false', description: 'Read only the windows EventBase has not read' },
+                    { value: 'true', description: 'Read every window again, replacing its events' },
+                ],
+            },
+        ],
+        callback: async named => {
+            if (!getCurrentChatId()) return nothingDone('No chat is open, so /vf-vectorize has nothing to read.', READ_OUTCOME.noChat);
+            const range = messageRangeOf({ start: named.start, end: named.end, messageCount: chatMessages().length });
+            if (range.problem) throw new Error(`/vf-vectorize: ${range.problem}`);
+            const isReadingAgain = isReadingAgainOf(named.again);
+            if (isReadingAgain === null) throw new Error(`/vf-vectorize: again= takes true or false, not "${String(named.again).trim()}".`);
+            return vectorizeOpenChatStretch({ startMessageId: range.startMessageId, endMessageId: range.endMessageId, isReadingAgain });
         },
     });
 }

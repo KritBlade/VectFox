@@ -84,7 +84,8 @@ export function readAgainStepTitles(willLink) {
 /**
  * What the dialog asks before a stretch is read again: what it reads and replaces, on which model, and what that
  * costs. A price shows only where VectFox could read the model's (on manual OpenRouter); a prompt count leaves out
- * the replies, whose length depends on the model.
+ * the replies, whose length depends on the model. The stretch's messages show by their numbers in story order, as
+ * the dialog's Start and End take them, or as the caller names them: /vf-vectorize by the IDs SillyTavern gives them.
  *
  * @param {object} plan - describeReadingAgain's answer
  * @param {string} plan.collectionName
@@ -97,15 +98,17 @@ export function readAgainStepTitles(willLink) {
  * @param {{model: string, estimate: object}|null} plan.links - estimate: estimateStoryLinkPass's answer; null when
  *   nothing is linked
  * @param {string} plan.waitReason - Why nothing is linked
+ * @param {{messageLabel?: (storyNumber: number) => string}} [naming] - messageLabel: a message's name from its number
+ *   in story order, from 1
  * @returns {{text: string, name?: string}[]}
  */
-export function readAgainConfirmLines(plan) {
+export function readAgainConfirmLines(plan, { messageLabel = formatCount } = {}) {
     const { extraction } = plan;
     const promptCost = extraction.costUsd === null ? 'price unknown' : `about $${extraction.costUsd.toFixed(2)} for the prompts`;
     const promptTokens = extraction.inputTokens === null ? '' : `, about ${tokenCountText(extraction.inputTokens)} prompt tokens`;
     const lines = [
         { text: 'Read again into:', name: plan.collectionName },
-        { text: 'Messages, snapped to whole windows:', name: `${formatCount(plan.firstMessage)} to ${formatCount(plan.lastMessage)}` },
+        { text: 'Messages, snapped to whole windows:', name: `${messageLabel(plan.firstMessage)} to ${messageLabel(plan.lastMessage)}` },
         { text: 'EventBase model:', name: extraction.model },
         { text: 'Extraction:', name: `${counted(plan.windowCount, 'window')}, one call each: ${promptCost}${promptTokens}` },
         { text: 'Events these windows hold now, each replaced:', name: counted(plan.heldCount, 'event') },

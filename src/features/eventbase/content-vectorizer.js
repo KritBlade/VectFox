@@ -9,8 +9,9 @@
  * InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md), or,
  * with Read windows already read again on, reads the stretch from Start to End
  * again (eventbase-read-again.js). A run goes on with the dialog closed, and the
- * progress panel shows it. Sync chat and the auto-sync switch's catch-up run here
- * too, without the dialog.
+ * progress panel shows it. Sync chat, the auto-sync switch's catch-up and
+ * /vf-vectorize's read of a stretch named by message IDs run here too, without the
+ * dialog, the stretch read through the dialog's own Catch up and Read again.
  * ============================================================================
  */
 
@@ -20,7 +21,7 @@ import { choicePopup, closePanelPopup, confirmPopup, noticePopup, openPanelPopup
 import { log } from '../../sillytavern/log.js';
 import { validateLLMConfig } from '../llm-provider/index.js';
 import { getSavedHashes } from '../vector-backend/index.js';
-import { storyMessages } from '../../shared/chat-messages.js';
+import { openChatStoryOrder, storyMessages } from '../../shared/chat-messages.js';
 import { hasText } from '../../shared/chat-messages-core.js';
 import { CONNECTION_PROFILE_PROVIDER } from '../../shared/constants.js';
 import { getOpenRouterApiKey } from '../../shared/api-keys.js';
@@ -32,27 +33,35 @@ import { pickFiles } from '../../shared/pick-files.js';
 import { bindGeneBehaviours, syncSliders } from '../../shared/gui-dna/gene-behaviours.js';
 import {
     CHAT_FILE_FORMATS,
+    READ_OUTCOME,
     chatCharacterName,
     endAtMessageOf,
     eventBaseRunEnding,
     extractCharNameFromArchiveFilename,
     fileExtension,
+    messageIdOfStoryNumber,
     parseChatFile,
+    readOutcomeOf,
+    readQuestionOf,
     startFromMessageOf,
+    stretchOfMessageIds,
     stretchWords,
     syncUpToDateLines,
 } from './content-vectorizer-core.js';
 import { CHAT_TYPE_ID, contentVectorizerMarkup, cvId, cvPageId, loadedSourceMarkup } from './content-vectorizer-markup.js';
 import { runEventBaseOnOpenChat } from './eventbase-chat-sync.js';
+import { hashSourceMessage } from './eventbase-message-hash.js';
 import { describeReadingAgain, finishReadingAgain } from './eventbase-read-again.js';
 import { readAgainConfirmLines } from './eventbase-read-again-core.js';
 import {
     NEW_COLLECTION, askWhichChatCollection, collectionInUse, resolveEventBaseRunTarget, startNewChatCollection,
 } from './eventbase-chat-collections.js';
 import {
-    emptyEventBaseCollection, getCollectionWindowSize, getVectorizationTip, hasReadWindows, loadEventWindows,
-    prepareForFreshExtraction, setCollectionWindowSize,
+    countUnreadMessages, emptyEventBaseCollection, getCollectionWindowSize, getUnfinishedWindowFingerprints,
+    getVectorizationTip, hasReadWindows, loadEventWindows, prepareForFreshExtraction, setCollectionWindowSize,
 } from './eventbase-store.js';
+import { stretchWindowsOf } from './eventbase-window-grid-core.js';
+import { windowFingerprint } from './eventbase-window-record-core.js';
 import {
     EVENT_WINDOWS_UNREAD, countUnfinishedWindows, getChatAutoSyncStatus, notifyUnfinishedWindows, runEventBaseIngestion,
 } from './eventbase-workflow.js';
@@ -409,16 +418,23 @@ function askVectorizeChoice(run) {
 const dialogWindowSize = () => Math.max(2, (extension_settings.vectfox || {}).eventbase_window_size || 2);
 
 /**
- * The window size a run reads a collection with: the one the collection keeps, else the dialog's, which it keeps from
- * then on.
+ * The window size a run reads a collection with: the one the collection keeps, else the dialog's.
+ * @param {string|null} registryKey
+ * @returns {number}
+ */
+function windowSizeReadBy(registryKey) {
+    const kept = registryKey ? getCollectionWindowSize(registryKey) : undefined;
+    return typeof kept === 'number' ? kept : dialogWindowSize();
+}
+
+/**
+ * The window size a run reads a collection with (windowSizeReadBy), which a collection keeping none keeps from then on.
  * @param {string|null} registryKey
  * @returns {number}
  */
 function windowSizeKeptBy(registryKey) {
-    const kept = registryKey ? getCollectionWindowSize(registryKey) : undefined;
-    if (typeof kept === 'number') return kept;
-    const windowSize = dialogWindowSize();
-    if (registryKey) setCollectionWindowSize(registryKey, windowSize);
+    const windowSize = windowSizeReadBy(registryKey);
+    if (registryKey && typeof getCollectionWindowSize(registryKey) !== 'number') setCollectionWindowSize(registryKey, windowSize);
     return windowSize;
 }
 
@@ -523,19 +539,32 @@ async function readIntoNewCollection(run) {
  * Read windows already read again (eventbase-read-range-again.md): after a red confirm that shows what the stretch from
  * Start to End holds and what the run costs, read every window of it again into the collection in use at its window
  * size, each replacing its events; StoryArc then links the new events and decides again the events whose links went
- * into it, on the same progress panel. Nothing to read says why on the page.
+ * into it, on the same progress panel. Nothing to read says why (sayWhyNothingRan). /vf-vectorize's again=true runs it
+ * too, naming the stretch's messages by their IDs.
+ * @param {object} run - runOfPage's, or /vf-vectorize's
+ * @param {{messageLabel?: (storyNumber: number) => string}} [naming] - As readAgainConfirmLines takes it
+ * @returns {Promise<string>} How it went (READ_OUTCOME)
  */
-async function readStretchAgain(run) {
+async function readStretchAgain(run, naming = {}) {
     const settings = extension_settings.vectfox || {};
     const windowSize = windowSizeKeptBy(registryKeyOfRun(run.source, settings));
     const plan = await describeReadingAgain({ settings, startFromMessage: run.startFromMessage, endAtMessage: run.endAtMessage, windowSize });
     if (plan.problem) {
-        showRunState(plan.problem);
-        return;
+        sayWhyNothingRan(plan.problem);
+        return READ_OUTCOME.failed;
     }
-    const isConfirmed = await confirmPopup(readAgainConfirmLines(plan), { okButton: 'Read again', isDestructive: true });
-    if (!isConfirmed) return;
-    await runEventBaseBackfill({ ...run, resetCaches: false, windowSize, readAgainPlan: plan });
+    const isConfirmed = await confirmPopup(readAgainConfirmLines(plan, naming), { okButton: 'Read again', isDestructive: true });
+    if (!isConfirmed) return READ_OUTCOME.cancelled;
+    return readOutcomeOf(await runEventBaseBackfill({ ...run, resetCaches: false, windowSize, readAgainPlan: plan }));
+}
+
+/**
+ * Why a read did not start: on the dialog's page while it is open, else in a toast, as no page is open to say it.
+ * @param {string} message
+ */
+function sayWhyNothingRan(message) {
+    if (session) showRunState(message);
+    else toastr.info(message, 'VectFox');
 }
 
 const parallelWindowsOfPage = () => parseInt(controlOf('parallel_windows')?.value, 10) || DEFAULT_PARALLEL_WINDOWS;
@@ -736,40 +765,65 @@ export async function backfillCurrentChatWithProgress() {
 }
 
 /**
- * The Action page's Sync chat: once the user confirms, read what EventBase has not read of the open chat into its
- * collection in use, at the collection's window size, as Resume does with the dialog's defaults, without the dialog. A
- * chat with nothing stored yet opens Vectorize Content instead, since a first read takes the dialog's choices; one with
- * collections but none locked asks which one to use first, its New collection opening Vectorize Content on New
- * collection. A chat with nothing to read says so in a dialog: up to date as the AutoSync page has it, or read further
- * than the chat now goes. So does a run that finds nothing new, as the dialog is not open to say it.
- *
- * @returns {Promise<{ran: boolean, reason?: string}>}
+ * Whether a read of the open chat without the dialog may go ahead, as Sync chat checks it before it counts: no run
+ * going, a chat open, and a collection in use, asked for while none of the chat's is locked to it. A chat with nothing
+ * stored yet opens Vectorize Content instead, since a first read takes the dialog's choices, and the question's New
+ * collection opens it on New collection.
+ * @param {object} settings - extension_settings.vectfox
+ * @returns {Promise<{status: object}|{outcome: string}>} The chat's status (getChatAutoSyncStatus), its collection in
+ *   use, or how it went (READ_OUTCOME), having said why
  */
-export async function syncOpenChat() {
+async function openChatStatusToRead(settings) {
     if (activeRun) {
         toastr.info('A vectorization is already running', 'VectFox');
-        return { ran: false, reason: 'busy' };
+        return { outcome: READ_OUTCOME.busy };
     }
-    const settings = extension_settings.vectfox;
     let status = await getChatAutoSyncStatus(settings);
     if (status.state === 'none-locked') {
         const answer = await askWhichChatCollection(settings, { canMakeNew: true });
         if (answer === NEW_COLLECTION) {
             openContentVectorizer({ isOnNewCollection: true });
-            return { ran: false, reason: 'new-collection' };
+            return { outcome: READ_OUTCOME.newCollection };
         }
-        if (!answer) return { ran: false, reason: 'cancelled' };
+        if (!answer) return { outcome: READ_OUTCOME.cancelled };
         status = await getChatAutoSyncStatus(settings);
     }
     if (status.state === 'no-chat') {
         toastr.info('Open a chat to sync it.', 'VectFox');
-        return { ran: false, reason: 'no-chat' };
+        return { outcome: READ_OUTCOME.noChat };
     }
     if (status.state === 'no-collection') {
         toastr.info('This chat has nothing stored yet, so Vectorize Content opens to read it the first time.', 'VectFox');
         openContentVectorizer();
-        return { ran: false, reason: 'no-collection' };
+        return { outcome: READ_OUTCOME.noCollection };
     }
+    return { status };
+}
+
+/**
+ * How a read without the dialog went (readOutcomeOf), a run that found nothing new said in a dialog, as no page of
+ * Vectorize Content is open to say it.
+ * @param {{message: string, hasReadNothing: boolean}|null} ending - runEventBaseBackfill's
+ * @returns {Promise<string>}
+ */
+async function outcomeOfReadWithoutDialog(ending) {
+    if (ending?.hasReadNothing) await noticePopup([{ icon: 'fa-circle-info', text: ending.message }]);
+    return readOutcomeOf(ending);
+}
+
+/**
+ * The Action page's Sync chat, and /vf-sync: once the user confirms, read what EventBase has not read of the open chat
+ * into its collection in use, at the collection's window size, as Resume does with the dialog's defaults, without the
+ * dialog, after the checks openChatStatusToRead makes. A chat with nothing to read says so in a dialog: up to date as
+ * the AutoSync page has it, or read further than the chat now goes. So does a run that finds nothing new.
+ *
+ * @returns {Promise<string>} How it went (READ_OUTCOME), once the run ends
+ */
+export async function syncOpenChat() {
+    const settings = extension_settings.vectfox;
+    const ready = await openChatStatusToRead(settings);
+    if (!ready.status) return ready.outcome;
+    const { status } = ready;
     // A tip past the chat's end was read on a longer chat (messages deleted, or a summary replacing some), so it counts
     // nothing here: Sync asks to read what the window record does not hold.
     const isTipPastChatEnd = status.state === 'vectorization-ahead';
@@ -781,21 +835,89 @@ export async function syncOpenChat() {
     // the chat to go on, and a run now would read nothing.
     if (!isTipPastChatEnd && (status.state === 'fully-vectorized' || (unreadMessages === 0 && unfinishedWindows === 0))) {
         await noticePopup(syncUpToDateLines({ readCount, messageCount }));
-        return { ran: false, reason: 'in-sync' };
+        return READ_OUTCOME.upToDate;
     }
-    if (!hasLlmConfig()) return { ran: false, reason: 'no-model' };
-    const isConfirmed = await confirmPopup([
-        isTipPastChatEnd
+    if (!hasLlmConfig()) return READ_OUTCOME.noModel;
+    const question = readQuestionOf({
+        unreadLine: isTipPastChatEnd
             ? { icon: 'fa-rotate', text: 'This chat is shorter than what EventBase read, so the messages it has not read cannot be counted.' }
             : { icon: 'fa-rotate', text: 'Messages EventBase has not read:', name: String(unreadMessages) },
-        ...(unfinishedWindows > 0 ? [{ text: 'Windows that failed before, read again:', name: String(unfinishedWindows) }] : []),
-        { text: 'Sync reads them on the EventBase model, with a progress bar you can stop.' },
-    ], { okButton: 'Sync' });
-    if (!isConfirmed) return { ran: false, reason: 'cancelled' };
+        failedWindowCount: unfinishedWindows,
+        readName: 'Sync',
+    });
+    if (!(await confirmPopup(question.lines, { okButton: question.okButton }))) return READ_OUTCOME.cancelled;
     const windowSize = windowSizeKeptBy(status.registryKey ?? registryKeyOfRun({ type: 'current' }, settings));
-    const ending = await runEventBaseBackfill({ source: null, startFromMessage: 1, parallelWindows: DEFAULT_PARALLEL_WINDOWS, resetCaches: false, windowSize });
-    if (ending?.hasReadNothing) await noticePopup([{ icon: 'fa-circle-info', text: ending.message }]);
-    return { ran: true };
+    return outcomeOfReadWithoutDialog(await runEventBaseBackfill({ source: null, startFromMessage: 1, parallelWindows: DEFAULT_PARALLEL_WINDOWS, resetCaches: false, windowSize }));
+}
+
+/**
+ * What a stretch of the open chat holds that EventBase has not read into a collection, counted as its run reads: the
+ * messages of the stretch's whole windows read in no window of any size, and those windows that failed before. Its
+ * events' windows are loaded first (loadEventWindows), as a run's are.
+ * @param {{registryKey: string, windows: {start: number, end: number}[], windowSize: number, messages: object[],
+ *   settings: object}} stretch - messages: the chat in story order, which the windows count in
+ * @returns {Promise<{unreadMessageCount: number, failedWindowCount: number}>}
+ */
+async function unreadOfStretch({ registryKey, windows, windowSize, messages, settings }) {
+    await loadEventWindows(registryKey, settings);
+    const hashesOf = ({ start, end }) => messages.slice(start, end + 1).map(hashSourceMessage);
+    const unfinished = getUnfinishedWindowFingerprints(registryKey, windowSize);
+    const failedWindowCount = windows.filter(window => unfinished.has(windowFingerprint(hashesOf(window)))).length;
+    const storyPositions = new Set(windows.flatMap(({ start, end }) => Array.from({ length: end - start + 1 }, (_, offset) => start + offset)));
+    return { unreadMessageCount: countUnreadMessages([...storyPositions].map(position => hashSourceMessage(messages[position])), registryKey), failedWindowCount };
+}
+
+/**
+ * /vf-vectorize (§3.5 of InternalProject/Vectfox/plans/slash-commands.md): read the open chat from one message to
+ * another, named by the IDs SillyTavern gives its messages, into its collection in use at the collection's window
+ * size, through Vectorize Content's own reads of a stretch: Catch up, its windows EventBase has not read, after Sync
+ * chat's question with their count (D5); or with isReadingAgain, Read windows already read again, after its red
+ * question with what it replaces and costs. It checks first what Sync chat checks (openChatStatusToRead), and a
+ * stretch with nothing to read says so in a dialog.
+ *
+ * @param {{startMessageId: number, endMessageId: number, isReadingAgain: boolean}} stretch - The IDs from 0, within
+ *   the chat, the end not before the start
+ * @returns {Promise<string>} How it went (READ_OUTCOME), once the run ends
+ */
+export async function vectorizeOpenChatStretch({ startMessageId, endMessageId, isReadingAgain }) {
+    const settings = extension_settings.vectfox;
+    const ready = await openChatStatusToRead(settings);
+    if (!ready.status) return ready.outcome;
+    const { messages, places } = openChatStoryOrder();
+    const named = `messages #${startMessageId} to #${endMessageId}`;
+    const stretch = stretchOfMessageIds(places, { startMessageId, endMessageId });
+    if (!stretch) {
+        await noticePopup([{ icon: 'fa-circle-info', text: `None of ${named} holds words EventBase reads.` }]);
+        return READ_OUTCOME.upToDate;
+    }
+    const { registryKey } = ready.status;
+    const windowSize = windowSizeReadBy(registryKey);
+    const windows = stretchWindowsOf({ messageCount: messages.length, windowSize, overlap: settings.eventbase_window_overlap, ...stretch });
+    if (!windows.length) {
+        await noticePopup([{ icon: 'fa-circle-info', text: `No whole window of ${windowSize} messages holds ${named} yet: EventBase reads a window once it is full.` }]);
+        return READ_OUTCOME.upToDate;
+    }
+    const run = { source: { type: 'current' }, ...stretch, parallelWindows: DEFAULT_PARALLEL_WINDOWS };
+    if (isReadingAgain) {
+        if (!hasLlmConfig()) return READ_OUTCOME.noModel;
+        return readStretchAgain(run, { messageLabel: storyNumber => `#${messageIdOfStoryNumber(places, storyNumber)}` });
+    }
+    const { unreadMessageCount, failedWindowCount } = await unreadOfStretch({ registryKey, windows, windowSize, messages, settings });
+    if (unreadMessageCount === 0 && failedWindowCount === 0) {
+        await noticePopup([
+            { icon: 'fa-circle-check', text: `EventBase has read every message of the windows that hold ${named}.` },
+            { text: 'again=true reads them again, each window replacing its events.' },
+        ]);
+        return READ_OUTCOME.upToDate;
+    }
+    if (!hasLlmConfig()) return READ_OUTCOME.noModel;
+    const question = readQuestionOf({
+        unreadLine: { icon: 'fa-rotate', text: `Messages EventBase has not read, in the windows that hold ${named}:`, name: String(unreadMessageCount) },
+        failedWindowCount,
+        readName: 'Vectorize',
+    });
+    if (!(await confirmPopup(question.lines, { okButton: question.okButton }))) return READ_OUTCOME.cancelled;
+    return outcomeOfReadWithoutDialog(await catchUp(run));
 }
 
 // ── Wiring ──────────────────────────────────────────────────────────────────────────────────────────────

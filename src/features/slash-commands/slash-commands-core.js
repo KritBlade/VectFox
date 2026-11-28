@@ -1,8 +1,51 @@
 /**
  * VectFox's slash commands, the part that needs no host (§3 of InternalProject/Vectfox/plans/slash-commands.md): where
  * the open chat stands, as /vf-status gives it, in the words the AutoSync page says it in, and as one line of text for
- * a toast, a popup or the chat; and /vf-enable's argument read. Pure: no SillyTavern, no network.
+ * a toast, a popup or the chat; /vf-enable's argument read; and /vf-vectorize's, its message IDs and again=. Pure: no
+ * SillyTavern, no network.
  */
+
+/**
+ * A message's ID as SillyTavern gives it and /hide takes it: a whole number from 0, or null for anything else.
+ * @param {unknown} value
+ * @returns {number|null}
+ */
+function messageIdOf(value) {
+    const text = String(value ?? '').trim();
+    return /^\d+$/.test(text) ? Number(text) : null;
+}
+
+/**
+ * /vf-vectorize's start= and end=: the IDs of its first and last messages, the end not before the start and within
+ * the chat, or why they cannot be read.
+ * @param {{start: unknown, end: unknown, messageCount: number}} range - start and end as the script gave them;
+ *   messageCount: the chat's messages
+ * @returns {{startMessageId: number, endMessageId: number, problem: ''}|{problem: string}}
+ */
+export function messageRangeOf({ start, end, messageCount }) {
+    for (const [name, value] of [['start', start], ['end', end]]) {
+        if (String(value ?? '').trim() === '') return { problem: `${name}= is left out; it takes the ID of the ${name === 'start' ? 'first' : 'last'} message to read.` };
+        if (messageIdOf(value) === null) return { problem: `${name}= takes a message's ID, a whole number from 0, not "${String(value).trim()}".` };
+    }
+    const startMessageId = messageIdOf(start);
+    const endMessageId = messageIdOf(end);
+    if (endMessageId < startMessageId) return { problem: `end=${endMessageId} comes before start=${startMessageId}.` };
+    if (endMessageId > messageCount - 1) return { problem: `end=${endMessageId} is past the chat's last message, #${messageCount - 1}.` };
+    return { startMessageId, endMessageId, problem: '' };
+}
+
+/**
+ * /vf-vectorize's again=: whether it reads the windows already read again. true reads them again; false, or left out,
+ * reads only those EventBase has not read. Null for anything else.
+ * @param {unknown} value
+ * @returns {boolean|null}
+ */
+export function isReadingAgainOf(value) {
+    const word = String(value ?? '').trim().toLowerCase();
+    if (word === '' || word === 'false') return false;
+    if (word === 'true') return true;
+    return null;
+}
 
 /**
  * /vf-enable's argument, read as SillyTavern's own on/off/toggle commands read theirs: on, off or toggle, true and

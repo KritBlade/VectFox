@@ -31,7 +31,7 @@ import {
 } from './eventbase-read-again-core.js';
 import { buildExtractionPrompt } from './eventbase-schema.js';
 import { readStoredEvents } from './eventbase-store.js';
-import { chatWindowsOf, windowsInStretch } from './eventbase-window-grid-core.js';
+import { stretchWindowsOf, windowStepOf } from './eventbase-window-grid-core.js';
 import { isStoryArcActive } from './story-arc-core.js';
 import { LINK_PARALLEL_CALLS_DEFAULT, estimateStoryLinkPass, shouldLinkNewEvents } from './story-arc-links-core.js';
 import { linkEventsReadAgain, readLinkModelPrice } from './story-arc-links.js';
@@ -87,9 +87,8 @@ export async function describeReadingAgain({ settings, startFromMessage, endAtMe
         return { problem: noCollectionInUseText(inUse, 'there is nothing to read again') ?? 'This chat has no EventBase collection yet, so there is nothing to read again.' };
     }
     const messages = storyMessages();
-    const overlap = Math.max(0, Math.min(windowSize - 1, settings.eventbase_window_overlap ?? 0));
-    const step = windowSize - overlap;
-    const windows = windowsInStretch(chatWindowsOf({ messageCount: messages.length, windowSize, step }), { startFromMessage, endAtMessage });
+    const step = windowStepOf(windowSize, settings.eventbase_window_overlap);
+    const windows = stretchWindowsOf({ messageCount: messages.length, windowSize, overlap: settings.eventbase_window_overlap, startFromMessage, endAtMessage });
     if (!windows.length) {
         return { problem: `No whole window of ${windowSize} messages lies between those messages, so there is nothing to read again.` };
     }

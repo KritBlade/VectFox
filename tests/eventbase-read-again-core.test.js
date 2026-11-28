@@ -121,6 +121,11 @@ describe('readAgainConfirmLines', () => {
         expect(lines.at(-1)).toEqual({ text: 'StoryArc is off, so no StoryArc links are decided.' });
         expect(lines.some(line => line.text === 'StoryArc link model:')).toBe(false);
     });
+
+    it("names the stretch's messages as the caller does, /vf-vectorize by their IDs", () => {
+        const lines = readAgainConfirmLines(plan, { messageLabel: storyNumber => `#${storyNumber - 1}` });
+        expect(lines[1]).toEqual({ text: 'Messages, snapped to whole windows:', name: '#36 to #1289' });
+    });
 });
 
 describe('readAgainVerdict', () => {

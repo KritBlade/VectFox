@@ -10,7 +10,8 @@
  * holds its last, so it snaps outward to whole windows.
  *
  * runEventBaseIngestion reads by these windows, and Vectorize Content counts a
- * stretch it reads again by them (eventbase-read-range-again.md).
+ * stretch it reads again by them (eventbase-read-range-again.md), as /vf-vectorize
+ * counts the messages of a stretch EventBase has not read.
  * ============================================================================
  */
 
@@ -40,4 +41,27 @@ export function chatWindowsOf({ messageCount, windowSize, step, firstWindowStart
  */
 export function windowsInStretch(windows, { startFromMessage = 1, endAtMessage = null }) {
     return windows.filter(window => window.end >= startFromMessage - 1 && (endAtMessage == null || window.start <= endAtMessage - 1));
+}
+
+/**
+ * How far apart a run's windows start: its window size less its overlap, the overlap held from 0 to one below the size.
+ *
+ * @param {number} windowSize
+ * @param {number|undefined} overlap - The settings' eventbase_window_overlap
+ * @returns {number}
+ */
+export function windowStepOf(windowSize, overlap) {
+    return windowSize - Math.max(0, Math.min(windowSize - 1, overlap ?? 0));
+}
+
+/**
+ * The whole windows a run of Vectorize Content reads in a stretch of a chat: on the grid of its window size and the
+ * settings' overlap, from the window that holds the stretch's first message to the one that holds its last.
+ *
+ * @param {{messageCount: number, windowSize: number, overlap?: number, startFromMessage?: number,
+ *   endAtMessage?: number|null}} stretch - Messages counted from 1; an end of null reaches the chat's end
+ * @returns {{start: number, end: number}[]}
+ */
+export function stretchWindowsOf({ messageCount, windowSize, overlap, startFromMessage = 1, endAtMessage = null }) {
+    return windowsInStretch(chatWindowsOf({ messageCount, windowSize, step: windowStepOf(windowSize, overlap) }), { startFromMessage, endAtMessage });
 }

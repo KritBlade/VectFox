@@ -1036,6 +1036,20 @@ export function isWindowAlreadyExtracted(sourceHashes, registryKey) {
 }
 
 /**
+ * How many of these messages, by their hashes, a collection has read in no window of any size: none on its record, and
+ * none its events show once loaded (loadEventWindows). A run reads each window that holds one (isWindowAlreadyExtracted),
+ * so /vf-vectorize counts by it what a stretch's run would read.
+ *
+ * @param {Array<number|string>} sourceHashes - Each message's hashSourceMessage
+ * @param {string} registryKey - The collection's registry key ("backend:id")
+ * @returns {number}
+ */
+export function countUnreadMessages(sourceHashes, registryKey) {
+    const isMessageRead = messageReadCheckOf(registryKey);
+    return sourceHashes.filter(hash => !isMessageRead(String(hash))).length;
+}
+
+/**
  * Whether a collection has read any window: one on its record, or one its events show once loaded.
  *
  * @param {string} registryKey - The collection's registry key ("backend:id")

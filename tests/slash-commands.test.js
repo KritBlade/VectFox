@@ -6,7 +6,9 @@
  * VectFox on, off or the other way through the master switch's own function, or only saying whether it is on, and
  * stopping a script on any other word; /vf-search giving the text a reply would inject, from EventBase's search as a
  * reply, or its events by their public names, saying in a toast why it gave nothing and stopping a script on a failed
- * search.
+ * search; /vf-sync running the Action page's Sync chat and answering how it went; /vf-vectorize reading the stretch its
+ * message IDs name, stopping a script on IDs it cannot read or another again=, and saying in a toast that it has
+ * nothing to read with no chat open.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,6 +23,9 @@ const host = vi.hoisted(() => ({
     chatId: 'harbor-chat',
     searchEventBaseAsReply: vi.fn(),
     toastInfo: vi.fn(),
+    syncOpenChat: vi.fn(),
+    vectorizeOpenChatStretch: vi.fn(),
+    chat: [],
 }));
 
 vi.mock('../src/sillytavern/slash-commands.js', () => ({
@@ -31,7 +36,14 @@ vi.mock('../src/sillytavern/settings.js', () => ({ extension_settings: host.sett
 vi.mock('../src/sillytavern/log.js', () => ({ log: { error: host.logError, warn: () => {}, lifecycle: () => {} } }));
 vi.mock('../src/features/database-browser/index.js', () => ({ openDatabaseBrowser: host.openDatabaseBrowser }));
 vi.mock('../src/sillytavern/chat.js', () => ({ getCurrentChatId: () => host.chatId }));
-vi.mock('../src/features/eventbase/index.js', () => ({ getChatAutoSyncStatus: host.getChatAutoSyncStatus, searchEventBaseAsReply: host.searchEventBaseAsReply }));
+vi.mock('../src/features/eventbase/index.js', async () => ({
+    READ_OUTCOME: (await vi.importActual('../src/features/eventbase/content-vectorizer-core.js')).READ_OUTCOME,
+    getChatAutoSyncStatus: host.getChatAutoSyncStatus,
+    searchEventBaseAsReply: host.searchEventBaseAsReply,
+    syncOpenChat: host.syncOpenChat,
+    vectorizeOpenChatStretch: host.vectorizeOpenChatStretch,
+}));
+vi.mock('../src/shared/chat-messages.js', () => ({ chatMessages: () => host.chat }));
 vi.mock('../src/features/settings-panel/index.js', () => ({ setVectFoxEnabled: host.setVectFoxEnabled }));
 
 const { registerSlashCommands } = await import('../src/features/slash-commands/index.js');
@@ -67,13 +79,16 @@ beforeEach(() => {
     host.chatId = 'harbor-chat';
     host.searchEventBaseAsReply.mockReset().mockResolvedValue(FOUND);
     host.toastInfo.mockReset();
+    host.syncOpenChat.mockReset().mockResolvedValue('read');
+    host.vectorizeOpenChatStretch.mockReset().mockResolvedValue('read');
+    host.chat = Array.from({ length: 12 }, (_, id) => ({ mes: `Line ${id}.` }));
     vi.stubGlobal('toastr', { info: host.toastInfo });
     registerSlashCommands();
 });
 
 describe('the commands registered', () => {
-    it('are /vf-browser, /vf-status, /vf-enable and /vf-search, each with its help and what it returns', () => {
-        expect([...host.commands.keys()]).toEqual(['vf-browser', 'vf-status', 'vf-enable', 'vf-search']);
+    it('are /vf-browser, /vf-status, /vf-enable, /vf-search, /vf-sync and /vf-vectorize, each with its help and what it returns', () => {
+        expect([...host.commands.keys()]).toEqual(['vf-browser', 'vf-status', 'vf-enable', 'vf-search', 'vf-sync', 'vf-vectorize']);
         for (const command of host.commands.values()) {
             expect(command.helpString, command.name).toMatch(/\S/);
             expect(command.returns, command.name).toMatch(/\S/);
@@ -207,5 +222,54 @@ describe('/vf-search', () => {
     it('stops a script when a search fails, giving it nothing', async () => {
         host.searchEventBaseAsReply.mockResolvedValueOnce({ ...FOUND, failureMessage: "Query embedding via 'openrouter' failed: 500" });
         await expect(run('who holds the key')).rejects.toThrow("/vf-search: a search failed, so it gives nothing: Query embedding via 'openrouter' failed: 500");
+    });
+});
+
+describe('/vf-sync', () => {
+    it("runs the Action page's Sync chat and answers how it went, once the run ends", async () => {
+        host.syncOpenChat.mockResolvedValue('up-to-date');
+        expect(await host.commands.get('vf-sync').callback({}, '')).toBe('up-to-date');
+        expect(host.syncOpenChat).toHaveBeenCalledTimes(1);
+    });
+
+    it('lists every answer it can give, as /vf-vectorize does', () => {
+        for (const word of ['read', 'up-to-date', 'cancelled', 'stopped', 'failed', 'busy', 'no-chat', 'no-collection', 'new-collection', 'no-model']) {
+            expect(host.commands.get('vf-sync').returns).toContain(word);
+            expect(host.commands.get('vf-vectorize').returns).toContain(word);
+        }
+    });
+});
+
+describe('/vf-vectorize', () => {
+    const vectorize = named => host.commands.get('vf-vectorize').callback(named, '');
+
+    it('takes start=, end= and again=, again left out as false', () => {
+        const { namedArguments } = host.commands.get('vf-vectorize');
+        expect(namedArguments.map(argument => [argument.name, argument.isRequired ?? false, argument.defaultValue ?? null])).toEqual([
+            ['start', true, null], ['end', true, null], ['again', false, 'false'],
+        ]);
+        expect(namedArguments[2].choices.map(choice => choice.value)).toEqual(['false', 'true']);
+    });
+
+    it('reads the stretch its IDs name, the windows already read again with again=true, and answers how it went', async () => {
+        host.vectorizeOpenChatStretch.mockResolvedValue('cancelled');
+        expect(await vectorize({ start: '5', end: '9', again: 'false' })).toBe('cancelled');
+        expect(host.vectorizeOpenChatStretch).toHaveBeenCalledWith({ startMessageId: 5, endMessageId: 9, isReadingAgain: false });
+        await vectorize({ start: '0', end: '11', again: 'true' });
+        expect(host.vectorizeOpenChatStretch).toHaveBeenLastCalledWith({ startMessageId: 0, endMessageId: 11, isReadingAgain: true });
+    });
+
+    it('stops the script on IDs it cannot read or another again=, reading nothing', async () => {
+        await expect(vectorize({ end: '9', again: 'false' })).rejects.toThrow('/vf-vectorize: start= is left out; it takes the ID of the first message to read.');
+        await expect(vectorize({ start: '5', end: '12', again: 'false' })).rejects.toThrow("/vf-vectorize: end=12 is past the chat's last message, #11.");
+        await expect(vectorize({ start: '5', end: '9', again: 'yes' })).rejects.toThrow('/vf-vectorize: again= takes true or false, not "yes".');
+        expect(host.vectorizeOpenChatStretch).not.toHaveBeenCalled();
+    });
+
+    it('says in a toast that it has nothing to read with no chat open', async () => {
+        host.chatId = null;
+        expect(await vectorize({ start: '5', end: '9', again: 'false' })).toBe('no-chat');
+        expect(host.toastInfo).toHaveBeenCalledWith('No chat is open, so /vf-vectorize has nothing to read.', 'VectFox');
+        expect(host.vectorizeOpenChatStretch).not.toHaveBeenCalled();
     });
 });

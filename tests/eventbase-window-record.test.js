@@ -3,7 +3,8 @@
  * eventbase-window-record.md): a window is read when the record holds it or an event read back from the collection
  * carries its message hashes. Loading a collection's events trims its record of the windows they show, and only those;
  * a listing that fails, stops short or gives hashes only proves nothing; forgetting a collection's windows drops what
- * was loaded, a load under way included; removed events' windows stay read.
+ * was loaded, a load under way included; removed events' windows stay read; the messages read in no window are
+ * counted from both.
  *
  * Runs the real store and the real records, with only the host and the backend faked.
  */
@@ -43,6 +44,7 @@ import {
     capAutoSyncMarker,
     clearCachesForDeletedOrImportedCollection,
     clearWindowCache,
+    countUnreadMessages,
     hasReadWindows,
     isWindowAlreadyExtracted,
     keepWindowsOfRemovedEvents,
@@ -88,6 +90,18 @@ describe('a window the events show', () => {
         expect(isWindowAlreadyExtracted([12, 11], registryKey)).toBe(true);
         expect(hasReadWindows(registryKey)).toBe(true);
         expect(windowsReadOf(registryKey)).toEqual(['11,12']);
+    });
+
+    it('counts the messages read in no window, from the record and, once loaded, from the events', async () => {
+        const { registryKey } = freshCollection();
+        markWindowExtracted([11, 12], registryKey);
+        listingHolds([eventPoint(1, [13, 14])]);
+
+        expect(countUnreadMessages([11, 12, 13, 14, 15], registryKey)).toBe(3);
+        await loadEventWindows(registryKey, SETTINGS);
+
+        expect(countUnreadMessages([11, 12, 13, 14, 15], registryKey)).toBe(1);
+        expect(countUnreadMessages(['15', 16], registryKey)).toBe(2);
     });
 
     it('counts its messages as read for a window of another size', async () => {

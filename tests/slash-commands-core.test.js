@@ -2,10 +2,13 @@
  * Where the open chat stands, as /vf-status gives it (src/features/slash-commands/slash-commands-core.js, §3.2 of
  * InternalProject/Vectfox/plans/slash-commands.md): each AutoSync state in the words a script reads, the counts of a
  * collection in use and none without one, and the status as one line, with the AutoSync page's note on a latest turn
- * waiting to settle; and /vf-enable's argument read, with what it leaves VectFox at.
+ * waiting to settle; /vf-enable's argument read, with what it leaves VectFox at; and /vf-vectorize's message IDs and
+ * again= read.
  */
 import { describe, expect, it } from 'vitest';
-import { chatStatusOf, chatStatusText, enabledText, enableRequestOf, isEnabledAfter } from '../src/features/slash-commands/slash-commands-core.js';
+import {
+    chatStatusOf, chatStatusText, enabledText, enableRequestOf, isEnabledAfter, isReadingAgainOf, messageRangeOf,
+} from '../src/features/slash-commands/slash-commands-core.js';
 
 describe('/vf-enable\'s argument', () => {
     it('reads on, off and toggle, true and false as on and off, in any case, and nothing as a question', () => {
@@ -96,5 +99,28 @@ describe('chatStatusText', () => {
         expect(chatStatusText(chatStatusOf({ isVectFoxOn: true, status: { ...BEHIND, state: 'fully-vectorized', readMessageCount: null } }))).toBe(
             'VectFox is on. Collection in use: Harbor chat, auto-sync on. Chat: 40 messages, read: not known yet, failed windows: 2. Up to date.',
         );
+    });
+});
+
+describe("/vf-vectorize's arguments", () => {
+    it('reads start= and end= as message IDs from 0, within the chat, the end not before the start', () => {
+        expect(messageRangeOf({ start: '5', end: ' 9 ', messageCount: 12 })).toEqual({ startMessageId: 5, endMessageId: 9, problem: '' });
+        expect(messageRangeOf({ start: '0', end: '11', messageCount: 12 })).toEqual({ startMessageId: 0, endMessageId: 11, problem: '' });
+        expect(messageRangeOf({ start: '7', end: '7', messageCount: 12 })).toEqual({ startMessageId: 7, endMessageId: 7, problem: '' });
+    });
+
+    it('says why it cannot read them: one left out, one not a whole number from 0, the end before the start or past the chat', () => {
+        expect(messageRangeOf({ start: undefined, end: '9', messageCount: 12 }).problem).toBe('start= is left out; it takes the ID of the first message to read.');
+        expect(messageRangeOf({ start: '5', end: '', messageCount: 12 }).problem).toBe('end= is left out; it takes the ID of the last message to read.');
+        expect(messageRangeOf({ start: '-1', end: '9', messageCount: 12 }).problem).toBe("start= takes a message's ID, a whole number from 0, not \"-1\".");
+        expect(messageRangeOf({ start: '5', end: '9.5', messageCount: 12 }).problem).toBe("end= takes a message's ID, a whole number from 0, not \"9.5\".");
+        expect(messageRangeOf({ start: '9', end: '5', messageCount: 12 }).problem).toBe('end=5 comes before start=9.');
+        expect(messageRangeOf({ start: '5', end: '12', messageCount: 12 }).problem).toBe("end=12 is past the chat's last message, #11.");
+    });
+
+    it('reads again=true as reading the windows already read again, false or nothing as not, and any other word as neither', () => {
+        expect(['true', ' TRUE '].map(isReadingAgainOf)).toEqual([true, true]);
+        expect(['false', '', undefined].map(isReadingAgainOf)).toEqual([false, false, false]);
+        expect(['yes', '1', 'on'].map(isReadingAgainOf)).toEqual([null, null, null]);
     });
 });

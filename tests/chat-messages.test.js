@@ -220,14 +220,14 @@ describe('the one read path', () => {
         expect(readers).toEqual(['shared/chat-messages.js']);
     });
 
-    it('gives EventBase and the counts on VectFox\'s pages story order, and the search text, LoreBase\'s scene, the planner and Entity-Lore\'s story language the chat as the model reads it', () => {
+    it('gives EventBase and the counts on VectFox\'s pages story order, and the search text, LoreBase\'s scene, the planner, Entity-Lore\'s story language and /vf-vectorize\'s message IDs the chat as the model reads it', () => {
         const readsOf = path => [...new Set([...readFileSync(path, 'utf8').matchAll(/\b(chatMessages|storyMessages|openChatStoryOrder)\(\)/g)].map(match => match[1]))].sort();
         const readers = Object.fromEntries(sourceFiles(sourceFolder)
             .map(path => [path.slice(sourceFolder.length).replaceAll('\\', '/'), readsOf(path)])
             .filter(([path, reads]) => reads.length > 0 && path !== 'shared/chat-messages.js'));
         expect(readers).toEqual({
-            // Story order: extraction, its runs and counts.
-            'features/eventbase/content-vectorizer.js': ['storyMessages'],
+            // Story order: extraction, its runs and counts, and /vf-vectorize's message IDs mapped onto it.
+            'features/eventbase/content-vectorizer.js': ['openChatStoryOrder', 'storyMessages'],
             'features/eventbase/eventbase-chat-sync.js': ['storyMessages'],
             'features/eventbase/eventbase-fork.js': ['storyMessages'],
             'features/eventbase/eventbase-read-again.js': ['storyMessages'],
@@ -241,6 +241,8 @@ describe('the one read path', () => {
             'features/entity-lore/entity-lore.js': ['chatMessages'],
             'features/lorebase/lorebase-scene.js': ['chatMessages'],
             'features/lorebase/lorebase-tester.js': ['chatMessages'],
+            // The chat by its message IDs: /vf-vectorize's end= held to its last.
+            'features/slash-commands/slash-commands.js': ['chatMessages'],
             // Ghosting: story order mapped back to the chat.
             'features/eventbase/summarizer-injection.js': ['chatMessages', 'openChatStoryOrder'],
         });
