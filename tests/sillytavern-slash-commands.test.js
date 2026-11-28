@@ -2,7 +2,8 @@
  * The host's slash commands (src/sillytavern/slash-commands.js, §2 of InternalProject/Vectfox/plans/slash-commands.md):
  * a VectFox command built from SillyTavern's own classes and added to its parser, its named arguments with their types
  * and choices, SillyTavern's return= argument with its own choices, an argument left out handed over at its default,
- * the text after the arguments handed over as a string, and a value given back through SillyTavern's return helper.
+ * the text after the arguments offered its choices and handed over as a string, and a value given back through
+ * SillyTavern's return helper.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -66,7 +67,17 @@ describe('registerVectFoxCommand', () => {
                 enumList: [new FakeEnumValue('low', 'The low bell'), new FakeEnumValue('high', 'The high bell')], forceEnum: true,
             },
         ]);
-        expect(command.unnamedArgumentList).toEqual([{ kind: 'unnamed', description: 'What it says', typeList: ['string-type'], isRequired: false }]);
+        expect(command.unnamedArgumentList).toEqual([{ kind: 'unnamed', description: 'What it says', typeList: ['string-type'], isRequired: false, enumList: [] }]);
+    });
+
+    it('offers the text after the arguments its choices, as SillyTavern\'s own on/off/toggle commands do, forcing none', () => {
+        registerVectFoxCommand({
+            name: 'vf-harbor', helpString: 'h', returns: 'r', callback: () => '',
+            unnamedArgument: { description: 'Lamp', type: 'string', choices: [{ value: 'lit', description: 'Light it' }, { value: 'dark', description: 'Put it out' }] },
+        });
+        const [argument] = host.added[0].unnamedArgumentList;
+        expect(argument.enumList).toEqual([new FakeEnumValue('lit', 'Light it'), new FakeEnumValue('dark', 'Put it out')]);
+        expect(argument.forceEnum).toBeUndefined();
     });
 
     it('adds SillyTavern\'s return= argument with its own choices when a command asks for it', () => {

@@ -2,10 +2,34 @@
  * Where the open chat stands, as /vf-status gives it (src/features/slash-commands/slash-commands-core.js, §3.2 of
  * InternalProject/Vectfox/plans/slash-commands.md): each AutoSync state in the words a script reads, the counts of a
  * collection in use and none without one, and the status as one line, with the AutoSync page's note on a latest turn
- * waiting to settle.
+ * waiting to settle; and /vf-enable's argument read, with what it leaves VectFox at.
  */
 import { describe, expect, it } from 'vitest';
-import { chatStatusOf, chatStatusText } from '../src/features/slash-commands/slash-commands-core.js';
+import { chatStatusOf, chatStatusText, enabledText, enableRequestOf, isEnabledAfter } from '../src/features/slash-commands/slash-commands-core.js';
+
+describe('/vf-enable\'s argument', () => {
+    it('reads on, off and toggle, true and false as on and off, in any case, and nothing as a question', () => {
+        expect(['on', ' ON ', 'true', 'True'].map(enableRequestOf)).toEqual(['on', 'on', 'on', 'on']);
+        expect(['off', 'Off', 'false', 'FALSE'].map(enableRequestOf)).toEqual(['off', 'off', 'off', 'off']);
+        expect(enableRequestOf('toggle')).toBe('toggle');
+        expect(['', '   ', undefined].map(enableRequestOf)).toEqual(['ask', 'ask', 'ask']);
+    });
+
+    it('reads any other word as none of them', () => {
+        expect(['maybe', '1', 'yes', 'on off'].map(enableRequestOf)).toEqual([null, null, null, null]);
+    });
+
+    it('gives whether VectFox is to be on after it', () => {
+        expect([isEnabledAfter('on', false), isEnabledAfter('on', true)]).toEqual([true, true]);
+        expect([isEnabledAfter('off', false), isEnabledAfter('off', true)]).toEqual([false, false]);
+        expect([isEnabledAfter('toggle', false), isEnabledAfter('toggle', true)]).toEqual([true, false]);
+        expect([isEnabledAfter('ask', false), isEnabledAfter('ask', true)]).toEqual([false, true]);
+    });
+
+    it('says whether VectFox is on in the words /vf-status starts with', () => {
+        expect([enabledText(true), enabledText(false)]).toEqual(['VectFox is on.', 'VectFox is off.']);
+    });
+});
 
 const BEHIND = Object.freeze({
     state: 'partial', collectionId: 'vf_eventbase_c1', collectionName: 'Harbor chat', isAutoSyncOn: true,

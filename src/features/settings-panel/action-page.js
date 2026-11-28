@@ -6,6 +6,8 @@
  * its pills, the notice the other pages show while VectFox is off, the buttons that open
  * VectFox's tools, the console's debug switches, and the danger zone's Purge everything,
  * Clean up corrupted and Clean up locks (lock-cleanup.js), each behind a confirm dialog.
+ * The master switch's on and off are one function, which /vf-enable runs too
+ * (setVectFoxEnabled).
  * ============================================================================
  */
 
@@ -36,6 +38,22 @@ const SUMMARIZER_EMPTY_REASONS = {
     'listchunks-error': { text: 'Its collection could not be read:' },
     error: { text: 'The preview failed:' },
 };
+
+/** The master switch's on and off, set once wireActionPage has what they need. */
+let applyMasterSwitch = null;
+
+/**
+ * Turn VectFox on or off as the master switch does, the switch drawn to match: off takes every VectFox block out of
+ * the prompt at once, on does again the work skipped while off. Nothing runs when it is so already.
+ *
+ * @param {boolean} isEnabled
+ * @returns {Promise<boolean>} Whether VectFox is on
+ */
+export async function setVectFoxEnabled(isEnabled) {
+    if (!applyMasterSwitch) throw new Error('VectFox: the master switch is not wired yet');
+    if (isVectFoxEnabled() !== isEnabled) await applyMasterSwitch(isEnabled);
+    return isVectFoxEnabled();
+}
 
 /**
  * Show the master switch's state: its pill on this page, and the notice on every other page.
@@ -163,36 +181,40 @@ export function wireActionPage(settings, { refreshAutoSyncCheckbox, runNetworkSt
         saveSettingsDebounced();
     };
 
-    // The master switch: the runtime gates read src/shared/feature-gate.js, as this does.
+    // The master switch, its change and setVectFoxEnabled running the same on and off: the runtime gates read
+    // src/shared/feature-gate.js, as this does.
+    applyMasterSwitch = async isOn => {
+        settings.enabled = isOn;
+        save();
+        $(`#${ID.masterSwitch}`).prop('checked', isOn);
+        paintMasterSwitch(isOn);
+        log.lifecycle(`VectFox: master switch ${isOn ? 'ON' : 'OFF'}`);
+
+        if (!isOn) {
+            // Take every VectFox block out of the prompt now. ST keeps extension prompts until they are
+            // overwritten, and quiet generations skip the interceptor that would otherwise clear them.
+            clearInterceptorPrompts(settings);
+            await refreshAutoSyncCheckbox(settings);
+            return;
+        }
+
+        // Back on: redo the work skipped while off, so VectFox works without a page reload. The ghosting WI-scan
+        // floor goes first, as the next generation may read it. Two steps of the off-box startup work do not heal
+        // on demand: the EventBase payload-index backfill runs once per install, and collection discovery
+        // refreshes the registry the Database Browser, cross-chat retrieval and the auto-sync status read.
+        await refreshWorldInfoEntryDepthCache(settings);
+        try {
+            await runNetworkStartup(settings);
+        } catch (error) {
+            log.warn('VectFox: backend/network startup after re-enable failed:', error);
+        }
+        await refreshAutoSyncCheckbox(settings);
+        await refreshHealthPill(); // its load-time probe is skipped while off
+    };
     $(`#${ID.masterSwitch}`)
         .prop('checked', isVectFoxEnabled(settings))
-        .on('change', async function () {
-            const isOn = $(this).prop('checked');
-            settings.enabled = isOn;
-            save();
-            paintMasterSwitch(isOn);
-            log.lifecycle(`VectFox: master switch ${isOn ? 'ON' : 'OFF'}`);
-
-            if (!isOn) {
-                // Take every VectFox block out of the prompt now. ST keeps extension prompts until they are
-                // overwritten, and quiet generations skip the interceptor that would otherwise clear them.
-                clearInterceptorPrompts(settings);
-                await refreshAutoSyncCheckbox(settings);
-                return;
-            }
-
-            // Back on: redo the work skipped while off, so VectFox works without a page reload. The ghosting WI-scan
-            // floor goes first, as the next generation may read it. Two steps of the off-box startup work do not heal
-            // on demand: the EventBase payload-index backfill runs once per install, and collection discovery
-            // refreshes the registry the Database Browser, cross-chat retrieval and the auto-sync status read.
-            await refreshWorldInfoEntryDepthCache(settings);
-            try {
-                await runNetworkStartup(settings);
-            } catch (error) {
-                log.warn('VectFox: backend/network startup after re-enable failed:', error?.message || error);
-            }
-            await refreshAutoSyncCheckbox(settings);
-            await refreshHealthPill(); // its load-time probe is skipped while off
+        .on('change', function () {
+            return applyMasterSwitch($(this).prop('checked'));
         });
     paintMasterSwitch(isVectFoxEnabled(settings));
     $('#VectFox_settings').on('click', `[${VECTFOX_TURN_ON_HOOK}]`, () => {

@@ -2,7 +2,8 @@
  * @vitest-environment jsdom
  *
  * The settings panel's Action page (src/features/settings-panel/action-page.js), on its real markup: the master switch
- * saves, paints its pill and the other pages' notice, and redoes the startup work when it turns back on; each button
+ * saves, paints its pill and the other pages' notice, and redoes the startup work when it turns back on, and
+ * setVectFoxEnabled, which /vf-enable calls, runs the same on and off, the switch drawn to match; each button
  * opens its tool; each debug switch saves its own domain or setting; Purge and Clean up corrupted delete nothing until
  * the user confirms, and a Purge whose delete fails resets nothing; Clean up locks runs lock-cleanup.js
  * (lock-cleanup.test.js); the summarizer preview shows the block or why there is none.
@@ -128,6 +129,42 @@ describe('Action page', () => {
         expect(actions.runNetworkStartup).toHaveBeenCalledWith(settings);
         expect(actions.refreshAutoSyncCheckbox).toHaveBeenCalledWith(settings);
         expect(isShown('#VectFox_panel_core [data-vectfox-off-notice]')).toBe(false);
+    });
+
+    it('runs the switch\'s off and on through setVectFoxEnabled, the switch drawn to match', async () => {
+        const { setVectFoxEnabled } = await import('../src/features/settings-panel/action-page.js');
+        wireActionPage(settings, actions);
+        expect(await setVectFoxEnabled(false)).toBe(false);
+        expect(settings.enabled).toBe(false);
+        expect(host.saveSettingsDebounced).toHaveBeenCalled();
+        expect(host.clearInterceptorPrompts).toHaveBeenCalledWith(settings);
+        expect($(`#${ID.masterSwitch}`).prop('checked')).toBe(false);
+        expect(isShown(`#${ID.masterOffPill}`)).toBe(true);
+        expect(isShown('#VectFox_panel_core [data-vectfox-off-notice]')).toBe(true);
+        expect(actions.runNetworkStartup).not.toHaveBeenCalled();
+
+        expect(await setVectFoxEnabled(true)).toBe(true);
+        expect($(`#${ID.masterSwitch}`).prop('checked')).toBe(true);
+        expect(host.refreshWorldInfoEntryDepthCache).toHaveBeenCalledWith(settings);
+        expect(actions.runNetworkStartup).toHaveBeenCalledWith(settings);
+        expect(host.refreshHealthPill).toHaveBeenCalled();
+        expect(isShown(`#${ID.masterOnPill}`)).toBe(true);
+        expect(isShown('#VectFox_panel_core [data-vectfox-off-notice]')).toBe(false);
+    });
+
+    it('runs nothing through setVectFoxEnabled when VectFox is so already', async () => {
+        const { setVectFoxEnabled } = await import('../src/features/settings-panel/action-page.js');
+        wireActionPage(settings, actions);
+        expect(await setVectFoxEnabled(true)).toBe(true);
+        expect(host.saveSettingsDebounced).not.toHaveBeenCalled();
+        expect(actions.runNetworkStartup).not.toHaveBeenCalled();
+        expect(actions.refreshAutoSyncCheckbox).not.toHaveBeenCalled();
+    });
+
+    it('says the master switch is not wired yet when setVectFoxEnabled comes before the page', async () => {
+        const { setVectFoxEnabled } = await import('../src/features/settings-panel/action-page.js');
+        await expect(setVectFoxEnabled(false)).rejects.toThrow('VectFox: the master switch is not wired yet');
+        expect(settings.enabled).toBe(true);
     });
 
     it('opens each tool from its button', () => {

@@ -24,7 +24,9 @@ const ARGUMENT_TYPE_KEYS = Object.freeze({ string: 'STRING', number: 'NUMBER', b
  * @param {Array<{name: string, description: string, type: 'string'|'number'|'boolean', isRequired?: boolean,
  *   defaultValue?: string, choices?: Array<{value: string, description: string}>}>} [command.namedArguments] - Choices
  *   are the only values the argument takes
- * @param {{description: string, type: 'string'|'number'|'boolean', isRequired?: boolean}|null} [command.unnamedArgument]
+ * @param {{description: string, type: 'string'|'number'|'boolean', isRequired?: boolean,
+ *   choices?: Array<{value: string, description: string}>}|null} [command.unnamedArgument] - Choices are offered as it
+ *   is typed, as SillyTavern's own on/off/toggle commands offer theirs, the command reading what it is given
  * @param {{defaultValue: string, isObjectAllowed: boolean}|null} [command.returnArgument] - SillyTavern's own `return=`
  *   argument, with the choice taken when it is left out and whether `object` is among its choices
  */
@@ -51,7 +53,12 @@ export function registerVectFoxCommand({ name, helpString, returns, callback, na
         }));
     }
     const unnamedArgumentList = unnamedArgument
-        ? [SlashCommandArgument.fromProps({ description: unnamedArgument.description, typeList: typeListOf(unnamedArgument.type), isRequired: unnamedArgument.isRequired ?? false })]
+        ? [SlashCommandArgument.fromProps({
+            description: unnamedArgument.description,
+            typeList: typeListOf(unnamedArgument.type),
+            isRequired: unnamedArgument.isRequired ?? false,
+            enumList: (unnamedArgument.choices ?? []).map(choice => new SlashCommandEnumValue(choice.value, choice.description)),
+        })]
         : [];
     const defaultValues = Object.fromEntries([
         ...namedArguments.filter(argument => typeof argument.defaultValue === 'string').map(argument => [argument.name, argument.defaultValue]),
