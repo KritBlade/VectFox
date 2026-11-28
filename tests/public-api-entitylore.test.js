@@ -6,18 +6,19 @@
  *     name, lock and entry, frozen throughout; and `not-ready`, `no-chat`, `entitylore-blocked` or `read-failed`,
  *   - a write on a character takes it only in a state whose row offers its button, `no-character` for a name no row
  *     has, `entitylore-blocked` for any other state and while a run writes, each before anything is asked,
- *   - Lock, Allow again, Write now and Catch up ask the group's question once for an extension; Write now and Catch up
- *     on an entry the user edited ask the card's question for it every time, under a line naming who asks, and Run now
- *     its own every time, each opening on Cancel; a Deny of the group answers each `declined` with no question,
- *   - each write is refused again once its question is answered: another chat open, a run started, its character
- *     changed, or its entry edited meanwhile, which a question about writing over it never covered,
+ *   - Lock, Allow again and Catch up ask the group's question once for an extension, Catch up on an entry the user
+ *     edited too; Write now and Run now ask their own question every time, under a line naming who asks, opening on
+ *     Cancel, Write now's naming the character, how many events the entry is written from, the book and the requests
+ *     it makes, and that it writes over an entry the user edited; a Deny of the group answers each `declined` with no
+ *     question,
+ *   - each write is refused again once its question is answered: another chat open, a run started or its character
+ *     gone; Write now also when its entry changed meanwhile, which its question never covered,
  *   - Write now, Catch up and Run now answer the run's counts once it ends, zeros for Run now with nothing due, and
  *     `write-failed` for a run that wrote nothing or could not save the book; Entity-Lore's own reasons answer
  *     `entitylore-blocked`, said in the console,
- *   - Suppress all warnings skips Run now's question and the edited entry's, and `vectfox_entitylore_changed` carries
- *     the chat's UUID.
- * Entity-Lore's rows, its buttons and the question before writing over an edit are the real ones; its reads, record
- * and runs stand in.
+ *   - Suppress all warnings skips Run now's question and Write now's, and `vectfox_entitylore_changed` carries the
+ *     chat's UUID.
+ * Entity-Lore's rows, its buttons and Write now's question are the real ones; its reads, record and runs stand in.
  *
  * Names are made up and match no story.
  */
@@ -70,17 +71,17 @@ vi.mock('../src/features/eventbase/index.js', () => ({
 }));
 vi.mock('../src/features/collections/index.js', () => ({ collectionNameOf: () => 'Harbor events' }));
 vi.mock('../src/features/lorebase/index.js', () => ({}));
-// Entity-Lore: its states, its rows' buttons and the question before writing over an edit are the real ones; its
-// reads, record and runs stand in, Run now asking through the asker it is given as the real one does.
+// Entity-Lore: its states, its rows' buttons and Write now's question are the real ones; its reads, record and runs
+// stand in, Run now asking through the asker it is given as the real one does.
 vi.mock('../src/features/entity-lore/index.js', async () => {
     const core = await import('../src/features/entity-lore/entity-lore-core.js');
     const ui = await import('../src/features/entity-lore/entity-lore-ui.js');
     return {
         ENTITY_LORE_ACTION: ui.ENTITY_LORE_ACTION,
         ENTITY_STATE: core.ENTITY_STATE,
-        anywayQuestionOf: ui.anywayQuestionOf,
         entityLoreRowActions: ui.entityLoreRowActions,
         isSameName: core.isSameName,
+        writeNowQuestion: core.writeNowQuestion,
         entityLoreBlocker: () => host.blocker,
         entityLoreProblem: () => host.runProblem,
         isEntityLoreWriting: () => host.isWriting,
@@ -341,7 +342,7 @@ describe('Lock and Allow again (§4.2)', () => {
 });
 
 describe('Write now and Catch up (§4.2)', () => {
-    it("write a due character's first entry, rewrite a written one, and catch one up, after the group's question, answering the run's counts", async () => {
+    it("write a due character's first entry and rewrite a written one, each after its own question, and catch one up after the group's, answering the run's counts", async () => {
         const { api } = await readyApi();
         expect(await api.entityLore.writeNow(owned({ name: 'Tamsin' }))).toEqual({ ok: true, written: 1, caughtUp: 0, rewritten: 0, failed: 0 });
         host.outcome = { text: '0 entries written, 1 rewritten', isClean: true, written: 0, caughtUp: 0, rewritten: 1, failed: 0, bookProblem: null };
@@ -351,27 +352,53 @@ describe('Write now and Catch up (§4.2)', () => {
         expect(caughtUp).toEqual({ ok: true, written: 0, caughtUp: 1, rewritten: 0, failed: 0 });
         expect(Object.isFrozen(caughtUp)).toBe(true);
         expect(asked()).toEqual([['writeNow', 'Tamsin'], ['writeNow', 'Ysolt'], ['catchUp', 'Hollis']]);
-        expect(questionTexts()).toEqual([GROUP_QUESTION]);
+        expect(questionTexts()).toEqual([
+            'Lore Organizer wants Entity-Lore to write an entry.', 'Lore Organizer wants Entity-Lore to rewrite an entry.', GROUP_QUESTION,
+        ]);
     });
 
-    it("ask the card's question every time for an entry the user edited, under a line naming who asks, opening on Cancel; Cancel writes nothing", async () => {
+    const NAME_CHECK_REQUESTS = "First, one request to LoreBase's model checks that the name is a named character's: a job or a title gets "
+        + "no entry, and another name of a character joins that character's entry. A second request looks for it among the keys "
+        + "of the chat's other lorebooks, when they have keys. The entry then takes two more requests, one for the entry and one "
+        + "for its LoreBase keys, a few more for a very long story, and VectFox's embedding model writes its vectors.";
+    const REWRITE_REQUESTS = "It takes two requests to LoreBase's model, one for the entry and one for its LoreBase keys, a few more for a "
+        + "very long story, and VectFox's embedding model writes its vectors again.";
+
+    it("Write now asks its own question every time, after Allow too, naming the character, its events, the book and the requests, opening on Cancel; Cancel writes nothing", async () => {
         const { api } = await readyApi();
         expect(await api.entityLore.lock(owned({ name: 'Tamsin', isLocked: true }))).toEqual({ ok: true });
         host.answer = false;
-        expect(await api.entityLore.writeNow(owned({ name: 'Brannoc' }))).toEqual({ ok: false, reason: 'declined' });
+        expect(await api.entityLore.writeNow(owned({ name: 'Tamsin' }))).toEqual({ ok: false, reason: 'declined' });
         host.answer = true;
-        expect((await api.entityLore.writeNow(owned({ name: 'Brannoc' }))).ok).toBe(true);
-        expect((await api.entityLore.catchUp(owned({ name: 'Brannoc' }))).ok).toBe(true);
+        for (const name of ['Tamsin', 'Ysolt', 'Brannoc']) expect((await api.entityLore.writeNow(owned({ name }))).ok, name).toBe(true);
 
-        const [, cancelled, rewrite, catchUp] = host.questions;
-        expect(cancelled.text).toEqual([
-            'Lore Organizer wants Entity-Lore to rewrite an entry you edited.', 'Rewrite this entry anyway?', 'Brannoc',
-            'You edited it. It is written again from the entry as you left it and from their events, in new words.',
+        const [, cancelled, write, rewrite, edited] = host.questions;
+        expect(cancelled.text).toEqual(write.text);
+        expect(write.text).toEqual([
+            'Lore Organizer wants Entity-Lore to write an entry.', 'Write a lorebook entry for Tamsin from 14 events?',
+            `It goes into this chat's lorebook ${BOOK}.`, NAME_CHECK_REQUESTS,
         ]);
-        expect(rewrite.options).toMatchObject({ okButton: 'Rewrite', cancelButton: 'Cancel', isDestructive: true });
-        expect(catchUp.text.slice(0, 2)).toEqual(['Lore Organizer wants Entity-Lore to catch up an entry you edited.', 'Catch up this entry anyway?']);
-        expect(catchUp.options).toMatchObject({ okButton: 'Catch up', isDestructive: true });
-        expect(asked()).toEqual([['lock', 'Tamsin', true], ['writeNow', 'Brannoc'], ['catchUp', 'Brannoc']]);
+        expect(write.options).toMatchObject({ okButton: 'Write', cancelButton: 'Cancel', isCostly: true });
+        expect(rewrite.text).toEqual([
+            'Lore Organizer wants Entity-Lore to rewrite an entry.', 'Rewrite the lorebook entry for Ysolt from 10 events?',
+            `Its entry in this chat's lorebook ${BOOK} is written again from those events, in new words.`, REWRITE_REQUESTS,
+        ]);
+        expect(rewrite.options).toMatchObject({ okButton: 'Rewrite', cancelButton: 'Cancel', isCostly: true });
+        expect(edited.text).toEqual([
+            'Lore Organizer wants Entity-Lore to rewrite an entry you edited.', 'Rewrite the lorebook entry for Brannoc from 22 events?',
+            'You edited it. It is written again from the entry as you left it and from their events, in new words.', REWRITE_REQUESTS,
+        ]);
+        expect(edited.options).toMatchObject({ okButton: 'Rewrite', cancelButton: 'Cancel', isDestructive: true });
+        expect(asked()).toEqual([['lock', 'Tamsin', true], ['writeNow', 'Tamsin'], ['writeNow', 'Ysolt'], ['writeNow', 'Brannoc']]);
+    });
+
+    it("Catch up asks nothing after the group's Allow, on an entry the user edited too", async () => {
+        const { api } = await readyApi();
+        expect(await api.entityLore.lock(owned({ name: 'Tamsin', isLocked: true }))).toEqual({ ok: true });
+        expect((await api.entityLore.catchUp(owned({ name: 'Hollis' }))).ok).toBe(true);
+        expect((await api.entityLore.catchUp(owned({ name: 'Brannoc' }))).ok).toBe(true);
+        expect(questionTexts()).toEqual([GROUP_QUESTION]);
+        expect(asked()).toEqual([['lock', 'Tamsin', true], ['catchUp', 'Hollis'], ['catchUp', 'Brannoc']]);
     });
 
     it("are refused, before anything is asked, for a row with no such button and while Entity-Lore cannot run; Entity-Lore's own reason is entitylore-blocked", async () => {
@@ -399,7 +426,7 @@ describe('Write now and Catch up (§4.2)', () => {
         expect(log.warn).toHaveBeenLastCalledWith("VectFox public API: Lore Organizer's writeNow of Tamsin answers write-failed: The lorebook could not be saved: disk full");
     });
 
-    it("refuse a write the group's Allow let through once the entry became the user's while it waited, so their text is never written over unasked", async () => {
+    it("refuse a Write now whose entry changed while its question waited, and let a Catch up through on an entry edited while the group's question waited", async () => {
         const { api } = await readyApi();
         host.answer = null;
         const write = api.entityLore.writeNow(owned({ name: 'Hollis' }));
@@ -408,6 +435,15 @@ describe('Write now and Catch up (§4.2)', () => {
         host.questions[0].answer(true);
         expect(await write).toEqual({ ok: false, reason: 'entitylore-blocked' });
         expect(asked()).toEqual([]);
+
+        host.reading = harborCharacters();
+        const catchUp = api.entityLore.catchUp(owned({ name: 'Hollis' }));
+        await settle();
+        expect(questionTexts()[1]).toBe(GROUP_QUESTION);
+        host.reading.states[1] = { ...host.reading.states[1], state: 'edited_by_user' };
+        host.questions[1].answer(true);
+        expect((await catchUp).ok).toBe(true);
+        expect(asked()).toEqual([['catchUp', 'Hollis']]);
     });
 });
 
@@ -464,13 +500,14 @@ describe('Run now (§4.2, D6)', () => {
 });
 
 describe('Suppress all warnings, and the event (§2.3, §6)', () => {
-    it("skips Run now's question and the edited entry's, every write going through with no question", async () => {
+    it("skips Run now's question and Write now's, every write going through with no question", async () => {
         const { api } = await readyApi({ public_api_write_questions_suppressed: true });
         expect((await api.entityLore.runNow(owned({}))).ok).toBe(true);
+        expect((await api.entityLore.writeNow(owned({ name: 'Tamsin' }))).ok).toBe(true);
         expect((await api.entityLore.writeNow(owned({ name: 'Brannoc' }))).ok).toBe(true);
         expect((await api.entityLore.lock(owned({ name: 'Tamsin', isLocked: true }))).ok).toBe(true);
         expect(questionTexts()).toEqual([]);
-        expect(asked()).toEqual([['runNow'], ['writeNow', 'Brannoc'], ['lock', 'Tamsin', true]]);
+        expect(asked()).toEqual([['runNow'], ['writeNow', 'Tamsin'], ['writeNow', 'Brannoc'], ['lock', 'Tamsin', true]]);
     });
 
     it("sends vectfox_entitylore_changed with the chat's UUID, frozen, and null with no chat", async () => {

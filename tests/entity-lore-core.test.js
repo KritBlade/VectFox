@@ -41,6 +41,8 @@
  *   - a character's events are cut into slices that fit, oldest first,
  *   - Run now's question says in plain words what it writes, catches up and rewrites, into which lorebook, and the
  *     requests it makes, each count and the book's name a value, and a run's outcome names each kind,
+ *   - Write now's question through the public API names the character, how many events the entry is written from, the
+ *     lorebook and the requests, a rewrite with no name check, and that it writes over an entry the user edited,
  *   - a split asks whether the entry is written again from scratch, or kept as it is, the names values.
  *
  * Names are made up and match no story.
@@ -49,13 +51,13 @@
 import { describe, it, expect } from 'vitest';
 import {
     CATCH_UP_EVERY_EVENTS, ENTITY_LORE_FIX_AT, ENTITY_LORE_NEED, ENTITY_STATE, ENTRIES_PER_AUTOMATIC_RUN, ENTRY_UPDATE, EVENT_SLICE_TOKENS, EXCLUSION,
-    NAMES_CHANGED_BY, RECORD_STATE, WRITE_AT_EVENTS, catchUpEveryEventsOf, dueCounts, entityLoreBlocker, entityLoreStates, entriesForName,
+    NAMES_CHANGED_BY, RECORD_STATE, REWRITE_ANYWAY_TEXT, WRITE_AT_EVENTS, catchUpEveryEventsOf, dueCounts, entityLoreBlocker, entityLoreStates, entriesForName,
     entriesForRun, entryContentHash, entryKeysOf, eventsAfterLastRead, exclusionOf, heldLinks, isEntityLoreOn,
     isCharacterLocked, isWrittenAfreshAfter, nameCheckTitles, readEntityLoreRecord, recordOfName, runNowQuestion, runOutcomeText,
     sliceEventLines, splitQuestion, withBookName,
     withBookStartedOver, withCharacterLocked, withMergedEntry, withMissingEntriesDeleted, withNameAllowedAgain, withNameCheckAnswer,
     withNameInLorebook, withNameMatchedToEntry, withOneEventTime, withSplitName, withWrittenEntry,
-    writeAtEventsOf,
+    writeAtEventsOf, writeNowQuestion,
 } from '../src/features/entity-lore/entity-lore-core.js';
 
 const row = (name, eventCount, otherNames = []) => ({ name, otherNames, eventCount });
@@ -665,6 +667,45 @@ describe("Run now's question (§4.1)", () => {
         expect(asked({ catchUpCount: 1, rewriteCount: 2 })).toEqual(['Catch up 1 lorebook entry and rewrite 2?', CATCH_UP_LINE, REWRITE_LINE, IN_BOOK]);
         const [headline] = runNowQuestion({ newCount: 0, catchUpCount: 3, rewriteCount: 0, bookName: 'VectFox NPCs - Harbor', isBookMade: true });
         expect(headline).toEqual({ icon: 'fa-users-viewfinder', parts: [{ text: 'Catch up ' }, { name: '3' }, { text: ' lorebook entries' }, { text: '?' }] });
+    });
+});
+
+describe("Write now's question through the public API (D6 of public-api-writes.md)", () => {
+    const linesText = lines => lines.map(line => (line.parts ?? [line]).map(part => part.text ?? part.name).join(''));
+    const NAME_CHECK_REQUESTS = "First, one request to LoreBase's model checks that the name is a named character's: a job or a title gets "
+        + "no entry, and another name of a character joins that character's entry. A second request looks for it among the keys "
+        + "of the chat's other lorebooks, when they have keys. The entry then takes two more requests, one for the entry and one "
+        + "for its LoreBase keys, a few more for a very long story, and VectFox's embedding model writes its vectors.";
+    const REWRITE_REQUESTS = "It takes two requests to LoreBase's model, one for the entry and one for its LoreBase keys, a few more for a "
+        + "very long story, and VectFox's embedding model writes its vectors again.";
+    const question = parts => writeNowQuestion({
+        name: 'Tamsin', eventCount: 14, isRewrite: false, isEdited: false, bookName: 'VectFox NPCs - Harbor', isBookMade: true, ...parts,
+    });
+
+    it('names the character, how many events the entry is written from, the lorebook and the requests, each count and name a value', () => {
+        const lines = question();
+        expect(linesText(lines)).toEqual([
+            'Write a lorebook entry for Tamsin from 14 events?', "It goes into this chat's lorebook VectFox NPCs - Harbor.", NAME_CHECK_REQUESTS,
+        ]);
+        expect(lines[0]).toEqual({
+            icon: 'fa-pen-nib', parts: [{ text: 'Write a lorebook entry for ' }, { name: 'Tamsin' }, { text: ' from ' }, { name: '14' }, { text: ' events?' }],
+        });
+        expect(lines[1].parts[1]).toEqual({ name: 'VectFox NPCs - Harbor' });
+        expect(linesText(question({ eventCount: 1, isBookMade: false })).slice(0, 2)).toEqual([
+            'Write a lorebook entry for Tamsin from 1 event?', 'It goes into a new lorebook for this chat, VectFox NPCs - Harbor.',
+        ]);
+    });
+
+    it('says a rewrite writes the entry again from those events with no name check, and that it writes over an entry the user edited', () => {
+        expect(linesText(question({ name: 'Hollis', eventCount: 30, isRewrite: true }))).toEqual([
+            'Rewrite the lorebook entry for Hollis from 30 events?',
+            "Its entry in this chat's lorebook VectFox NPCs - Harbor is written again from those events, in new words.",
+            REWRITE_REQUESTS,
+        ]);
+        const edited = question({ name: 'Brannoc', eventCount: 22, isRewrite: true, isEdited: true });
+        expect(linesText(edited)).toEqual(['Rewrite the lorebook entry for Brannoc from 22 events?', REWRITE_ANYWAY_TEXT, REWRITE_REQUESTS]);
+        expect(edited[0].icon).toBe('fa-rotate');
+        expect(REWRITE_ANYWAY_TEXT).toBe('You edited it. It is written again from the entry as you left it and from their events, in new words.');
     });
 });
 

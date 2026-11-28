@@ -904,6 +904,11 @@ const CATCH_UP_LINE = "A catch-up adds the character's events since their entry 
     + `two requests each, ${ENTRY_REQUESTS}, a few more when very many came since.`;
 const REWRITE_LINE = "A rewrite writes the entry again from the character's whole story so far: "
     + `two requests each, ${ENTRY_REQUESTS}, a few more for a very long story.`;
+// What Rewrite anyway and Catch up anyway do to an entry the user edited (D4), as their questions say it: the card's
+// (anywayQuestionOf in entity-lore-ui.js), and Write now's through the public API on such an entry (writeNowQuestion).
+export const REWRITE_ANYWAY_TEXT = 'You edited it. It is written again from the entry as you left it and from their events, in new words.';
+export const CATCH_UP_ANYWAY_TEXT = 'You edited it. It is written again from the entry as you left it and the events since it was last written, '
+    + 'in new words.';
 
 /**
  * Run now's question (§4.1), in plain words: what it writes, catches up and rewrites, into which lorebook, and the
@@ -964,6 +969,55 @@ export function runNowQuestion({ newCount, catchUpCount, rewriteCount, bookName,
                 + "a few more for a very long story, and VectFox's embedding model writes its vectors.",
         },
         ...updateLines,
+    ];
+}
+
+/**
+ * The question the public API's Write now asks every time (D6 of InternalProject/Vectfox/plans/public-api-writes.md),
+ * as Run now asks its own: the character and how many events name them, every one of which the entry is written from,
+ * as that count sets what the write costs; into which lorebook; what a rewrite does to an entry the user edited; and
+ * the requests it makes on LoreBase's model, the name check's first for a new entry. Lines for confirmPopup, each count
+ * and name a value, never part of a fixed sentence.
+ *
+ * @param {object} write
+ * @param {string} write.name - The character's kept name
+ * @param {number} write.eventCount - How many events name the character
+ * @param {boolean} write.isRewrite - Whether it writes the character's entry again (Rewrite now, Rewrite anyway)
+ * @param {boolean} write.isEdited - Whether the user edited that entry, which it writes over (Rewrite anyway, D4)
+ * @param {string} write.bookName - The chat's book, or the one a first entry makes
+ * @param {boolean} write.isBookMade - Whether that book is made yet
+ * @returns {object[]} confirmPopup's lines (src/sillytavern/popup-core.js)
+ */
+export function writeNowQuestion({ name, eventCount, isRewrite, isEdited, bookName, isBookMade }) {
+    const headline = {
+        icon: isRewrite ? 'fa-rotate' : 'fa-pen-nib',
+        parts: [
+            { text: isRewrite ? 'Rewrite the lorebook entry for ' : 'Write a lorebook entry for ' }, { name },
+            { text: ' from ' }, { name: String(eventCount) }, { text: eventCount === 1 ? ' event?' : ' events?' },
+        ],
+    };
+    const book = { name: bookName };
+    if (isRewrite) {
+        return [
+            headline,
+            isEdited
+                ? { text: REWRITE_ANYWAY_TEXT }
+                : { parts: [{ text: "Its entry in this chat's lorebook " }, book, { text: ' is written again from those events, in new words.' }] },
+            {
+                text: `It takes two requests to LoreBase's model, ${ENTRY_REQUESTS}, a few more for a very long story, `
+                    + "and VectFox's embedding model writes its vectors again.",
+            },
+        ];
+    }
+    return [
+        headline,
+        { parts: [{ text: isBookMade ? "It goes into this chat's lorebook " : 'It goes into a new lorebook for this chat, ' }, book, { text: '.' }] },
+        {
+            text: "First, one request to LoreBase's model checks that the name is a named character's: a job or a title gets no "
+                + "entry, and another name of a character joins that character's entry. A second request looks for it among the "
+                + `keys of the chat's other lorebooks, when they have keys. The entry then takes two more requests, ${ENTRY_REQUESTS}, `
+                + "a few more for a very long story, and VectFox's embedding model writes its vectors.",
+        },
     ];
 }
 

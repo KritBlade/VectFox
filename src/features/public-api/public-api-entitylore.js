@@ -4,17 +4,19 @@
  * chat alone (D7), each through the function the card's button calls: Lock, Allow again, Write now, Catch up and Run
  * now. A write on a character takes it only in a state whose row offers its button (entityLoreRowActions), so it does
  * what the card would, and answers `entitylore-blocked` with Entity-Lore's own reason in the console when Entity-Lore
- * cannot do it now. Write now, Catch up and Run now answer once their run ends, with what it wrote. Run now asks its own
- * question every time, and so do Write now and Catch up on an entry the user edited, as Rewrite anyway and Catch up
- * anyway write over the user's text; every other write asks the group's question. A question waits as long as the user
- * does, so a write answers `no-chat` when another chat opened meanwhile.
+ * cannot do it now. Write now, Catch up and Run now answer once their run ends, with what it wrote. Run now and Write now
+ * ask their own question every time (D6), as what each costs on LoreBase's model grows with what it reads: Run now's
+ * names how many entries it writes, Write now's the character and how many events the entry is written from, and that
+ * it writes over the entry when the user edited it. Catch up, which reads only the events since the entry's last write,
+ * Lock and Allow again ask the group's question, Catch up on an entry the user edited too. A question waits as long as
+ * the user does, so a write answers `no-chat` when another chat opened meanwhile.
  */
 import { log } from '../../sillytavern/log.js';
 import { getChatUUID } from '../../shared/collection-ids.js';
 import {
-    ENTITY_LORE_ACTION, ENTITY_STATE, allowEntityLoreAgain, anywayQuestionOf, catchUpEntityLoreEntryNow, entityLoreBlocker,
-    entityLoreProblem, entityLoreRowActions, isEntityLoreWriting, isSameName, lockEntityLoreCharacter, readEntityLoreCharacters,
-    runEntityLoreNow, writeEntityLoreEntryNow,
+    ENTITY_LORE_ACTION, ENTITY_STATE, allowEntityLoreAgain, catchUpEntityLoreEntryNow, entityLoreBlocker, entityLoreProblem,
+    entityLoreRowActions, isEntityLoreWriting, isSameName, lockEntityLoreCharacter, readEntityLoreCharacters, runEntityLoreNow,
+    writeEntityLoreEntryNow, writeNowQuestion,
 } from '../entity-lore/index.js';
 import {
     PUBLIC_API_REASONS, PUBLIC_ENTITY_STATES, entityLoreCharactersAnswer, entityLoreRunAnswer, refusal, requestObjectOf, writtenAnswer,
@@ -33,10 +35,11 @@ const ALLOW_AGAIN_ACTIONS = Object.freeze([ENTITY_LORE_ACTION.allowAgain]);
 const WRITE_NOW_ACTIONS = Object.freeze([ENTITY_LORE_ACTION.write, ENTITY_LORE_ACTION.rewrite, ENTITY_LORE_ACTION.rewriteAnyway]);
 const CATCH_UP_ACTIONS = Object.freeze([ENTITY_LORE_ACTION.catchUp, ENTITY_LORE_ACTION.catchUpAnyway]);
 
-/** What each button that writes over an entry the user edited wants, as its question names it after "wants Entity-Lore to". */
-const ANYWAY_WANTS = Object.freeze({
-    [ENTITY_LORE_ACTION.rewriteAnyway]: 'rewrite an entry you edited',
-    [ENTITY_LORE_ACTION.catchUpAnyway]: 'catch up an entry you edited',
+/** What each button Write now presses wants, as its question names it after "wants Entity-Lore to", and the question's yes. */
+const WRITE_NOW_ASKS = Object.freeze({
+    [ENTITY_LORE_ACTION.write]: Object.freeze({ wants: 'write an entry', okButton: 'Write' }),
+    [ENTITY_LORE_ACTION.rewrite]: Object.freeze({ wants: 'rewrite an entry', okButton: 'Rewrite' }),
+    [ENTITY_LORE_ACTION.rewriteAnyway]: Object.freeze({ wants: 'rewrite an entry you edited', okButton: 'Rewrite' }),
 });
 
 /** A run's answer when it had nothing to write. */
@@ -128,8 +131,9 @@ export function createEntityLoreGroup({ isReady, readSettings, writeQuestions })
      * presses; or the write's refusal: `entitylore-blocked` while a run writes, for a write that runs while
      * Entity-Lore cannot run (entityLoreProblem), when the chat's characters cannot be read, or for a row whose state
      * offers none of the write's buttons, the console saying which; `no-character` for a name no row has, in any case.
+     * With the character, the chat's book as Write now's question names it.
      * @param {{what: string, name: string, actions: ReadonlyArray<string>, isRun: boolean}} write
-     * @returns {Promise<{refused: Readonly<object>}|{row: object, action: string}>}
+     * @returns {Promise<{refused: Readonly<object>}|{row: object, action: string, bookName: string, isBookMade: boolean}>}
      */
     async function characterFor({ what, name, actions, isRun }) {
         if (isEntityLoreWriting()) return { refused: blockedBy(what, RUN_UNDER_WAY) };
@@ -142,43 +146,43 @@ export function createEntityLoreGroup({ isReady, readSettings, writeQuestions })
         if (!row) return { refused: refusal(PUBLIC_API_REASONS.noCharacter) };
         const action = entityLoreRowActions(row).find(each => actions.includes(each));
         if (!action) return { refused: blockedBy(what, `${row.name} is '${PUBLIC_ENTITY_STATES[row.state]}', whose row offers no such button`) };
-        return { row, action };
+        return { row, action, bookName: reading.bookName, isBookMade: reading.isBookMade };
     }
 
     /**
      * One write on a character, of the `entitylore` group: refused before VectFox is ready, with no chat open, or by its
-     * character as it stands (characterFor); then the user's answer, the question of Rewrite anyway or Catch up anyway
-     * every time for an entry the user edited, else the group's; then refused again by its character as it stands, with
-     * `no-chat` once another chat is open, and as `entitylore-blocked` when its entry became the user's while the group's
-     * question waited, so their text is never written over unasked; then written. A throw answers `write-failed`.
+     * character as it stands (characterFor); then the user's answer, to the write's own question every time when it has
+     * one (Write now's), else to the group's; then refused again by its character as it stands, with `no-chat` once
+     * another chat is open, and as `entitylore-blocked` when the button its own question asked about is no longer the one
+     * the row offers, as when the user edited the entry while it waited; then written. A throw answers `write-failed`.
      * @param {object} write
      * @param {string} write.owner
      * @param {string} write.what - The write, as the console names it
      * @param {string} write.name - The character it names
      * @param {ReadonlyArray<string>} write.actions - The buttons it presses, the first its character's row offers
      * @param {boolean} [write.isRun] - Whether it runs, which Entity-Lore refuses while it cannot run
+     * @param {(target: {row: object, action: string, bookName: string, isBookMade: boolean}) => object} [write.questionOf] -
+     *   The write's own question, asked every time, for the character as characterFor found it
      * @param {(target: {row: object, action: string}) => Promise<Readonly<object>>} write.run - Writes, and gives the answer
      * @returns {Promise<Readonly<object>>}
      */
-    async function writeCharacter({ owner, what, name, actions, isRun = false, run }) {
+    async function writeCharacter({ owner, what, name, actions, isRun = false, questionOf = null, run }) {
         if (!isReady()) return refusal(PUBLIC_API_REASONS.notReady);
         const chatId = getChatUUID();
         if (!chatId) return refusal(PUBLIC_API_REASONS.noChat);
         try {
             const before = await characterFor({ what, name, actions, isRun });
             if (before.refused) return before.refused;
-            const anyway = anywayQuestionOf(before.action, before.row.name);
-            const isAllowed = anyway
-                ? await writeQuestions.mayRunAfterAsking(owner, ENTITYLORE_WRITE_GROUP, entityLoreQuestionOf(owner, {
-                    wants: ANYWAY_WANTS[before.action], lines: anyway.lines, okButton: anyway.okButton, isDestructive: true,
-                }))
+            const question = questionOf ? questionOf(before) : null;
+            const isAllowed = question
+                ? await writeQuestions.mayRunAfterAsking(owner, ENTITYLORE_WRITE_GROUP, question)
                 : await writeQuestions.mayWrite(owner, ENTITYLORE_WRITE_GROUP);
             if (!isAllowed) return refusal(PUBLIC_API_REASONS.declined);
             if (getChatUUID() !== chatId) return refusal(PUBLIC_API_REASONS.noChat);
             const after = await characterFor({ what, name, actions, isRun });
             if (after.refused) return after.refused;
-            if (!anyway && anywayQuestionOf(after.action, after.row.name)) {
-                return blockedBy(what, `${after.row.name}'s entry was edited while the question waited, so call again to be asked about writing over it`);
+            if (question && after.action !== before.action) {
+                return blockedBy(what, `${after.row.name}'s entry changed while the question waited, so call again to be asked about writing it as it is now`);
             }
             return await run(after);
         } catch (error) {
@@ -257,8 +261,10 @@ export function createEntityLoreGroup({ isReady, readSettings, writeQuestions })
 
     /**
      * `entityLore.writeNow()`: writes a due character's first entry, or rewrites a written one from every event naming
-     * the character, as its row's Write now and Rewrite now do, after the group's answer; one the user edited after the
-     * question of Rewrite anyway, every time. It answers once the run ends.
+     * the character, as its row's Write now, Rewrite now and Rewrite anyway do, after its own question every time (D6),
+     * which names the character, how many events the entry is written from, the requests it makes and, for an entry the
+     * user edited, that it writes over it; a Deny of the `entitylore` group answers `declined` with no question. It
+     * answers once the run ends.
      * @param {{owner: string, name: string}} request
      * @returns {Promise<Readonly<object>>} `{ ok: true, written, caughtUp, rewritten, failed }`, or a refusal
      *   (writeCharacter, runAnswerOf)
@@ -272,14 +278,23 @@ export function createEntityLoreGroup({ isReady, readSettings, writeQuestions })
         const what = `${owner}'s writeNow of ${name}`;
         return writeCharacter({
             owner, what, name, actions: WRITE_NOW_ACTIONS, isRun: true,
+            questionOf: ({ row, action, bookName, isBookMade }) => entityLoreQuestionOf(owner, {
+                wants: WRITE_NOW_ASKS[action].wants,
+                lines: writeNowQuestion({
+                    name: row.name, eventCount: row.eventCount, isRewrite: action !== ENTITY_LORE_ACTION.write,
+                    isEdited: action === ENTITY_LORE_ACTION.rewriteAnyway, bookName, isBookMade,
+                }),
+                okButton: WRITE_NOW_ASKS[action].okButton,
+                isDestructive: action === ENTITY_LORE_ACTION.rewriteAnyway,
+            }),
             run: async ({ row }) => runAnswerOf(what, await writeEntityLoreEntryNow(row.name)),
         });
     }
 
     /**
      * `entityLore.catchUp()`: catches a written entry up from the events since its last write, as its row's Catch up now
-     * does, after the group's answer; one the user edited after the question of Catch up anyway, every time. With no
-     * event since, it answers `entitylore-blocked` and asks the model nothing. It answers once the run ends.
+     * and Catch up anyway do, after the group's answer, an entry the user edited too (D6). With no event since, it
+     * answers `entitylore-blocked` and asks the model nothing. It answers once the run ends.
      * @param {{owner: string, name: string}} request
      * @returns {Promise<Readonly<object>>} `{ ok: true, written, caughtUp, rewritten, failed }`, or a refusal
      *   (writeCharacter, runAnswerOf)

@@ -571,13 +571,13 @@ Some calls ask every single time, even after Allow:
 - `loreBase.deleteSelection`, for the same reason. It names the book, then asks in the words the selection screen's own Delete uses.
 - `loreBase.writeMissing`, because it can send hundreds of calls to the user's model. Its question names the books, how many calls go to LoreBase's model, and how many entries the embedding model writes vectors for.
 - `entityLore.runNow`, because it writes an entry for every character due, each a few calls to the user's model. Its question names who asks, then asks the Run now question of Entity-Lore's card, with how many entries it writes, catches up and rewrites.
-- `entityLore.writeNow` and `entityLore.catchUp`, on a character whose entry the user edited, because they write over the user's own text. Their question names who asks, then asks what the card's Rewrite anyway and Catch up anyway ask.
+- `entityLore.writeNow`, because it writes a whole entry from every event naming the character, so the more events, the more it costs on the user's model. Its question names who asks, the character, how many events the entry is written from, the lorebook and the calls it takes, and says so when it writes over an entry the user edited. `entityLore.catchUp` only asks once for its kind of change, as it adds just the events since the entry was last written, to an entry the user edited too.
 
 The user's answer counts for that one call. And after a Deny of that kind of change, each of them answers `'declined'` right away too, with no question.
 
 ### Suppress all warnings
 
-VectFox has one setting that switches every one of these questions off, deletes, `writeMissing` and `runNow` included: Suppress all warnings. While it's on, every write goes through with no question. A Deny the user already gave still holds, as that's an answer, not a question.
+VectFox has one setting that switches every one of these questions off, deletes, `writeMissing`, `runNow` and `writeNow` included: Suppress all warnings. While it's on, every write goes through with no question. A Deny the user already gave still holds, as that's an answer, not a question.
 
 `getSettingsSnapshot()` gives it as `writeQuestionsSuppressed`. So if it's on, you can tell your users that nothing stands between your extension and their events, lorebook selections and Entity-Lore entries but your own code.
 
@@ -659,7 +659,7 @@ Every `entityLore` write takes `owner`, works on the open chat only, and names a
 |---|---|---|---|
 | `lock({ owner, name, isLocked })` | Locks a character, so Entity-Lore leaves its entry as it is, or unlocks it with `isLocked: false` | Lock | `'waiting'`, `'due'`, `'written'`, `'catch-up-due'`, `'rewrite-due'`, `'edited-by-user'` and `'locked'` |
 | `allowAgain({ owner, name })` | Forgets what Entity-Lore decided about the name, so it's counted as new | Allow again | `'deleted-by-user'`, `'not-named'`, `'same-as'` and `'in-lorebook'` |
-| `writeNow({ owner, name })` | Writes a due character's first entry, or writes a written one again from every event naming it | Write now, Rewrite now, Rewrite anyway | `'due'`, `'written'`, `'catch-up-due'`, `'rewrite-due'` and `'edited-by-user'` |
+| `writeNow({ owner, name })` | Writes a due character's first entry, or writes a written one again from every event naming it. Asks every time | Write now, Rewrite now, Rewrite anyway | `'due'`, `'written'`, `'catch-up-due'`, `'rewrite-due'` and `'edited-by-user'` |
 | `catchUp({ owner, name })` | Catches a written entry up from the events since it was last written | Catch up now, Catch up anyway | `'written'`, `'catch-up-due'` and `'edited-by-user'` |
 | `runNow({ owner })` | Writes every entry due: new ones, catch-ups and rewrites. Asks every time | Run now | Any |
 
@@ -675,7 +675,7 @@ Each entry costs calls to LoreBase's model: the entry itself, more for a long st
 
 One run goes at a time, so every `entityLore` write answers `'entitylore-blocked'` while one writes, and so do `writeNow`, `catchUp` and `runNow` while Entity-Lore is off or something it needs is. `lock` and `allowAgain` still go through then, as the card's buttons do. `catchUp` answers `'entitylore-blocked'` too when no event names the character since its entry was last written, and asks the model nothing.
 
-A question waits as long as the user does. So a write answers `'no-chat'` when another chat opened meanwhile, and refuses again if what it was about changed: a character gone answers `'no-character'`, and an entry the user edited while the question waited answers `'entitylore-blocked'`, so their text is never written over without the question about it.
+A question waits as long as the user does. So a write answers `'no-chat'` when another chat opened meanwhile, and refuses again if what it was about changed: a character gone answers `'no-character'`, and a `writeNow` whose entry changed while its question waited, like the user editing it, answers `'entitylore-blocked'`, so it never writes what the user didn't say yes to. Call it again, and its question says what it does now.
 
 A call that can't be right rejects with a `TypeError`: no `owner`, a `name` that isn't a name on one line, or an `isLocked` that isn't `true` or `false`.
 

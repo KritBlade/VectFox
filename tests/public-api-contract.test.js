@@ -255,8 +255,8 @@ vi.mock('../src/features/lorebase/index.js', async () => {
     };
 });
 
-// Entity-Lore: its states, its rows' buttons and the question before writing over an edit are the real ones; its reads,
-// record and runs stand in, Run now asking through the asker it is given as the real one does.
+// Entity-Lore: its states, its rows' buttons and Write now's question are the real ones; its reads, record and runs
+// stand in, Run now asking through the asker it is given as the real one does.
 vi.mock('../src/features/entity-lore/index.js', async () => {
     const core = await import('../src/features/entity-lore/entity-lore-core.js');
     const ui = await import('../src/features/entity-lore/entity-lore-ui.js');
@@ -264,9 +264,9 @@ vi.mock('../src/features/entity-lore/index.js', async () => {
     return {
         ENTITY_LORE_ACTION: ui.ENTITY_LORE_ACTION,
         ENTITY_STATE: core.ENTITY_STATE,
-        anywayQuestionOf: ui.anywayQuestionOf,
         entityLoreRowActions: ui.entityLoreRowActions,
         isSameName: core.isSameName,
+        writeNowQuestion: core.writeNowQuestion,
         entityLoreBlocker: () => null,
         entityLoreProblem: () => null,
         isEntityLoreWriting: () => false,

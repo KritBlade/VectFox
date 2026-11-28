@@ -11,7 +11,7 @@
 // buttons that state offers (entityLoreRowActions): one entry written or rewritten now (writeEntityLoreEntryNow) or
 // caught up now (catchUpEntityLoreEntryNow), Allow again (allowEntityLoreAgain), Lock and Unlock
 // (lockEntityLoreCharacter). The public API's `entityLore` calls take the same functions, and the same buttons a
-// character's state offers. It runs while its switch, StoryArc mode and LoreBase are on (entityLoreBlocker,
+// character's state offers; its Write now asks first, naming how many events the entry is written from (writeNowQuestion). It runs while its switch, StoryArc mode and LoreBase are on (entityLoreBlocker,
 // entityLoreProblem), and imports EventBase and LoreBase through their barrels, neither of which imports it.
 //
 // Re-exports only. Code outside this folder imports the feature here, never its files (.dependency-cruiser.cjs).
@@ -22,7 +22,7 @@ export {
 } from './entity-lore.js';
 export {
     CATCH_UP_EVERY_EVENTS, ENTITY_LORE_FIX_AT, ENTITY_LORE_SETTING, ENTITY_STATE, WRITE_AT_EVENTS, catchUpEveryEventsOf, isEntityLoreOn,
-    isSameName, writeAtEventsOf,
+    isSameName, writeAtEventsOf, writeNowQuestion,
 } from './entity-lore-core.js';
 export {
     ENTITY_LORE_ACTION, anywayQuestionOf, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup, entityLoreNoticeMarkup,

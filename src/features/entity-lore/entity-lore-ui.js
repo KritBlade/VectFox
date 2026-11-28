@@ -16,13 +16,16 @@
  * ink, or closed and pressed. A button carries data-entity-lore-action, and a
  * row's its character's name and entry uid. What each state's row offers is
  * one table (entityLoreRowActions), which the public API's writes on a
- * character take too, as they ask the question before Rewrite anyway or Catch
- * up anyway (anywayQuestionOf). Pure: builds strings.
+ * character take too. Rewrite anyway and Catch up anyway ask first, as they
+ * write over an entry the user edited (anywayQuestionOf). Pure: builds
+ * strings.
  * ============================================================================
  */
 
 import { button, emptyState, iconButton, listRow, notice, pager, statusPill } from '../../shared/gui-dna/gui-dna-core.js';
-import { ENTITY_LORE_FIX_AT, ENTITY_LORE_NEED, ENTITY_STATE, EXCLUSION, NAMES_CHANGED_BY } from './entity-lore-core.js';
+import {
+    CATCH_UP_ANYWAY_TEXT, ENTITY_LORE_FIX_AT, ENTITY_LORE_NEED, ENTITY_STATE, EXCLUSION, NAMES_CHANGED_BY, REWRITE_ANYWAY_TEXT,
+} from './entity-lore-core.js';
 
 export const ENTITY_LORE_ROWS_PER_PAGE = 20;
 /** What a button of the card does, as its data-entity-lore-action says. */
@@ -195,7 +198,7 @@ export function entityLoreRowActions(row) {
 
 /**
  * The question before Rewrite anyway or Catch up anyway writes over an entry the user edited (D4): what it does to their
- * text, and its action. The card asks it as the button is pressed, and the public API under a line naming who asks.
+ * text, and its action. The card asks it as the button is pressed.
  * @param {string} action - An ENTITY_LORE_ACTION
  * @param {string} name - The row's kept name
  * @returns {{lines: object[], okButton: string}|null} null for an action that writes over no edit
@@ -207,11 +210,7 @@ export function anywayQuestionOf(action, name) {
         lines: [
             { icon: 'fa-user-pen', text: isCatchUp ? 'Catch up this entry anyway?' : 'Rewrite this entry anyway?' },
             { name },
-            {
-                text: isCatchUp
-                    ? 'You edited it. It is written again from the entry as you left it and the events since it was last written, in new words.'
-                    : 'You edited it. It is written again from the entry as you left it and from their events, in new words.',
-            },
+            { text: isCatchUp ? CATCH_UP_ANYWAY_TEXT : REWRITE_ANYWAY_TEXT },
         ],
         okButton: isCatchUp ? 'Catch up' : 'Rewrite',
     };
