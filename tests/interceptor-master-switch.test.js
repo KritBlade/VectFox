@@ -9,8 +9,10 @@
  * last reply's memory, while a quiet-to-loud generation and an impersonation run the step (D4 of
  * vectfox-public-api.md); that a live turn searches EventBase
  * with the last messages, then runs the Summarizer and ghosting, each search bounded, all three on the one route's
- * answer asked once (collectionInUse); and that a reply with none in use says so once, naming what was switched on
- * to read the chat's events (D18 of vectfox-multi-collection-per-chat.md).
+ * answer asked once (collectionInUse); that a reply with none in use says so once, naming what was switched on
+ * to read the chat's events (D18 of vectfox-multi-collection-per-chat.md); and that a search outside a reply runs the
+ * reply's retrieval as a quiet preview, with the text given or a reply's own, and gives its block and its events with
+ * the feed's fields (searchEventBaseAsReply, §3.1 of slash-commands.md).
  *
  * The module's SillyTavern wrappers and its EventBase and backend imports are stubbed; constants.js and
  * feature-gate.js stay real.
@@ -35,6 +37,8 @@ const mocks = vi.hoisted(() => {
         collectionInUse: vi.fn(),
         showNoCollectionInUse: vi.fn(),
         lastGeneration: null,
+        // The open chat's messages, as SillyTavern holds them.
+        chat: [],
         log: {
             error: vi.fn(), warn: vi.fn(), lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn(),
             domain: vi.fn(), enabled: () => false, domainEnabled: () => false,
@@ -42,7 +46,9 @@ const mocks = vi.hoisted(() => {
     };
 });
 
-vi.mock('../src/sillytavern/chat.js', () => ({ getCurrentChatId: vi.fn(() => 'chat-1'), substituteParams: vi.fn(text => text) }));
+vi.mock('../src/sillytavern/chat.js', () => ({
+    getCurrentChatId: vi.fn(() => 'chat-1'), substituteParams: vi.fn(text => text), getContext: () => ({ chat: mocks.chat }),
+}));
 vi.mock('../src/sillytavern/prompt-injection.js', () => ({ setExtensionPrompt: mocks.setExtensionPrompt }));
 vi.mock('../src/sillytavern/settings.js', () => ({ extension_settings: { vectfox: {} } }));
 vi.mock('../src/sillytavern/log.js', () => ({ log: mocks.log }));
@@ -50,7 +56,9 @@ vi.mock('../src/shared/collection-ids.js', () => ({ getChatUUID: vi.fn(() => 'uu
 vi.mock('../src/shared/retrieval-budget.js', () => ({ resolveEventBaseRetrievalTimeoutMs: vi.fn(() => 15000) }));
 // What GENERATION_AFTER_COMMANDS carried for the generation under test.
 vi.mock('../src/shared/last-generation.js', () => ({ lastGenerationPastCommands: () => mocks.lastGeneration }));
-vi.mock('../src/features/vector-backend/index.js', () => ({ runBoundedRetrieval: mocks.runBoundedRetrieval }));
+vi.mock('../src/features/vector-backend/index.js', () => ({
+    runBoundedRetrieval: mocks.runBoundedRetrieval, readCollectionChanges: vi.fn(), textWithoutKeywordSuffix: text => String(text ?? ''),
+}));
 vi.mock('../src/features/eventbase/eventbase-workflow.js', () => ({ runEventBaseRetrieval: mocks.runEventBaseRetrieval }));
 vi.mock('../src/features/eventbase/summarizer-injection.js', () => ({
     applyGhosting: mocks.applyGhosting, runSummarizerInjection: mocks.runSummarizerInjection,
@@ -60,7 +68,8 @@ vi.mock('../src/features/eventbase/eventbase-chat-collections.js', () => ({
 }));
 const IN_USE = { collection: { registryKey: 'qdrant:vf_eventbase_c1' }, reason: null, collections: [], lockedElsewhere: [] };
 
-import { clearInterceptorPrompts, runEventBaseReplyStep } from '../src/features/eventbase/eventbase-reply.js';
+import { clearInterceptorPrompts, runEventBaseReplyStep, searchEventBaseAsReply } from '../src/features/eventbase/eventbase-reply.js';
+import { getCurrentChatId } from '../src/sillytavern/chat.js';
 
 /** Blocks left over from a previous generation, plus another extension's, which the reply step must not touch. */
 function seedPreviousGeneration() {
@@ -79,6 +88,7 @@ beforeEach(() => {
     for (const key of Object.keys(mocks.extensionPrompts)) delete mocks.extensionPrompts[key];
     vi.clearAllMocks();
     mocks.lastGeneration = null;
+    mocks.chat = [];
     seedPreviousGeneration();
 });
 
@@ -172,5 +182,65 @@ describe('runEventBaseReplyStep with the master switch ON', () => {
         mocks.showNoCollectionInUse.mockClear();
         await runEventBaseReplyStep(CHAT, { enabled: true, query: 2, position: 1, depth: 2 }, 'normal');
         expect(mocks.showNoCollectionInUse).toHaveBeenCalledWith(none, 'this reply read none of its events: retrieval');
+    });
+});
+
+describe('searchEventBaseAsReply', () => {
+    const SETTINGS = { enabled: true, query: 2, position: 1, depth: 2 };
+    // A preview as the retrieval answers one, holding one event as the search hit it: its payload and its text.
+    const preview = parts => ({
+        injectionText: '<VectFoxMemory>\nMara finds a brass key\n</VectFoxMemory>',
+        eventCount: 1,
+        events: [{
+            event_id: 'eb-pier', text: '[discovery] Mara finds a brass key under the pier', cause: 'A storm broke the pier lamps', characters: ['Mara'],
+            importance: 6, source_window_start: 4, source_window_end: 5, change_number: 7, _hash: 41, _sortFrame: 'vf_eventbase_c1',
+        }],
+        failureMessage: '',
+        lockedCollectionsCount: 1,
+        archiveCollectionsCount: 1,
+        ...parts,
+    });
+
+    it('runs the reply\'s retrieval as a quiet preview with the text given, and gives its block and its events with the feed\'s fields', async () => {
+        mocks.chat = [...CHAT];
+        mocks.runEventBaseRetrieval.mockResolvedValueOnce(preview());
+
+        const found = await searchEventBaseAsReply(SETTINGS, { text: '  who holds the key  ' });
+
+        expect(mocks.runEventBaseRetrieval).toHaveBeenCalledWith({
+            chat: mocks.chat, searchText: 'who holds the key', settings: SETTINGS, dryRun: true, testMessage: 'who holds the key', isQuiet: true,
+        });
+        expect(found).toEqual({
+            injectionText: '<VectFoxMemory>\nMara finds a brass key\n</VectFoxMemory>',
+            events: [{
+                event_id: 'eb-pier', summary: 'Mara finds a brass key under the pier', cause: 'A storm broke the pier lamps', result: '', characters: ['Mara'],
+                locations: [], importance: 6, DateTime: null, scene_time: '', source_window_start: 4, source_window_end: 5, change_number: 7,
+            }],
+            searchedCollectionCount: 2,
+            failureMessage: '',
+        });
+        expect(mocks.setExtensionPrompt).not.toHaveBeenCalled();
+    });
+
+    it('searches with what a reply would when given no text: the last messages, newest first', async () => {
+        mocks.chat = [{ mes: 'The pier lamps went out.' }, { mes: 'Is the key still there?', is_user: true }, { mes: 'Ignored', is_system: true }];
+        mocks.runEventBaseRetrieval.mockResolvedValueOnce(preview({ injectionText: null, eventCount: 0, events: [] }));
+
+        const found = await searchEventBaseAsReply(SETTINGS);
+
+        expect(mocks.runEventBaseRetrieval.mock.calls[0][0]).toMatchObject({ searchText: 'Is the key still there?\nThe pier lamps went out.', testMessage: null, isQuiet: true });
+        expect(found).toEqual({ injectionText: '', events: [], searchedCollectionCount: 2, failureMessage: '' });
+    });
+
+    it('searches nothing with no chat open, nor with nothing to search with, and gives why a search failed', async () => {
+        vi.mocked(getCurrentChatId).mockReturnValueOnce(null);
+        expect(await searchEventBaseAsReply(SETTINGS, { text: 'who holds the key' })).toEqual({ injectionText: '', events: [], searchedCollectionCount: 0, failureMessage: '' });
+        expect(await searchEventBaseAsReply(SETTINGS)).toEqual({ injectionText: '', events: [], searchedCollectionCount: null, failureMessage: '' });
+        expect(mocks.runEventBaseRetrieval).not.toHaveBeenCalled();
+
+        mocks.runEventBaseRetrieval.mockResolvedValueOnce(preview({ injectionText: null, events: [], lockedCollectionsCount: 0, archiveCollectionsCount: 0 }));
+        expect((await searchEventBaseAsReply(SETTINGS, { text: 'who holds the key' })).searchedCollectionCount).toBe(0);
+        mocks.runEventBaseRetrieval.mockResolvedValueOnce(preview({ failureMessage: "Query embedding via 'openrouter' failed: 500" }));
+        expect((await searchEventBaseAsReply(SETTINGS, { text: 'who holds the key' })).failureMessage).toBe("Query embedding via 'openrouter' failed: 500");
     });
 });

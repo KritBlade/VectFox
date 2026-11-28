@@ -15,6 +15,7 @@ And why not just import the files? Because files move. When I reorganize VectFox
 - [Events](#events): what VectFox tells you, and when
 - [The chat, its collection and the settings](#the-chat-its-collection-and-the-settings): what VectFox sees right now
 - [Reading EventBase](#reading-eventbase): a chat's events, then only what changed
+- [Searching EventBase](#searching-eventbase): what a reply would get from EventBase, for a text you choose
 - [Reading LoreBase](#reading-lorebase): the lorebooks LoreBase picks entries from, and where each entry stands
 - [Reading Entity-Lore](#reading-entity-lore): the open chat's characters, and where each one's entry stands
 - [Writing to VectFox](#writing-to-vectfox): editing events, LoreBase's selections, locks and keys, and Entity-Lore's entries, after the user says yes
@@ -76,7 +77,7 @@ Once you have the object, `await VectFox.whenReady()` does the same wait as a pr
 | `off(name, handler)` | Stops calling your handler for that event |
 | `chat` | The open chat: `chat.getChatId()` and `chat.getCollectionInUse()`, see The chat, its collection and the settings below. And `chat.registerMessageSource()`, for a summarizer, see Message sources below |
 | `getSettingsSnapshot()` | A frozen copy of the settings that decide what VectFox does to the prompt, whether it marks its LLM requests, and whether other extensions' writes ask the user. Also below |
-| `eventBase` | The events VectFox reads out of a chat: `eventBase.listEvents()`, see Reading EventBase below. The open chat's collections: `eventBase.listCollections()`. And `eventBase.updateEvent()` and `eventBase.deleteEvents()`, see Writing to VectFox below |
+| `eventBase` | The events VectFox reads out of a chat: `eventBase.listEvents()`, see Reading EventBase below. The open chat's collections: `eventBase.listCollections()`. What a reply would get from them: `eventBase.search()`, see Searching EventBase below. And `eventBase.updateEvent()` and `eventBase.deleteEvents()`, see Writing to VectFox below |
 | `loreBase` | The lorebooks LoreBase picks entries from: `loreBase.listBooks()` and `loreBase.readBook()`, see Reading LoreBase below. And their selections, locks and keys: `loreBase.setSelection()` and the other calls of Changing LoreBase below |
 | `entityLore` | The open chat's characters, as Entity-Lore's card on the WorldInfo page lists them: `entityLore.listCharacters()`, see Reading Entity-Lore below. And their locks and entries: `entityLore.lock()` and the other calls of Changing Entity-Lore below |
 
@@ -127,10 +128,10 @@ Think of calling a shop. "Sold out" and "we're closed" are normal answers, not a
 | `reason` | What it means |
 |---|---|
 | `'not-ready'` | VectFox hasn't finished starting up. Every call but `on`, `off` and `registerMessageSource` says this until `vectfox_ready`, so wait for it and ask again |
-| `'no-chat'` | No chat is open. From `listEvents` and `listCollections`, it can also mean the chat you named isn't the open one, and from an `entityLore` call, that another chat opened while it waited |
-| `'no-collection'` | A chat is open, but it uses no EventBase collection. From `listEvents`, it can also mean the collection you named isn't the chat's you named |
-| `'backend-unsupported'` | The chat's events live somewhere with no change numbers, so there's no feed to read, and `updateEvent` and `deleteEvents` don't write there either. See Reading EventBase. From the `loreBase` calls, it means VectFox isn't on Qdrant, the one place LoreBase keeps its keys and vectors |
-| `'read-failed'` | The read didn't get through, like Qdrant being down or SillyTavern having just restarted. The console says why. Ask again in a bit |
+| `'no-chat'` | No chat is open. From `listEvents`, `listCollections` and `search`, it can also mean the chat you named isn't the open one, and from an `entityLore` call, that another chat opened while it waited |
+| `'no-collection'` | A chat is open, but it uses no EventBase collection. From `listEvents`, it can also mean the collection you named isn't the chat's you named, and from `search`, that the chat has none to search, of its own or locked to it |
+| `'backend-unsupported'` | The chat's events live somewhere with no change numbers, so there's no feed to read, `updateEvent` and `deleteEvents` don't write there, and `search` doesn't search there either. See Reading EventBase. From the `loreBase` calls, it means VectFox isn't on Qdrant, the one place LoreBase keeps its keys and vectors |
+| `'read-failed'` | The read didn't get through, like Qdrant being down or SillyTavern having just restarted. From `search`, a search that failed, like the embedding provider failing. The console says why. Ask again in a bit |
 | `'declined'` | The user said no to this write, or to your extension's writes this page load. See Writing to VectFox |
 | `'no-event'` | The collection holds no event with the `eventId` you named. It may have gone since you read it, so read the feed again |
 | `'write-failed'` | The write didn't get through, like Qdrant being down, the embedding provider failing, LoreBase's model not set yet, or an Entity-Lore run that couldn't save the chat's lorebook. The console says why. Ask again in a bit |
@@ -412,6 +413,50 @@ The numbers live on the server, in the Similharity plugin, not in your page. So 
 `'read-failed'` means the read didn't get through, like Qdrant being down, or SillyTavern having just restarted. The console says why, and asking again in a bit usually works.
 
 `listEvents` only rejects for a call that can't be right, with a `TypeError`: a request that's there but isn't an object, a `collectionId` that isn't shaped like an EventBase collection's ID, a `chatId` that's empty or isn't a string, or an `after` that isn't a whole number of 0 or more. Leaving any of them out is fine, and so is `undefined`, which is how the first read passes `after`.
+
+## Searching EventBase
+
+`eventBase.search()` gives you what VectFox would inject from EventBase on a reply, for a text you choose. It runs the reply's own search on the open chat: the collection in use, the re-rank, the thresholds, StoryArc and Agent Mode, all as the user set them. Nothing reaches the prompt. `capabilities` has `'eventbase.search'` when this VectFox has it.
+
+Think of asking a librarian which books they'd pull for a question, without checking any out. You see what a reply would get, and the reply itself is untouched.
+
+```js
+const answer = await VectFox.eventBase.search({ text: 'Where did Mira hide the compass?' });
+if (answer.ok) {
+    console.log(answer.injectionText || 'Nothing found');
+    for (const event of answer.events) console.log(event.summary);
+}
+```
+
+### What a search gives back
+
+`search` is async, so `await` it. It answers `{ ok: true, ... }` with these, or `{ ok: false, reason }` like every other call.
+
+| Field | What it is |
+|---|---|
+| `chatId` | The chat it searched, the open one |
+| `injectionText` | The block a reply would get, as the model would read it: the events in the form the user picked, with the RAG page's context prompt and XML tag around them. `''` when nothing was found |
+| `events` | The events in that block, each with the fields `listEvents` gives (see Each event above), in the order the search ranked them |
+
+Everything in an answer is frozen.
+
+### What you can pass
+
+- `text`: what to search with. Leave it out, and it searches with what a reply would: the chat's last messages.
+- `chatId`: the chat the search is about, a safety check like `listCollections`'s. It has to be the open one, or you get `'no-chat'`.
+
+### What a search costs
+
+The same as a reply's search: an embedding call for the text, and with Agent Mode on, its planner's LLM call too. So search when you need the answer, not on every keystroke. The retrieval popups the user switched on are for replies, so a search shows none of them.
+
+### When a search says no
+
+- `'no-chat'`: no chat is open, or the one you named isn't.
+- `'backend-unsupported'`: VectFox isn't on Qdrant, where events keep the IDs and change numbers `events` gives.
+- `'no-collection'`: the open chat has no collection to search, of its own or locked to it.
+- `'read-failed'`: a search didn't get through, like the embedding provider or Qdrant failing. The console says why. Ask again in a bit.
+
+`search` only rejects for a call that can't be right, with a `TypeError`: a request that's there but isn't an object, a `text` that isn't a string, or a `chatId` that's empty or isn't a string.
 
 ## Reading LoreBase
 

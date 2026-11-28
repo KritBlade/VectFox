@@ -35,6 +35,10 @@ const host = vi.hoisted(() => ({
     deletes: [],
     readError: null,
     writeError: null,
+    // What EventBase's search as a reply finds, or the error it throws, and what it was asked.
+    found: null,
+    searchError: null,
+    searches: [],
     // The questions the popup opened, each answered at once with `answer`, or held open when it is null.
     questions: [],
     answer: true,
@@ -102,6 +106,11 @@ vi.mock('../src/features/eventbase/index.js', () => ({
     deleteEventPoints: async (collectionId, points) => {
         host.deletes.push({ collectionId, points });
         if (host.writeError) throw host.writeError;
+    },
+    searchEventBaseAsReply: async (settings, request) => {
+        host.searches.push({ settings, request });
+        if (host.searchError) throw host.searchError;
+        return host.found;
     },
 }));
 // The name the Database Browser gives a collection, by its registry key.
@@ -178,6 +187,9 @@ beforeEach(() => {
     host.deletes = [];
     host.readError = null;
     host.writeError = null;
+    host.found = null;
+    host.searchError = null;
+    host.searches = [];
     host.questions = [];
     host.answer = true;
     host.loreBooks = [];
@@ -844,6 +856,74 @@ describe('the eventBase group: the open chat\'s collections (§3.3 of the writes
         for (const request of ['harbor', null, [], { chatId: '' }, { chatId: 7 }]) {
             expect(() => api.eventBase.listCollections(request), JSON.stringify(request)).toThrow(TypeError);
         }
+    });
+});
+
+describe('the eventBase group: the search a reply runs (§3.1 of slash-commands.md)', () => {
+    const found = parts => ({ injectionText: '<VectFoxMemory>\nMara finds a brass key\n</VectFoxMemory>', events: [], searchedCollectionCount: 1, failureMessage: '', ...parts });
+
+    it('gives the text a reply would inject for the text given, and its events by their public names, frozen', async () => {
+        const { api, store } = await readyPublicApi();
+        store.vector_backend = 'qdrant';
+        host.inUse = { chatId: HARBOR_UUID, collectionId: HARBOR_EVENTS };
+        const pier = feedEvent('eb-pier', 7);
+        host.found = found({ events: [pier] });
+
+        const answer = await api.eventBase.search({ text: 'who holds the key', chatId: HARBOR_UUID });
+
+        expect(answer).toEqual({ ok: true, chatId: HARBOR_UUID, injectionText: host.found.injectionText, events: [publicEvent(pier)] });
+        expect([answer, answer.events, ...answer.events, answer.events[0].characters].every(Object.isFrozen)).toBe(true);
+        expect(host.searches).toEqual([{ settings: store, request: { text: 'who holds the key' } }]);
+    });
+
+    it('searches with what a reply would when given no text, and answers an empty text when nothing was found', async () => {
+        const { api, store } = await readyPublicApi();
+        store.vector_backend = 'qdrant';
+        host.inUse = { chatId: HARBOR_UUID, collectionId: HARBOR_EVENTS };
+        host.found = found({ injectionText: '' });
+
+        expect(await api.eventBase.search()).toEqual({ ok: true, chatId: HARBOR_UUID, injectionText: '', events: [] });
+        expect(await api.eventBase.search({ text: null })).toEqual({ ok: true, chatId: HARBOR_UUID, injectionText: '', events: [] });
+        host.found = found({ injectionText: '', searchedCollectionCount: null });
+        expect((await api.eventBase.search()).ok).toBe(true);
+        expect(host.searches.map(({ request }) => request)).toEqual([{ text: '' }, { text: '' }, { text: '' }]);
+    });
+
+    it('answers not-ready, no-chat, backend-unsupported off Qdrant, no-collection with none to search and read-failed for a search that failed', async () => {
+        const { publishPublicApi, announcePublicApiReady } = await loadPublicApi();
+        publishPublicApi();
+        const store = settingsStore();
+        host.inUse = { chatId: HARBOR_UUID, collectionId: HARBOR_EVENTS };
+        host.found = found();
+        const answers = [await globalThis.VectFox.eventBase.search()];
+        await announcePublicApiReady(store);
+        answers.push(await globalThis.VectFox.eventBase.search());
+        store.vector_backend = 'qdrant';
+        answers.push(await globalThis.VectFox.eventBase.search({ chatId: ARCHIVE_UUID }));
+        host.inUse = { chatId: null, collectionId: null };
+        answers.push(await globalThis.VectFox.eventBase.search());
+        expect(host.searches).toEqual([]);
+        host.inUse = { chatId: HARBOR_UUID, collectionId: null };
+        host.found = found({ searchedCollectionCount: 0, injectionText: '' });
+        answers.push(await globalThis.VectFox.eventBase.search());
+        host.found = found({ failureMessage: "Query embedding via 'openrouter' failed: 500" });
+        answers.push(await globalThis.VectFox.eventBase.search());
+        host.searchError = new Error('Qdrant is down');
+        answers.push(await globalThis.VectFox.eventBase.search());
+
+        expect(answers.map(answer => answer.reason)).toEqual(['not-ready', 'backend-unsupported', 'no-chat', 'no-chat', 'no-collection', 'read-failed', 'read-failed']);
+        expect(answers.every(answer => answer.ok === false && Object.isFrozen(answer))).toBe(true);
+    });
+
+    it('rejects with a TypeError a request that cannot be right', async () => {
+        const { api, store } = await readyPublicApi();
+        store.vector_backend = 'qdrant';
+        host.inUse = { chatId: HARBOR_UUID, collectionId: HARBOR_EVENTS };
+        host.found = found();
+        for (const request of ['harbor', null, [], { text: 7 }, { text: ['key'] }, { chatId: '' }, { chatId: 7 }]) {
+            await expect(api.eventBase.search(request), JSON.stringify(request)).rejects.toThrow(TypeError);
+        }
+        expect(host.searches).toEqual([]);
     });
 });
 

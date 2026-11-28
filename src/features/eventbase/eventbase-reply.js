@@ -6,11 +6,13 @@
  * says why, and one that settles past its bound publishes nothing (src/features/vector-backend/bounded-retrieval.js).
  * All three read the chat's collection in use, which the step asks the one route for once (collectionInUse); with none
  * in use they read none of the chat's events, and one red toast per reply says so, naming those switched on (D18 of
- * vectfox-multi-collection-per-chat.md).
+ * vectfox-multi-collection-per-chat.md). A search outside a reply runs the same retrieval, quietly, and injects nothing
+ * (searchEventBaseAsReply).
  */
 import { getCurrentChatId, substituteParams } from '../../sillytavern/chat.js';
 import { log } from '../../sillytavern/log.js';
 import { setExtensionPrompt } from '../../sillytavern/prompt-injection.js';
+import { chatMessages } from '../../shared/chat-messages.js';
 import { getChatUUID } from '../../shared/collection-ids.js';
 import { EVENTBASE_PROMPT_TAG, SUMMARIZER_PROMPT_TAG } from '../../shared/constants.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
@@ -19,6 +21,7 @@ import { isQuietPrompt } from '../../shared/last-generation-core.js';
 import { resolveEventBaseRetrievalTimeoutMs } from '../../shared/retrieval-budget.js';
 import { runBoundedRetrieval } from '../vector-backend/index.js';
 import { collectionInUse, showNoCollectionInUse } from './eventbase-chat-collections.js';
+import { feedFieldsOfStoredEvent } from './eventbase-feed.js';
 import { runEventBaseRetrieval } from './eventbase-workflow.js';
 import { isStoryArcActive } from './story-arc-core.js';
 import { applyGhosting, runSummarizerInjection } from './summarizer-injection.js';
@@ -38,6 +41,35 @@ function buildSearchQuery(chat, settings) {
         .map(message => substituteParams(message.mes))
         .join('\n')
         .trim();
+}
+
+/**
+ * The block EventBase would inject for a text on a reply, and its events: the reply's own retrieval in a quiet preview
+ * (runEventBaseRetrieval), on the open chat, so the collection in use, the search, the re-rank, the thresholds,
+ * StoryArc's form and Agent Mode's planner go as on a reply, and nothing reaches the prompt. With no text it searches
+ * with what a reply would (buildSearchQuery). /vf-search and the public API's eventBase.search() run it (§3.1 of
+ * InternalProject/Vectfox/plans/slash-commands.md).
+ * @param {object} settings - VectFox settings
+ * @param {{text?: string}} [request]
+ * @returns {Promise<{injectionText: string, events: object[], searchedCollectionCount: number|null, failureMessage: string}>}
+ *   The block, '' when nothing was found; its events with the feed's fields (feedFieldsOfStoredEvent), in the order
+ *   the search ranked them; how many collections it searched, 0 with no chat open or none to search, null with nothing
+ *   to search with; and why a search failed, '' when none did
+ */
+export async function searchEventBaseAsReply(settings, { text = '' } = {}) {
+    const nothingSearched = { injectionText: '', events: [], searchedCollectionCount: 0, failureMessage: '' };
+    if (!getCurrentChatId()) return nothingSearched;
+    const chat = chatMessages();
+    const testMessage = String(text ?? '').trim() || null;
+    const searchText = testMessage ?? buildSearchQuery(chat, settings);
+    if (!searchText) return { ...nothingSearched, searchedCollectionCount: null };
+    const preview = await runEventBaseRetrieval({ chat, searchText, settings, dryRun: true, testMessage, isQuiet: true });
+    return {
+        injectionText: preview.injectionText ?? '',
+        events: preview.events.map(event => feedFieldsOfStoredEvent({ text: event.text, metadata: event })),
+        searchedCollectionCount: preview.lockedCollectionsCount + preview.archiveCollectionsCount,
+        failureMessage: preview.failureMessage,
+    };
 }
 
 /**

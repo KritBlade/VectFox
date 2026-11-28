@@ -7,7 +7,8 @@
  *
  * Each event comes back with its stored fields, its summary, which only its text holds (insertEvents leaves it out of
  * the payload), and its change number in `change_number`: 0 for an event stored before numbers existed, which a full
- * read returns and a read after a number never does.
+ * read returns and a read after a number never does. The events a search finds are given the same fields
+ * (feedFieldsOfStoredEvent).
  */
 import { readCollectionChanges, textWithoutKeywordSuffix } from '../vector-backend/index.js';
 import { EVENTBASE_SCHEMA_VERSION, packTimelineSortKey, parseEmbedText } from './eventbase-schema.js';
@@ -25,8 +26,43 @@ const wordsOf = value => (Array.isArray(value) ? value.filter(word => typeof wor
 const wholeNumberOf = value => (Number.isSafeInteger(value) ? value : null);
 
 /**
- * A feed event from a point the change route gave, with where it sits in the story for ordering: its stored fields,
- * those an older event's payload lacks read back from its text, and its summary from its text. Null for a point that
+ * An event's fields as the feed gives them, from its payload and its text: its stored fields, those an older event's
+ * payload lacks read back from its text, and its summary from its text.
+ * @param {object} payload
+ * @param {object} fromText - What its text holds (parseEmbedText)
+ * @returns {object} Its `event_id` null when its payload holds none
+ */
+function feedFieldsOf(payload, fromText) {
+    const stored = { ...fromText, ...payload };
+    return {
+        event_id: typeof payload.event_id === 'string' && payload.event_id ? payload.event_id : null,
+        summary: textOf(fromText.summary),
+        cause: textOf(stored.cause),
+        result: textOf(stored.result),
+        characters: wordsOf(stored.characters),
+        locations: wordsOf(stored.locations),
+        importance: Number.isFinite(stored.importance) ? stored.importance : null,
+        DateTime: textOf(stored.DateTime) || null,
+        scene_time: textOf(stored.scene_time),
+        source_window_start: wholeNumberOf(stored.source_window_start),
+        source_window_end: wholeNumberOf(stored.source_window_end),
+        change_number: Number.isSafeInteger(payload.change_number) ? payload.change_number : 0,
+    };
+}
+
+/**
+ * A stored event's fields as the feed gives them, for an event read some other way than the feed: a search's, which a
+ * reply would inject (searchEventBaseAsReply).
+ * @param {{text?: string, metadata?: object}} point - The event's payload in metadata, its text beside it or in it
+ * @returns {object} Its `event_id` null when its payload holds none, as SillyTavern's own vector store keeps events
+ */
+export function feedFieldsOfStoredEvent(point) {
+    const payload = point?.metadata ?? {};
+    return feedFieldsOf(payload, parseEmbedText(textWithoutKeywordSuffix(point?.text ?? payload.text)));
+}
+
+/**
+ * A feed event from a point the change route gave, with where it sits in the story for ordering. Null for a point that
  * holds no event.
  * @param {{text?: string, metadata?: object}} point - As Similharity's change route gives it
  * @returns {{event: object, storyOrder: number}|null}
@@ -37,20 +73,7 @@ function feedEventOf(point) {
     const fromText = parseEmbedText(textWithoutKeywordSuffix(point.text ?? payload.text));
     const stored = { ...fromText, ...payload };
     return {
-        event: {
-            event_id: payload.event_id,
-            summary: textOf(fromText.summary),
-            cause: textOf(stored.cause),
-            result: textOf(stored.result),
-            characters: wordsOf(stored.characters),
-            locations: wordsOf(stored.locations),
-            importance: Number.isFinite(stored.importance) ? stored.importance : null,
-            DateTime: textOf(stored.DateTime) || null,
-            scene_time: textOf(stored.scene_time),
-            source_window_start: wholeNumberOf(stored.source_window_start),
-            source_window_end: wholeNumberOf(stored.source_window_end),
-            change_number: Number.isSafeInteger(payload.change_number) ? payload.change_number : 0,
-        },
+        event: feedFieldsOf(payload, fromText),
         storyOrder: packTimelineSortKey(stored.source_window_start, stored.window_event_order),
     };
 }

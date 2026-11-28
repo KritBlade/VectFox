@@ -2,14 +2,17 @@
  * VectFox's slash commands (InternalProject/Vectfox/plans/slash-commands.md), for a Quick Reply or an STscript: each
  * calls the route its button calls. /vf-browser opens the Database Browser, as the Action page's button does;
  * /vf-status gives where the open chat stands, as the AutoSync page reads it; /vf-enable turns VectFox on or off, as
- * the Action page's master switch does.
+ * the Action page's master switch does; /vf-search gives the text a reply would inject from EventBase, from the
+ * reply's own retrieval, as the public API's eventBase.search() does.
  */
 import { commandReturnOf, registerVectFoxCommand } from '../../sillytavern/slash-commands.js';
+import { getCurrentChatId } from '../../sillytavern/chat.js';
 import { extension_settings } from '../../sillytavern/settings.js';
 import { log } from '../../sillytavern/log.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
+import { publicEventOf } from '../../shared/public-event-fields.js';
 import { openDatabaseBrowser } from '../database-browser/index.js';
-import { getChatAutoSyncStatus } from '../eventbase/index.js';
+import { getChatAutoSyncStatus, searchEventBaseAsReply } from '../eventbase/index.js';
 import { setVectFoxEnabled } from '../settings-panel/index.js';
 import { chatStatusOf, chatStatusText, enabledText, enableRequestOf, isEnabledAfter } from './slash-commands-core.js';
 
@@ -26,6 +29,16 @@ async function readChatStatus() {
     const isVectFoxOn = isVectFoxEnabled(settings);
     const status = await getChatAutoSyncStatus(settings, { shouldProbeBackend: isVectFoxOn });
     return chatStatusOf({ isVectFoxOn, status });
+}
+
+/**
+ * A command that did nothing says why in a toast, as its button does, and gives the pipe nothing.
+ * @param {string} why
+ * @returns {string}
+ */
+function nothingDone(why) {
+    toastr.info(why, 'VectFox');
+    return '';
 }
 
 /** Add VectFox's slash commands to SillyTavern's, once at start-up. */
@@ -64,6 +77,24 @@ export function registerSlashCommands() {
             if (request === null) throw new Error(`/vf-enable takes on, off or toggle, not "${unnamed.trim()}".`);
             const isEnabled = await setVectFoxEnabled(isEnabledAfter(request, isVectFoxEnabled(extension_settings.vectfox)));
             return commandReturnOf(String(named.return), isEnabled, enabledText);
+        },
+    });
+    registerVectFoxCommand({
+        name: 'vf-search',
+        helpString: 'The text VectFox would inject from EventBase for the text given, searched as a reply searches: the '
+            + 'collection in use, the re-rank, StoryArc and Agent Mode as set, Agent Mode\'s planner making its model call. '
+            + 'With no text it searches with what a reply would. Nothing found gives an empty text, and a search that '
+            + 'fails stops the script. The text goes to the pipe, for /setvar or /setinput; return=object gives the '
+            + 'events instead, as JSON.',
+        returns: 'the text VectFox would inject, or the events as JSON with return=object',
+        unnamedArgument: { description: 'the text to search with; nothing to search with what a reply would', type: 'string' },
+        returnArgument: { defaultValue: 'pipe', isObjectAllowed: true },
+        callback: async (named, unnamed) => {
+            if (!getCurrentChatId()) return nothingDone('No chat is open, so /vf-search has nothing to search.');
+            const found = await searchEventBaseAsReply(extension_settings.vectfox, { text: unnamed });
+            if (found.failureMessage) throw new Error(`/vf-search: a search failed, so it gives nothing: ${found.failureMessage}`);
+            if (found.searchedCollectionCount === 0) return nothingDone('This chat has no EventBase collection to search, so /vf-search gives nothing.');
+            return commandReturnOf(String(named.return), found.events.map(publicEventOf), () => found.injectionText);
         },
     });
 }

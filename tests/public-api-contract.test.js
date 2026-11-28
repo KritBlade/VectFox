@@ -2,7 +2,7 @@
  * The public API's contract (A3 of InternalProject/Vectfox/plans/executed/vectfox-public-api.md): every name another extension
  * reads, pinned in CONTRACT. The test goes red when a member of the `VectFox` object or of one of its groups, an event, a
  * payload field, a capability, a reason, a field of a call's answer, a setting of the snapshot, a field of an EventBase
- * event listEvents gives or of a collection listCollections gives, a field of a read's or a write's request, one it may
+ * event listEvents or search gives or of a collection listCollections gives, a field of a read's or a write's request, one it may
  * give, one that names an entry, or a change updateEvent takes, a field of a book or selection listBooks gives or of an
  * entry readBook gives, a state an entry's keys or vectors stand in, a field of a character listCharacters gives or of
  * its entry, a state a character stands in, a value an LLM call's report names, a field of a message source or of what
@@ -37,7 +37,7 @@ const CONTRACT = Object.freeze({
     // Each group's members.
     groups: {
         chat: { getChatId: 'method', getCollectionInUse: 'method', registerMessageSource: 'method' },
-        eventBase: { listEvents: 'method', listCollections: 'method', updateEvent: 'method', deleteEvents: 'method' },
+        eventBase: { listEvents: 'method', listCollections: 'method', search: 'method', updateEvent: 'method', deleteEvents: 'method' },
         loreBase: {
             listBooks: 'method', readBook: 'method', setSelection: 'method', setLock: 'method', newSelection: 'method', renameSelection: 'method',
             deleteSelection: 'method', setKeys: 'method', regenerateKeys: 'method', writeMissing: 'method',
@@ -46,7 +46,7 @@ const CONTRACT = Object.freeze({
     },
     capabilities: [
         'events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write', 'lorebase.read',
-        'lorebase.write', 'entitylore.read', 'entitylore.write',
+        'lorebase.write', 'entitylore.read', 'entitylore.write', 'eventbase.search',
     ],
     // A message source (§5.4): the fields registerMessageSource takes, the fields of what originalsOf is asked with
     // beside the message, and how many summaries deep story order opens.
@@ -64,6 +64,7 @@ const CONTRACT = Object.freeze({
         getSettingsSnapshot: ['ok', 'settings'],
         listEvents: ['ok', 'schemaVersion', 'collectionId', 'events', 'removedEventIds', 'emptied', 'cursor', 'hasMore'],
         listCollections: ['ok', 'chatId', 'collections'],
+        search: ['ok', 'chatId', 'injectionText', 'events'],
         updateEvent: ['ok'],
         deleteEvents: ['ok'],
         listBooks: ['ok', 'books'],
@@ -102,9 +103,9 @@ const CONTRACT = Object.freeze({
         'excluded', 'locked',
     ],
     // The fields of each read's request that takes one, every one needed; and the fields a read's request may give,
-    // all that listEvents and listCollections take.
+    // all that listEvents, listCollections and search take.
     readRequests: { readBook: ['bookName'] },
-    readRequestOptions: { listEvents: ['chatId', 'collectionId', 'after'], listCollections: ['chatId'] },
+    readRequestOptions: { listEvents: ['chatId', 'collectionId', 'after'], listCollections: ['chatId'], search: ['text', 'chatId'] },
     // The fields of each write's request, every one needed; the fields a request may give beside them, newSelection's
     // selection to copy and setLock's character in place of its chat; the fields that name an entry, in setSelection's
     // entries; and the changes updateEvent() takes, by their public names.
@@ -134,7 +135,7 @@ const CONTRACT = Object.freeze({
         'summarizerInjectionCount', 'summarizerInjectionFullDetail', 'summarizerInjectionMaxChars', 'autoSyncWindowTurns',
         'autoSyncSettleLag', 'requestMarkEnabled', 'writeQuestionsSuppressed',
     ],
-    // The fields of each EventBase event listEvents() gives.
+    // The fields of each EventBase event listEvents() and search() give.
     eventFields: [
         'eventId', 'summary', 'cause', 'result', 'characters', 'locations', 'importance', 'storyTime', 'sceneTime',
         'windowStart', 'windowEnd', 'cursor',
@@ -162,7 +163,7 @@ const CONTRACT = Object.freeze({
 });
 
 const host = vi.hoisted(() => ({
-    listeners: {}, chatMetadata: {}, context: {}, inUse: { chatId: null, collectionId: null }, feed: null, feedError: null,
+    listeners: {}, chatMetadata: {}, context: {}, inUse: { chatId: null, collectionId: null }, feed: null, feedError: null, found: null,
     ownCollections: [], storedEvents: {}, writeError: null, answer: true, bookStates: {}, bookReadError: null,
     // SillyTavern's settings, where LoreBase keeps each book's record, its lorebook names and its books, and whether
     // LoreBase writes now.
@@ -206,6 +207,7 @@ vi.mock('../src/features/eventbase/index.js', () => ({
     deleteEventPoints: async () => {
         if (host.writeError) throw host.writeError;
     },
+    searchEventBaseAsReply: async () => host.found,
 }));
 vi.mock('../src/features/collections/index.js', () => ({ collectionNameOf: () => 'Lantern events' }));
 // SillyTavern's popup, its every question answered with host.answer.
@@ -420,6 +422,8 @@ beforeEach(() => {
     host.inUse = { chatId: null, collectionId: null };
     host.feed = null;
     host.feedError = null;
+    // What a search as a reply finds: the block, holding the made-up event.
+    host.found = { injectionText: '<VectFoxMemory>\nWren trims the lantern wick\n</VectFoxMemory>', events: [LANTERN_EVENT], searchedCollectionCount: 1, failureMessage: '' };
     host.ownCollections = [];
     host.storedEvents = {};
     host.writeError = null;
@@ -489,6 +493,7 @@ describe('the contract of the calls', () => {
             getSettingsSnapshot: () => api.getSettingsSnapshot(),
             listEvents: () => api.eventBase.listEvents(),
             listCollections: () => api.eventBase.listCollections(),
+            search: () => api.eventBase.search({ text: 'who trims the wick' }),
             updateEvent: () => api.eventBase.updateEvent({ ...LAMP_WRITE, eventId: 'evt-lamp', changes: { importance: 5 } }),
             deleteEvents: () => api.eventBase.deleteEvents({ ...LAMP_WRITE, eventIds: ['evt-lamp'] }),
             listBooks: () => api.loreBase.listBooks(),
@@ -500,7 +505,7 @@ describe('the contract of the calls', () => {
         const refusals = await Promise.all(Object.values(calls).map(call => call()));
         const store = { enabled: true };
         await publicApi.announcePublicApiReady(store);
-        const refusedWithNoChat = [calls.getChatId(), calls.getCollectionInUse(), await calls.listEvents(), calls.listCollections()];
+        const refusedWithNoChat = [calls.getChatId(), calls.getCollectionInUse(), await calls.listEvents(), calls.listCollections(), await calls.search()];
         host.chatMetadata.integrity = LANTERN_UUID;
         host.inUse = { chatId: LANTERN_UUID, collectionId: null };
         refusals.push(calls.getCollectionInUse(), ...refusedWithNoChat);
@@ -558,6 +563,9 @@ describe('the contract of the calls', () => {
         const [event] = (await calls.listEvents()).events;
         expect(sorted(Object.keys(event))).toEqual(sorted(CONTRACT.eventFields));
         expect(Object.isFrozen(event)).toBe(true);
+        const [foundEvent] = (await calls.search()).events;
+        expect(sorted(Object.keys(foundEvent))).toEqual(sorted(CONTRACT.eventFields));
+        expect(Object.isFrozen(foundEvent)).toBe(true);
         const [collection] = calls.listCollections().collections;
         expect(sorted(Object.keys(collection))).toEqual(sorted(CONTRACT.collectionFields));
         expect(Object.isFrozen(collection)).toBe(true);
@@ -584,6 +592,7 @@ describe('the contract of the calls', () => {
         const given = {
             listEvents: { chatId: LANTERN_UUID, collectionId: LANTERN_EVENTS, after: 0 },
             listCollections: { chatId: LANTERN_UUID },
+            search: { text: 'who trims the wick', chatId: LANTERN_UUID },
         };
 
         expect({ keyState: sorted(Object.values(core.PUBLIC_KEY_STATES)), vectorState: sorted(Object.values(core.PUBLIC_VECTOR_STATES)) })

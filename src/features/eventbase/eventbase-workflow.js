@@ -1168,9 +1168,17 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
  * @param {{isCurrent: () => boolean}} [params.boundedRun] - The reply step's bounded run (runBoundedRetrieval): once
  *   its bound has passed the reply has gone without this retrieval, so it searches no further and publishes nothing,
  *   no block and no toast of what it found. A preview has none.
- * @returns {Promise<void>}
+ * @param {boolean} [params.dryRun] - A preview: it injects nothing and answers what it would inject
+ * @param {string|null} [params.testMessage] - A preview's text, searched with and read for keywords in place of the
+ *   chat's
+ * @param {boolean} [params.isQuiet] - A preview for a caller that answers with what it found (searchEventBaseAsReply):
+ *   none of a reply's popups show, and a failed search is left to its answer; a setup that cannot run still says so
+ * @returns {Promise<void|{injectionText: string|null, eventCount: number, events: object[], failureMessage: string,
+ *   lockedCollectionsCount: number, archiveCollectionsCount: number, storyArc?: object|null}>} A preview's answer: the
+ *   block, null when there is none; the events it holds, in the order the search ranked them; why a search failed, ''
+ *   when none did; and how many collections it searched
  */
-export async function runEventBaseRetrieval({ chat, searchText, settings, chatUUID, dryRun = false, testMessage = null, inUse = null, boundedRun = UNBOUNDED_RUN }) {
+export async function runEventBaseRetrieval({ chat, searchText, settings, chatUUID, dryRun = false, testMessage = null, isQuiet = false, inUse = null, boundedRun = UNBOUNDED_RUN }) {
     const uuid = chatUUID || getChatUUID();
     const currentChatId = getCurrentChatId();
 
@@ -1187,18 +1195,29 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
     log.lifecycle(`[EventBase] Live retrieval: uuid=${uuid}, lockedLiveCollections=${lockedLiveCollections.length}, ids=${JSON.stringify(lockedLiveCollections.map(c => c.collectionId))}`);
 
     const archiveCollections = shared.archives.filter(collection => !collection.isPaused);
+    // A preview's answer, with what it found laid over nothing found.
+    const previewOf = found => ({
+        injectionText: null,
+        eventCount: 0,
+        events: [],
+        failureMessage: '',
+        lockedCollectionsCount: lockedLiveCollections.length,
+        archiveCollectionsCount: archiveCollections.length,
+        ...found,
+    });
 
     if (!queryEventbase && archiveCollections.length === 0) {
         log.lifecycle('[EventBase] No live collection and no archive collections — skipping Phase A');
-        if (dryRun) return { injectionText: null, eventCount: 0, lockedCollectionsCount: lockedLiveCollections.length, archiveCollectionsCount: archiveCollections.length };
+        if (dryRun) return previewOf({});
         setExtensionPrompt(EVENTBASE_PROMPT_TAG, '', settings.position, settings.depth, false);
         return;
     }
 
     log.verbose(`[EventBase] Phase A: live=${queryEventbase}, archiveCollections=${archiveCollections.length}, searchText length=${searchText?.length}`);
 
-    log.verbose(`[EventBase Popup] on-start gate: retrieval_popup_on_start=${settings.retrieval_popup_on_start}, dryRun=${dryRun} → fire=${!!settings.retrieval_popup_on_start}`);
-    if (settings.retrieval_popup_on_start) {
+    const isStartPopupShown = Boolean(settings.retrieval_popup_on_start) && !isQuiet;
+    log.verbose(`[EventBase Popup] on-start gate: retrieval_popup_on_start=${settings.retrieval_popup_on_start}, dryRun=${dryRun}, isQuiet=${isQuiet} → fire=${isStartPopupShown}`);
+    if (isStartPopupShown) {
         toastr.info('Retrieving context from EventBase...', 'VectFox Retrieval');
     }
 
@@ -1261,19 +1280,21 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
         return;
     }
     const hasFailedSearch = Boolean(debug?.setupFailureMessage) || debug?.failedSearchCount > 0;
-    if (!debug?.setupFailureMessage && debug?.failedSearchCount > 0) notifyMemoryNotInjected(debug.searchFailureMessage, Boolean(events?.length));
+    const failureMessage = hasFailedSearch ? (debug?.setupFailureMessage || debug?.searchFailureMessage || 'a memory search failed') : '';
+    if (!isQuiet && !debug?.setupFailureMessage && debug?.failedSearchCount > 0) notifyMemoryNotInjected(debug.searchFailureMessage, Boolean(events?.length));
 
     if (!events?.length) {
         log.lifecycle('[EventBase] No events to inject');
-        log.verbose(`[EventBase Popup] no-events branch gate: retrieval_popup_on_result=${settings.retrieval_popup_on_result} → fire=${!!settings.retrieval_popup_on_result}`);
-        if (settings.retrieval_popup_on_result) {
+        const isResultPopupShown = Boolean(settings.retrieval_popup_on_result) && !isQuiet;
+        log.verbose(`[EventBase Popup] no-events branch gate: retrieval_popup_on_result=${settings.retrieval_popup_on_result}, isQuiet=${isQuiet} → fire=${isResultPopupShown}`);
+        if (isResultPopupShown) {
             const rawCount = debug?.rawCount ?? 0;
             // After a failed search, whose toast above says no memory was injected, "no events matched" would read as a
             // search that worked.
             if (rawCount > 0) toastr.info(`EventBase: ${rawCount} event(s) already in context`, 'VectFox Retrieval');
             else if (!hasFailedSearch) toastr.info('EventBase: no events matched', 'VectFox Retrieval');
         }
-        if (dryRun) return { injectionText: null, eventCount: 0, lockedCollectionsCount: lockedLiveCollections.length, archiveCollectionsCount: archiveCollections.length };
+        if (dryRun) return previewOf({ failureMessage });
         setExtensionPrompt(EVENTBASE_PROMPT_TAG, '', settings.position, settings.depth, false);
         return;
     }
@@ -1285,7 +1306,7 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
     const injectedCount = injectionResult.includedCount;
     if (!injectionText) {
         log.verbose('[EventBase] Injection text empty after formatting');
-        if (dryRun) return { injectionText: null, eventCount: 0, lockedCollectionsCount: lockedLiveCollections.length, archiveCollectionsCount: archiveCollections.length };
+        if (dryRun) return previewOf({ failureMessage });
         setExtensionPrompt(EVENTBASE_PROMPT_TAG, '', settings.position, settings.depth, false);
         return;
     }
@@ -1310,7 +1331,7 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
 
     // Dry-run: return text without touching the extension prompt slot
     if (dryRun) {
-        return { injectionText, eventCount: injectedCount, lockedCollectionsCount: lockedLiveCollections.length, archiveCollectionsCount: archiveCollections.length, storyArc: debug?.storyArc ?? null };
+        return previewOf({ injectionText, eventCount: injectedCount, events, failureMessage, storyArc: debug?.storyArc ?? null });
     }
 
     // Clear any previous EventBase injection

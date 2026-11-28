@@ -217,12 +217,45 @@ describe('an EventBase retrieval inside its bound', () => {
 });
 
 describe('a preview, as the Query Tester runs it', () => {
-    it('returns what it found, and neither injects it nor says it was injected', async () => {
+    it('returns what it found, its events among it, and neither injects it nor says it was injected', async () => {
         const preview = await runEventBaseRetrieval({ chat: CHAT, searchText: 'who won the duel', settings: SETTINGS, dryRun: true, testMessage: 'who won the duel' });
 
-        expect(preview).toMatchObject({ injectionText: '- the duel at the mill', eventCount: 1 });
+        expect(preview).toMatchObject({ injectionText: '- the duel at the mill', eventCount: 1, events: FOUND.events, failureMessage: '', lockedCollectionsCount: 1, archiveCollectionsCount: 1 });
         expect(state.prompts).toEqual({});
         expect(toastsShown().success).toEqual([]);
+    });
+
+    it('shows a reply\'s popups, and says a search failed, as a reply does', async () => {
+        const settings = { ...SETTINGS, retrieval_popup_on_start: true };
+        state.turn = Promise.resolve({ events: [], debug: { failedSearchCount: 1, searchFailureMessage: "Query embedding via 'openrouter' failed: 500" } });
+
+        const preview = await runEventBaseRetrieval({ chat: CHAT, searchText: 'who won the duel', settings, dryRun: true, testMessage: 'who won the duel' });
+
+        expect(preview).toMatchObject({ injectionText: null, events: [], failureMessage: "Query embedding via 'openrouter' failed: 500" });
+        expect(toastsShown().info).toEqual(['Retrieving context from EventBase...']);
+        expect(toastsShown().warning).toEqual([expect.stringContaining('A memory search failed')]);
+    });
+});
+
+describe('a quiet preview, as a search outside a reply runs it (searchEventBaseAsReply)', () => {
+    const settings = { ...SETTINGS, retrieval_popup_on_start: true };
+
+    it('returns what it found and shows none of a reply\'s popups', async () => {
+        const preview = await runEventBaseRetrieval({ chat: CHAT, searchText: 'who won the duel', settings, dryRun: true, testMessage: 'who won the duel', isQuiet: true });
+
+        expect(preview).toMatchObject({ injectionText: '- the duel at the mill', events: FOUND.events, failureMessage: '' });
+        state.turn = Promise.resolve({ events: [], debug: { failedSearchCount: 0, rawCount: 0 } });
+        expect((await runEventBaseRetrieval({ chat: CHAT, searchText: 'who won the duel', settings, dryRun: true, isQuiet: true })).injectionText).toBeNull();
+        expect(toastsShown()).toEqual({ error: [], warning: [], info: [], success: [] });
+    });
+
+    it('leaves a failed search to its answer, saying nothing', async () => {
+        state.turn = Promise.resolve({ events: FOUND.events, debug: { failedSearchCount: 1, searchFailureMessage: 'Qdrant is down' } });
+
+        const preview = await runEventBaseRetrieval({ chat: CHAT, searchText: 'who won the duel', settings, dryRun: true, isQuiet: true });
+
+        expect(preview).toMatchObject({ injectionText: '- the duel at the mill', failureMessage: 'Qdrant is down' });
+        expect(toastsShown()).toEqual({ error: [], warning: [], info: [], success: [] });
     });
 });
 

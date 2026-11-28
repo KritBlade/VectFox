@@ -4,7 +4,8 @@
  * Similharity's change route through the vector backend, a stand-in here that answers as the route does. Each event
  * comes with its stored fields and its summary from its text; events stored before change numbers read as 0 and come
  * first, in story order; a chat position is data, so a chat a summary shortened loses no new event; removals come as
- * event IDs, and an emptied collection says so.
+ * event IDs, and an emptied collection says so. A stored event read some other way, as a search hits one, gets the
+ * same fields.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -205,5 +206,24 @@ describe('a read the feed cannot answer', () => {
         backend.error = null;
         backend.answer = { supported: true, points: [] };
         await expect(readEventFeed(settings, { collectionId: HARBOR_EVENTS, after: 3 })).rejects.toThrow('answered with no cursor');
+    });
+});
+
+describe('a stored event read some other way than the feed, as a search hits it (feedFieldsOfStoredEvent)', () => {
+    it('gets the feed\'s fields, its summary from its text, the text beside its payload or in it', async () => {
+        const { feedFieldsOfStoredEvent } = await import('../src/features/eventbase/eventbase-feed.js');
+        const pier = harborEvent('eb-pier', 4);
+        const { hash: _hash, text, metadata } = storedPoint(pier, 9);
+
+        expect(feedFieldsOfStoredEvent({ text, metadata })).toEqual(feedFieldsOf(pier, 9));
+        expect(feedFieldsOfStoredEvent({ metadata })).toEqual(feedFieldsOf(pier, 9));
+    });
+
+    it('gives an event stored with no ID, as SillyTavern\'s own vector store keeps one, a null ID and its fields from its text', async () => {
+        const { feedFieldsOfStoredEvent } = await import('../src/features/eventbase/eventbase-feed.js');
+        const pier = harborEvent('eb-pier', 4);
+        const text = buildEmbedText(pier);
+
+        expect(feedFieldsOfStoredEvent({ text, metadata: { text } })).toMatchObject({ event_id: null, summary: pier.summary, change_number: 0 });
     });
 });

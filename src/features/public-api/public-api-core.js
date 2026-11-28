@@ -8,6 +8,7 @@
  * calls, asks the message sources and emits the events.
  */
 
+import { PUBLIC_EVENT_FIELDS, publicEventOf } from '../../shared/public-event-fields.js';
 import { normalizeStringList } from '../../shared/string-list.js';
 
 /**
@@ -30,7 +31,7 @@ export const PUBLIC_EVENTS = Object.freeze({
 /** The groups this build serves, so a consumer checks once instead of probing each method. */
 export const PUBLIC_API_CAPABILITIES = Object.freeze([
     'events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write', 'lorebase.read',
-    'lorebase.write', 'entitylore.read', 'entitylore.write',
+    'lorebase.write', 'entitylore.read', 'entitylore.write', 'eventbase.search',
 ]);
 
 /**
@@ -61,25 +62,6 @@ export const PUBLIC_API_REASONS = Object.freeze({
     lastSelection: 'last-selection',
     entityLoreBlocked: 'entitylore-blocked',
     noCharacter: 'no-character',
-});
-
-/**
- * The fields of each event `eventBase.listEvents()` gives, each public name with the feed's field it reads
- * (features/eventbase/eventbase-feed.js). A public name stays when its field is renamed inside VectFox.
- */
-export const PUBLIC_EVENT_FIELDS = Object.freeze({
-    eventId: 'event_id',
-    summary: 'summary',
-    cause: 'cause',
-    result: 'result',
-    characters: 'characters',
-    locations: 'locations',
-    importance: 'importance',
-    storyTime: 'DateTime',
-    sceneTime: 'scene_time',
-    windowStart: 'source_window_start',
-    windowEnd: 'source_window_end',
-    cursor: 'change_number',
 });
 
 /**
@@ -324,18 +306,6 @@ export function messageSourceAnswerOf(answer) {
 }
 
 /**
- * One event of the feed by its public names, frozen, its lists copied and frozen too.
- * @param {object} event - As the feed gives it (features/eventbase/eventbase-feed.js)
- * @returns {Readonly<object>}
- */
-function publicEventOf(event) {
-    return Object.freeze(Object.fromEntries(Object.entries(PUBLIC_EVENT_FIELDS).map(([name, field]) => {
-        const value = event[field];
-        return [name, Array.isArray(value) ? Object.freeze([...value]) : value];
-    })));
-}
-
-/**
  * The answer of `eventBase.listEvents()`: what changed in one EventBase collection after a change number, or every
  * event it holds with no number, frozen throughout.
  * @param {object} feed - As the feed gives it, with the collection it read
@@ -372,6 +342,21 @@ export function collectionsAnswer({ chatId, collections }) {
         ok: true,
         chatId,
         collections: Object.freeze(collections.map(({ collectionId, name, isInUse }) => Object.freeze({ collectionId, name, isInUse }))),
+    });
+}
+
+/**
+ * The answer of `eventBase.search()`: the text VectFox would inject from EventBase on a reply, and the events it holds
+ * by their public names, frozen throughout.
+ * @param {{chatId: string, injectionText: string, events: object[]}} found - The events with the feed's fields
+ * @returns {Readonly<object>} `{ ok: true, chatId, injectionText, events }`
+ */
+export function searchAnswer({ chatId, injectionText, events }) {
+    return Object.freeze({
+        ok: true,
+        chatId,
+        injectionText,
+        events: Object.freeze(events.map(publicEventOf)),
     });
 }
 
@@ -658,8 +643,8 @@ export function createReadiness() {
  *   registerMessageSource: (source: object) => (() => void)}} parts.chat - The `chat` group's calls
  * @param {() => object} parts.getSettingsSnapshot
  * @param {{listEvents: (request?: object) => Promise<object>, listCollections: (request?: object) => object,
- *   updateEvent: (request: object) => Promise<object>, deleteEvents: (request: object) => Promise<object>}} parts.eventBase -
- *   The `eventBase` group's calls
+ *   search: (request?: object) => Promise<object>, updateEvent: (request: object) => Promise<object>,
+ *   deleteEvents: (request: object) => Promise<object>}} parts.eventBase - The `eventBase` group's calls
  * @param {{listBooks: () => object, readBook: (request: object) => Promise<object>, setSelection: Function,
  *   setLock: Function, newSelection: Function, renameSelection: Function, deleteSelection: Function,
  *   setKeys: Function, regenerateKeys: Function, writeMissing: Function}} parts.loreBase - The `loreBase` group's calls
@@ -687,6 +672,7 @@ export function buildPublicApi({ readiness, readExtensionVersion, on, off, chat,
         eventBase: Object.freeze({
             listEvents: eventBase.listEvents,
             listCollections: eventBase.listCollections,
+            search: eventBase.search,
             updateEvent: eventBase.updateEvent,
             deleteEvents: eventBase.deleteEvents,
         }),
