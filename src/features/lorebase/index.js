@@ -36,12 +36,18 @@
 // Entity-Lore adds a chat's name for a character to the keys of that character's entry in a book it did not write, and
 // takes it off them (setNamesInLoreBaseKeys), and reads which entries LoreBase decides in the open chat (decidedUidsHere).
 // The public API reads every book's record with its selections (loreBookRecords), and where each entry of a book
-// stands with its keys and vectors (readBookEntryStates).
+// stands with its keys and vectors (readBookEntryStates); and changes them through the routes VectFox's own pages take:
+// the record's setters, the selection delete, an entry's keys, and the writing of what selected entries lack, refused
+// while LoreBase writes and, for a book's selections, while the selection screen shows the book
+// (selectionScreenBookName). One notification says a book's record or keys changed once the changes settle
+// (onLoreBookChange), which the WorldInfo page's books card and the public API listen to.
 //
 // Re-exports only. Code outside this folder imports the feature here, never its files (.dependency-cruiser.cjs).
+export { onLoreBookChange } from './lorebase-book-changes.js';
 export {
-    cleanUpLoreBookLocks, ensureLoreSelection, loreBookRecords, onLoreBookChatLocksMoved, selectedLoreBookNames, selectionInUse,
-    setLoreBookSelection, setLoreSelectionLock,
+    cleanUpLoreBookLocks, ensureLoreSelection, hasSillyTavernBook, loadBookEntries, loreBookRecords, loreSelectionsOf, newLoreSelection,
+    onLoreBookChatLocksMoved, renameLoreSelection, selectedLoreBookNames, selectionInUse, setLoreBookPins, setLoreBookSelection,
+    setLoreSelectionLock,
 } from './lorebase-books.js';
 export {
     ADD_TO_CHAT, addLoreBookToChat, booksToAdd, chatBookLocks, chatBookNames, chatCharacters, decidedUidsHere, newLoreSelectionHere,
@@ -52,26 +58,28 @@ export { editLoreBookEntry } from './lorebase-entry-editor.js';
 export { askTextOnLoreBase, resolveLoreBaseLlmConfig, testLoreBaseConnection } from './lorebase-connection.js';
 export { loreBaseSetupProblem, writingProblem } from './lorebase-setup.js';
 export { JEV_PROFILE_SETTING, resolveJevConnection, testJevConnection } from './lorebase-jev.js';
-export { KEY_CALLS_AT_ONCE_DEFAULT, keyCallsAtOnceOf } from './lorebase-keys-core.js';
+export { KEY_CALLS_AT_ONCE_DEFAULT, editedKeys, keyCallsAtOnceOf } from './lorebase-keys-core.js';
+export { regenerateKeys, saveEditedKeys } from './lorebase-keys.js';
 export { deleteOldLorebookCollections } from './lorebase-old-collections.js';
 export { LORE_BUDGET_DEFAULT, loreBudgetOf } from './lorebase-jev-core.js';
 export { PICK_LIMIT_DEFAULT, pickLimitOf } from './lorebase-pick-core.js';
 export { initializeLoreBase, prepareLoreBesideRetrieval, tryLoreBasePick } from './lorebase-reply.js';
 export { FAST_AND_CHEAP, THINKING_TOKEN_ALLOWANCE, isReplyGeneration, loreBaseAccuracyOf } from './lorebase-reply-core.js';
-export { openLoreBaseSelection } from './lorebase-selection-screen.js';
+export { openLoreBaseSelection, selectionScreenBookName } from './lorebase-selection-screen.js';
+export { deleteSelectionLines } from './lorebase-selection-markup.js';
 export { selectedUidsOf } from './lorebase-selections-core.js';
 export {
     LOREBASE_KEYS_FILE_TYPE, LOREBASE_VECTORS_FILE_TYPE, describeDelete, describeExport, describeImport, describeImported, modelWords,
     describeRemovedLoreBook, nothingToImportText,
 } from './lorebase-files-core.js';
-export { deleteLoreSelectionAfterConfirm, removeLoreBookAfterConfirm } from './lorebase-removal.js';
+export { deleteLoreSelectionAfterConfirm, deleteLoreSelectionWithVectors, removeLoreBookAfterConfirm } from './lorebase-removal.js';
 export {
     deleteStored, deleteStoredRow, exportStored, isLoreBaseWriting, loreBaseImportRow, loreBaseStorageRows, onWritingProgress, onWritingRunChange,
-    planImport, readBookEntryStates, regenerateKeysOfEntries, removableLoreBookNames, saveEntryWithVectors, setNamesInLoreBaseKeys,
-    storedCountsOfBooks, writeImport, writeMissing,
+    planImport, readBookEntryStates, regenerateKeysOfEntries, removableLoreBookNames, saveEntryWithVectors, selectedEntriesNotReady,
+    setNamesInLoreBaseKeys, storedCountsOfBooks, writeImport, writeMissing,
 } from './lorebase-storage.js';
-export { currentEmbeddingModel, tenantChunkSource } from './lorebase-vectors.js';
-export { BOTH_KINDS, KEYS, VECTORS, kindsLacking } from './lorebase-storage-core.js';
+export { currentEmbeddingModel, pruneBookVectors, tenantChunkSource } from './lorebase-vectors.js';
+export { BOTH_KINDS, KEYS, VECTORS, kindsLacking, missingCountsOf } from './lorebase-storage-core.js';
 export { entryTitle, estimatedTokens } from './lorebase-splitter.js';
 export { isLoreBaseBackend, isLoreBaseSwitchedOn, loreBaseInactiveReason, onLoreBaseSwitchChange, turnLoreBaseOff } from './lorebase-switch.js';
 export { loreBaseReports, measureLoreBaseReport, onLoreBaseReportsChange } from './lorebase-tester.js';

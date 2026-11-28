@@ -2,10 +2,10 @@
  * The public API's contract (A3 of InternalProject/Vectfox/plans/executed/vectfox-public-api.md): every name another extension
  * reads, pinned in CONTRACT. The test goes red when a member of the `VectFox` object or of one of its groups, an event, a
  * payload field, a capability, a reason, a field of a call's answer, a setting of the snapshot, a field of an EventBase
- * event listEvents gives or of a collection listCollections gives, a field of a write's request or a change
- * updateEvent takes, a field of a book or selection listBooks gives or of an entry readBook gives, a state an entry's
- * keys or vectors stand in, a field of a read's request, a value an LLM call's report names, a field of a message
- * source or of what it is asked with,
+ * event listEvents gives or of a collection listCollections gives, a field of a write's request, one it may give, one
+ * that names an entry, or a change updateEvent takes, a field of a book or selection listBooks gives or of an entry
+ * readBook gives, a state an entry's keys or vectors stand in, a field of a read's request, a value an LLM call's
+ * report names, a field of a message source or of what it is asked with,
  * how deep story order opens summaries, or the key, place, fields or label of the mark on VectFox's own requests is
  * renamed, removed or added, when `apiVersion` differs from the contract's, and when the developer page
  * (Doc/public-api.md) leaves a name out or names an event VectFox does not emit. A change to CONTRACT follows the version
@@ -36,16 +36,23 @@ const CONTRACT = Object.freeze({
     groups: {
         chat: { getChatId: 'method', getCollectionInUse: 'method', registerMessageSource: 'method' },
         eventBase: { listEvents: 'method', listCollections: 'method', updateEvent: 'method', deleteEvents: 'method' },
-        loreBase: { listBooks: 'method', readBook: 'method' },
+        loreBase: {
+            listBooks: 'method', readBook: 'method', setSelection: 'method', setPins: 'method', setLock: 'method', newSelection: 'method',
+            renameSelection: 'method', deleteSelection: 'method', setKeys: 'method', regenerateKeys: 'method', writeMissing: 'method',
+        },
     },
     capabilities: [
         'events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write', 'lorebase.read',
+        'lorebase.write',
     ],
     // A message source (§5.4): the fields registerMessageSource takes, the fields of what originalsOf is asked with
     // beside the message, and how many summaries deep story order opens.
     messageSource: { registration: ['owner', 'originalsOf'], asked: ['chatMetadata'], maxSummaryDepth: 64 },
     // Why a call answers no (§4.2, and §5 of the writes plan).
-    reasons: ['not-ready', 'no-chat', 'no-collection', 'backend-unsupported', 'read-failed', 'declined', 'no-event', 'write-failed', 'no-book'],
+    reasons: [
+        'not-ready', 'no-chat', 'no-collection', 'backend-unsupported', 'read-failed', 'declined', 'no-event', 'write-failed', 'no-book',
+        'busy', 'no-selection', 'no-entry', 'entry-changed', 'last-selection',
+    ],
     // The fields of each answer: a refusal, and each call's answer of yes.
     answers: {
         refusal: ['ok', 'reason'],
@@ -58,6 +65,15 @@ const CONTRACT = Object.freeze({
         deleteEvents: ['ok'],
         listBooks: ['ok', 'books'],
         readBook: ['ok', 'bookName', 'entries'],
+        setSelection: ['ok'],
+        setPins: ['ok'],
+        setLock: ['ok'],
+        newSelection: ['ok', 'selectionId', 'name'],
+        renameSelection: ['ok'],
+        deleteSelection: ['ok'],
+        setKeys: ['ok', 'keys'],
+        regenerateKeys: ['ok', 'keys'],
+        writeMissing: ['ok', 'keysWritten', 'vectorsWritten', 'failed', 'stopped'],
     },
     // The fields of each collection listCollections() gives.
     collectionFields: ['collectionId', 'name', 'isInUse'],
@@ -72,11 +88,24 @@ const CONTRACT = Object.freeze({
     },
     // The fields of each read's request that takes one, every one needed.
     readRequests: { readBook: ['bookName'] },
-    // The fields of each write's request, every one needed, and the changes updateEvent() takes, by their public names.
+    // The fields of each write's request, every one needed; the fields a request may give beside them, newSelection's
+    // selection to copy and setLock's character in place of its chat; the fields that name an entry, in setSelection's
+    // entries; and the changes updateEvent() takes, by their public names.
     writeRequests: {
         updateEvent: ['owner', 'collectionId', 'eventId', 'changes'],
         deleteEvents: ['owner', 'collectionId', 'eventIds'],
+        setSelection: ['owner', 'bookName', 'selectionId', 'entries'],
+        setPins: ['owner', 'bookName', 'selectionId', 'sectionNames'],
+        setLock: ['owner', 'bookName', 'selectionId', 'chatFileName', 'isLocked'],
+        newSelection: ['owner', 'bookName'],
+        renameSelection: ['owner', 'bookName', 'selectionId', 'name'],
+        deleteSelection: ['owner', 'bookName', 'selectionId'],
+        setKeys: ['owner', 'bookName', 'uid', 'title', 'keys'],
+        regenerateKeys: ['owner', 'bookName', 'uid', 'title'],
+        writeMissing: ['owner', 'bookNames'],
     },
+    writeRequestOptions: { newSelection: ['fromSelectionId'], setLock: ['characterAvatar'] },
+    entryNameFields: ['uid', 'title'],
     eventChanges: ['summary', 'cause', 'result', 'characters', 'locations', 'importance', 'storyTime', 'sceneTime'],
     // The settings getSettingsSnapshot() gives, by their public names.
     settings: [
@@ -96,6 +125,7 @@ const CONTRACT = Object.freeze({
         vectfox_eventbase_events_deleted: ['chatId', 'collectionId', 'eventIds'],
         vectfox_eventbase_collection_changed: ['chatId', 'collectionId'],
         vectfox_llm_call_finished: ['feature', 'connection', 'profileName', 'provider', 'model', 'durationMs', 'outcome', 'usage'],
+        vectfox_lorebase_book_changed: ['bookName'],
     },
     llmCallUsage: ['promptTokens', 'completionTokens', 'totalTokens', 'cachedTokens'],
     // The values an LLM call's report gives its fields.
@@ -111,7 +141,10 @@ const CONTRACT = Object.freeze({
 
 const host = vi.hoisted(() => ({
     listeners: {}, chatMetadata: {}, context: {}, inUse: { chatId: null, collectionId: null }, feed: null, feedError: null,
-    ownCollections: [], storedEvents: {}, writeError: null, answer: true, loreBooks: [], bookStates: {}, bookReadError: null,
+    ownCollections: [], storedEvents: {}, writeError: null, answer: true, bookStates: {}, bookReadError: null,
+    // SillyTavern's settings, where LoreBase keeps each book's record, its lorebook names and its books, and whether
+    // LoreBase writes now.
+    extensionSettings: { vectfox: {} }, worldNames: [], worldBooks: {}, isLoreBaseWriting: false,
 }));
 
 vi.mock('../src/sillytavern/events.js', () => ({
@@ -132,7 +165,8 @@ vi.mock('../src/sillytavern/log.js', () => ({ log: { warn: vi.fn(), error: vi.fn
 vi.mock('../src/shared/extension-manifest.js', () => ({ loadExtensionManifest: async () => ({ version: '3.6.300' }) }));
 // The real collection IDs read a chat's UUID from an ID, and the open chat's from its metadata.
 vi.mock('../src/sillytavern/chat.js', () => ({ getContext: () => host.context, getCurrentChatId: () => null, chat_metadata: host.chatMetadata }));
-vi.mock('../src/sillytavern/settings.js', () => ({ extension_settings: {} }));
+vi.mock('../src/sillytavern/settings.js', () => ({ extension_settings: host.extensionSettings, saveSettingsDebounced: () => {} }));
+vi.mock('../src/sillytavern/world-info.js', () => ({ loadWorldInfo: async bookName => host.worldBooks[bookName] ?? null, world_names: host.worldNames }));
 vi.mock('../src/features/eventbase/index.js', () => ({
     openChatCollectionInUse: () => host.inUse,
     readEventFeed: async () => {
@@ -152,18 +186,50 @@ vi.mock('../src/features/eventbase/index.js', () => ({
 vi.mock('../src/features/collections/index.js', () => ({ collectionNameOf: () => 'Lantern events' }));
 // SillyTavern's popup, its every question answered with host.answer.
 vi.mock('../src/sillytavern/popup.js', () => ({ confirmPopup: async () => host.answer }));
-// LoreBase's records and its reader of a book's entries, a selection's uids and an entry's title read as LoreBase reads them.
-vi.mock('../src/features/lorebase/index.js', async () => ({
-    isLoreBaseBackend: settings => settings?.vector_backend === 'qdrant',
-    loreBookRecords: () => host.loreBooks,
-    selectionInUseHere: () => null,
-    selectedUidsOf: (await import('../src/features/lorebase/lorebase-selections-core.js')).selectedUidsOf,
-    entryTitle: (await import('../src/features/lorebase/lorebase-splitter.js')).entryTitle,
-    readBookEntryStates: async (bookName) => {
-        if (host.bookReadError) throw host.bookReadError;
-        return host.bookStates[bookName] ?? null;
-    },
-}));
+// LoreBase's records, a selection's uids, an entry's title, the keys a write takes and the selection delete's words, as
+// LoreBase keeps and reads them; its reader of a book's entries, its keys, vectors and runs stand in.
+vi.mock('../src/features/lorebase/index.js', async () => {
+    const books = await import('../src/features/lorebase/lorebase-books.js');
+    const storageCore = await import('../src/features/lorebase/lorebase-storage-core.js');
+    return {
+        hasSillyTavernBook: books.hasSillyTavernBook,
+        loadBookEntries: books.loadBookEntries,
+        loreBookRecords: books.loreBookRecords,
+        loreSelectionsOf: books.loreSelectionsOf,
+        newLoreSelection: books.newLoreSelection,
+        renameLoreSelection: books.renameLoreSelection,
+        setLoreBookPins: books.setLoreBookPins,
+        setLoreBookSelection: books.setLoreBookSelection,
+        setLoreSelectionLock: books.setLoreSelectionLock,
+        deleteLoreSelectionWithVectors: async (bookName, selectionId) => {
+            const { name } = books.getLoreSelection(bookName, selectionId);
+            books.deleteLoreSelection(bookName, selectionId);
+            return { bookName, selectionName: name };
+        },
+        selectedUidsOf: (await import('../src/features/lorebase/lorebase-selections-core.js')).selectedUidsOf,
+        entryTitle: (await import('../src/features/lorebase/lorebase-splitter.js')).entryTitle,
+        editedKeys: (await import('../src/features/lorebase/lorebase-keys-core.js')).editedKeys,
+        deleteSelectionLines: (await import('../src/features/lorebase/lorebase-selection-markup.js')).deleteSelectionLines,
+        BOTH_KINDS: storageCore.BOTH_KINDS,
+        KEYS: storageCore.KEYS,
+        kindsLacking: storageCore.kindsLacking,
+        missingCountsOf: storageCore.missingCountsOf,
+        isLoreBaseBackend: settings => settings?.vector_backend === 'qdrant',
+        isLoreBaseWriting: () => host.isLoreBaseWriting,
+        selectionScreenBookName: () => null,
+        selectionInUseHere: () => null,
+        readBookEntryStates: async (bookName) => {
+            if (host.bookReadError) throw host.bookReadError;
+            return host.bookStates[bookName] ?? null;
+        },
+        pruneBookVectors: async () => {},
+        saveEditedKeys: async () => {},
+        regenerateKeys: async () => ['wick', 'lantern'],
+        writingProblem: () => null,
+        selectedEntriesNotReady: async () => ({ books: [{ bookName: 'Lantern Atlas', keyEntries: [{ uid: 0 }], vectorEntries: [{ uid: 0 }] }], count: 1, unreadBooks: 0 }),
+        writeMissing: async () => ({ keysWritten: 1, vectorsWritten: 1, failed: 0, stopped: 0, unreadBooks: 0, chatLock: null }),
+    };
+});
 
 const LANTERN_UUID = 'cccccccc-3333-4333-8333-cccccccccccc';
 const LANTERN_EVENTS = `vf_eventbase_qdrant_wren_lantern_${LANTERN_UUID}`;
@@ -177,14 +243,45 @@ const LANTERN_EVENT = Object.freeze({
     importance: 4, DateTime: null, scene_time: '', source_window_start: 2, source_window_end: 3, change_number: 8,
 });
 
-/** A made-up lorebook's LoreBase record, and one of its entries as LoreBase's reader gives it. */
-const LANTERN_BOOK = Object.freeze({
-    bookName: 'Lantern Atlas',
-    selections: [{ id: 'first', name: 'Lantern Atlas', selectedEntries: ['0'], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [] }],
-});
+/** A made-up lorebook as SillyTavern loads it, and one of its entries as LoreBase's reader gives it. */
+const LANTERN_BOOK = Object.freeze({ bookName: 'Lantern Atlas', entries: { 0: { uid: 0, comment: 'Lantern wick', content: 'Wren trims the wick each night.' } } });
 const LANTERN_ENTRY_STATE = Object.freeze({
     entry: { uid: 0, comment: 'Lantern wick', content: 'Wren trims the wick each night.' },
     isDecided: true, keys: ['wick'], keyState: { status: 'ready', keys: ['wick'] }, vectorState: { status: 'ready' }, isReady: true,
+});
+
+/** What every LoreBase write of the contract's checks names: who writes, and the book. */
+const LANTERN_LORE_WRITE = Object.freeze({ owner: 'Lantern Keeper', bookName: LANTERN_BOOK.bookName });
+
+/** A selection of a book's LoreBase record, as LoreBase keeps it. */
+const loreSelection = (id, name) => ({ id, name, selectedEntries: ['0'], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [] });
+
+/**
+ * The made-up lorebooks in SillyTavern and their LoreBase records: the Lantern Atlas with 3 selections, enough for the
+ * calls to delete one, and Wick Notes with its only one.
+ */
+function putLanternBooks() {
+    host.worldNames.splice(0, host.worldNames.length, LANTERN_BOOK.bookName, 'Wick Notes');
+    host.worldBooks = { [LANTERN_BOOK.bookName]: { entries: LANTERN_BOOK.entries }, 'Wick Notes': { entries: {} } };
+    host.extensionSettings.vectfox = {
+        lorebase_books: {
+            [LANTERN_BOOK.bookName]: { selections: [loreSelection('first', 'Lantern Atlas'), loreSelection('dusk', 'Dusk'), loreSelection('dawn', 'Dawn')] },
+            'Wick Notes': { selections: [loreSelection('only', 'Wick Notes')] },
+        },
+    };
+}
+
+/** Each LoreBase write's request with every field it needs, the entry and selections the Lantern Atlas holds. */
+const LORE_WRITE_REQUESTS = Object.freeze({
+    setSelection: { ...LANTERN_LORE_WRITE, selectionId: 'first', entries: [{ uid: 0, title: 'Lantern wick' }] },
+    setPins: { ...LANTERN_LORE_WRITE, selectionId: 'first', sectionNames: ['Glass'] },
+    setLock: { ...LANTERN_LORE_WRITE, selectionId: 'first', chatFileName: 'Wren - 2026-11-28', isLocked: true },
+    newSelection: { ...LANTERN_LORE_WRITE },
+    renameSelection: { ...LANTERN_LORE_WRITE, selectionId: 'dusk', name: 'Dusk watch' },
+    deleteSelection: { ...LANTERN_LORE_WRITE, selectionId: 'dawn' },
+    setKeys: { ...LANTERN_LORE_WRITE, uid: 0, title: 'Lantern wick', keys: ['wick'] },
+    regenerateKeys: { ...LANTERN_LORE_WRITE, uid: 0, title: 'Lantern wick' },
+    writeMissing: { owner: LANTERN_LORE_WRITE.owner, bookNames: [LANTERN_BOOK.bookName] },
 });
 
 /** The modules fresh, as a page load gives them, and the object published. */
@@ -222,6 +319,7 @@ async function heardPayloads(api, publicApi) {
         feature: 'eventbase', connection: 'profile', profileName: 'Lantern Luna', provider: 'openrouter', model: 'openai/gpt-6-luna',
         durationMs: 640, outcome: 'ok', usage: { prompt_tokens: 90, completion_tokens: 12, total_tokens: 102, cached_tokens: null },
     });
+    publicApi.announceLoreBookChanged(LANTERN_BOOK.bookName);
     await new Promise(resolve => setTimeout(resolve, 0));
     return heard;
 }
@@ -239,9 +337,10 @@ beforeEach(() => {
     host.storedEvents = {};
     host.writeError = null;
     host.answer = true;
-    host.loreBooks = [];
     host.bookStates = {};
     host.bookReadError = null;
+    host.isLoreBaseWriting = false;
+    putLanternBooks();
     delete globalThis.VectFox;
 });
 
@@ -306,6 +405,7 @@ describe('the contract of the calls', () => {
             deleteEvents: () => api.eventBase.deleteEvents({ ...LAMP_WRITE, eventIds: ['evt-lamp'] }),
             listBooks: () => api.loreBase.listBooks(),
             readBook: () => api.loreBase.readBook({ bookName: LANTERN_BOOK.bookName }),
+            ...Object.fromEntries(Object.entries(LORE_WRITE_REQUESTS).map(([name, request]) => [name, () => api.loreBase[name](request)])),
         };
         const refusals = await Promise.all(Object.values(calls).map(call => call()));
         const store = { enabled: true };
@@ -325,7 +425,17 @@ describe('the contract of the calls', () => {
         store.vector_backend = 'qdrant';
         refusals.push(await calls.readBook());
         host.bookStates = { [LANTERN_BOOK.bookName]: [LANTERN_ENTRY_STATE] };
-        host.loreBooks = [LANTERN_BOOK];
+        // LoreBase's writes, each refused before its question: a selection, an entry and a book's last selection it
+        // lacks, an entry its uid no longer holds as named, and LoreBase writing.
+        refusals.push(
+            await api.loreBase.setPins({ ...LORE_WRITE_REQUESTS.setPins, selectionId: 'gone' }),
+            await api.loreBase.setKeys({ ...LORE_WRITE_REQUESTS.setKeys, uid: 7 }),
+            await api.loreBase.setKeys({ ...LORE_WRITE_REQUESTS.setKeys, title: 'Lantern glass' }),
+            await api.loreBase.deleteSelection({ ...LANTERN_LORE_WRITE, bookName: 'Wick Notes', selectionId: 'only' }),
+        );
+        host.isLoreBaseWriting = true;
+        refusals.push(await calls.writeMissing());
+        host.isLoreBaseWriting = false;
         refusals.push(await calls.deleteEvents());
         host.storedEvents = { 'evt-lamp': { hash: 8, summary: LANTERN_EVENT.summary, metadata: { event_id: 'evt-lamp' } } };
         host.answer = false;
@@ -381,23 +491,37 @@ describe('the contract of the calls', () => {
         }
     });
 
-    it('takes exactly the contract\'s changes in updateEvent, and needs every field of each write\'s request', async () => {
+    it('takes exactly the contract\'s changes in updateEvent, needs every field of each write\'s request, takes the fields it may give, and needs both of an entry\'s', async () => {
         const { api, core, publicApi } = await loadPublishedApi();
         await publicApi.announcePublicApiReady({ enabled: true, vector_backend: 'qdrant' });
         host.storedEvents = { 'evt-lamp': { hash: 8, summary: LANTERN_EVENT.summary, metadata: { event_id: 'evt-lamp' } } };
         const requests = {
-            updateEvent: { ...LAMP_WRITE, eventId: 'evt-lamp', changes: { importance: 5 } },
-            deleteEvents: { ...LAMP_WRITE, eventIds: ['evt-lamp'] },
+            updateEvent: ['eventBase', { ...LAMP_WRITE, eventId: 'evt-lamp', changes: { importance: 5 } }],
+            deleteEvents: ['eventBase', { ...LAMP_WRITE, eventIds: ['evt-lamp'] }],
+            ...Object.fromEntries(Object.entries(LORE_WRITE_REQUESTS).map(([name, request]) => [name, ['loreBase', request]])),
         };
 
         expect(core.PUBLIC_EDITABLE_EVENT_FIELDS).toEqual(CONTRACT.eventChanges);
-        for (const [name, request] of Object.entries(requests)) {
+        expect(sorted(Object.keys(requests))).toEqual(sorted(Object.keys(CONTRACT.writeRequests)));
+        for (const [name, [group, request]] of Object.entries(requests)) {
             expect(sorted(Object.keys(request)), name).toEqual(sorted(CONTRACT.writeRequests[name]));
-            expect(await api.eventBase[name](request), name).toEqual({ ok: true });
+            expect((await api[group][name](request)).ok, name).toBe(true);
             for (const field of CONTRACT.writeRequests[name]) {
                 const { [field]: _left, ...without } = request;
-                await expect(api.eventBase[name](without), `${name} without ${field}`).rejects.toThrow(TypeError);
+                await expect(api[group][name](without), `${name} without ${field}`).rejects.toThrow(TypeError);
             }
+        }
+        const given = {
+            newSelection: { ...LORE_WRITE_REQUESTS.newSelection, fromSelectionId: 'first' },
+            setLock: { ...LANTERN_LORE_WRITE, selectionId: 'first', characterAvatar: 'Wren.png', isLocked: false },
+        };
+        for (const [name, request] of Object.entries(given)) {
+            expect(CONTRACT.writeRequestOptions[name].every(field => Object.hasOwn(request, field)), name).toBe(true);
+            expect((await api.loreBase[name](request)).ok, name).toBe(true);
+        }
+        for (const field of CONTRACT.entryNameFields) {
+            const { [field]: _left, ...entry } = LORE_WRITE_REQUESTS.setSelection.entries[0];
+            await expect(api.loreBase.setSelection({ ...LORE_WRITE_REQUESTS.setSelection, entries: [entry] }), `an entry without ${field}`).rejects.toThrow(TypeError);
         }
     });
 });
@@ -489,7 +613,7 @@ describe('the developer page', () => {
     const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const isNamed = name => inlineCode.some(code => new RegExp(`(^|[^A-Za-z0-9_])${escaped(name)}($|[^A-Za-z0-9_])`).test(code));
 
-    it('names every member, group member, capability, reason, answer field, collection, book, selection and entry field, entry state, request field, change, setting, event field, event, payload field, value, message source field and mark of the contract', () => {
+    it('names every member, group member, capability, reason, answer field, collection, book, selection and entry field, entry state, request field, field a request may give, entry name field, change, setting, event field, event, payload field, value, message source field and mark of the contract', () => {
         const quoted = value => `'${value}'`;
         const names = [
             ...Object.keys(CONTRACT.members),
@@ -506,6 +630,8 @@ describe('the developer page', () => {
             ...Object.values(CONTRACT.entryStates).flat().map(quoted),
             ...Object.values(CONTRACT.readRequests).flat(),
             ...Object.values(CONTRACT.writeRequests).flat(),
+            ...Object.values(CONTRACT.writeRequestOptions).flat(),
+            ...CONTRACT.entryNameFields,
             ...CONTRACT.eventChanges,
             ...CONTRACT.settings,
             ...CONTRACT.eventFields,

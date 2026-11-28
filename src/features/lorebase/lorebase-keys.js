@@ -9,13 +9,15 @@
  * saves a book, the keys of the entries it no longer holds are deleted (pruneBookKeys), since SillyTavern gives a new
  * entry the first free uid, often a deleted entry's. The user can also edit one entry's keys, or have the model write
  * them again to read first; nothing rewrites keys on its own. While an entry's keys are written or after they fail,
- * the selection screen says so for its row.
+ * the selection screen says so for its row. Every change of where a book's keys stand notes the book as changed for
+ * the books card and the public API (noteLoreBookChanged).
  */
 import { log } from '../../sillytavern/log.js';
 import { extension_settings } from '../../sillytavern/settings.js';
 import { loadWorldInfo } from '../../sillytavern/world-info.js';
 import { notifyInvalidModel } from '../../shared/model-config-notifier.js';
 import { PLUGIN_UPDATE_INSTRUCTIONS, similharityStanding } from '../../shared/similharity-plugin.js';
+import { noteLoreBookChanged } from './lorebase-book-changes.js';
 import { askOnLoreBase, resolveLoreBaseLlmConfig } from './lorebase-connection.js';
 import {
     KEYS_ASKS, KEYS_MAX_TOKENS, KEYS_REASONING_EFFORT, keyCallsAtOnceOf, keyCount, keysMessages, readKeys, writingFailuresMessage,
@@ -41,7 +43,9 @@ const mapOf = (maps, bookName) => {
     return maps.get(bookName);
 };
 
+/** Tell the key listeners of a change to one book's keys, and note the book as changed (noteLoreBookChanged). */
 function tellListeners(bookName) {
+    noteLoreBookChanged(bookName);
     for (const listener of stateListeners) {
         try {
             listener(bookName);

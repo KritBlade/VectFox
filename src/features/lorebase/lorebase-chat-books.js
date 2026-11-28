@@ -219,8 +219,8 @@ export function decidedUidsHere(bookName, book) {
  * Where a key run locks the books it writes keys for (§6.1 of lorebook-multi-vector.md): the chat open as the run
  * starts, and each book that chat loads with where its selection is in use (whereFor), read then, so that a chat opened
  * while the run goes is never the one locked. Null with no chat open.
- * @param {Iterable<string>} [booksWithChosenLocks] - Books whose lock the user set on the selection screen that started
- *   the run: they keep the locks the user set
+ * @param {Iterable<string>} [booksWithChosenLocks] - Books whose locks were chosen where the run started, by the user on
+ *   the selection screen or by the extension that asked through the public API: they keep their locks as set
  * @returns {{chatId: string, whereByBook: Map<string, ReturnType<typeof whereFor>>}|null}
  */
 export function keyRunLockPlace(booksWithChosenLocks = []) {
@@ -361,9 +361,7 @@ export function useLoreSelectionHere(bookName, selectionId) {
  */
 export function newLoreSelectionHere(bookName, sourceSelectionId = null) {
     const { chatId } = lockTarget();
-    const selection = loreSelectionsOf(bookName).length
-        ? newLoreSelection(bookName, sourceSelectionId ?? selectionInUseHere(bookName)?.id ?? null)
-        : ensureLoreSelection(bookName);
+    const selection = newLoreSelection(bookName, sourceSelectionId ?? selectionInUseHere(bookName)?.id ?? null);
     if (chatId) setLoreSelectionLock(bookName, selection.id, { chatId }, true);
     return selection;
 }

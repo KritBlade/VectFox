@@ -10,6 +10,7 @@ export {
     announceEventBaseEventsRemoved,
     announceEventBaseRunEnded,
     announceLlmCallFinished,
+    announceLoreBookChanged,
     announcePublicApiReady,
     announcePurgedCollection,
     askMessageSources,

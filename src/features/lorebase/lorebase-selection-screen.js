@@ -22,6 +22,7 @@
  * the model for the user to read before saving.
  * Opening a book keeps the uids it holds, so an entry added later shows as new, drops the uids of deleted entries from
  * each of its selections, and reads its vectors from Qdrant again, so edits made while SillyTavern was closed are found.
+ * While it is open, it says which book it shows (selectionScreenBookName), whose selections the public API leaves alone.
  */
 import { log } from '../../sillytavern/log.js';
 import { formPopup, noticePopup, openPanelPopup } from '../../sillytavern/popup.js';
@@ -61,6 +62,9 @@ import {
 
 const PAGE_SIZE = 100;
 const SEARCH_DELAY_MS = 200;
+
+// The screen's session while it is open, for the book it shows (selectionScreenBookName).
+let openSession = null;
 
 const byId = (root, id) => root.querySelector(`#${id}`);
 const entryElementOf = (root, uid) => [...root.querySelectorAll('[data-lorebase-entry]')].find(element => element.dataset.lorebaseEntry === uid);
@@ -642,6 +646,16 @@ function bindScreen(root, session) {
 }
 
 /**
+ * The book the selection screen shows while it is open: the one whose shown selection it saves whole on each change
+ * (saveBookSelection), from the rows it holds, so the public API's changes to that book's selections answer busy then.
+ * Null while the screen is closed, or open with no lorebook to show.
+ * @returns {string|null}
+ */
+export function selectionScreenBookName() {
+    return openSession?.bookName || null;
+}
+
+/**
  * Open the selection screen on a book: the one named, else the open chat's first, else the first by name; on the
  * selection named, else the one in use here, else the book's first. Once it closes, delete the vectors of the entries
  * no selection holds now and count what the selections lack; while LoreBase is on, ask to write the missing keys and
@@ -674,9 +688,14 @@ export async function openLoreBaseSelection({ bookName = '', selectionId = null 
     const stopKeyUpdates = onKeyStateChange(onBookStateChange);
     const stopVectorUpdates = onVectorStateChange(onBookStateChange);
     const closed = openPanelPopup(root, { canClose: () => true });
+    openSession = session;
     if (first) void showBook(root, session, first, first === bookName ? selectionId : null);
     else byId(root, ids.entries).innerHTML = noLorebookMarkup();
-    await closed;
+    try {
+        await closed;
+    } finally {
+        openSession = null;
+    }
     stopKeyUpdates();
     stopVectorUpdates();
     clearTimeout(session.searchTimer);

@@ -9,7 +9,8 @@
  * and the chat's Chat Lorebook, which it does once LoreBase holds nothing of the book (unlinkLoreBookFromChat). Each page
  * says how it went, with describeRemovedLoreBook, and draws its list again. And the one delete of a single selection
  * (§3.7), which Choose entries' Delete and the WorldInfo page's trash on a book row showing one of several selections
- * both run (deleteLoreSelectionAfterConfirm).
+ * both run (deleteLoreSelectionAfterConfirm), and the public API's deleteSelection after its own question
+ * (deleteLoreSelectionWithVectors).
  */
 import { confirmPopup } from '../../sillytavern/popup.js';
 import { world_names } from '../../sillytavern/world-info.js';
@@ -45,10 +46,27 @@ export async function removeLoreBookAfterConfirm(bookName, settings, { shouldUnl
 }
 
 /**
- * Ask with Choose entries' words (deleteSelectionLines), opening on Cancel, then delete one selection of a book with
- * its selected entries, pinned sections and locks (deleteLoreSelection), and on Qdrant the vectors of the entries no
- * other selection holds (pruneBookVectors). The book's keys stay, for the entries its other selections hold or may
- * turn on again; the book itself stays in LoreBase.
+ * Delete one selection of a book with its selected entries, pinned sections and locks (deleteLoreSelection), and on
+ * Qdrant the vectors of the entries no other selection holds (pruneBookVectors). The book's keys stay, for the entries
+ * its other selections hold or may turn on again; the book itself stays in LoreBase. What deleteLoreSelectionAfterConfirm
+ * runs once confirmed, and the public API's deleteSelection once its own question, in these words, is answered.
+ * @param {string} bookName
+ * @param {string} selectionId
+ * @param {object} settings - VectFox settings
+ * @returns {Promise<{bookName: string, selectionName: string}>} The selection deleted
+ * @throws {Error} With no such selection, or for the book's last selection, which Remove from LoreBase removes with the
+ *   book
+ */
+export async function deleteLoreSelectionWithVectors(bookName, selectionId, settings) {
+    const { name } = getLoreSelection(bookName, selectionId);
+    deleteLoreSelection(bookName, selectionId);
+    if (isLoreBaseBackend(settings)) await pruneBookVectors(bookName, settings);
+    return { bookName, selectionName: name };
+}
+
+/**
+ * Ask with Choose entries' words (deleteSelectionLines), opening on Cancel, then delete one selection of a book and
+ * the vectors no other selection holds (deleteLoreSelectionWithVectors).
  * @param {string} bookName
  * @param {string} selectionId
  * @param {object} settings - VectFox settings
@@ -59,7 +77,5 @@ export async function removeLoreBookAfterConfirm(bookName, settings, { shouldUnl
 export async function deleteLoreSelectionAfterConfirm(bookName, selectionId, settings) {
     const { name } = getLoreSelection(bookName, selectionId);
     if (!await confirmPopup(deleteSelectionLines(name), { okButton: 'Delete', isDestructive: true })) return null;
-    deleteLoreSelection(bookName, selectionId);
-    if (isLoreBaseBackend(settings)) await pruneBookVectors(bookName, settings);
-    return { bookName, selectionName: name };
+    return deleteLoreSelectionWithVectors(bookName, selectionId, settings);
 }

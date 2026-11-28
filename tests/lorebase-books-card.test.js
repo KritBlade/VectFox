@@ -19,14 +19,16 @@
  * several selections the trash deletes that selection alone, through LoreBase's one selection delete; the status line
  * says how each went, one entry as one, and names the
  * books a writing run locked to its chat (§4.3 and §6.1 of InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md),
- * "this chat" while it is open, a line that goes once another chat is open.
+ * "this chat" while it is open, a line that goes once another chat is open. A listed book whose selections, locks or
+ * keys changed elsewhere, as through the public API, draws the list again, but not while a run writes or the selection
+ * screen is open, whose end draws it (§7 of InternalProject/Vectfox/plans/public-api-writes.md).
  */
 /* global document -- this file runs under the jsdom environment */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const host = vi.hoisted(() => ({
     status: null, screen: null, isOn: true, willTurnOn: true, turnOnMissing: null, switchListener: null, writingRunListener: null, writingProgressListener: null,
-    chatLocksMovedListener: null,
+    chatLocksMovedListener: null, bookChangeListener: null, isWriting: false, screenBook: null,
     selectedBooks: [], settings: { vector_backend: 'qdrant' }, keyProblem: null, outcome: null, isConfirmed: true, deleted: null, chatId: null,
     counts: null, add: null, added: null, removed: null, deletedSelection: null, useError: null,
     // The books LoreBase holds anything of, so their rows offer Remove from LoreBase.
@@ -80,6 +82,9 @@ vi.mock('../src/features/lorebase/index.js', async () => ({
     onWritingRunChange: listener => { host.writingRunListener = listener; },
     onWritingProgress: listener => { host.writingProgressListener = listener; },
     onLoreBookChatLocksMoved: listener => { host.chatLocksMovedListener = listener; },
+    onLoreBookChange: listener => { host.bookChangeListener = listener; },
+    isLoreBaseWriting: () => host.isWriting,
+    selectionScreenBookName: () => host.screenBook,
     // Tells the page, as saving the switch does.
     turnLoreBaseOff: vi.fn(() => { host.isOn = false; host.switchListener?.(false); }),
     // On, unless the user keeps Vector Storage's World Info search, with what the selection lacks.
@@ -131,6 +136,8 @@ beforeEach(() => {
     host.removed = { bookName: 'Harbor Atlas', keysDeleted: 2, partsDeleted: 5 };
     host.deletedSelection = { bookName: 'Harbor Atlas', selectionName: 'Night watch' };
     host.useError = null;
+    host.isWriting = false;
+    host.screenBook = null;
     bindLoreBaseBooksCard(host.settings);
 });
 
@@ -300,6 +307,24 @@ describe('the LoreBase books card', () => {
         host.status = { hasChat: true, books: [HARBOR, KEEPER] };
         host.chatLocksMovedListener();
         await vi.waitFor(() => expect(rowsShown()[0]).toBe('Harbor Atlas: 2 selected, 2 with keys, 1 with vectors'));
+    });
+
+    it("draws the list again once a listed book's selections, locks or keys changed elsewhere, as the public API changes them, but not for a book it does not list, nor while a run writes or the selection screen is open", async () => {
+        await refreshLoreBaseBooks();
+        host.status = { hasChat: true, books: [{ ...HARBOR, selectedCount: 3 }, KEEPER] };
+
+        host.bookChangeListener('Tide Tables');
+        host.isWriting = true;
+        host.bookChangeListener('Harbor Atlas');
+        host.isWriting = false;
+        host.screenBook = 'Keeper Notes';
+        host.bookChangeListener('Harbor Atlas');
+        expect(chatBookLocks).toHaveBeenCalledTimes(1);
+
+        host.screenBook = null;
+        host.bookChangeListener('Harbor Atlas');
+        await vi.waitFor(() => expect(rowsShown()[0]).toMatch(/^Harbor Atlas: 3 selected/));
+        expect(chatBookLocks).toHaveBeenCalledTimes(2);
     });
 
     it('opens the selection screen on the book a row names, and draws the list again once the screen closes', async () => {

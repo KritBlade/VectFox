@@ -4,15 +4,16 @@
  * evaluated, so it exists before VectFox's initialization ends, and announces readiness when that ends, handing over
  * the settings store the calls answer from (§5.2): until then every call answers `not-ready`. The `eventBase` group
  * (public-api-eventbase.js) reads EventBase's feed (§5.3) and the open chat's collections, and edits and deletes
- * events; the `loreBase` group (public-api-lorebase.js) reads LoreBase's books and one book's entries (§3.1 of
- * InternalProject/Vectfox/plans/public-api-writes.md). Another extension's write first waits on the user's answer (§2 of
- * InternalProject/Vectfox/plans/public-api-writes.md): the write questions kept here for the page load, opened in
- * SillyTavern's popup one at a time, so a reload forgets every answer. `chat.registerMessageSource` keeps the message
- * sources story order asks about each message it reads (§5.4), which src/index.js hands src/shared/chat-messages.js as
- * askMessageSources. It also hands the other features' listeners the announcements below, which send EventBase's runs,
- * removals and collection in use, and each LLM call, on as `vectfox_*` events, and the LLM calls the marker that marks
- * their requests while the PublicAPI page's switch is on. VectFox never awaits its own events: SillyTavern's emit
- * awaits each listener in turn, so a listener that never resolves would hold VectFox up.
+ * events; the `loreBase` group (public-api-lorebase.js) reads LoreBase's books and one book's entries, and changes
+ * their selections, pins, locks and keys (§3.1 and §4.1 of InternalProject/Vectfox/plans/public-api-writes.md). Another
+ * extension's write first waits on the user's answer (§2 of InternalProject/Vectfox/plans/public-api-writes.md): the
+ * write questions kept here for the page load, opened in SillyTavern's popup one at a time, so a reload forgets every
+ * answer. `chat.registerMessageSource` keeps the message sources story order asks about each message it reads (§5.4),
+ * which src/index.js hands src/shared/chat-messages.js as askMessageSources. It also hands the other features'
+ * listeners the announcements below, which send EventBase's runs, removals and collection in use, LoreBase's changed
+ * books, and each LLM call, on as `vectfox_*` events, and the LLM calls the marker that marks their requests while the
+ * PublicAPI page's switch is on. VectFox never awaits its own events: SillyTavern's emit awaits each listener in turn,
+ * so a listener that never resolves would hold VectFox up.
  */
 import { eventSource } from '../../sillytavern/events.js';
 import { log } from '../../sillytavern/log.js';
@@ -24,8 +25,8 @@ import { openChatCollectionInUse } from '../eventbase/index.js';
 import {
     PUBLIC_API_REASONS, PUBLIC_EVENTS, areWriteQuestionsSuppressed, buildPublicApi, chatIdAnswer, collectionInUseAnswer,
     createReadiness, eventBaseCollectionChangedPayload, eventBaseEventsDeletedPayload, eventBaseSyncedPayload,
-    isOwnRequestMarkOn, isPublicEventName, llmCallFinishedPayload, markOwnRequest, messageSourceAnswerOf, readyPayload,
-    refusal, settingsSnapshotAnswer,
+    isOwnRequestMarkOn, isPublicEventName, llmCallFinishedPayload, loreBaseBookChangedPayload, markOwnRequest, messageSourceAnswerOf,
+    readyPayload, refusal, settingsSnapshotAnswer,
 } from './public-api-core.js';
 import { chatIdOfCollection, createEventBaseGroup, isEventBaseCollection } from './public-api-eventbase.js';
 import { createLoreBaseGroup } from './public-api-lorebase.js';
@@ -203,7 +204,7 @@ export function publishPublicApi() {
         readiness, readExtensionVersion: () => extensionVersion, on, off, chat: { getChatId, getCollectionInUse, registerMessageSource },
         getSettingsSnapshot,
         eventBase: createEventBaseGroup({ isReady: readiness.isReady, readSettings: () => settingsStore, writeQuestions }),
-        loreBase: createLoreBaseGroup({ isReady: readiness.isReady, readSettings: () => settingsStore }),
+        loreBase: createLoreBaseGroup({ isReady: readiness.isReady, readSettings: () => settingsStore, writeQuestions }),
     });
 }
 
@@ -262,6 +263,15 @@ export function announcePurgedCollection(collectionId) {
  */
 export function announceCollectionInUseChanged(inUse) {
     emitWithoutWaiting(PUBLIC_EVENTS.eventBaseCollectionChanged, eventBaseCollectionChangedPayload(inUse));
+}
+
+/**
+ * Sends `vectfox_lorebase_book_changed`: a lorebook's LoreBase record or keys changed, through VectFox's own pages or
+ * the public API, and the changes settled (onLoreBookChange in features/lorebase).
+ * @param {string} bookName
+ */
+export function announceLoreBookChanged(bookName) {
+    emitWithoutWaiting(PUBLIC_EVENTS.loreBaseBookChanged, loreBaseBookChangedPayload({ bookName }));
 }
 
 /**

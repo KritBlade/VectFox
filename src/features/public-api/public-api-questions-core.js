@@ -1,7 +1,8 @@
 /**
  * The question another extension's write waits on (§2 of InternalProject/Vectfox/plans/public-api-writes.md): the
  * groups of writes, each asked once per extension and group for the page load; the page load's answers; the calls
- * that ask every time; and the queue that opens one question at a time. Suppress all warnings skips every question
+ * that ask every time, a delete of events or of a LoreBase selection and LoreBase's writing of what selected entries
+ * lack, each with its own question; and the queue that opens one question at a time. Suppress all warnings skips every question
  * and makes no answer, so a Deny given before it still holds. No host imports: public-api.js opens the questions in
  * SillyTavern's popup and reads the setting.
  */
@@ -15,6 +16,7 @@ import { textPreview } from '../../shared/text-preview.js';
  * table, so a new group is one row and its own calls.
  */
 export const PUBLIC_WRITE_GROUPS = Object.freeze([
+    Object.freeze({ id: 'lorebase', changes: 'your LoreBase selections, pins, locks and keys' }),
     Object.freeze({ id: 'eventbase', changes: 'your EventBase events' }),
 ]);
 
@@ -87,12 +89,62 @@ export function deleteEventsQuestionOf(owner, { collectionName, summaries }) {
 }
 
 /**
+ * The question before another extension deletes a LoreBase selection: who asks and from which lorebook, then the
+ * selection delete's own lines, as Choose entries asks them.
+ * @param {string} owner - The extension that asks
+ * @param {{bookName: string, selectionLines: object[]}} deletion - selectionLines: the selection delete's lines
+ *   (deleteSelectionLines in features/lorebase/lorebase-selection-markup.js), which name the selection
+ * @returns {{lines: object[], okButton: string, cancelButton: string, isDestructive: boolean}}
+ */
+export function deleteSelectionQuestionOf(owner, { bookName, selectionLines }) {
+    return {
+        lines: [
+            { parts: [{ name: owner }, { text: ' wants to delete a selection of the lorebook ' }, { name: bookName }, { text: '.' }] },
+            ...selectionLines,
+        ],
+        okButton: 'Delete',
+        cancelButton: 'Cancel',
+        isDestructive: true,
+    };
+}
+
+/** How many of the books a writeMissing names its question shows by name; the rest it counts. */
+const NAMED_BOOK_COUNT = 3;
+
+/**
+ * The question before another extension has LoreBase write what selected entries lack: who asks, in which lorebooks,
+ * how many entries lack keys, each one call to LoreBase's model, once, and how many lack vectors, which the embedding
+ * model writes. It opens on Cancel, as it sends a model call for each entry without keys.
+ * @param {string} owner - The extension that asks
+ * @param {{bookNames: string[], count: number, missingKeyCount: number, missingVectorCount: number}} writing -
+ *   bookNames: the books with something to write; count: the entries lacking either, each once
+ * @returns {{lines: object[], okButton: string, cancelButton: string, isCostly: boolean}}
+ */
+export function writeMissingQuestionOf(owner, { bookNames, count, missingKeyCount, missingVectorCount }) {
+    const named = bookNames.slice(0, NAMED_BOOK_COUNT).join('; ');
+    const more = bookNames.length - NAMED_BOOK_COUNT;
+    return {
+        lines: [
+            { parts: [{ name: owner }, { text: ` wants LoreBase to write what ${counted(count, 'selected entry lacks', 'selected entries lack')}.` }] },
+            { text: 'Lorebooks:', name: more > 0 ? `${named}; and ${more} more` : named },
+            { text: `Keys: ${counted(missingKeyCount, 'call')} to LoreBase's model, one for each entry without keys, once.` },
+            { text: `Vectors: ${counted(missingVectorCount, 'entry', 'entries')}, from VectFox's embedding model.` },
+            { text: 'A progress panel shows the writing, and its Stop drops what is not yet sent.' },
+            { text: 'Write starts it. Cancel writes nothing.' },
+        ],
+        okButton: 'Write',
+        cancelButton: 'Cancel',
+        isCostly: true,
+    };
+}
+
+/**
  * The page load's answers to the write questions, and the queue that opens them one at a time, in the order the
  * writes came, so two extensions writing at once never stack two questions. The answers live as long as this object,
  * which public-api.js keeps for the page load, so a reload forgets every one.
  * @param {object} parts
  * @param {ReadonlyArray<{id: string, changes: string}>} parts.groups - The group table, PUBLIC_WRITE_GROUPS
- * @param {(question: {lines: object[], okButton: string, cancelButton: string, isDestructive: boolean}) => Promise<unknown>} parts.askUser -
+ * @param {(question: {lines: object[], okButton: string, cancelButton: string, isDestructive?: boolean, isCostly?: boolean}) => Promise<unknown>} parts.askUser -
  *   Opens one question and answers truthy only on its action button; closing it answers no
  * @param {() => boolean} parts.isSuppressed - Whether Suppress all warnings is on now
  * @returns {{mayWrite: (owner: string, groupId: string) => Promise<boolean>,
@@ -156,7 +208,7 @@ export function createWriteQuestions({ groups, askUser, isSuppressed }) {
      * question, which answers for this call only. Suppress all warnings lets it go with no question.
      * @param {string} owner
      * @param {string} groupId
-     * @param {{lines: object[], okButton: string, cancelButton: string, isDestructive: boolean}} question
+     * @param {{lines: object[], okButton: string, cancelButton: string, isDestructive?: boolean, isCostly?: boolean}} question
      * @returns {Promise<boolean>}
      */
     function mayRunAfterAsking(owner, groupId, question) {

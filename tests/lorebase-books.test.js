@@ -4,20 +4,26 @@
  * decide, the pinned section names and the locks, and the entries the book held when the selection screen last opened
  * it, in one settings record per book; making, copying, renaming and deleting selections; one selection of a book per
  * chat and per character; the book's selected entries LoreBase decides, read against the book as SillyTavern loads it;
- * and Clean up locks dropping the locks on chats and characters that no longer exist.
+ * whether SillyTavern has a book, by its list of books; each save of a book's selections noting that book as changed,
+ * its seen entries' alone left out (§6 of InternalProject/Vectfox/plans/public-api-writes.md); and Clean up locks
+ * dropping the locks on chats and characters that no longer exist.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/sillytavern/settings.js', () => ({ extension_settings: { vectfox: {} }, saveSettingsDebounced: vi.fn() }));
 vi.mock('../src/sillytavern/log.js', () => ({ log: { warn: vi.fn(), error: vi.fn(), lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn() } }));
-vi.mock('../src/sillytavern/world-info.js', () => ({ loadWorldInfo: vi.fn() }));
+// SillyTavern's lorebook names, a live list the tests replace in place.
+vi.mock('../src/sillytavern/world-info.js', () => ({ loadWorldInfo: vi.fn(), world_names: [] }));
+vi.mock('../src/features/lorebase/lorebase-book-changes.js', () => ({ noteLoreBookChanged: vi.fn() }));
 
 const { extension_settings, saveSettingsDebounced } = await import('../src/sillytavern/settings.js');
-const { loadWorldInfo } = await import('../src/sillytavern/world-info.js');
+const { loadWorldInfo, world_names: worldNames } = await import('../src/sillytavern/world-info.js');
+const { noteLoreBookChanged } = await import('../src/features/lorebase/lorebase-book-changes.js');
 const {
-    cleanUpLoreBookLocks, deleteLoreSelection, ensureLoreSelection, getLoreBook, getLoreSelection, loadDecidedEntries, loreBookRecordCounts,
-    loreBookRecords, loreSelectionsOf, newLoreSelection, onLoreBookChatLocksMoved, renameLoreBookCharacter, renameLoreBookChat, renameLoreSelection, selectedLoreBookNames,
-    selectionInUse, setLoreBookPins, setLoreBookSeenEntries, setLoreBookSelection, setLoreSelectionLock,
+    cleanUpLoreBookLocks, deleteLoreBookRecord, deleteLoreSelection, ensureLoreSelection, getLoreBook, getLoreSelection, hasSillyTavernBook,
+    loadDecidedEntries, loreBookRecordCounts, loreBookRecords, loreSelectionsOf, newLoreSelection, onLoreBookChatLocksMoved, renameLoreBookCharacter,
+    renameLoreBookChat, renameLoreSelection, selectedLoreBookNames, selectionInUse, setLoreBookPins, setLoreBookSeenEntries, setLoreBookSelection,
+    setLoreSelectionLock,
 } = await import('../src/features/lorebase/lorebase-books.js');
 
 const BOOK = 'Harbor Lore';
@@ -25,7 +31,12 @@ const BOOK = 'Harbor Lore';
 beforeEach(() => {
     extension_settings.vectfox = {};
     vi.mocked(saveSettingsDebounced).mockClear();
+    vi.mocked(noteLoreBookChanged).mockClear();
+    worldNames.splice(0, worldNames.length);
 });
+
+// The books noted as changed since the notes were last cleared, in the order they were noted.
+const notedBooks = () => vi.mocked(noteLoreBookChanged).mock.calls.map(([bookName]) => bookName);
 
 // The book's first selection, made with nothing selected and named after the book.
 const firstOf = bookName => ensureLoreSelection(bookName).id;
@@ -177,6 +188,47 @@ describe('the book record', () => {
         expect(selectedLoreBookNames()).toEqual([BOOK]);
     });
 
+    it('notes the book of each save of its selections as changed, seen entries left out, for the books card and the public API', () => {
+        const id = firstOf(BOOK);
+        setLoreBookSelection(BOOK, id, ['1']);
+        setLoreBookPins(BOOK, id, ['RUMORS']);
+        setLoreSelectionLock(BOOK, id, { chatId: 'Harbor Night' }, true);
+        const night = newLoreSelection(BOOK, id);
+        renameLoreSelection(BOOK, night.id, 'Night watch');
+        deleteLoreSelection(BOOK, night.id);
+        firstOf('Tide Tables');
+        deleteLoreBookRecord('Tide Tables');
+        expect(notedBooks()).toEqual([BOOK, BOOK, BOOK, BOOK, BOOK, BOOK, BOOK, 'Tide Tables', 'Tide Tables']);
+
+        vi.mocked(noteLoreBookChanged).mockClear();
+        setLoreBookSeenEntries(BOOK, [0, 1]);
+        deleteLoreBookRecord('Tide Tables');
+        expect(() => setLoreBookSelection(BOOK, 'gone', ['1'])).toThrow('no selection "gone"');
+        expect(notedBooks()).toEqual([]);
+    });
+
+    it('notes each book a rename moved a lock in, and each book Clean up locks changed, once', () => {
+        setLoreSelectionLock(BOOK, firstOf(BOOK), { chatId: 'Harbor Night' }, true);
+        setLoreSelectionLock(BOOK, newLoreSelection(BOOK, firstOf(BOOK)).id, { characterAvatar: 'wren.png' }, true);
+        setLoreSelectionLock('Tide Tables', firstOf('Tide Tables'), { characterAvatar: 'wren.png' }, true);
+        firstOf('Voyage Log');
+        vi.mocked(noteLoreBookChanged).mockClear();
+
+        renameLoreBookCharacter('wren.png', 'wren-the-elder.png');
+        expect(notedBooks()).toEqual([BOOK, 'Tide Tables']);
+
+        vi.mocked(noteLoreBookChanged).mockClear();
+        cleanUpLoreBookLocks({ isChatPresent: () => false, isCharacterPresent: () => true }, { shouldApply: false });
+        expect(notedBooks()).toEqual([]);
+        cleanUpLoreBookLocks({ isChatPresent: () => false, isCharacterPresent: () => true }, { shouldApply: true });
+        expect(notedBooks()).toEqual([BOOK]);
+    });
+
+    it("says whether SillyTavern has a book by its list of books, as it loads a missing book as one with no entries", () => {
+        worldNames.push('Tide Tables', BOOK);
+        expect([hasSillyTavernBook(BOOK), hasSillyTavernBook('Lost Atlas'), hasSillyTavernBook('harbor lore')]).toEqual([true, false, false]);
+    });
+
     it('lists every book with a record, each with its selections in the order they were made, and none before any record', () => {
         expect(loreBookRecords()).toEqual([]);
         setLoreBookSelection(BOOK, firstOf(BOOK), ['1', '2']);
@@ -215,12 +267,17 @@ describe("a book's selections", () => {
         expect(loreSelectionsOf(BOOK).map(selection => selection.name)).toEqual(['Harbor Lore', 'Harbor Lore 2', 'Harbor Lore 3']);
     });
 
-    it("copies the book's first, made first, when none is named, and refuses a selection the book does not have", () => {
+    it("makes a book's first when none is named on a book with none, copies its first when it has some, and refuses a selection the book does not have", () => {
         expect(() => newLoreSelection(BOOK, 'gone')).toThrow(`LoreBase has no selection "gone" of lorebook "${BOOK}".`);
         expect(getLoreBook(BOOK)).toBeNull();
+        const first = newLoreSelection(BOOK, null);
+        expect(first).toMatchObject({ name: BOOK, selectedEntries: [], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [] });
+        expect(loreSelectionsOf(BOOK)).toEqual([first]);
+
+        setLoreBookSelection(BOOK, first.id, ['4']);
         const copy = newLoreSelection(BOOK, null);
         expect(loreSelectionsOf(BOOK).map(selection => selection.name)).toEqual([BOOK, 'Harbor Lore 2']);
-        expect(copy.selectedEntries).toEqual([]);
+        expect(copy.selectedEntries).toEqual(['4']);
         expect(() => getLoreSelection(BOOK, 'gone')).toThrow(`LoreBase has no selection "gone" of lorebook "${BOOK}".`);
     });
 

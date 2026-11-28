@@ -1,9 +1,8 @@
 /**
  * The public API's pure parts: its version, the events it emits, the groups it serves, the reasons, settings,
- * EventBase events and LoreBase books and entries its calls answer with, the changes an event's edit takes, what a
- * message source's answer says, the
- * mark on VectFox's own requests, readiness and the shape of the `VectFox` object (§4, §5.2, §5.3 and §5.4 of
- * InternalProject/Vectfox/plans/executed/vectfox-public-api.md, and §3 to §5 of
+ * EventBase events and LoreBase books, entries and writes its calls answer with, the changes an event's edit takes,
+ * what a message source's answer says, the mark on VectFox's own requests, readiness and the shape of the `VectFox`
+ * object (§4, §5.2, §5.3 and §5.4 of InternalProject/Vectfox/plans/executed/vectfox-public-api.md, and §3 to §6 of
  * InternalProject/Vectfox/plans/public-api-writes.md). No host imports: public-api.js publishes the object, answers its
  * calls, asks the message sources and emits the events.
  */
@@ -23,11 +22,13 @@ export const PUBLIC_EVENTS = Object.freeze({
     eventBaseEventsDeleted: 'vectfox_eventbase_events_deleted',
     eventBaseCollectionChanged: 'vectfox_eventbase_collection_changed',
     llmCallFinished: 'vectfox_llm_call_finished',
+    loreBaseBookChanged: 'vectfox_lorebase_book_changed',
 });
 
 /** The groups this build serves, so a consumer checks once instead of probing each method. */
 export const PUBLIC_API_CAPABILITIES = Object.freeze([
     'events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write', 'lorebase.read',
+    'lorebase.write',
 ]);
 
 /**
@@ -35,7 +36,9 @@ export const PUBLIC_API_CAPABILITIES = Object.freeze([
  * not the one named; the chat uses no collection, or the one named is not the chat's; the backend keeps no change
  * numbers to read EventBase's feed by, or none of LoreBase's keys and vectors; the read did not reach the events or
  * the book; the user said no to this write, or to its group this page load; the collection holds no event of the ID
- * named; the write did not get through; or SillyTavern has no lorebook of the name given.
+ * named; the write did not get through; SillyTavern has no lorebook of the name given; LoreBase is writing, or the
+ * selection screen shows the book; the book has no selection of the ID given; the book has no entry of the uid given,
+ * or that uid now holds an entry of another title; or the selection is the book's last.
  */
 export const PUBLIC_API_REASONS = Object.freeze({
     notReady: 'not-ready',
@@ -47,6 +50,11 @@ export const PUBLIC_API_REASONS = Object.freeze({
     noEvent: 'no-event',
     writeFailed: 'write-failed',
     noBook: 'no-book',
+    busy: 'busy',
+    noSelection: 'no-selection',
+    noEntry: 'no-entry',
+    entryChanged: 'entry-changed',
+    lastSelection: 'last-selection',
 });
 
 /**
@@ -143,6 +151,16 @@ export function eventBaseEventsDeletedPayload({ chatId, collectionId, eventIds }
  */
 export function eventBaseCollectionChangedPayload({ chatId, collectionId }) {
     return Object.freeze({ chatId: chatId ?? null, collectionId: collectionId ?? null });
+}
+
+/**
+ * The payload of `vectfox_lorebase_book_changed`: a lorebook's LoreBase record or keys changed, and the changes
+ * settled.
+ * @param {{bookName: string}} change
+ * @returns {Readonly<object>}
+ */
+export function loreBaseBookChangedPayload({ bookName }) {
+    return Object.freeze({ bookName });
 }
 
 /**
@@ -351,6 +369,34 @@ export function writtenAnswer() {
 }
 
 /**
+ * The answer of `loreBase.newSelection()`: the selection made, by its ID and name, frozen.
+ * @param {{id: string, name: string}} selection - As LoreBase's record keeps it
+ * @returns {Readonly<{ok: true, selectionId: string, name: string}>}
+ */
+export function newSelectionAnswer({ id, name }) {
+    return Object.freeze({ ok: true, selectionId: id, name });
+}
+
+/**
+ * The answer of `loreBase.setKeys()` and `loreBase.regenerateKeys()`: the entry's keys as stored, frozen.
+ * @param {string[]} keys
+ * @returns {Readonly<{ok: true, keys: ReadonlyArray<string>}>}
+ */
+export function storedKeysAnswer(keys) {
+    return Object.freeze({ ok: true, keys: Object.freeze([...keys]) });
+}
+
+/**
+ * The answer of `loreBase.writeMissing()`: how many entries' keys and vectors the run wrote, and how many failed or
+ * were stopped, each entry counted once, frozen.
+ * @param {{keysWritten: number, vectorsWritten: number, failed: number, stopped: number}} outcome - As the run gives it
+ * @returns {Readonly<object>} `{ ok: true, keysWritten, vectorsWritten, failed, stopped }`
+ */
+export function writeMissingAnswer({ keysWritten, vectorsWritten, failed, stopped }) {
+    return Object.freeze({ ok: true, keysWritten, vectorsWritten, failed, stopped });
+}
+
+/**
  * A call's request, which must be an object.
  * @param {unknown} request
  * @param {string} call - The call, as its TypeError names it
@@ -533,7 +579,7 @@ export function createReadiness() {
 }
 
 /**
- * The frozen `VectFox` object (§4.1, §5.2, §5.3, §5.4, and §3.1, §3.3 and §4.3 of the writes plan). `extensionVersion`
+ * The frozen `VectFox` object (§4.1, §5.2, §5.3, §5.4, and §3.1, §3.3, §4.1 and §4.3 of the writes plan). `extensionVersion`
  * is read when asked: the manifest's version once start-up has read it, null before then or when it could not be read.
  * @param {object} parts
  * @param {ReturnType<typeof createReadiness>} parts.readiness
@@ -546,8 +592,9 @@ export function createReadiness() {
  * @param {{listEvents: (request?: object) => Promise<object>, listCollections: (request?: object) => object,
  *   updateEvent: (request: object) => Promise<object>, deleteEvents: (request: object) => Promise<object>}} parts.eventBase -
  *   The `eventBase` group's calls
- * @param {{listBooks: () => object, readBook: (request: object) => Promise<object>}} parts.loreBase - The `loreBase`
- *   group's calls
+ * @param {{listBooks: () => object, readBook: (request: object) => Promise<object>, setSelection: Function,
+ *   setPins: Function, setLock: Function, newSelection: Function, renameSelection: Function, deleteSelection: Function,
+ *   setKeys: Function, regenerateKeys: Function, writeMissing: Function}} parts.loreBase - The `loreBase` group's calls
  * @returns {Readonly<object>}
  */
 export function buildPublicApi({ readiness, readExtensionVersion, on, off, chat, getSettingsSnapshot, eventBase, loreBase }) {
@@ -576,6 +623,15 @@ export function buildPublicApi({ readiness, readExtensionVersion, on, off, chat,
         loreBase: Object.freeze({
             listBooks: loreBase.listBooks,
             readBook: loreBase.readBook,
+            setSelection: loreBase.setSelection,
+            setPins: loreBase.setPins,
+            setLock: loreBase.setLock,
+            newSelection: loreBase.newSelection,
+            renameSelection: loreBase.renameSelection,
+            deleteSelection: loreBase.deleteSelection,
+            setKeys: loreBase.setKeys,
+            regenerateKeys: loreBase.regenerateKeys,
+            writeMissing: loreBase.writeMissing,
         }),
     });
 }

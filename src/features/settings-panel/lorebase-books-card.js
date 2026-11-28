@@ -21,7 +21,11 @@
  * the chat loads through its added books, its Chat Lorebook, the character's Additional Lorebooks or the global list,
  * confirms and removes it the same, then takes it out of those lists. Selection in use here, leading a book's row, puts the
  * selection chosen in use in this chat, or makes a new one and opens the selection screen on it (§1.2 and §3.7 of
- * InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md). Each goes through LoreBase's storage module. The card's status line says how each went, and shows every writing run on the progress panel,
+ * InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md). Each goes through LoreBase's storage module.
+ * A listed book whose selections, locks or keys another page or the public API changed draws the list again once the
+ * changes settle, except while a run writes or the selection screen is open, whose ends draw it (§7 of
+ * InternalProject/Vectfox/plans/public-api-writes.md). The card's status line says how each went,
+ * and shows every writing run on the progress panel,
  * whichever started it: the entries being written, then what was written and the books the run locked to its chat
  * (§6.1 of lorebook-multi-vector.md), a line that goes once another chat is open.
  */
@@ -30,10 +34,10 @@ import { log } from '../../sillytavern/log.js';
 import { confirmPopup } from '../../sillytavern/popup.js';
 import {
     BOTH_KINDS, KEYS, VECTORS, addLoreBookToChat, booksToAdd, chatBookLocks, deleteLoreSelectionAfterConfirm, deleteStored,
-    describeRemovedLoreBook, isLoreBaseSwitchedOn, kindsLacking, newLoreSelectionHere, onLoreBaseSwitchChange, onLoreBookChatLocksMoved,
-    onWritingProgress, onWritingRunChange,
-    openLoreBaseSelection, removableLoreBookNames, removeLoreBookAfterConfirm, selectedLoreBookNames, storedCountsOfBooks, turnLoreBaseOff, turnLoreBaseOn,
-    useLoreSelectionHere, writeMissing, writingProblem,
+    describeRemovedLoreBook, isLoreBaseSwitchedOn, isLoreBaseWriting, kindsLacking, newLoreSelectionHere, onLoreBaseSwitchChange,
+    onLoreBookChange, onLoreBookChatLocksMoved, onWritingProgress, onWritingRunChange,
+    openLoreBaseSelection, removableLoreBookNames, removeLoreBookAfterConfirm, selectedLoreBookNames, selectionScreenBookName, storedCountsOfBooks,
+    turnLoreBaseOff, turnLoreBaseOn, useLoreSelectionHere, writeMissing, writingProblem,
 } from '../lorebase/index.js';
 import { IN_USE_NEW } from './in-use-switcher-markup.js';
 import { loreBaseBookRow, loreBaseBooksMarkup } from './worldinfo-page-markup.js';
@@ -393,6 +397,13 @@ export function bindLoreBaseBooksCard(settings) {
     onLoreBaseSwitchChange(paintLoreBaseSwitch);
     // A chat's rename moves its locks after SillyTavern opened the renamed chat, which drew the list with the old ones.
     onLoreBookChatLocksMoved(() => void refreshLoreBaseBooks());
+    // A listed book's selections, locks or keys changed, through the public API or another page, and the changes
+    // settled: the list is drawn again. While a run writes, its place and its end draw the list, and while the selection
+    // screen is open, its closing does.
+    onLoreBookChange((bookName) => {
+        if (isLoreBaseWriting() || selectionScreenBookName()) return;
+        if (shownStatus?.books.some(book => book.bookName === bookName)) void refreshLoreBaseBooks();
+    });
     // Every writing run on the progress panel, a Generate button's or another's, shows on the status line, and its place
     // on the row of the book it writes now.
     onWritingRunChange(showWritingRun);

@@ -4,13 +4,16 @@
  * or a question closed, answering no with no question after; a call that asks every time asking after Allow too, and
  * declined with no question after Deny; questions opened one at a time, in the order the writes came; Suppress all
  * warnings skipping every question and keeping no answer, a Deny given before it still holding; a group added to the
- * table asked and suppressed with no other change; and the lines each question shows.
+ * table asked and suppressed with no other change; LoreBase's group asked apart from EventBase's; and the lines each
+ * question shows: a delete of events, a delete of a LoreBase selection in the selection delete's own words, and
+ * LoreBase's writing of what selected entries lack, which opens on Cancel as it costs model calls.
  */
 
 import { describe, expect, it } from 'vitest';
 import {
-    PUBLIC_WRITE_GROUPS, createWriteQuestions, deleteEventsQuestionOf, groupQuestionOf, writeOwnerOf,
+    PUBLIC_WRITE_GROUPS, createWriteQuestions, deleteEventsQuestionOf, deleteSelectionQuestionOf, groupQuestionOf, writeMissingQuestionOf, writeOwnerOf,
 } from '../src/features/public-api/public-api-questions-core.js';
+import { deleteSelectionLines } from '../src/features/lorebase/lorebase-selection-markup.js';
 
 /** A line as the dialog shows it: its fixed words and its value. */
 const lineText = line => (line.parts
@@ -239,6 +242,66 @@ describe('a group added to the table', () => {
     it('is the only way a group is asked: one the table does not hold is a bug in VectFox', () => {
         const questions = questionsFor(userAnswering(true));
         expect(() => questions.mayWrite('Lore Organizer', 'storyarc')).toThrow("'storyarc' is not a group of writes");
+    });
+});
+
+describe("LoreBase's group", () => {
+    it("asks its own question, apart from EventBase's: an Allow of one lets no write of the other through", async () => {
+        const user = userAnswering(true);
+        const questions = questionsFor(user);
+        await questions.mayWrite('Lore Organizer', 'eventbase');
+        user.answer = false;
+
+        expect(await questions.mayWrite('Lore Organizer', 'lorebase')).toBe(false);
+        expect(await questions.mayWrite('Lore Organizer', 'eventbase')).toBe(true);
+        expect(user.asked.map(question => question.text[0])).toEqual([
+            'Lore Organizer wants to change your EventBase events.',
+            'Lore Organizer wants to change your LoreBase selections, pins, locks and keys.',
+        ]);
+        expect(PUBLIC_WRITE_GROUPS.map(group => group.id)).toEqual(['lorebase', 'eventbase']);
+    });
+});
+
+describe("a LoreBase selection's delete question", () => {
+    it("names the extension and the lorebook, then asks in the selection delete's own words, opening on Cancel", () => {
+        const question = deleteSelectionQuestionOf('Lore Organizer', { bookName: 'Harbor Atlas', selectionLines: deleteSelectionLines('Night watch') });
+
+        expect(question.lines.map(lineText)).toEqual([
+            'Lore Organizer wants to delete a selection of the lorebook Harbor Atlas.',
+            ...deleteSelectionLines('Night watch').map(lineText),
+        ]);
+        expect(question.lines.map(lineText)).toContain('Selection: Night watch');
+        expect({ okButton: question.okButton, cancelButton: question.cancelButton, isDestructive: question.isDestructive })
+            .toEqual({ okButton: 'Delete', cancelButton: 'Cancel', isDestructive: true });
+    });
+});
+
+describe("LoreBase's writing question", () => {
+    it('names the extension, the books, the calls to LoreBase\'s model and the entries the embedding model writes, opening on Cancel as it costs', () => {
+        const question = writeMissingQuestionOf('Lore Organizer', {
+            bookNames: ['Harbor Atlas', 'Tide Tables', 'Voyage Log', 'Keeper Notes', 'Fog Lore'], count: 12, missingKeyCount: 9, missingVectorCount: 12,
+        });
+
+        expect(question.lines.map(lineText)).toEqual([
+            'Lore Organizer wants LoreBase to write what 12 selected entries lack.',
+            'Lorebooks: Harbor Atlas; Tide Tables; Voyage Log; and 2 more',
+            "Keys: 9 calls to LoreBase's model, one for each entry without keys, once.",
+            "Vectors: 12 entries, from VectFox's embedding model.",
+            'A progress panel shows the writing, and its Stop drops what is not yet sent.',
+            'Write starts it. Cancel writes nothing.',
+        ]);
+        expect({ okButton: question.okButton, cancelButton: question.cancelButton, isCostly: question.isCostly })
+            .toEqual({ okButton: 'Write', cancelButton: 'Cancel', isCostly: true });
+    });
+
+    it('counts one of each as one, and names every book when there are 3 or fewer', () => {
+        const question = writeMissingQuestionOf('Lore Organizer', { bookNames: ['Harbor Atlas'], count: 1, missingKeyCount: 1, missingVectorCount: 0 });
+        expect(question.lines.slice(0, 4).map(lineText)).toEqual([
+            'Lore Organizer wants LoreBase to write what 1 selected entry lacks.',
+            'Lorebooks: Harbor Atlas',
+            "Keys: 1 call to LoreBase's model, one for each entry without keys, once.",
+            "Vectors: 0 entries, from VectFox's embedding model.",
+        ]);
     });
 });
 

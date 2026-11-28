@@ -16,7 +16,7 @@ And why not just import the files? Because files move. When I reorganize VectFox
 - [The chat, its collection and the settings](#the-chat-its-collection-and-the-settings): what VectFox sees right now
 - [Reading EventBase](#reading-eventbase): a chat's events, then only what changed
 - [Reading LoreBase](#reading-lorebase): the lorebooks LoreBase picks entries from, and where each entry stands
-- [Writing to VectFox](#writing-to-vectfox): editing and deleting events, after the user says yes
+- [Writing to VectFox](#writing-to-vectfox): editing events and LoreBase's selections and keys, after the user says yes
 - [Message sources](#message-sources): for summarizers, so VectFox still reads the story right
 - [What VectFox does on each generation](#what-vectfox-does-on-each-generation): replies, quiet generations and slash commands
 - [VectFox's own LLM calls](#vectfoxs-own-llm-calls): for usage trackers
@@ -69,13 +69,13 @@ Once you have the object, `await VectFox.whenReady()` does the same wait as a pr
 | `extensionVersion` | VectFox's own version from its manifest, like `'3.6.249'`, once VectFox is ready. `null` before that, or when VectFox could not read its manifest (the console says why) |
 | `isReady()` | `true` once VectFox has finished starting up |
 | `whenReady()` | A promise that resolves when VectFox has finished starting up. It's the same promise every time you ask |
-| `capabilities` | The groups of the API this VectFox serves, like `['events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write', 'lorebase.read']` |
+| `capabilities` | The groups of the API this VectFox serves, like `['events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write', 'lorebase.read', 'lorebase.write']` |
 | `on(name, handler)` | Calls your handler every time VectFox sends that event. Returns a function that stops it |
 | `off(name, handler)` | Stops calling your handler for that event |
 | `chat` | The open chat: `chat.getChatId()` and `chat.getCollectionInUse()`, see The chat, its collection and the settings below. And `chat.registerMessageSource()`, for a summarizer, see Message sources below |
 | `getSettingsSnapshot()` | A frozen copy of the settings that decide what VectFox does to the prompt, whether it marks its LLM requests, and whether other extensions' writes ask the user. Also below |
 | `eventBase` | The events VectFox reads out of a chat: `eventBase.listEvents()`, see Reading EventBase below. The open chat's collections: `eventBase.listCollections()`. And `eventBase.updateEvent()` and `eventBase.deleteEvents()`, see Writing to VectFox below |
-| `loreBase` | The lorebooks LoreBase picks entries from: `loreBase.listBooks()` and `loreBase.readBook()`, see Reading LoreBase below |
+| `loreBase` | The lorebooks LoreBase picks entries from: `loreBase.listBooks()` and `loreBase.readBook()`, see Reading LoreBase below. And their selections, pins, locks and keys: `loreBase.setSelection()` and the other calls of Changing LoreBase below |
 
 The object is frozen, so you can't change it or add to it.
 
@@ -126,12 +126,17 @@ Think of calling a shop. "Sold out" and "we're closed" are normal answers, not a
 | `'not-ready'` | VectFox hasn't finished starting up. Every call but `on`, `off` and `registerMessageSource` says this until `vectfox_ready`, so wait for it and ask again |
 | `'no-chat'` | No chat is open. From `listEvents` and `listCollections`, it can also mean the chat you named isn't the open one |
 | `'no-collection'` | A chat is open, but it uses no EventBase collection. From `listEvents`, it can also mean the collection you named isn't the chat's you named |
-| `'backend-unsupported'` | The chat's events live somewhere with no change numbers, so there's no feed to read, and `updateEvent` and `deleteEvents` don't write there either. See Reading EventBase. From `listBooks` and `readBook`, it means VectFox isn't on Qdrant, the one place LoreBase keeps its keys and vectors |
+| `'backend-unsupported'` | The chat's events live somewhere with no change numbers, so there's no feed to read, and `updateEvent` and `deleteEvents` don't write there either. See Reading EventBase. From the `loreBase` calls, it means VectFox isn't on Qdrant, the one place LoreBase keeps its keys and vectors |
 | `'read-failed'` | The read didn't get through, like Qdrant being down or SillyTavern having just restarted. The console says why. Ask again in a bit |
 | `'declined'` | The user said no to this write, or to your extension's writes this page load. See Writing to VectFox |
 | `'no-event'` | The collection holds no event with the `eventId` you named. It may have gone since you read it, so read the feed again |
-| `'write-failed'` | The write didn't get through, like Qdrant being down or the embedding provider failing. The console says why. Ask again in a bit |
+| `'write-failed'` | The write didn't get through, like Qdrant being down, the embedding provider failing, or LoreBase's model not set yet. The console says why. Ask again in a bit |
 | `'no-book'` | SillyTavern has no lorebook with the `bookName` you named. `listBooks` lists every book LoreBase has a record of, so it can name one SillyTavern no longer has |
+| `'busy'` | LoreBase is writing keys or vectors right now, or the user has the selection screen open on that book. Ask again once it's done |
+| `'no-selection'` | The book has no selection with the `selectionId` you named. Read `listBooks` again |
+| `'no-entry'` | The book has no entry with the `uid` you named. Read the book again |
+| `'entry-changed'` | The entry with that `uid` now has another title, so it's most likely another entry. Read the book again |
+| `'last-selection'` | You asked to delete a book's only selection. Remove from LoreBase, on VectFox's pages, removes a whole book |
 
 ```js
 const answer = VectFox.chat.getChatId();
@@ -165,6 +170,7 @@ stop();
 | `vectfox_eventbase_events_deleted` | `{ chatId, collectionId, eventIds }` | Events were removed from an EventBase collection in this tab |
 | `vectfox_eventbase_collection_changed` | `{ chatId, collectionId }` | The collection the open chat uses changed, or another chat opened |
 | `vectfox_llm_call_finished` | `{ feature, connection, profileName, provider, model, durationMs, outcome, usage }` | One of VectFox's own LLM calls ended. See VectFox's own LLM calls below |
+| `vectfox_lorebase_book_changed` | `{ bookName }` | A lorebook's selections, pins, locks or keys changed in this tab. See The one about LoreBase below |
 
 ### The ones about EventBase
 
@@ -179,6 +185,12 @@ When you hear it, read the feed from your cursor (Reading EventBase below). That
 `vectfox_eventbase_events_deleted` comes when events go: a window read again replacing its old events, Compact collection, Start over, a delete in the Database Browser or through `deleteEvents`, a deleted collection, or an import over one. `eventIds` lists the events removed, or is `null` when the whole collection was emptied. You only hear it in the tab that removed them. A removal that fails part way says nothing, so treat this event as "read again", not as the full list of what's gone.
 
 `vectfox_eventbase_collection_changed` comes when the chat starts using another collection, stops using one, or you open another chat. `collectionId` is `null` when the chat uses none. Think of it like a TV that switched channel: whatever you were following, you're now watching something else, so start following the new one. It never comes for a change that left everything where it was.
+
+### The one about LoreBase
+
+`vectfox_lorebase_book_changed` comes when a lorebook's LoreBase record or its entries' keys changed: a selection's entries, pins or locks, a selection made, renamed or deleted, a book removed from LoreBase, or keys written, edited, deleted or starting to be written. It comes for changes on VectFox's own pages AND through the API, yours included, about a second after the last change of a burst. So a key run over 300 entries doesn't send 300 events back to back, and a `setSelection`, a `setPins` and a `setLock` one after another send one.
+
+When you hear it, read again what you show: `listBooks` for the selections, `readBook` for the entries. Vectors being written don't send it, so read the book again once a `writeMissing` answers. Like the EventBase ones, you only hear it in the tab that made the change.
 
 ### How VectFox sends them
 
@@ -469,9 +481,9 @@ Both say `'backend-unsupported'` when VectFox isn't on Qdrant, as LoreBase keeps
 
 ## Writing to VectFox
 
-Your extension can change EventBase's events too. `eventBase.updateEvent()` edits an event, and `eventBase.deleteEvents()` deletes events. `capabilities` has `'eventbase.write'` when this VectFox has them.
+Your extension can change what VectFox keeps too. `eventBase.updateEvent()` edits an event, and `eventBase.deleteEvents()` deletes events: `capabilities` has `'eventbase.write'` when this VectFox has them. The `loreBase` calls change LoreBase's selections, pins, locks and keys, and write what selected entries lack, see Changing LoreBase below: `capabilities` has `'lorebase.write'` when this VectFox has them.
 
-Each write goes through the exact same code as the Database Browser's Save and Delete. So VectFox's own pages see your change, and every reader of the feed gets it with a new `cursor`, in every tab.
+Each write goes through the exact same code as VectFox's own pages: the Database Browser's Save and Delete for an event, the selection screen's for LoreBase. So VectFox's own pages see your change. Every reader of the feed gets an event's edit with a new `cursor`, in every tab, and a LoreBase change sends `vectfox_lorebase_book_changed`.
 
 ### The user says yes first
 
@@ -480,7 +492,9 @@ SillyTavern gives every extension the same access, so VectFox can't tell your ex
 > Lore Organizer wants to change your EventBase events.
 > It can change them until you reload SillyTavern.
 
-Allow, and every later write from your extension goes through with no question, until the page reloads. Deny, or closing the question, and that write and every later one answers `{ ok: false, reason: 'declined' }` right away, with no question. A reload forgets every answer, so after one, your next write asks again.
+VectFox asks once for each kind of change: EventBase's events, and LoreBase's selections, pins, locks and keys, which its question calls "your LoreBase selections, pins, locks and keys". So the user can let your extension sort lorebook entries and still say no to its event edits.
+
+Allow, and every later write of that kind from your extension goes through with no question, until the page reloads. Deny, or closing the question, and that write and every later one of that kind answers `{ ok: false, reason: 'declined' }` right away, with no question. A reload forgets every answer, so after one, your next write asks again.
 
 Think of a hotel key card. Reception checks you in once, and the card opens your door for the whole stay. When you check out, the card stops working, and next time you go to reception again.
 
@@ -492,15 +506,20 @@ SillyTavern's popups sit in the browser's top layer, so the question opens over 
 
 A GUI in its own browser window never shows the question, as the question opens in SillyTavern's tab. So write only when your user just did something, and the question never comes out of nowhere.
 
-### A delete asks every time
+### Some calls ask every time
 
-`deleteEvents` asks every single time, even after Allow, because a delete can't be undone. Its question names how many events go, from which collection, and the first 3 by their summaries. The user's answer counts for that one delete. And after a Deny of your writes, a delete answers `'declined'` right away too, with no question.
+3 calls ask every single time, even after Allow:
+- `deleteEvents`, because a delete can't be undone. Its question names how many events go, from which collection, and the first 3 by their summaries.
+- `loreBase.deleteSelection`, for the same reason. It names the book, then asks in the words the selection screen's own Delete uses.
+- `loreBase.writeMissing`, because it can send hundreds of calls to the user's model. Its question names the books, how many calls go to LoreBase's model, and how many entries the embedding model writes vectors for.
+
+The user's answer counts for that one call. And after a Deny of that kind of change, each of them answers `'declined'` right away too, with no question.
 
 ### Suppress all warnings
 
-VectFox has one setting that switches every one of these questions off, deletes included: Suppress all warnings. While it's on, every write goes through with no question. A Deny the user already gave still holds, as that's an answer, not a question.
+VectFox has one setting that switches every one of these questions off, deletes and `writeMissing` included: Suppress all warnings. While it's on, every write goes through with no question. A Deny the user already gave still holds, as that's an answer, not a question.
 
-`getSettingsSnapshot()` gives it as `writeQuestionsSuppressed`. So if it's on, you can tell your users that nothing stands between your extension and their events but your own code.
+`getSettingsSnapshot()` gives it as `writeQuestionsSuppressed`. So if it's on, you can tell your users that nothing stands between your extension and their events and lorebook selections but your own code.
 
 ### Editing an event
 
@@ -532,9 +551,51 @@ The windows those events were read from stay read, so EventBase doesn't read the
 
 A call that can't be right rejects with a `TypeError`: no `owner`, a `collectionId` that isn't shaped like an EventBase collection's ID, or `eventIds` that isn't a list of 1 to 100 IDs.
 
+### Changing LoreBase
+
+Every `loreBase` write takes `owner` and the book's `bookName`, as `listBooks` gives it, and answers `{ ok: true }`, with more where the table says, or one of the reasons below.
+
+| Call | What it does |
+|---|---|
+| `setSelection({ owner, bookName, selectionId, entries })` | Sets the entries a selection holds: `entries` is the whole list, `[]` for none |
+| `setPins({ owner, bookName, selectionId, sectionNames })` | Sets the section names whose parts are always kept when their entry is picked |
+| `setLock({ owner, bookName, selectionId, chatFileName, isLocked })` | Locks a selection to a chat, or unlocks it with `isLocked: false`. Give `characterAvatar` in place of `chatFileName` for a character |
+| `newSelection({ owner, bookName, fromSelectionId })` | Makes a copy of a selection, its entries and pins but none of its locks, and answers `{ ok: true, selectionId, name }` |
+| `renameSelection({ owner, bookName, selectionId, name })` | Renames a selection |
+| `deleteSelection({ owner, bookName, selectionId })` | Deletes a selection, with its entries, pins and locks. Asks every time |
+| `setKeys({ owner, bookName, uid, title, keys })` | Stores an entry's keys in place of the ones it had, and answers `{ ok: true, keys }` |
+| `regenerateKeys({ owner, bookName, uid, title })` | Has LoreBase's model write an entry's keys anew, 1 call, stores them, and answers `{ ok: true, keys }` |
+| `writeMissing({ owner, bookNames })` | Writes the keys, then the vectors, the selected entries of those books lack. Asks every time |
+
+```js
+const answer = await VectFox.loreBase.setSelection({
+    owner: 'Lore Organizer',
+    bookName: 'Harbor Atlas',
+    selectionId,
+    entries: [{ uid: 0, title: 'Lighthouse' }, { uid: 2, title: 'Tide clock' }],
+});
+if (!answer.ok) console.log(`Not changed: ${answer.reason}`);
+```
+
+An entry is named by its `uid` AND its `title`, both as `readBook` gives them: in `setSelection`'s `entries`, and in `setKeys` and `regenerateKeys`. Why both? SillyTavern gives a new entry the first free `uid`, often a deleted entry's. So a `uid` alone could name another entry than the one you read, and a title that doesn't match answers `'entry-changed'` and changes nothing.
+
+A selection only selects. The entries you add have no keys or vectors until `writeMissing` writes them, so a reply leaves them out until then, and `readBook` shows them not ready. The entries a `setSelection` leaves out lose their vectors once no selection of the book holds them, as when the selection screen closes, but they keep their keys, so selecting them again only needs their vectors. An entry LoreBase can't pick, like a constant one, stays in the selection and stays undecided, see `isDecided`.
+
+A chat uses the selection locked to it, or else the one locked to its character, and locking a selection to a chat or a character takes that lock off the book's other selections. `chatFileName` is SillyTavern's chat file name, as `SillyTavern.getContext().getCurrentChatId()` gives it, and `characterAvatar` the character's avatar file name, like `'Mira.png'`. `newSelection` locks its copy nowhere, so `setLock` puts it in use. Leave `fromSelectionId` out and it copies the book's first selection, and on a book with no selection yet it makes the first one, named after the book, with nothing in it.
+
+`setKeys` takes 1 to 200 keys of at most 300 characters each, each on one line, and stores them trimmed and each once, as the edit dialog's Save keys does. `regenerateKeys` can answer `keys: []` when the model found nothing in the entry to key, and stores that, so `writeMissing` won't ask the model for it again.
+
+`writeMissing` runs on VectFox's progress panel, with its Stop, as the WorldInfo page's Generate all does, and answers once the run ends: `{ ok: true, keysWritten, vectorsWritten, failed, stopped }`, each entry counted once. With nothing missing, it asks nothing and answers zeros. It locks no book anywhere, as `setLock` does that. A run over 300 entries takes a while, so don't hold your own UI waiting for it.
+
+A call that can't be right rejects with a `TypeError`: no `owner` or `bookName`, an entry without a whole-number `uid` and a `title`, a list that isn't a list of strings, a line break in a name or a key, both or neither of `chatFileName` and `characterAvatar`, an `isLocked` that isn't `true` or `false`, a `name` with nothing in it, keys Similharity wouldn't store, or a `writeMissing` that names no book.
+
+Another tab of SillyTavern holding older settings can save over your change, as it can over the user's own edits on VectFox's pages. So change LoreBase from the tab your user works in.
+
 ### When a write says no
 
-Both writes work on Qdrant only, where the feed is, and answer `'backend-unsupported'` anywhere else. `'no-event'` means the event isn't there anymore, maybe because another tab deleted it, so read the feed again. `'write-failed'` means it didn't get through, like Qdrant being down, or the embedding provider failing on an edit. The console says why, and asking again in a bit usually works.
+Every write works on Qdrant only, where the feed is and where LoreBase keeps its keys and vectors, and answers `'backend-unsupported'` anywhere else. `'no-event'` means the event isn't there anymore, maybe because another tab deleted it, so read the feed again. `'write-failed'` means it didn't get through, like Qdrant being down, the embedding provider failing on an edit, or LoreBase's model not being set yet for keys. The console says why, and asking again in a bit usually works.
+
+A LoreBase write answers `'busy'`, with no question, while LoreBase writes keys or vectors, so 2 writings never cross. A change to a book's selections answers `'busy'` too while the user has the selection screen open on that book: the screen saves its own view of the selection at the user's next click, and that would undo yours. Keys aren't held back by the screen, as it shows new keys as they come. Ask again once the screen closes or the run ends. `'no-book'`, `'no-selection'`, `'no-entry'` and `'entry-changed'` mean what you named isn't there as you read it, so read again. `'last-selection'` means you asked to delete a book's only selection.
 
 ### What the question doesn't stop
 

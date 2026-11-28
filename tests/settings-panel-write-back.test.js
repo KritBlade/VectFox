@@ -10,7 +10,9 @@
  * (connection plan §1, §3); that start-up schedules the one-time notice on manual
  * OpenRouter and vLLM with the store itself, unshown on an install that never saw it (row N1);
  * that it hands the LLM calls the public API's marker for VectFox's own requests, its switch off on a new install
- * (U1); and that it hands story order the public API's message sources (H4).
+ * (U1); that it hands LoreBase's notification of a changed book the public API's announcement (W4 of
+ * InternalProject/Vectfox/plans/public-api-writes.md); and that it hands story order the public API's message sources
+ * (H4).
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -91,6 +93,7 @@ vi.mock('../src/features/public-api/index.js', () => ({
     announceEventBaseEventsRemoved: vi.fn(),
     announceEventBaseRunEnded: vi.fn(),
     announceLlmCallFinished: vi.fn(),
+    announceLoreBookChanged: vi.fn(),
     announcePublicApiReady: vi.fn(async () => {}),
     announcePurgedCollection: vi.fn(),
     askMessageSources: vi.fn(),
@@ -106,6 +109,7 @@ vi.mock('../src/features/lorebase/index.js', () => ({
     LORE_BUDGET_DEFAULT: 4000,
     PICK_LIMIT_DEFAULT: 6,
     initializeLoreBase: vi.fn(),
+    onLoreBookChange: vi.fn(),
     prepareLoreBesideRetrieval: vi.fn(async () => {}),
 }));
 vi.mock('../src/features/entity-lore/index.js', () => ({
@@ -297,6 +301,19 @@ describe('the mark on VectFox\'s own requests at start-up', () => {
     it('starts the switch off on a new install, and keeps an install\'s saved switch', async () => {
         expect((await loadPage({})).extension_settings.vectfox.own_request_mark_enabled).toBe(false);
         expect((await loadPage({ own_request_mark_enabled: true })).extension_settings.vectfox.own_request_mark_enabled).toBe(true);
+    });
+});
+
+describe("LoreBase's changed books at start-up", () => {
+    beforeEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it("hands LoreBase's notification of a changed book the public API's announcement, which sends it on as vectfox_lorebase_book_changed", async () => {
+        await loadPage({});
+        const { onLoreBookChange } = await import('../src/features/lorebase/index.js');
+        const { announceLoreBookChanged } = await import('../src/features/public-api/index.js');
+        expect(onLoreBookChange).toHaveBeenCalledWith(announceLoreBookChanged);
     });
 });
 

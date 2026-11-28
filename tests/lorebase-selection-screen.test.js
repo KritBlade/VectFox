@@ -10,7 +10,9 @@
  * closes, it deletes the vectors of the entries turned off, and while LoreBase is on asks to write the keys and vectors
  * the selected entries lack under the progress panel, turning LoreBase off on no only when no entry is ready (§4.3 and
  * §4.4 of InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md); while LoreBase is off it asks nothing. Each selected
- * row shows where its keys stand, and Regenerate keys writes the ticked entries' keys anew on the panel (D17).
+ * row shows where its keys stand, and Regenerate keys writes the ticked entries' keys anew on the panel (D17). While it
+ * is open it says which book it shows, whose selections the public API leaves alone then (§7 of
+ * InternalProject/Vectfox/plans/public-api-writes.md).
  */
 /* global document, MouseEvent -- this file runs under the jsdom environment */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -92,7 +94,7 @@ vi.mock('../src/features/lorebase/lorebase-vectors.js', () => ({
 }));
 
 const { notifyInvalidModel } = await import('../src/shared/model-config-notifier.js');
-const { openLoreBaseSelection } = await import('../src/features/lorebase/lorebase-selection-screen.js');
+const { openLoreBaseSelection, selectionScreenBookName } = await import('../src/features/lorebase/lorebase-selection-screen.js');
 const { summaryText } = await import('../src/features/lorebase/lorebase-selection-markup.js');
 const { oneSelectionRecord } = await import('./lorebase-book-record.js');
 const { selectedUidsOf } = await import('../src/features/lorebase/lorebase-selections-core.js');
@@ -691,6 +693,19 @@ describe('locks, pins and books', () => {
         const secrets = document.querySelector('[data-lorebase-pin="Secrets"]');
         change(secrets, true);
         expect(selection().pinnedSections).toEqual(['Secrets']);
+    });
+
+    it('says which book it shows while it is open, following the book chosen, and none once it closes', async () => {
+        const opened = openLoreBaseSelection();
+        await vi.waitFor(() => expect(rowUids().length).toBeGreaterThan(0));
+        expect(selectionScreenBookName()).toBe('Harbor Atlas');
+        change($id('vectfox_lorebase_book'), 'Voyage Log');
+        await vi.waitFor(() => expect(rowUids()).toEqual(['7']));
+        expect(selectionScreenBookName()).toBe('Voyage Log');
+
+        host.closeScreen();
+        await opened;
+        expect(selectionScreenBookName()).toBeNull();
     });
 
     it('shows another book when one is chosen, its ticks starting empty', async () => {

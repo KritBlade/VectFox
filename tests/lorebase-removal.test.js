@@ -8,7 +8,8 @@
  * LoreBase it is unlinked from them. And the one delete of a single selection (deleteLoreSelectionAfterConfirm, §3.7),
  * which Choose entries' Delete and the WorldInfo row's trash on one of several selections both run: Choose entries'
  * confirm, opening on Cancel, then the selection deleted and, on Qdrant, the vectors no other selection holds pruned;
- * the book itself never removed. The storage module, the record, the vectors, the chat's lists, SillyTavern's lorebook
+ * the book itself never removed; and the same delete with no confirm, which the public API's deleteSelection runs once
+ * its own question is answered (deleteLoreSelectionWithVectors). The storage module, the record, the vectors, the chat's lists, SillyTavern's lorebook
  * names and the dialog are stubbed; the words are the real lorebase-files-core.js's and lorebase-selection-markup.js's.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,7 +36,9 @@ const { pruneBookVectors } = await import('../src/features/lorebase/lorebase-vec
 const { isLoreBaseBackend } = await import('../src/features/lorebase/lorebase-switch.js');
 const { removalConfirmLines } = await import('../src/features/lorebase/lorebase-files-core.js');
 const { deleteSelectionLines } = await import('../src/features/lorebase/lorebase-selection-markup.js');
-const { deleteLoreSelectionAfterConfirm, removeLoreBookAfterConfirm } = await import('../src/features/lorebase/lorebase-removal.js');
+const {
+    deleteLoreSelectionAfterConfirm, deleteLoreSelectionWithVectors, removeLoreBookAfterConfirm,
+} = await import('../src/features/lorebase/lorebase-removal.js');
 
 const SETTINGS = { vector_backend: 'qdrant' };
 const HOLDINGS = {
@@ -84,6 +87,28 @@ describe('Deleting one selection', () => {
         expect(confirmPopup).not.toHaveBeenCalled();
         deleteLoreSelection.mockImplementationOnce(() => { throw new Error('"Night watch" is the only selection of "Harbor Atlas": Remove from LoreBase removes the book.'); });
         await expect(deleteLoreSelectionAfterConfirm('Harbor Atlas', 'night', SETTINGS)).rejects.toThrow('only selection');
+        expect(pruneBookVectors).not.toHaveBeenCalled();
+    });
+});
+
+describe('Deleting one selection once asked elsewhere, as the public API asks', () => {
+    it('deletes the selection and prunes the book\'s vectors with no confirm of its own, and off Qdrant prunes nothing', async () => {
+        expect(await deleteLoreSelectionWithVectors('Harbor Atlas', 'night', SETTINGS)).toEqual({ bookName: 'Harbor Atlas', selectionName: 'Night watch' });
+        expect(confirmPopup).not.toHaveBeenCalled();
+        expect(deleteLoreSelection).toHaveBeenCalledWith('Harbor Atlas', 'night');
+        expect(pruneBookVectors).toHaveBeenCalledWith('Harbor Atlas', SETTINGS);
+
+        isLoreBaseBackend.mockReturnValue(false);
+        await deleteLoreSelectionWithVectors('Harbor Atlas', 'night', SETTINGS);
+        expect(deleteLoreSelection).toHaveBeenCalledTimes(2);
+        expect(pruneBookVectors).toHaveBeenCalledTimes(1);
+    });
+
+    it("throws for a selection the book lacks, and for the book's last selection, pruning nothing", async () => {
+        getLoreSelection.mockImplementationOnce(() => { throw new Error('Lorebook "Harbor Atlas" has no selection "gone".'); });
+        await expect(deleteLoreSelectionWithVectors('Harbor Atlas', 'gone', SETTINGS)).rejects.toThrow('has no selection');
+        deleteLoreSelection.mockImplementationOnce(() => { throw new Error('"Night watch" is the only selection of "Harbor Atlas": Remove from LoreBase removes the book.'); });
+        await expect(deleteLoreSelectionWithVectors('Harbor Atlas', 'night', SETTINGS)).rejects.toThrow('only selection');
         expect(pruneBookVectors).not.toHaveBeenCalled();
     });
 });

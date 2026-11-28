@@ -2,7 +2,7 @@
  * LoreBase's storage: the one module every page calls to count, write, export, import or delete the keys and vectors of
  * LoreBase's books (§3.1 of InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md), so a change to how one
  * kind is written or deleted reaches each page. The WorldInfo page's books card, the selection screen, turning LoreBase
- * on, the Database Browser and the public API's LoreBase reads all call it. It counts what the selected entries lack
+ * on, the Database Browser and the public API's LoreBase calls all call it. It counts what the selected entries lack
  * (selectedEntriesNotReady) and what each book's selected entries have, are ready with, lack or failed to get
  * (storedCountsOfBooks); reads where each entry of one book stands, selected or not (readBookEntryStates); runs the progress
  * panel's writing of keys, vectors or both (writeMissing), and Regenerate keys, one run at a time, brought to the front
@@ -27,8 +27,8 @@ import { exportFileHeader } from '../../shared/export-file-header.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
 import {
-    decidedCountOf, deleteLoreBookRecord, getLoreBook, getLoreSelection, loadBookEntries, loadDecidableEntries, loadDecidedEntries,
-    loreBookRecordCounts, selectedLoreBookNames,
+    decidedCountOf, deleteLoreBookRecord, getLoreBook, getLoreSelection, hasSillyTavernBook, loadBookEntries, loadDecidableEntries,
+    loadDecidedEntries, loreBookRecordCounts, selectedLoreBookNames,
 } from './lorebase-books.js';
 import { keyRunLockPlace, lockKeyedBooks } from './lorebase-chat-books.js';
 import { keysFileOf, planKeysImport, planVectorsImport, vectorsFileOf } from './lorebase-files-core.js';
@@ -288,7 +288,8 @@ export async function storedCountsOfBooks(books, settings) {
  * (loadDecidedEntries), the keys stored for it, where its keys and its vectors stand, and whether it is ready
  * (isEntryReady). Its keys are read from Similharity and its vectors from Qdrant now, as the selection screen reads them
  * when it opens a book, so the books card and the selection screen then count from the same read. Reads only Qdrant's
- * vectors: the caller checks the backend first.
+ * vectors: the caller checks the backend first. A book SillyTavern lacks is known by its list of books
+ * (hasSillyTavernBook).
  * @param {string} bookName
  * @param {object} settings - VectFox settings
  * @returns {Promise<Array<{entry: object, isDecided: boolean, keys: string[], keyState: {status: string},
@@ -297,7 +298,7 @@ export async function storedCountsOfBooks(books, settings) {
  * @throws {Error} When SillyTavern cannot load the book, or Similharity cannot read its keys or vectors
  */
 export async function readBookEntryStates(bookName, settings) {
-    if (!world_names.includes(bookName)) return null;
+    if (!hasSillyTavernBook(bookName)) return null;
     // One after the other: the first load keeps the book in SillyTavern's cache, which the second reads.
     const entries = await loadBookEntries(bookName);
     const decidedUids = new Set((await loadDecidedEntries(bookName)).map(uidOf));
@@ -408,8 +409,9 @@ async function runOnPanel(settings, { books, count, unreadBooks = 0 }, { kinds, 
  * @param {readonly string[]} kinds - KEYS, VECTORS or BOTH_KINDS
  * @param {{pending?: Awaited<ReturnType<typeof selectedEntriesNotReady>>|null, booksWithChosenLocks?: Iterable<string>,
  *   bookNames?: string[]|null}} [options] - pending: what the caller read, else read now, the vectors from Qdrant;
- *   booksWithChosenLocks: the books whose lock the user set on the selection screen that started the run, which keep
- *   the locks the user set; bookNames: the books to write, as Entity-Lore writes its own book's, every one when null
+ *   booksWithChosenLocks: the books whose locks were chosen where the run started, by the user on the selection screen
+ *   or by the extension that asked through the public API, which sets them itself (setLock): they keep their locks as
+ *   set; bookNames: the books to write, as Entity-Lore and the public API write theirs, every one when null
  * @returns {Promise<WritingRunOutcome>}
  * @throws {Error} When Similharity cannot read the keys or vectors, or while LoreBase writes already
  */

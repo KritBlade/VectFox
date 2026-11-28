@@ -6,7 +6,8 @@
  * LoreBase's model; one entry's keys are regenerated to read, or stored as the user edited them; every write names the
  * entry's title, which a read gives back; a keys file's keys are stored with no LLM call; one book's keys are deleted
  * alone; the keys of the entries a book no longer holds are deleted, so a new entry SillyTavern gives a deleted one's
- * uid gets keys of its own; and every call makes Similharity's Qdrant ready first. The progress panel's runs and Delete all are LoreBase's
+ * uid gets keys of its own; a change of where a book's keys stand notes the book as changed (§6 of
+ * InternalProject/Vectfox/plans/public-api-writes.md); and every call makes Similharity's Qdrant ready first. The progress panel's runs and Delete all are LoreBase's
  * storage module's (tests/lorebase-storage.test.js). Similharity's routes are a fetch stand-in holding the keys and
  * titles in memory.
  */
@@ -30,6 +31,8 @@ vi.mock('../src/features/lorebase/lorebase-connection.js', () => ({
 vi.mock('../src/features/embedding/index.js', () => ({ embeddingSetupProblem: () => '' }));
 vi.mock('../src/features/lorebase/lorebase-jev.js', () => ({ resolveJevConnection: () => ({ ok: true }) }));
 vi.mock('../src/features/lorebase/lorebase-switch.js', () => ({ isLoreBaseBackend: settings => settings?.vector_backend === 'qdrant' }));
+// The books card's and the public API's notification of a changed book, whose settling is lorebase-book-changes.test.js's.
+vi.mock('../src/features/lorebase/lorebase-book-changes.js', () => ({ noteLoreBookChanged: vi.fn() }));
 
 const BOOK = 'Harbor Atlas';
 const entry = (uid, comment) => ({ uid, comment, content: `${comment} stands by the harbor.` });
@@ -208,14 +211,17 @@ describe("editing one entry's keys", () => {
         expect(host.ask).toHaveBeenCalledTimes(1);
     });
 
-    it('stores the keys the user edited in place of a failed state, and tells the listeners', async () => {
+    it('stores the keys the user edited in place of a failed state, tells the listeners, and notes the book as changed', async () => {
         host.ask = vi.fn(async () => UNREADABLE);
         await keysModule.writeKeys(BOOK, [entry(4, 'Drowned Bell')], QDRANT);
         expect(keysModule.keyStateOf(BOOK, '4').status).toBe('failed');
         const seen = [];
         keysModule.onKeyStateChange(bookName => seen.push(keysModule.keyStateOf(bookName, '4')));
+        const { noteLoreBookChanged } = await import('../src/features/lorebase/lorebase-book-changes.js');
+        vi.mocked(noteLoreBookChanged).mockClear();
 
         await keysModule.saveEditedKeys(BOOK, entry(4, 'Drowned Bell'), ['drowned bell', 'bell tower']);
+        expect(noteLoreBookChanged.mock.calls).toEqual([[BOOK]]);
         expect(routeCalls.at(-1)).toEqual({
             url: '/api/plugins/similharity/lorebase/keys/write',
             request: { book: BOOK, entries: [{ uid: '4', keys: ['drowned bell', 'bell tower'], title: 'Drowned Bell' }] },
