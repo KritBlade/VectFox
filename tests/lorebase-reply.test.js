@@ -173,7 +173,6 @@ const ON_PROFILE = {
 };
 const answer = entries => ({ content: JSON.stringify({ entries }), cutReason: null });
 const pickOf = (...numbers) => answer(numbers.map(number => ({ number, basis: 'named in the chat', certain: true, why: 'it is asked after', needs: 'who keeps it' })));
-const reviewOf = (uses, leaveOut = []) => answer([{ entry: 1, uses, leave_out: leaveOut }]);
 const userContent = callIndex => postChatCompletion.mock.calls[callIndex][0].messages[1].content;
 // The pick's table of contents: all of its system prompt after the table's opening line, so the table ends it.
 const pickTable = callIndex => postChatCompletion.mock.calls[callIndex][0].messages[0].content.split('number and title.\n\n')[1];
@@ -196,7 +195,7 @@ beforeEach(() => {
     host.settings.vectfox = {
         lorebase_enabled: true,
         vector_backend: 'qdrant',
-        lorebase_books: { 'Harbor Atlas': oneSelectionRecord({ selectedUids: ['0', '1'], pinnedSections: [], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [] }) },
+        lorebase_books: { 'Harbor Atlas': oneSelectionRecord({ selectedUids: ['0', '1'], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [] }) },
     };
     settings = { enabled: true, lorebase_enabled: true, vector_backend: 'qdrant', lorebase_accuracy: 'high' };
     host.connection = ON_PROFILE;
@@ -224,7 +223,7 @@ describe('which generations ask for lore (D8)', () => {
         expect(postChatCompletion).not.toHaveBeenCalled();
 
         afterCommands('quiet', { quietToLoud: true });
-        expect(await prepareLoreForReply('quiet', settings)).toMatchObject({ picks: [], failures: [] });
+        expect(await prepareLoreForReply('quiet', settings)).toMatchObject({ picks: [], failure: null });
         expect(postChatCompletion).toHaveBeenCalledTimes(1);
     });
 
@@ -257,7 +256,7 @@ describe("LoreBase's switch and Vector Storage's World Info search (§5.9)", () 
         await afterCommands('normal', {});
         expect(choicePopup).toHaveBeenCalledTimes(1);
         expect(turnOffVectorStorageWorldInfo).toHaveBeenCalledTimes(1);
-        expect(await prepareLoreForReply('normal', settings)).toMatchObject({ picks: [], failures: [] });
+        expect(await prepareLoreForReply('normal', settings)).toMatchObject({ picks: [], failure: null });
     });
 
     it('sits out a reply whose question was closed, with both still on', async () => {
@@ -289,7 +288,7 @@ describe('Fast and Cheap [Jev] (D16)', () => {
         expect(questions.e1.instructions).toBe('Does the next reply need the lorebook entry "Lighthouse of Vell" (about: keys of Lighthouse of Vell)?');
         expect(Object.keys(questions)).toEqual(['e1', 'e2']);
         expect(lore.picks.map(pick => [pick.title, pick.yes])).toEqual([['Lighthouse of Vell', 0.64]]);
-        expect(lore.reviewedPicks.map(({ title, uses, sentParts }) => ({ title, uses, sentParts }))).toEqual([{ title: 'Lighthouse of Vell', uses: 'whole', sentParts: [1, 2] }]);
+        expect(lore.sentPicks.map(pick => pick.title)).toEqual(['Lighthouse of Vell']);
     });
 
     it('searches nothing at 100 entries or fewer, and sends no more than the lore budget holds', async () => {
@@ -360,10 +359,10 @@ describe('Try a pick (§5.10)', () => {
     it("picks for the open chat's next reply with no reply generation before it, and hands the tester a try's report", async () => {
         // The last generation was not a reply, which a try does not need.
         afterCommands('impersonate', {});
-        postChatCompletion.mockResolvedValueOnce(pickOf(1)).mockResolvedValueOnce(reviewOf('most'));
+        postChatCompletion.mockResolvedValueOnce(pickOf(1));
 
         expect(await tryLoreBasePick(settings)).toEqual({ problem: null });
-        expect(postChatCompletion).toHaveBeenCalledTimes(2);
+        expect(postChatCompletion).toHaveBeenCalledTimes(1);
         expect(recordReplyReport).toHaveBeenCalledTimes(1);
         expect(recordReplyReport.mock.calls[0][0]).toMatchObject({ type: 'try', isReply: false, accuracy: 'high' });
         expect(recordReplyReport.mock.calls[0][0].lore.picks.map(pick => pick.title)).toEqual(['Lighthouse of Vell']);
@@ -403,11 +402,11 @@ describe('the books taking part (D11)', () => {
         host.books['Tide Tables'] = { entries: { 2: { uid: 2, comment: 'Neap Tide', content: 'Neap tides come twice a month.' } } };
         host.books['Unloaded Book'] = { entries: { 0: { uid: 0, comment: 'Far Isles', content: 'Far to the west.' } } };
         host.settings.vectfox.lorebase_books = {
-            'Harbor Atlas': oneSelectionRecord({ selectedUids: ['1'], pinnedSections: [], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [] }),
-            'Keeper Notes': oneSelectionRecord({ selectedUids: ['7'], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: ['keeper-orrin.png'] }),
+            'Harbor Atlas': oneSelectionRecord({ selectedUids: ['1'], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [] }),
+            'Keeper Notes': oneSelectionRecord({ selectedUids: ['7'], lockedToChatIds: [], lockedToCharacterAvatars: ['keeper-orrin.png'] }),
             // Selected but locked elsewhere, and selected and locked but not loaded by SillyTavern.
-            'Tide Tables': oneSelectionRecord({ selectedUids: ['2'], pinnedSections: [], lockedToChatIds: ['chat-other'], lockedToCharacterAvatars: [] }),
-            'Unloaded Book': oneSelectionRecord({ selectedUids: ['0'], pinnedSections: [], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [] }),
+            'Tide Tables': oneSelectionRecord({ selectedUids: ['2'], lockedToChatIds: ['chat-other'], lockedToCharacterAvatars: [] }),
+            'Unloaded Book': oneSelectionRecord({ selectedUids: ['0'], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [] }),
         };
         postChatCompletion.mockResolvedValue(pickOf());
         await prepareLoreForReply('normal', settings);
@@ -418,9 +417,9 @@ describe('the books taking part (D11)', () => {
 
     it("reads a book's selection in use here alone, the chat's lock before the character's, and leaves a book with none in use to its keys", async () => {
         const harbor = oneSelectionRecord({ selectedUids: ['0'], lockedToCharacterAvatars: ['keeper-orrin.png'] });
-        harbor.selections.push({ id: 'night', name: 'Night watch', selectedEntries: ['1'], pinnedSections: [], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [] });
+        harbor.selections.push({ id: 'night', name: 'Night watch', selectedEntries: ['1'], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [] });
         const keeper = oneSelectionRecord({ selectedUids: ['7'] });
-        keeper.selections.push({ id: 'elsewhere', name: 'Elsewhere', selectedEntries: ['7'], pinnedSections: [], lockedToChatIds: ['chat-other'], lockedToCharacterAvatars: [] });
+        keeper.selections.push({ id: 'elsewhere', name: 'Elsewhere', selectedEntries: ['7'], lockedToChatIds: ['chat-other'], lockedToCharacterAvatars: [] });
         host.settings.vectfox.lorebase_books = { 'Harbor Atlas': harbor, 'Keeper Notes': keeper };
         postChatCompletion.mockResolvedValue(pickOf());
         await prepareLoreForReply('normal', settings);
@@ -507,7 +506,7 @@ describe('the books taking part (D11)', () => {
 
     it('keeps a book locked to a character through a rename, which gives the character a new avatar file name', async () => {
         host.settings.vectfox.lorebase_books = {
-            'Keeper Notes': oneSelectionRecord({ selectedUids: ['7'], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: ['keeper-orrin.png'] }),
+            'Keeper Notes': oneSelectionRecord({ selectedUids: ['7'], lockedToChatIds: [], lockedToCharacterAvatars: ['keeper-orrin.png'] }),
         };
         host.handlers.character_renamed('keeper-orrin.png', 'keeper-orrin-the-elder.png');
         host.context.characters[3].avatar = 'keeper-orrin-the-elder.png';
@@ -540,7 +539,7 @@ describe('the books taking part (D11)', () => {
     });
 
     it('asks nothing when no book taking part has a selected entry LoreBase decides', async () => {
-        host.settings.vectfox.lorebase_books = { 'Harbor Atlas': oneSelectionRecord({ selectedUids: ['0'], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [] }) };
+        host.settings.vectfox.lorebase_books = { 'Harbor Atlas': oneSelectionRecord({ selectedUids: ['0'], lockedToChatIds: [], lockedToCharacterAvatars: [] }) };
         expect(await prepareLoreForReply('normal', settings)).toBeNull();
         host.settings.vectfox.lorebase_books = {};
         expect(await prepareLoreForReply('normal', settings)).toBeNull();
@@ -556,45 +555,57 @@ describe('the books taking part (D11)', () => {
 });
 
 describe("the calls on LoreBase's connection", () => {
-    it('sends no temperature, and the pick and each review at low effort', async () => {
-        postChatCompletion.mockResolvedValueOnce(pickOf(2)).mockResolvedValueOnce(reviewOf('most'));
+    it('sends no temperature, and the pick alone, at low effort, its picks whole', async () => {
+        postChatCompletion.mockResolvedValueOnce(pickOf(2));
         const lore = await prepareLoreForReply('normal', settings);
 
-        const sent = {
+        expect(postChatCompletion).toHaveBeenCalledTimes(1);
+        const [[pickRequest]] = postChatCompletion.mock.calls;
+        expect(pickRequest).toMatchObject({
             provider: 'connection_profile', model: 'openai/gpt-6-luna', connectionProfileId: 'p-harbor', connectionProfilePage: 'WorldInfo',
             timeoutMs: 30000, contextLabel: 'LoreBase', feature: 'lorebase', shouldNotifyProviderFailure: false, sendTemperature: false,
-            tokenLimitParameter: 'max_tokens',
-        };
-        const [pickRequest, reviewRequest] = postChatCompletion.mock.calls.map(([request]) => request);
-        expect(pickRequest).toMatchObject({ ...sent, maxTokens: 9500, reasoningEffort: 'low' });
-        expect(reviewRequest).toMatchObject({ ...sent, maxTokens: 10000, reasoningEffort: 'low' });
-        for (const request of [pickRequest, reviewRequest]) expect(request).not.toHaveProperty('temperature');
-        expect(userContent(1)).toContain('Entry 1: Tidewardens\nYour reason: it is asked after You wanted: who keeps it');
-        expect(lore.reviewedPicks).toMatchObject([{ bookName: 'Harbor Atlas', uid: 1, uses: 'most', sentParts: [1, 2] }]);
+            tokenLimitParameter: 'max_tokens', maxTokens: 9500, reasoningEffort: 'low',
+        });
+        expect(pickRequest).not.toHaveProperty('temperature');
+        expect(lore.sentPicks).toEqual([{ bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', hasFrame: false }]);
+    });
+
+    it('sends its picks whole within the saved Lore budget, the most needed always, and says how many it left out', async () => {
+        // Two long entries, each under 1,000 tokens, together over it.
+        const words = count => Array.from({ length: count }, (_, index) => `word${index}`).join(' ');
+        host.books['Harbor Atlas'] = { entries: { 0: { ...LIGHTHOUSE, content: words(600) }, 1: { ...TIDEWARDENS, content: words(500) } } };
+        postChatCompletion.mockResolvedValue(pickOf(1, 2));
+        const roomy = await prepareLoreForReply('normal', settings);
+        expect(roomy.sentPicks.map(pick => pick.title)).toEqual(['Lighthouse of Vell', 'Tidewardens']);
+
+        // At the least budget, which a saved value below it reads as, the lighthouse, picked first, goes alone.
+        const tight = await prepareLoreForReply('normal', { ...settings, lorebase_lore_budget_tokens: 1 });
+        expect(tight.picks.map(pick => pick.title)).toEqual(['Lighthouse of Vell', 'Tidewardens']);
+        expect(tight.sentPicks.map(pick => pick.title)).toEqual(['Lighthouse of Vell']);
+        expect(log.verbose).toHaveBeenCalledWith(expect.stringMatching(/^LoreBase: sends 1 pick whole, about [0-9]+ tokens; the lore budget leaves out 1 more$/u));
     });
 
     it("asks the pick for at most the saved Pick limit, the trials' 6 while none is saved, and keeps no more", async () => {
-        postChatCompletion.mockResolvedValueOnce(pickOf()).mockResolvedValueOnce(pickOf(2, 1)).mockResolvedValueOnce(reviewOf('most'));
+        postChatCompletion.mockResolvedValueOnce(pickOf()).mockResolvedValueOnce(pickOf(2, 1));
         await prepareLoreForReply('normal', settings);
         expect(userContent(0)).toContain('most needed first, at most 6.');
 
         const lore = await prepareLoreForReply('normal', { ...settings, lorebase_pick_limit: 1 });
         expect(userContent(1)).toContain('most needed first, at most 1.');
         expect(lore.picks.map(pick => pick.title)).toEqual(['Tidewardens']);
-        expect(postChatCompletion).toHaveBeenCalledTimes(3);
+        expect(postChatCompletion).toHaveBeenCalledTimes(2);
     });
 
     it('runs High Accuracy on a value the dropdown no longer offers, and reports it so', async () => {
-        postChatCompletion.mockResolvedValueOnce(pickOf(2)).mockResolvedValueOnce(reviewOf('most'));
+        postChatCompletion.mockResolvedValueOnce(pickOf(2));
         await prepareLoreForReply('normal', { ...settings, lorebase_accuracy: 'default' });
-        expect(postChatCompletion).toHaveBeenCalledTimes(2);
+        expect(postChatCompletion).toHaveBeenCalledTimes(1);
         expect(askJev).not.toHaveBeenCalled();
         expect(recordReplyReport.mock.calls[0][0].accuracy).toBe('high');
     });
 
     it('reads the answer, not the reasoning a thinking model writes before it', async () => {
-        postChatCompletion.mockResolvedValueOnce({ content: `<think>Maybe ${JSON.stringify({ entries: [{ number: 2 }] })}</think>${pickOf(1).content}`, cutReason: null })
-            .mockResolvedValueOnce(reviewOf('some'));
+        postChatCompletion.mockResolvedValueOnce({ content: `<think>Maybe ${JSON.stringify({ entries: [{ number: 2 }] })}</think>${pickOf(1).content}`, cutReason: null });
         const lore = await prepareLoreForReply('normal', settings);
         expect(stripReasoningBlocks).toHaveBeenCalled();
         expect(lore.picks.map(pick => pick.title)).toEqual(['Lighthouse of Vell']);
@@ -613,23 +624,11 @@ describe('a turn whose call fails goes on without that lore (D14)', () => {
     it('shows the yellow toast for a failed pick, and the reply still goes', async () => {
         postChatCompletion.mockRejectedValueOnce(Object.assign(new Error('signal timed out'), { name: 'TimeoutError' }));
         const lore = await prepareLoreForReply('normal', settings);
-        expect(lore).toMatchObject({ picks: [], reviewedPicks: [], failures: [{ step: 'pick' }] });
+        expect(lore).toMatchObject({ picks: [], sentPicks: [], failure: { detail: 'it did not answer within 30 seconds' } });
         expect(globalThis.toastr.warning).toHaveBeenCalledWith(
             'LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. '
             + 'Regenerate the message to try again. Details: it did not answer within 30 seconds',
             'VectFox — LoreBase left lore out', { timeOut: 30000, extendedTimeOut: 10000 });
-    });
-
-    it('names the entry whose review failed, while the other pick goes in', async () => {
-        postChatCompletion.mockImplementation(async ({ messages }) => {
-            if (messages[1].content.includes('Pick the entries')) return pickOf(1, 2);
-            if (messages[1].content.includes('Entry 1: Lighthouse of Vell')) return { content: 'I would rather not say.', cutReason: null };
-            return reviewOf('most');
-        });
-        const lore = await prepareLoreForReply('normal', settings);
-        expect(lore.reviewedPicks.map(reviewed => reviewed.title)).toEqual(['Tidewardens']);
-        expect(globalThis.toastr.warning.mock.calls[0][0]).toBe('LoreBase could not review its pick "Lighthouse of Vell", so it is left out of this reply '
-            + 'while the other picks go in. Regenerate the message to try again. Details: its answer could not be read');
     });
 
     it('sends a model the provider refuses to the configuration toast, since regenerating cannot fix it', async () => {
@@ -659,8 +658,8 @@ describe('the World Info scan that follows the reply (§5.7)', () => {
         content: `<VectLorebook>\n<Tidewardens>\n${TIDEWARDENS.content}\n</Tidewardens>\n</VectLorebook>`,
     }];
 
-    it('sends the pick the review kept, and keeps every selected entry from firing by its keys', async () => {
-        postChatCompletion.mockResolvedValueOnce(pickOf(2)).mockResolvedValueOnce(reviewOf('most'));
+    it('sends the pick whole, and keeps every selected entry from firing by its keys', async () => {
+        postChatCompletion.mockResolvedValueOnce(pickOf(2));
         await prepareLoreBesideRetrieval('normal', settings, noRetrieval);
         const loaded = await scan();
 
@@ -669,10 +668,10 @@ describe('the World Info scan that follows the reply (§5.7)', () => {
     });
 
     it('holds the picks only once the retrieval beside them is done, so a scan before then gets none of them (§6.8)', async () => {
-        postChatCompletion.mockResolvedValueOnce(pickOf(2)).mockResolvedValueOnce(reviewOf('most'));
+        postChatCompletion.mockResolvedValueOnce(pickOf(2));
         let finishRetrieval;
         const interceptor = prepareLoreBesideRetrieval('normal', settings, () => new Promise(resolve => { finishRetrieval = resolve; }));
-        // The pick and its review are done, and reported, while the retrieval still runs.
+        // The pick is done, and reported, while the retrieval still runs.
         await vi.waitFor(() => expect(log.lifecycle).toHaveBeenCalled());
         const between = await scan();
         expect(forcedActivations()).toEqual([]);
@@ -685,7 +684,7 @@ describe('the World Info scan that follows the reply (§5.7)', () => {
     });
 
     it('holds the picks when the retrieval beside them fails, and throws its failure again, as the reply goes on', async () => {
-        postChatCompletion.mockResolvedValueOnce(pickOf(2)).mockResolvedValueOnce(reviewOf('most'));
+        postChatCompletion.mockResolvedValueOnce(pickOf(2));
         const timedOut = new Error('EventBase retrieval timed out');
         await expect(prepareLoreBesideRetrieval('normal', settings, async () => { throw timedOut; })).rejects.toBe(timedOut);
         await scan();
@@ -693,7 +692,7 @@ describe('the World Info scan that follows the reply (§5.7)', () => {
     });
 
     it("sends no selected entry on a quiet generation's scan, which gets no pick (D8)", async () => {
-        postChatCompletion.mockResolvedValueOnce(pickOf(2)).mockResolvedValueOnce(reviewOf('most'));
+        postChatCompletion.mockResolvedValueOnce(pickOf(2));
         await prepareLoreBesideRetrieval('normal', settings, noRetrieval);
         afterCommands('quiet', { quietToLoud: false });
         await prepareLoreBesideRetrieval('quiet', settings, noRetrieval);
@@ -720,14 +719,14 @@ describe('the tester (§5.10)', () => {
     });
 
     it("hands it each reply's lore with the books read, the type, the Accuracy and the seconds, then what the scan reads", async () => {
-        postChatCompletion.mockResolvedValueOnce(pickOf(2)).mockResolvedValueOnce(reviewOf('most'));
+        postChatCompletion.mockResolvedValueOnce(pickOf(2));
         await prepareLoreBesideRetrieval('swipe', settings, noRetrieval, { chat: replyChat, maxContext: 8000 });
 
         expect(recordReplyReport).toHaveBeenCalledTimes(1);
         const [{ lore, books, type, accuracy, seconds }] = recordReplyReport.mock.calls[0];
         expect(lore.picks.map(pick => pick.title)).toEqual(['Tidewardens']);
         expect(books).toEqual([{
-            bookName: 'Harbor Atlas', entries: [LIGHTHOUSE, TIDEWARDENS], pinnedSections: [],
+            bookName: 'Harbor Atlas', entries: [LIGHTHOUSE, TIDEWARDENS],
             keysByUid: { 0: ['keys of Lighthouse of Vell'], 1: ['keys of Tidewardens'] },
         }]);
         expect([type, accuracy]).toEqual(['swipe', 'high']);

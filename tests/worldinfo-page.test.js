@@ -19,7 +19,7 @@ const {
 } = await import('../src/features/settings-panel/worldinfo-page-markup.js');
 const { KEY_CALLS_AT_ONCE_MAX } = await import('../src/features/lorebase/lorebase-keys-core.js');
 const { FAST_AND_CHEAP, loreBaseAccuracyOf } = await import('../src/features/lorebase/lorebase-reply-core.js');
-const { LORE_BUDGET_MAX, LORE_BUDGET_MIN } = await import('../src/features/lorebase/lorebase-jev-core.js');
+const { LORE_BUDGET_MAX, LORE_BUDGET_MIN } = await import('../src/features/lorebase/lorebase-reply-core.js');
 const { PICK_LIMIT_MAX, PICK_LIMIT_MIN } = await import('../src/features/lorebase/lorebase-pick-core.js');
 const { CATCH_UP_EVERY_EVENTS, WRITE_AT_EVENTS } = await import('../src/features/entity-lore/entity-lore-core.js');
 
@@ -115,15 +115,15 @@ describe('WorldInfo page markup', () => {
         expect(field.nextElementSibling.querySelector('#VectFox_lorebase_delete_all')).not.toBeNull();
     });
 
-    it("offers the Lore budget in Jev's group, after Jev's Test connection, from the least to the most the reply reads", () => {
+    it('offers the Lore budget on both choices, after the Pick limit and outside its group and Jev\'s, from the least to the most the reply reads', () => {
         const box = document.getElementById('VectFox_lorebase_lore_budget_tokens');
         const slider = document.querySelector('.vfx-range[data-vfx-slider-for="VectFox_lorebase_lore_budget_tokens"]');
         expect([box.type, box.min, box.max, box.step]).toEqual(['number', String(LORE_BUDGET_MIN), String(LORE_BUDGET_MAX), '500']);
         expect([slider.min, slider.max]).toEqual([String(LORE_BUDGET_MIN), String(LORE_BUDGET_MAX)]);
         expect(document.querySelector('label[for="VectFox_lorebase_lore_budget_tokens"]').textContent).toBe('Lore budget');
-        const group = document.getElementById('VectFox_lorebase_jev_group');
-        expect(group.contains(box)).toBe(true);
-        expect(document.getElementById('VectFox_lorebase_jev_test_connection').compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(document.getElementById('VectFox_lorebase_jev_group').contains(box)).toBe(false);
+        expect(document.getElementById('VectFox_lorebase_pick_limit_group').contains(box)).toBe(false);
+        expect(document.getElementById('VectFox_lorebase_pick_limit').compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
     it("offers High Accuracy's Pick limit after the own model's Test connection, outside Jev's group, from the least to the most the pick reads", () => {
@@ -478,28 +478,22 @@ describe('loreBaseBooksMarkup', () => {
 describe("the tester's report (§5.10)", () => {
     const lighthouse = {
         bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', basis: 'named in the chat', certain: true,
-        why: 'Wren asks who keeps the lamp.', needs: 'the keeper', wholeText: 'whole',
-        review: {
-            uses: 'some', seconds: 4.12,
-            parts: [{ text: 'The lighthouse stands on the north cliff.', isSent: true }, { text: 'It was raised after the long storm.', isSent: false }],
-            sentText: 'The lighthouse stands on the north cliff.',
-        },
-        failure: null, isInPrompt: true,
+        why: 'Wren asks who keeps the lamp.', needs: 'the keeper', yes: null, wholeText: 'whole', isSent: true, isInPrompt: true,
     };
+    // Picked, and left out: the Lore budget was full before it.
     const tidewardens = {
         bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', basis: 'in the scene, not named', certain: false,
-        why: 'The bells may ring.', needs: 'the bells', wholeText: 'whole', review: null,
-        failure: 'it did not answer within 30 seconds', isInPrompt: null,
+        why: 'The bells may ring.', needs: 'the bells', yes: null, wholeText: 'whole', isSent: false, isInPrompt: null,
     };
     const measured = {
         id: 7, chatId: 'chat', type: 'swipe', accuracy: 'high', madeAt: Date.UTC(2026, 10, 15, 15, 42, 10),
         contentCount: 3, picks: [lighthouse, tidewardens], skipped: [{ bookName: 'Harbor Atlas', uid: 2, title: 'Old Pier' }],
         unreadItemCount: 0,
-        failures: [{ step: 'review', title: 'Tidewardens', detail: 'it did not answer within 30 seconds' }],
+        failure: null,
         pickTokens: { prompt: 15070, cached: 10141 },
-        seconds: { pick: 2.63, slowestReview: 4.12, total: 6.81 },
+        seconds: { pick: 2.63, total: 6.81 },
         isUnderWay: false, messageIndex: 12, swipeId: 1, isMeasuring: false, measureFailure: null,
-        tokens: { sent: 412, pickedWhole: 1230, picks: [{ sent: 412, whole: 1230 }, null], promptWorldInfo: 5000 },
+        tokens: { sent: 412, picked: 1230, picks: [412, 818], promptWorldInfo: 5000 },
         keysState: 'measured', keys: { entries: 3, tokens: 3456, worldInfo: 8044 },
     };
     const drawn = report => {
@@ -519,15 +513,14 @@ describe("the tester's report (§5.10)", () => {
         expect(loreBaseReportMarkup(null)).toContain('No reply in this chat used LoreBase since the page loaded.');
     });
 
-    it("sums the reply up: the pick, the time, the tokens against SillyTavern's keys, and each failure", () => {
+    it("sums the reply up: the pick, the time, and the tokens it sent of those its picks hold, against SillyTavern's keys", () => {
         expect(drawn(measured).summary).toEqual([
             'Picked: 2 of 3 selected entries',
             "Pick read from the cache: 10,141 of the pick's 15,070 prompt tokens",
-            'Time: pick 2.6 s, slowest review 4.1 s, 6.8 s in all',
-            'LoreBase sent: 412 tokens, from 1,230 in the same entries whole',
+            'Time: pick 2.6 s, 6.8 s in all',
+            'LoreBase sent: 412 tokens, of the 1,230 its picks hold',
             "SillyTavern's keys: 3 selected entries, 3,456 tokens",
             'World Info in the prompt: 5,000 tokens; SillyTavern alone 8,044 tokens',
-            'A review failed: Tidewardens: it did not answer within 30 seconds',
         ]);
     });
 
@@ -538,57 +531,40 @@ describe("the tester's report (§5.10)", () => {
         expect(cacheLines({ ...measured, pickTokens: { prompt: 15070, cached: 0 } })).toEqual(["Pick read from the cache: 0 of the pick's 15,070 prompt tokens"]);
         expect(cacheLines({ ...measured, pickTokens: null })).toEqual(['Pick read from the cache: not reported by the provider']);
         expect(cacheLines({ ...measured, accuracy: 'fast', pickTokens: null })).toEqual([]);
-        expect(cacheLines({ ...measured, pickTokens: null, picks: [], failures: [{ step: 'pick', title: null, detail: 'it did not answer within 30 seconds' }] })).toEqual([]);
+        expect(cacheLines({ ...measured, pickTokens: null, picks: [], failure: { detail: 'it did not answer within 30 seconds' } })).toEqual([]);
     });
 
-    it("shows each pick with Luna's reasons and its review, its parts folded, then the entries left out", () => {
+    it("shows each pick with Luna's reasons and whether it went in whole or the Lore budget left it out, then the entries not picked, folded", () => {
         const { records } = drawn(measured);
         expect(records).toEqual([
             {
-                name: 'Lighthouse of Vell', pills: ['Certain', 'Uses some'],
-                lines: ['Book: Harbor Atlas', 'Basis: named in the chat', 'Why: Wren asks who keeps the lamp.', 'Wants: the keeper', 'Sends: 1 of 2 parts, 412 of 1,230 tokens, reviewed in 4.1 s'],
+                name: 'Lighthouse of Vell', pills: ['Certain'],
+                lines: ['Book: Harbor Atlas', 'Basis: named in the chat', 'Why: Wren asks who keeps the lamp.', 'Wants: the keeper', 'Sends: the whole entry, 412 tokens'],
             },
             {
-                name: 'Tidewardens', pills: ['Might', 'Review failed'],
-                lines: ['Book: Harbor Atlas', 'Basis: in the scene, not named', 'Why: The bells may ring.', 'Wants: the bells', 'Review failed: it did not answer within 30 seconds'],
+                name: 'Tidewardens', pills: ['Might', 'Over the Lore budget'],
+                lines: ['Book: Harbor Atlas', 'Basis: in the scene, not named', 'Why: The bells may ring.', 'Wants: the bells', 'Sends nothing: the Lore budget was full before it, 818 tokens'],
             },
             { name: 'Not picked', pills: ['1'], lines: ['Old Pier'] },
         ]);
-        const parts = document.querySelector('[data-lorebase-parts="0"]');
-        expect([...parts.querySelectorAll('.vfx-pill')].map(pill => pill.textContent)).toEqual(['1 of 2 kept']);
-        expect([...parts.querySelectorAll('.vfx-result-line')].map(line => [line.textContent, line.classList.contains('is-success')])).toEqual([
-            ['The lighthouse stands on the north cliff.', true],
-            ['It was raised after the long storm.', false],
-        ]);
-        expect(parts.querySelector('.vfx-collapse')).not.toBeNull();
         expect(document.querySelector('[data-lorebase-skipped] .vfx-collapse')).not.toBeNull();
     });
 
-    it('shows a one-part pick as sent whole with no review (T20), with no review time', () => {
-        const ferry = {
-            ...lighthouse, title: 'Ferry Tolls',
-            review: { uses: 'whole', seconds: null, parts: [{ text: 'The ferry costs two copper bits.', isSent: true }], sentText: 'The ferry costs two copper bits.' },
-        };
-        const { records } = drawn({ ...measured, picks: [ferry], failures: [], tokens: { ...measured.tokens, picks: [{ sent: 9, whole: 9 }] } });
-        expect(records[0].pills).toEqual(['Certain', 'Sent whole, not reviewed']);
-        expect(records[0].lines.at(-1)).toBe('Sends: 1 of 1 parts, 9 of 9 tokens, not reviewed');
-    });
-
-    it("shows Jev's rating on a Fast and Cheap [Jev] pick, which has no reasons of Luna's (D16)", () => {
+    it("shows Jev's rating on a Fast and Cheap [Jev] pick, which has no reasons of Luna's (D16), and the tokens alone when every pick went in", () => {
         const jevPick = {
             bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', basis: undefined, certain: undefined, why: undefined, needs: undefined, yes: 0.64,
-            wholeText: 'The lighthouse stands on the north cliff.', failure: null, isInPrompt: true,
-            review: { uses: 'whole', seconds: null, parts: [{ text: 'The lighthouse stands on the north cliff.', isSent: true }], sentText: 'The lighthouse stands on the north cliff.' },
+            wholeText: 'The lighthouse stands on the north cliff.', isSent: true, isInPrompt: true,
         };
-        const { records } = drawn({ ...measured, accuracy: 'fast', picks: [jevPick], failures: [], tokens: { ...measured.tokens, picks: [{ sent: 9, whole: 9 }] } });
-        expect(records[0].pills).toEqual(['Sent whole, not reviewed']);
-        expect(records[0].lines).toEqual(['Book: Harbor Atlas', 'Jev rated it: 0.64', 'Sends: 1 of 1 parts, 9 of 9 tokens, not reviewed']);
+        const { summary, records } = drawn({ ...measured, accuracy: 'fast', picks: [jevPick], tokens: { sent: 9, picked: 9, picks: [9], promptWorldInfo: 5000 } });
+        expect(records[0].pills).toEqual([]);
+        expect(records[0].lines).toEqual(['Book: Harbor Atlas', 'Jev rated it: 0.64', 'Sends: the whole entry, 9 tokens']);
+        expect(summary).toContain('LoreBase sent: 9 tokens');
     });
 
     it("says on Fast and Cheap [Jev] how many entries the search kept for Jev, and its seconds beside Jev's", () => {
         const searched = drawn({
             ...measured, accuracy: 'fast', contentCount: 313, search: { seats: 100, poolCount: 100 },
-            seconds: { search: 0.62, pick: 0.48, slowestReview: null, total: 1.12 },
+            seconds: { search: 0.62, pick: 0.48, total: 1.12 },
         });
         expect(searched.summary).toEqual(expect.arrayContaining([
             'Searched: Jev was asked about the 100 best of 313 entries', 'Time: search 0.6 s, pick 0.5 s, 1.1 s in all',
@@ -598,7 +574,7 @@ describe("the tester's report (§5.10)", () => {
         // A search that failed says so in the pick's failure, not as no search.
         const failed = drawn({
             ...measured, accuracy: 'fast', contentCount: 313, search: { seats: 100, poolCount: null }, picks: [], skipped: [],
-            failures: [{ step: 'pick', title: null, detail: 'the search failed: Hybrid query failed' }],
+            failure: { detail: 'the search failed: Hybrid query failed' },
         });
         expect(failed.summary.some(line => /search/u.test(line) && !line.startsWith('The pick failed'))).toBe(false);
         expect(failed.summary).toContain('The pick failed: the search failed: Hybrid query failed');
@@ -608,8 +584,8 @@ describe("the tester's report (§5.10)", () => {
     it("marks a pick SillyTavern's World Info budget cut, and names each entry's book when the reply read several", () => {
         const cut = { ...lighthouse, isInPrompt: false };
         const skipped = [{ bookName: 'Wren Journal', uid: 4, title: 'Fog Season' }];
-        const { records } = drawn({ ...measured, picks: [cut], skipped, failures: [] });
-        expect(records[0].pills).toEqual(['Certain', 'Uses some', "Cut by SillyTavern's budget"]);
+        const { records } = drawn({ ...measured, picks: [cut], skipped });
+        expect(records[0].pills).toEqual(['Certain', "Cut by SillyTavern's budget"]);
         expect(records[1].lines).toEqual(['Fog Season · Wren Journal']);
     });
 
@@ -625,13 +601,13 @@ describe("the tester's report (§5.10)", () => {
     });
 
     it('says when the pick failed, so nothing went in', () => {
-        const failed = { ...measured, picks: [], skipped: [], failures: [{ step: 'pick', title: null, detail: 'its answer could not be read' }] };
+        const failed = { ...measured, picks: [], skipped: [], failure: { detail: 'its answer could not be read' } };
         expect(drawn(failed).summary).toContain('The pick failed: its answer could not be read');
         expect(document.body.textContent).toContain('The pick failed, so no entry went in.');
     });
 
     it('shows a title written like markup as written', () => {
-        drawn({ ...measured, picks: [{ ...lighthouse, title: 'The <b>Old</b> Keep' }], failures: [] });
+        drawn({ ...measured, picks: [{ ...lighthouse, title: 'The <b>Old</b> Keep' }] });
         expect(document.querySelector('.vfx-record-name').textContent).toBe('The <b>Old</b> Keep');
         expect(document.querySelector('.vfx-record b')).toBeNull();
     });
@@ -661,17 +637,16 @@ describe("the tester's report (§5.10)", () => {
         expect(drawn(tried).summary).toEqual([
             'Picked: 2 of 3 selected entries',
             "Pick read from the cache: 10,141 of the pick's 15,070 prompt tokens",
-            'Time: pick 2.6 s, slowest review 4.1 s, 6.8 s in all',
-            'LoreBase sent: 412 tokens, from 1,230 in the same entries whole',
+            'Time: pick 2.6 s, 6.8 s in all',
+            'LoreBase sent: 412 tokens, of the 1,230 its picks hold',
             "A try sends no reply, so what SillyTavern's keys would send is not measured.",
-            'A review failed: Tidewardens: it did not answer within 30 seconds',
         ]);
     });
 
     it("says Jev rated no entry above the cut when Fast and Cheap [Jev] picked none, and Luna picked none otherwise", () => {
-        drawn({ ...measured, accuracy: 'fast', picks: [], failures: [] });
+        drawn({ ...measured, accuracy: 'fast', picks: [] });
         expect(document.body.textContent).toContain('Jev rated no entry above 0.25 for this reply.');
-        drawn({ ...measured, picks: [], failures: [] });
+        drawn({ ...measured, picks: [] });
         expect(document.body.textContent).toContain('Luna picked no entry for this reply.');
     });
 });

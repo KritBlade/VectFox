@@ -1,9 +1,9 @@
 /**
  * LoreBase's tester, the pure rules (src/features/lorebase/lorebase-tester-core.js, plan §5.10 of InternalProject/
- * Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): a reply's report joins each pick with Luna's reasons and
- * its review, part by part, with the text it sends as the World Info scan gets it; lists the selected entries the pick
- * skipped; takes the reviews' wait as the slowest one's, as they run at once; counts the picks' tokens; and finds what
- * SillyTavern's keys would send among the entries a scan as SillyTavern alone activated.
+ * Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): a reply's report joins each pick with Luna's reasons,
+ * the entry it sends whole as the World Info scan gets it, and whether the lore budget left it out; lists the selected
+ * entries the pick skipped; keeps a failed pick; counts the picks' tokens; and finds what SillyTavern's keys would send
+ * among the entries a scan as SillyTavern alone activated.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -17,60 +17,46 @@ const tidewardens = { uid: 1, comment: 'Tidewardens', content: '@@activate\nThe 
 const oldPier = { uid: 2, comment: 'Old Pier', content: 'The old pier fell in the long storm.' };
 const fogSeason = { uid: 4, comment: 'Fog Season', content: 'Fog closes the strait each spring.' };
 const books = [
-    { bookName: 'Harbor Atlas', entries: [lighthouse, tidewardens, oldPier], pinnedSections: [] },
-    { bookName: 'Wren Journal', entries: [fogSeason], pinnedSections: [] },
+    { bookName: 'Harbor Atlas', entries: [lighthouse, tidewardens, oldPier] },
+    { bookName: 'Wren Journal', entries: [fogSeason] },
 ];
-const passage = text => ({ section: '(intro)', text, tokens: 5 });
 const picked = (bookName, entry, number, certain = true) => ({
     number, bookName, uid: entry.uid, title: entry.comment, basis: 'named in the chat', certain, why: `why ${number}`, needs: `needs ${number}`,
 });
-const lighthouseParts = [passage('[Overview] The lighthouse stands on the north cliff of Vell.'), passage('Keeper Orrin tends the lamp each night.')];
 const timeout = new Error('timed out');
+// Three picks, the lore budget full before the third.
 const lore = {
     contentCount: 4,
     picks: [picked('Harbor Atlas', lighthouse, 1), picked('Harbor Atlas', tidewardens, 2, false), picked('Wren Journal', fogSeason, 4)],
     unreadItemCount: 1,
     pickSeconds: 2.5,
-    reviewedPicks: [
-        { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', uses: 'some', frame: null, passages: lighthouseParts, sentParts: [2], seconds: 3.1 },
-        { bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', uses: 'most', frame: null, passages: [passage('The tidewardens read the harbor bells.')], sentParts: [1], seconds: 1.2 },
+    sentPicks: [
+        { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', hasFrame: false },
+        { bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', hasFrame: false },
     ],
-    failures: [{ step: 'review', bookName: 'Wren Journal', uid: 4, title: 'Fog Season', detail: 'it did not answer within 30 seconds', error: timeout, seconds: 30 }],
+    failure: null,
 };
 const wordCount = async text => text.split(/\s+/u).filter(Boolean).length;
 
 describe("a reply's report", () => {
-    it("joins each pick with Luna's reasons and its review, part by part, with the text it sends", () => {
-        const report = replyReport({ lore, books, seconds: 33.2 });
+    it("joins each pick with Luna's reasons, the entry it sends whole, and whether the lore budget left it out", () => {
+        const report = replyReport({ lore, books, seconds: 3.2 });
+        const reasons = (number, certain = true) => ({ basis: 'named in the chat', certain, why: `why ${number}`, needs: `needs ${number}`, yes: null });
         expect(report.picks).toEqual([
+            { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', ...reasons(1), wholeText: lighthouse.content, isSent: true, isInPrompt: null },
             {
-                bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', basis: 'named in the chat', certain: true, why: 'why 1', needs: 'needs 1', yes: null,
-                wholeText: lighthouse.content,
-                review: {
-                    uses: 'some', seconds: 3.1,
-                    parts: [{ text: lighthouseParts[0].text, isSent: false }, { text: lighthouseParts[1].text, isSent: true }],
-                    sentText: 'Keeper Orrin tends the lamp each night.',
-                },
-                failure: null, isInPrompt: null,
+                bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', ...reasons(2, false), wholeText: 'The tidewardens read the harbor bells.',
+                isSent: true, isInPrompt: null,
             },
-            {
-                bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', basis: 'named in the chat', certain: false, why: 'why 2', needs: 'needs 2', yes: null,
-                wholeText: 'The tidewardens read the harbor bells.',
-                review: { uses: 'most', seconds: 1.2, parts: [{ text: 'The tidewardens read the harbor bells.', isSent: true }], sentText: 'The tidewardens read the harbor bells.' },
-                failure: null, isInPrompt: null,
-            },
-            {
-                bookName: 'Wren Journal', uid: 4, title: 'Fog Season', basis: 'named in the chat', certain: true, why: 'why 4', needs: 'needs 4', yes: null,
-                wholeText: fogSeason.content, review: null, failure: 'it did not answer within 30 seconds', isInPrompt: null,
-            },
+            { bookName: 'Wren Journal', uid: 4, title: 'Fog Season', ...reasons(4), wholeText: fogSeason.content, isSent: false, isInPrompt: null },
         ]);
     });
 
-    it('lists the selected entries the pick skipped, keeps each failure without its error, and takes the slowest review as the wait', () => {
-        const report = replyReport({ lore, books, seconds: 33.2 });
+    it('lists the selected entries the pick skipped, and the seconds', () => {
+        const report = replyReport({ lore, books, seconds: 3.2 });
         expect(report.skipped).toEqual([{ bookName: 'Harbor Atlas', uid: 2, title: 'Old Pier' }]);
-        expect(report.failures).toEqual([{ step: 'review', title: 'Fog Season', detail: 'it did not answer within 30 seconds' }]);
-        expect(report.seconds).toEqual({ search: null, pick: 2.5, slowestReview: 30, total: 33.2 });
+        expect(report.failure).toBeNull();
+        expect(report.seconds).toEqual({ search: null, pick: 2.5, total: 3.2 });
         expect([report.contentCount, report.unreadItemCount]).toEqual([4, 1]);
         expect(report.search).toBeNull();
     });
@@ -91,31 +77,26 @@ describe("a reply's report", () => {
         expect(replyReport({ lore, books, seconds: 6 }).pickTokens).toBeNull();
     });
 
-    it('sends nothing of a pick whose review says the reply uses none of it', () => {
-        const none = { ...lore.reviewedPicks[0], uses: 'none', sentParts: [] };
-        const report = replyReport({ lore: { ...lore, reviewedPicks: [none], failures: [] }, books, seconds: 4 });
-        expect(report.picks[0].review).toMatchObject({ uses: 'none', sentText: '' });
-        expect(report.picks[0].review.parts.map(part => part.isSent)).toEqual([false, false]);
-    });
-
-    it('skips every selected entry when the pick fails, with no review to wait for', () => {
-        const failed = { contentCount: 4, picks: [], unreadItemCount: 0, pickSeconds: 30, reviewedPicks: [], failures: [{ step: 'pick', detail: 'its answer could not be read', error: timeout }] };
+    it('skips every selected entry when the pick fails, and keeps what it reported without its error', () => {
+        const failed = {
+            contentCount: 4, picks: [], unreadItemCount: 0, pickSeconds: 30, sentPicks: [], failure: { detail: 'its answer could not be read', error: timeout },
+        };
         const report = replyReport({ lore: failed, books, seconds: 30.1 });
         expect(report.picks).toEqual([]);
         expect(report.skipped.map(entry => entry.title)).toEqual(['Lighthouse of Vell', 'Tidewardens', 'Old Pier', 'Fog Season']);
-        expect(report.failures).toEqual([{ step: 'pick', title: null, detail: 'its answer could not be read' }]);
-        expect(report.seconds).toEqual({ search: null, pick: 30, slowestReview: null, total: 30.1 });
+        expect(report.failure).toEqual({ detail: 'its answer could not be read' });
+        expect(report.seconds).toEqual({ search: null, pick: 30, total: 30.1 });
     });
 });
 
 describe("a reply's tokens", () => {
-    it('counts what each reviewed pick sends and the same entry whole, and nothing for a failed review', async () => {
-        const report = replyReport({ lore, books, seconds: 33.2 });
-        expect(await pickTokens(report, wordCount)).toEqual({ sent: 13, pickedWhole: 24, picks: [{ sent: 7, whole: 18 }, { sent: 6, whole: 6 }, null] });
+    it('counts each pick whole: those that went in, those of every pick, and each pick on its own', async () => {
+        const report = replyReport({ lore, books, seconds: 3.2 });
+        expect(await pickTokens(report, wordCount)).toEqual({ sent: 24, picked: 30, picks: [18, 6, 6] });
     });
 
     it("finds what SillyTavern's keys would send among the selected entries a scan as SillyTavern alone activated, each whole", () => {
-        const report = replyReport({ lore, books, seconds: 33.2 });
+        const report = replyReport({ lore, books, seconds: 3.2 });
         const activated = new Set([
             { world: 'Harbor Atlas', uid: 0, content: lighthouse.content },
             { world: 'Harbor Atlas', uid: 9, content: 'Not selected.' },

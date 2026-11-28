@@ -473,7 +473,7 @@ function publicStateOf(states, status) {
  * as numbers, as SillyTavern gives an entry's; its chats are SillyTavern's chat file names, and its characters their
  * avatar file names, as LoreBase locks them.
  * @param {Array<{bookName: string, selections: Array<{id: string, name: string, entryUids: string[],
- *   pinnedSections: string[], lockedToChatIds: string[], lockedToCharacterAvatars: string[], isInUse: boolean}>}>} books
+ *   lockedToChatIds: string[], lockedToCharacterAvatars: string[], isInUse: boolean}>}>} books
  * @returns {Readonly<object>} `{ ok: true, books }`
  */
 export function loreBooksAnswer(books) {
@@ -485,7 +485,6 @@ export function loreBooksAnswer(books) {
                 selectionId: selection.id,
                 name: selection.name,
                 entryUids: Object.freeze(selection.entryUids.map(Number)),
-                pinnedSections: Object.freeze([...selection.pinnedSections]),
                 lockedToChatFileNames: Object.freeze([...selection.lockedToChatIds]),
                 lockedToCharacterAvatars: Object.freeze([...selection.lockedToCharacterAvatars]),
                 isInUse: selection.isInUse,
@@ -662,7 +661,7 @@ export function createReadiness() {
  *   updateEvent: (request: object) => Promise<object>, deleteEvents: (request: object) => Promise<object>}} parts.eventBase -
  *   The `eventBase` group's calls
  * @param {{listBooks: () => object, readBook: (request: object) => Promise<object>, setSelection: Function,
- *   setPins: Function, setLock: Function, newSelection: Function, renameSelection: Function, deleteSelection: Function,
+ *   setLock: Function, newSelection: Function, renameSelection: Function, deleteSelection: Function,
  *   setKeys: Function, regenerateKeys: Function, writeMissing: Function}} parts.loreBase - The `loreBase` group's calls
  * @param {{listCharacters: () => Promise<object>, lock: Function, allowAgain: Function, writeNow: Function,
  *   catchUp: Function, runNow: Function}} parts.entityLore - The `entityLore` group's calls
@@ -695,7 +694,6 @@ export function buildPublicApi({ readiness, readExtensionVersion, on, off, chat,
             listBooks: loreBase.listBooks,
             readBook: loreBase.readBook,
             setSelection: loreBase.setSelection,
-            setPins: loreBase.setPins,
             setLock: loreBase.setLock,
             newSelection: loreBase.newSelection,
             renameSelection: loreBase.renameSelection,

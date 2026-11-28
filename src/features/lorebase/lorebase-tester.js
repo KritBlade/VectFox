@@ -1,7 +1,7 @@
 /**
  * LoreBase's tester (plan §5.10 of InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): what
  * LoreBase did on each reply of this session, for the WorldInfo page's tester card. A reply's report is made once its
- * pick and reviews are done; at the end of the generation interceptor it keeps what SillyTavern's World Info scan reads
+ * pick is done; at the end of the generation interceptor it keeps what SillyTavern's World Info scan reads
  * next (the chat, the context size and the card's fields); the scan that follows says which picks went in, as
  * SillyTavern's World Info budget is the last cut; and once the reply ends the report is tied to the message it went
  * to, with the World Info its prompt held as SillyTavern's prompt itemization holds it. Its token counts are measured
@@ -28,8 +28,7 @@ const KEPT_REPORTS = 20;
  *   scan: {chatForWorldInfo: string[], maxContext: number, globalScanData: object}|null,
  *   isTry: boolean, isUnderWay: boolean, messageIndex: number|null, swipeId: number|null, promptWorldInfo: string|null,
  *   isScanSeen: boolean, isMeasuring: boolean, measureFailure: string|null,
- *   tokens: {sent: number, pickedWhole: number, picks: Array<{sent: number, whole: number}|null>,
- *     promptWorldInfo: number|null}|null,
+ *   tokens: {sent: number, picked: number, picks: number[], promptWorldInfo: number|null}|null,
  *   keysState: 'unmeasured'|'waiting'|'measured'|'unavailable',
  *   keys: {entries: number, tokens: number, worldInfo: number}|null,
  * }} ReplyReport
@@ -68,7 +67,7 @@ export function loreBaseReports() {
 }
 
 /**
- * Make a reply's report once its pick and reviews are done. Never throws: the reply's lore must not wait on the tester.
+ * Make a reply's report once its pick is done. Never throws: the reply's lore must not wait on the tester.
  * A try's report (Try a pick) has no reply to wait for, and no reply scan to measure SillyTavern's keys on.
  * @param {object} turn
  * @param {import('./lorebase-reply-core.js').ReplyLore} turn.lore
@@ -135,7 +134,7 @@ export function keepReplyScan(lore, { chat, maxContext, type }) {
 /**
  * The reply's scan went: note which of its picks SillyTavern kept, as its World Info budget is the last cut. The picks
  * go in inside LoreBase's blocks, each carried by one entry, so a pick went in when an entry the scan activated holds
- * what it sent.
+ * its text.
  */
 function noteScanOfReply(activatedEntries) {
     const report = reportUnderWay;
@@ -143,7 +142,7 @@ function noteScanOfReply(activatedEntries) {
     report.isScanSeen = true;
     const contents = (activatedEntries ?? []).map(entry => String(entry?.content ?? ''));
     for (const pick of report.picks) {
-        if (pick.review?.sentText) pick.isInPrompt = contents.some(content => content.includes(pick.review.sentText));
+        if (pick.isSent && pick.wholeText) pick.isInPrompt = contents.some(content => content.includes(pick.wholeText));
     }
 }
 
@@ -176,7 +175,7 @@ async function keysAlone(report) {
 }
 
 /**
- * Count a report's tokens, once, as the card shows it: what its picks send and the same entries whole, its prompt's
+ * Count a report's tokens, once, as the card shows it: what its picks send and what they hold in all, its prompt's
  * World Info, and what SillyTavern's keys would send. Waits while a reply is under way. When a generation's scan is
  * due, the keys wait for the card to show the report again; the listeners hear only of a change, so a card that draws
  * the report again on each one never asks in a loop.

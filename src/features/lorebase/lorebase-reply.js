@@ -9,13 +9,14 @@
  * lorebase-keys.js) and their vectors from the embedding model set now (§4.4 of InternalProject/Vectfox/plans/
  * executed/lorebook-multi-vector.md, lorebase-vectors.js), and a reply that leaves out selected entries not ready says so, once
  * per chat and again when their number changes. On Fast and Cheap [Jev] Jev rates them, above 100 only a search's 100
- * best, and its picks go whole within the lore budget (§5, lorebase-jev-core.js); on High Accuracy Luna picks, then
- * reviews each pick, all at once. Once the retrieval is done too the picks are held for the World Info scan that
- * follows (lorebase-delivery.js). A turn whose search, pick or review fails goes on without that lore, with a toast
- * (D14). Each reply's outcome goes to the tester (lorebase-tester.js), with what that scan reads.
+ * best (§5, lorebase-jev-core.js); on High Accuracy Luna picks (D18). On both the picks go whole within the lore budget.
+ * Once the retrieval is done too the picks are held for the World Info scan that follows (lorebase-delivery.js). A turn
+ * whose search or pick fails goes on without that lore, with a toast (D14). Each reply's outcome goes to the tester
+ * (lorebase-tester.js), with what that scan reads.
  */
 import { eventSource, event_types } from '../../sillytavern/events.js';
 import { log } from '../../sillytavern/log.js';
+import { counted } from '../../shared/counted.js';
 import { lastGenerationPastCommands } from '../../shared/last-generation.js';
 import { generationPastCommands } from '../../shared/last-generation-core.js';
 import { notifyInvalidModel, notifySetupIncomplete } from '../../shared/model-config-notifier.js';
@@ -24,11 +25,13 @@ import { loadDecidedEntries, renameLoreBookCharacter, renameLoreBookChat } from 
 import { chatBookNames, lockTarget, selectionInUseHere } from './lorebase-chat-books.js';
 import { askOnLoreBase } from './lorebase-connection.js';
 import { askJev } from './lorebase-jev.js';
-import { loreBudgetOf, loreForReplyByJev } from './lorebase-jev-core.js';
+import { loreForReplyByJev } from './lorebase-jev-core.js';
 import { pickLimitOf } from './lorebase-pick-core.js';
 import { holdLoreForNextScan, initializeLoreBaseDelivery } from './lorebase-delivery.js';
 import { readBookKeys } from './lorebase-keys.js';
-import { isReplyGeneration, loreBaseAccuracyOf, loreForReply, leftOutLoreMessage, unreadyEntriesNotice } from './lorebase-reply-core.js';
+import {
+    isReplyGeneration, leftOutLoreMessage, loreBaseAccuracyOf, loreBudgetOf, loreForReply, pickedEntryOf, unreadyEntriesNotice, wholeEntryTokens,
+} from './lorebase-reply-core.js';
 import { sceneText } from './lorebase-scene-core.js';
 import { sceneMessagesFromChat } from './lorebase-scene.js';
 import { selectedUidsOf } from './lorebase-selections-core.js';
@@ -87,10 +90,10 @@ export function initializeLoreBase() {
 /**
  * The books taking part in this reply (D11): those SillyTavern loads with a selection in use here, locked to this chat
  * or character, each with the entries LoreBase decides in that selection that are ready (isEntryReady: their keys,
- * D17, and their vectors from the embedding model set now, §4.4 of lorebook-multi-vector.md), its pinned sections, and
- * its keys by uid; and each such book's count of selected entries left out for not being ready.
+ * D17, and their vectors from the embedding model set now, §4.4 of lorebook-multi-vector.md), and its keys by uid; and
+ * each such book's count of selected entries left out for not being ready.
  * @param {object} settings - VectFox settings
- * @returns {Promise<{books: Array<{bookName: string, entries: object[], pinnedSections: string[], keysByUid: Record<string, string[]>}>,
+ * @returns {Promise<{books: Array<{bookName: string, entries: object[], keysByUid: Record<string, string[]>}>,
  *   unreadyBooks: Array<{bookName: string, count: number}>}>}
  * @throws {Error} When the keys or vectors cannot be read
  */
@@ -100,7 +103,7 @@ async function booksTakingPart(settings) {
         const selection = selectionInUseHere(bookName);
         if (!selectedUidsOf(selection).length) continue;
         const entries = await loadDecidedEntries(bookName, selection);
-        if (entries.length) books.push({ bookName, entries, pinnedSections: selection.pinnedSections });
+        if (entries.length) books.push({ bookName, entries });
     }
     if (!books.length) return { books, unreadyBooks: [] };
     const bookNames = books.map(book => book.bookName);
@@ -132,35 +135,33 @@ function showLeftOutLoreToast(message) {
     globalThis.toastr?.warning(message, 'VectFox — LoreBase left lore out', { timeOut: 30000, extendedTimeOut: 10000 });
 }
 
-const tokensOf = (passages, partNumbers) => partNumbers.reduce((total, number) => total + passages[number - 1].tokens, 0);
-const allPartNumbers = passages => passages.map((_, index) => index + 1);
 // A failed call that regenerating cannot fix: a model the provider does not know, or an embedding setup that cannot run.
 const isConfigurationFailure = failure => failure.error?.kind === 'model_config' || failure.error?.code === 'invalid_model_config';
 
 /** The turn's outcome in the console, and a toast for the lore it left out. */
-function reportReplyLore(lore, seconds) {
+function reportReplyLore(lore, books, seconds) {
     const titles = lore.picks.map(pick => `"${pick.title}"`).join(', ') || 'none';
     log.lifecycle(`LoreBase: picked ${lore.picks.length} of ${lore.contentCount} selected entries in ${seconds.toFixed(1)} s: ${titles}`);
     if (Number.isFinite(lore.search?.poolCount)) {
         log.verbose(`LoreBase: the search kept ${lore.search.poolCount} of ${lore.contentCount} entries for Jev in ${lore.search.seconds.toFixed(1)} s`);
     }
     if (lore.unreadItemCount) log.warn(`LoreBase: the pick named ${lore.unreadItemCount} item(s) not in its table of contents, which were skipped`);
-    for (const { title, uses, passages, sentParts } of lore.reviewedPicks) {
-        log.verbose(`LoreBase: "${title}" uses ${uses}: sends ${sentParts.length} of ${passages.length} parts, `
-            + `about ${tokensOf(passages, sentParts)} of ${tokensOf(passages, allPartNumbers(passages))} tokens`);
+    if (lore.sentPicks.length) {
+        const tokens = lore.sentPicks.reduce((total, pick) => total + wholeEntryTokens(pickedEntryOf(books, pick)), 0);
+        const leftOut = lore.picks.length - lore.sentPicks.length;
+        log.verbose(`LoreBase: sends ${counted(lore.sentPicks.length, 'pick')} whole, about ${tokens} tokens`
+            + (leftOut ? `; the lore budget leaves out ${leftOut} more` : ''));
     }
-    for (const failure of lore.failures) {
-        log.warn(`LoreBase: the ${failure.step}${failure.title ? ` of "${failure.title}"` : ''} failed:`, failure.error ?? failure.detail);
-        if (isConfigurationFailure(failure)) notifyInvalidModel(failure.error.message);
-    }
-    const turnFailures = lore.failures.filter(failure => !isConfigurationFailure(failure));
-    if (turnFailures.length) showLeftOutLoreToast(leftOutLoreMessage(turnFailures, lore.picks.length));
+    if (!lore.failure) return;
+    log.warn('LoreBase: the pick failed:', lore.failure.error ?? lore.failure.detail);
+    if (isConfigurationFailure(lore.failure)) notifyInvalidModel(lore.failure.error.message);
+    else showLeftOutLoreToast(leftOutLoreMessage(lore.failure.detail));
 }
 
 /**
  * A reply's lore on the dropdown's choice (loreBaseAccuracyOf): Jev's picks on Fast and Cheap [Jev] (D16), above 100
- * entries among the search's best, within the lore budget (§5 of lorebook-multi-vector.md), else High Accuracy, Luna's
- * pick of at most the Pick limit and its reviews. null, with the setup notice, when the choice's connection cannot run.
+ * entries among the search's best (§5 of lorebook-multi-vector.md), else High Accuracy, Luna's pick of at most the Pick
+ * limit (D18); on both within the Lore budget. null, with the setup notice, when the choice's connection cannot run.
  * @param {object} settings - VectFox settings
  * @param {{books: object[], scene: string, messages: Array<{name: string, text: string}>}} turn - From openChatTurn
  * @returns {Promise<import('./lorebase-reply-core.js').ReplyLore|null>}
@@ -171,16 +172,17 @@ async function askForReplyLore(settings, { books, scene, messages }) {
         notifySetupIncomplete(LOREBASE, model.problem);
         return null;
     }
+    const loreBudget = loreBudgetOf(settings.lorebase_lore_budget_tokens);
     if (model.isJev) {
         return loreForReplyByJev({
             scene,
             books,
             ask: (state, questions) => askJev(model.jev, state, questions),
             searchPool: contents => searchReplyPool(books, contents, messages, settings),
-            loreBudget: loreBudgetOf(settings.lorebase_lore_budget_tokens),
+            loreBudget,
         });
     }
-    return loreForReply({ scene, books, ask: askOnLoreBase(model.connection), pickLimit: pickLimitOf(settings.lorebase_pick_limit) });
+    return loreForReply({ scene, books, ask: askOnLoreBase(model.connection), pickLimit: pickLimitOf(settings.lorebase_pick_limit), loreBudget });
 }
 
 /**
@@ -213,7 +215,7 @@ async function pickForTurn(settings, turn, { type, isReply }) {
     const lore = await askForReplyLore(settings, turn);
     if (!lore) return null;
     const seconds = (performance.now() - startedAt) / 1000;
-    reportReplyLore(lore, seconds);
+    reportReplyLore(lore, turn.books, seconds);
     recordReplyReport({ lore, books: turn.books, type, accuracy: loreBaseAccuracyOf(settings.lorebase_accuracy), seconds, isReply });
     return lore;
 }
@@ -238,7 +240,7 @@ export async function prepareLoreForReply(type, settings) {
         return await pickForTurn(settings, turn, { type, isReply: true });
     } catch (error) {
         log.error('LoreBase: preparing the lore for this reply failed:', error);
-        showLeftOutLoreToast(leftOutLoreMessage([{ step: 'pick', detail: String(error?.message || error) }], 0));
+        showLeftOutLoreToast(leftOutLoreMessage(String(error?.message || error)));
         return null;
     }
 }

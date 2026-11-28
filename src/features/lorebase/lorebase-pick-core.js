@@ -4,7 +4,7 @@
  * for it (D17), and picks the entries the next reply needs, at most the Pick limit. The prompt is the route trials'
  * toc_focus word for word (InternalProject/Vectfox/tools/lorebase-benchmark/route_trials.py), the limit in place of
  * their 6, with the table of contents at the end of the system prompt as T28's luna_keys_table_in_system asked it, its
- * lines T20's luna_keys lines (segment_trials.py); tests/lorebase-pick-and-review.test.js holds it, at the default
+ * lines T20's luna_keys lines (segment_trials.py); tests/lorebase-pick.test.js holds it, at the default
  * limit, to the trials' own rendering. Pure: no SillyTavern, no network.
  */
 import { chatHead } from './lorebase-scene-core.js';

@@ -1,10 +1,10 @@
 /**
- * The scene LoreBase's pick and review read (plan §5.5 of InternalProject/Vectfox/plans/
+ * The scene LoreBase's pick reads (plan §5.5 of InternalProject/Vectfox/plans/
  * executed/lorebook-semantic-overhaul-passage-index.md): the chat's last 6 messages up to the user's last message, each as
  * "name: text", as the route trials showed them to GPT-6 Luna. Pure: no SillyTavern.
  */
 
-// The pick and the review read the chat's last 6 messages, as in the trials.
+// The pick reads the chat's last 6 messages, as in the trials.
 const SCENE_MESSAGE_COUNT = 6;
 
 /**

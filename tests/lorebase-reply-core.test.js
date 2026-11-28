@@ -1,20 +1,18 @@
 /**
  * LoreBase on a reply, the pure rules (src/features/lorebase/lorebase-reply-core.js, plan §5.6, §5.8 and D8 of
  * InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): which generations get a pick, the books
- * taking part and the entries LoreBase decides in them, the pick with each entry's keys and one review per pick of more
- * than one part sent at once as the route trials sent them, a one-part or template-code pick sent whole with no review
- * (T20), what a failed call leaves out (D14), and the toast that says so; when a reply says it leaves out selected
- * entries that have no keys (D17): once per chat, and again when the books or their counts change; and the choice a
- * lorebase_accuracy value runs (plan §2 of InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md).
+ * taking part and the entries LoreBase decides in them, the pick with each entry's keys as the route trials asked it, its
+ * picks sent whole within the lore budget (D18), what a failed pick leaves out (D14), and the toast that says so; when a
+ * reply says it leaves out selected entries that have no keys (D17): once per chat, and again when the books or their
+ * counts change; the choice a lorebase_accuracy value runs (plan §2 of InternalProject/Vectfox/plans/executed/
+ * lorebook-multi-vector.md), and the Pick limit and Lore budget each choice starts from.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { pickMessages, tableOfContents } from '../src/features/lorebase/lorebase-pick-core.js';
 import {
-    SENT_WHOLE_UNREVIEWED, activeBookNames, decidedEntries, isReplyGeneration, loreBaseAccuracyOf, loreForReply, leftOutLoreMessage,
-    unreadyEntriesNotice,
+    LORE_BUDGET_DEFAULT, LORE_BUDGET_MAX, LORE_BUDGET_MIN, accuracyPresetOf, activeBookNames, decidedEntries, isReplyGeneration,
+    leftOutLoreMessage, loreBaseAccuracyOf, loreBudgetOf, loreForReply, unreadyEntriesNotice, wholeEntryTokens, withinLoreBudget,
 } from '../src/features/lorebase/lorebase-reply-core.js';
-import { reviewMessages } from '../src/features/lorebase/lorebase-review-core.js';
-import { entryPassages } from '../src/features/lorebase/lorebase-splitter.js';
 
 describe('which generations get a pick (D8)', () => {
     it('picks for normal sends, swipes, regenerates and continues', () => {
@@ -96,125 +94,118 @@ describe('the choice a lorebase_accuracy value runs', () => {
     });
 });
 
-describe("a reply's pick and reviews", () => {
+describe('the Pick limit and Lore budget each choice starts from (D18)', () => {
+    it("starts High Accuracy at its T43 Pick limit of 12 and Lore budget of 6,000, and Fast and Cheap [Jev] at the defaults, 6 and 4,000", () => {
+        expect(accuracyPresetOf('high')).toEqual({ pickLimit: 12, loreBudget: 6000 });
+        expect(accuracyPresetOf('fast')).toEqual({ pickLimit: 6, loreBudget: 4000 });
+        expect(accuracyPresetOf('default')).toEqual(accuracyPresetOf('high'));
+        expect(Object.isFrozen(accuracyPresetOf('high'))).toBe(true);
+    });
+});
+
+describe('the lore budget, on both choices', () => {
+    it('is 4,000 tokens by default, and a whole number from 1,000 to 12,000 from its saved value', () => {
+        expect([LORE_BUDGET_DEFAULT, LORE_BUDGET_MIN, LORE_BUDGET_MAX]).toEqual([4000, 1000, 12000]);
+        expect([undefined, '', 'many', null].map(loreBudgetOf)).toEqual([4000, 4000, 4000, 4000]);
+        expect([4500, '6000', 500, 20000, 2750.8].map(loreBudgetOf)).toEqual([4500, 6000, 1000, 12000, 2750]);
+    });
+
+    it('keeps the most needed always, then each next one that fits, skipping one that would pass the budget (T37)', () => {
+        const sizes = { a: 700, b: 2500, c: 400, d: 300 };
+        const keep = (budget, order = ['a', 'b', 'c', 'd']) => withinLoreBudget(order, pick => sizes[pick], budget);
+        expect(keep(1500)).toEqual(['a', 'c', 'd']);
+        expect(keep(600, ['b', 'a', 'c', 'd'])).toEqual(['b']);
+        expect(keep(5000)).toEqual(['a', 'b', 'c', 'd']);
+        expect(keep(1000, [])).toEqual([]);
+    });
+});
+
+describe("a reply's pick and what it sends (D18)", () => {
     const scene = 'Wren: Who keeps the lamp at Vell tonight?';
     const lighthouse = { uid: 0, comment: 'Lighthouse of Vell', content: '[Overview]\nThe lighthouse stands on the north cliff of Vell.\n[Keepers]\nKeeper Orrin tends the lamp each night.\n[History]\nIt was raised after the long storm.' };
     const tidewardens = { uid: 1, comment: 'Tidewardens', content: '[Duties]\nThe tidewardens read the harbor bells.\n[Ranks]\nA warden rises by the bells they read.' };
     const fogSeason = { uid: 4, comment: 'Fog Season', content: '[Season]\nFog closes the strait for a month each spring.\n[Crossings]\nFerries wait at the pier until it lifts.' };
-    const harborAtlas = { bookName: 'Harbor Atlas', entries: [lighthouse, tidewardens], pinnedSections: [] };
-    const wrenJournal = { bookName: 'Wren Journal', entries: [fogSeason], pinnedSections: [] };
+    const harborAtlas = { bookName: 'Harbor Atlas', entries: [lighthouse, tidewardens] };
+    const wrenJournal = { bookName: 'Wren Journal', entries: [fogSeason] };
     const pickItem = (number, why = `why ${number}`) => ({ number, basis: 'named in the chat', certain: true, why, needs: `needs ${number}` });
-    const isPick = request => request.identKeys[0] === 'number';
     const timeout = () => Object.assign(new Error('signal timed out'), { name: 'TimeoutError' });
+    const roomy = { pickLimit: 12, loreBudget: 6000 };
 
-    it('asks the pick at low effort with room for 1500 tokens and 8000 of thinking, then one review per pick at 2000 and 8000, all sent at once', async () => {
-        let releaseReviews;
-        const reviewsHeld = new Promise(resolve => { releaseReviews = resolve; });
-        const ask = vi.fn(async (_messages, request) => {
-            if (isPick(request)) return [pickItem(3, 'fog decides the crossing'), pickItem(1, 'the keeper is asked after')];
-            await reviewsHeld;
-            return [{ entry: 1, uses: 'some', leave_out: [3] }];
-        });
+    it('asks the pick once, at low effort with room for 1500 tokens and 8000 of thinking, and sends its picks whole, most needed first', async () => {
+        const ask = vi.fn(async () => [pickItem(3, 'fog decides the crossing'), pickItem(1, 'the keeper is asked after')]);
         const books = [harborAtlas, wrenJournal];
-        const running = loreForReply({ scene, books, ask, pickLimit: 6 });
-        // Both reviews are asked before either answers.
-        await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(3));
-        releaseReviews();
-        const lore = await running;
+        const lore = await loreForReply({ scene, books, ask, pickLimit: 6, loreBudget: 6000 });
 
-        const contents = tableOfContents(books);
-        expect(ask.mock.calls[0]).toEqual([pickMessages(scene, contents, 6), { maxTokens: 9500, reasoningEffort: 'low', identKeys: ['number'], onUsage: expect.any(Function) }]);
-        const review = { maxTokens: 10000, reasoningEffort: 'low', identKeys: ['entry'] };
-        expect(ask.mock.calls[1]).toEqual([reviewMessages(scene, { title: 'Fog Season', why: 'fog decides the crossing', needs: 'needs 3' }, entryPassages(fogSeason).passages), review]);
-        expect(ask.mock.calls[2]).toEqual([reviewMessages(scene, { title: 'Lighthouse of Vell', why: 'the keeper is asked after', needs: 'needs 1' }, entryPassages(lighthouse).passages), review]);
-
-        expect(entryPassages(lighthouse).passages).toHaveLength(3);
+        expect(ask).toHaveBeenCalledTimes(1);
+        expect(ask.mock.calls[0]).toEqual([pickMessages(scene, tableOfContents(books), 6), { maxTokens: 9500, reasoningEffort: 'low', identKeys: ['number'], onUsage: expect.any(Function) }]);
         expect(lore.contentCount).toBe(3);
         expect(lore.picks.map(pick => pick.title)).toEqual(['Fog Season', 'Lighthouse of Vell']);
-        expect(lore.reviewedPicks.map(({ bookName, uid, uses, sentParts }) => ({ bookName, uid, uses, sentParts }))).toEqual([
-            { bookName: 'Wren Journal', uid: 4, uses: 'some', sentParts: [1, 2] },
-            { bookName: 'Harbor Atlas', uid: 0, uses: 'some', sentParts: [1, 2] },
+        expect(lore.sentPicks).toEqual([
+            { bookName: 'Wren Journal', uid: 4, title: 'Fog Season', hasFrame: false },
+            { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', hasFrame: false },
         ]);
-        expect(lore.failures).toEqual([]);
+        expect(lore.failure).toBeNull();
     });
 
-    it("keeps a pinned section's parts whatever the review leaves out, and sends nothing of an entry the reply uses none of", async () => {
-        const historySection = entryPassages(lighthouse).passages[2].section;
-        const pinned = { ...harborAtlas, pinnedSections: [historySection] };
-        const ask = vi.fn(async (messages, request) => {
-            if (isPick(request)) return [pickItem(1), pickItem(2)];
-            return messages[1].content.includes('Entry 1: Lighthouse of Vell') ? [{ entry: 1, uses: 'some', leave_out: [2, 3] }] : [{ entry: 1, uses: 'none', leave_out: [] }];
-        });
-        const lore = await loreForReply({ scene, books: [pinned], ask, pickLimit: 6 });
-        expect(lore.reviewedPicks.map(({ title, sentParts }) => ({ title, sentParts }))).toEqual([
-            { title: 'Lighthouse of Vell', sentParts: [1, 3] },
-            { title: 'Tidewardens', sentParts: [] },
-        ]);
-        expect(lore.failures).toEqual([]);
+    it("sends the picks within the lore budget by each entry's whole size, and keeps every pick for the tester", async () => {
+        const ask = vi.fn(async () => [pickItem(1), pickItem(3), pickItem(2)]);
+        const books = [harborAtlas, wrenJournal];
+        const [first, second, third] = [lighthouse, fogSeason, tidewardens].map(wholeEntryTokens);
+        expect(second).toBeGreaterThan(third);
+        const lore = await loreForReply({ scene, books, ask, pickLimit: 6, loreBudget: first + third });
+        expect(lore.picks.map(pick => pick.title)).toEqual(['Lighthouse of Vell', 'Fog Season', 'Tidewardens']);
+        expect(lore.sentPicks.map(pick => pick.title)).toEqual(['Lighthouse of Vell', 'Tidewardens']);
+
+        const tight = await loreForReply({ scene, books, ask, pickLimit: 6, loreBudget: first - 1 });
+        expect(tight.sentPicks.map(pick => pick.title)).toEqual(['Lighthouse of Vell']);
     });
 
-    it('sends a one-part pick and one with template code whole, with no review, as T20 sent them', async () => {
-        const ferryTolls = { uid: 5, comment: 'Ferry Tolls', content: 'The ferry costs two copper bits a head.' };
-        const tideTable = { uid: 6, comment: 'Tide Table', content: '[High]\n<% if (tide) { %>The tide is high.<% } %>\n[Low]\nThe flats show at low tide.' };
-        const book = { bookName: 'Harbor Atlas', entries: [ferryTolls, tideTable, tidewardens], pinnedSections: [] };
-        const ask = vi.fn(async (_messages, request) => (isPick(request) ? [pickItem(1), pickItem(2), pickItem(3)] : [{ entry: 1, uses: 'most', leave_out: [2] }]));
-        const lore = await loreForReply({ scene, books: [book], ask, pickLimit: 6 });
-
-        expect(entryPassages(ferryTolls).passages).toHaveLength(1);
-        expect(entryPassages(tideTable).passages.length).toBeGreaterThan(1);
-        // The pick, and one review: Tidewardens'.
-        expect(ask).toHaveBeenCalledTimes(2);
-        expect(ask.mock.calls[1][0][1].content).toContain('Entry 1: Tidewardens');
-        expect(lore.reviewedPicks.map(({ title, uses, sentParts, seconds }) => ({ title, uses, sentParts, seconds }))).toEqual([
-            { title: 'Ferry Tolls', uses: SENT_WHOLE_UNREVIEWED, sentParts: [1], seconds: null },
-            { title: 'Tide Table', uses: SENT_WHOLE_UNREVIEWED, sentParts: entryPassages(tideTable).passages.map((_, index) => index + 1), seconds: null },
-            { title: 'Tidewardens', uses: 'most', sentParts: [1], seconds: expect.any(Number) },
-        ]);
+    it('marks a pick whose entry has wrapper tags, which go into the block as they are', async () => {
+        const wrapped = { uid: 7, comment: 'Vell Lamp', content: '<VellLamp>\nThe lamp burns whale oil.\n</VellLamp>' };
+        const ask = vi.fn(async () => [pickItem(1)]);
+        const lore = await loreForReply({ scene, books: [{ bookName: 'Harbor Atlas', entries: [wrapped] }], ask, ...roomy });
+        expect(lore.sentPicks).toEqual([{ bookName: 'Harbor Atlas', uid: 7, title: 'Vell Lamp', hasFrame: true }]);
     });
 
     it("shows each entry's keys after its title in the pick's table, which ends its system prompt", async () => {
         const keyed = { ...harborAtlas, keysByUid: { 0: ['lighthouse', 'Keeper Orrin'], 1: ['tidewardens', 'harbor bells'] } };
         const ask = vi.fn(async () => []);
-        await loreForReply({ scene, books: [keyed], ask, pickLimit: 6 });
+        await loreForReply({ scene, books: [keyed], ask, ...roomy });
         expect(ask.mock.calls[0][0][0].content.endsWith('\n\n1. Lighthouse of Vell (lighthouse, Keeper Orrin)\n2. Tidewardens (tidewardens, harbor bells)')).toBe(true);
     });
 
-    it('asks the pick for at most the Pick limit, and reviews only the picks within it', async () => {
-        const ask = vi.fn(async (_messages, request) => (isPick(request) ? [pickItem(2), pickItem(1), pickItem(3)] : [{ entry: 1, uses: 'most', leave_out: [] }]));
-        const lore = await loreForReply({ scene, books: [harborAtlas, wrenJournal], ask, pickLimit: 1 });
+    it('asks the pick for at most the Pick limit, and keeps only the picks within it', async () => {
+        const ask = vi.fn(async () => [pickItem(2), pickItem(1), pickItem(3)]);
+        const lore = await loreForReply({ scene, books: [harborAtlas, wrenJournal], ask, pickLimit: 1, loreBudget: 6000 });
         expect(ask.mock.calls[0][0]).toEqual(pickMessages(scene, tableOfContents([harborAtlas, wrenJournal]), 1));
         expect(ask.mock.calls[0][0][1].content).toContain('most needed first, at most 1.');
         expect(lore.picks.map(pick => pick.title)).toEqual(['Tidewardens']);
-        expect(ask).toHaveBeenCalledTimes(2);
-        expect(ask.mock.calls[1][0][1].content).toContain('Entry 1: Tidewardens');
+        expect(lore.sentPicks.map(pick => pick.title)).toEqual(['Tidewardens']);
     });
 
-    it('asks no review when the pick names none', async () => {
+    it('sends nothing when the pick names none', async () => {
         const ask = vi.fn(async () => []);
-        const lore = await loreForReply({ scene, books: [harborAtlas], ask, pickLimit: 6 });
-        expect(ask).toHaveBeenCalledTimes(1);
-        expect(lore).toMatchObject({ picks: [], reviewedPicks: [], failures: [] });
+        const lore = await loreForReply({ scene, books: [harborAtlas], ask, ...roomy });
+        expect(lore).toMatchObject({ picks: [], sentPicks: [], failure: null });
     });
 
-    it('times the pick, and each review on its own, for the tester (§5.10)', async () => {
-        const ask = vi.fn(async (_messages, request) => {
-            await new Promise(resolve => { setTimeout(resolve, isPick(request) ? 40 : 10); });
-            return isPick(request) ? [pickItem(1), pickItem(2)] : [{ entry: 1, uses: 'most', leave_out: [] }];
+    it('times the pick for the tester (§5.10)', async () => {
+        const ask = vi.fn(async () => {
+            await new Promise(resolve => { setTimeout(resolve, 40); });
+            return [pickItem(1), pickItem(2)];
         });
-        const lore = await loreForReply({ scene, books: [harborAtlas], ask, pickLimit: 6 });
+        const lore = await loreForReply({ scene, books: [harborAtlas], ask, ...roomy });
         expect(lore.pickSeconds).toBeGreaterThanOrEqual(0.03);
-        expect(lore.reviewedPicks.map(reviewed => reviewed.seconds)).toEqual([expect.any(Number), expect.any(Number)]);
-        for (const reviewed of lore.reviewedPicks) expect(reviewed.seconds).toBeGreaterThanOrEqual(0.005);
     });
 
-    it('leaves every selected entry out when the pick fails, and asks no review', async () => {
+    it('leaves every selected entry out when the pick fails', async () => {
         const error = timeout();
         const ask = vi.fn(async () => { throw error; });
-        const lore = await loreForReply({ scene, books: [harborAtlas], ask, pickLimit: 6 });
+        const lore = await loreForReply({ scene, books: [harborAtlas], ask, ...roomy });
         expect(ask).toHaveBeenCalledTimes(1);
         expect(lore).toEqual({
-            contentCount: 2, picks: [], unreadItemCount: 0, pickSeconds: expect.any(Number), pickTokens: null, reviewedPicks: [],
-            failures: [{ step: 'pick', detail: 'it did not answer within 30 seconds', error }],
+            contentCount: 2, picks: [], unreadItemCount: 0, pickSeconds: expect.any(Number), pickTokens: null, sentPicks: [],
+            failure: { detail: 'it did not answer within 30 seconds', error },
         });
     });
 
@@ -224,60 +215,29 @@ describe("a reply's pick and reviews", () => {
                 request.onUsage?.(usage);
                 return items;
             });
-            return (await loreForReply({ scene, books: [harborAtlas], ask, pickLimit: 6 })).pickTokens;
+            return (await loreForReply({ scene, books: [harborAtlas], ask, ...roomy })).pickTokens;
         };
         expect(await reported({ prompt_tokens: 15070, cached_tokens: 10141 }, [])).toEqual({ prompt: 15070, cached: 10141 });
         expect(await reported({ prompt_tokens: 15070, cached_tokens: null }, [])).toEqual({ prompt: 15070, cached: null });
         expect(await reported(null, [])).toBeNull();
     });
 
-    it('leaves out only the entry whose review failed, and the other picks go in', async () => {
-        const error = Object.assign(new Error('LoreBase: OpenRouter HTTP 429: Too Many Requests'), { kind: 'http' });
-        const ask = vi.fn(async (messages, request) => {
-            if (isPick(request)) return [pickItem(1), pickItem(2)];
-            if (messages[1].content.includes('Entry 1: Lighthouse of Vell')) throw error;
-            return [{ entry: 1, uses: 'most', leave_out: [] }];
-        });
-        const lore = await loreForReply({ scene, books: [harborAtlas], ask, pickLimit: 6 });
-        expect(lore.reviewedPicks.map(({ title, sentParts }) => ({ title, sentParts }))).toEqual([{ title: 'Tidewardens', sentParts: [1, 2] }]);
-        expect(lore.failures).toEqual([{
-            step: 'review', bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', detail: 'LoreBase: OpenRouter HTTP 429: Too Many Requests', error,
-            seconds: expect.any(Number),
-        }]);
-    });
-
-    it('fails a call whose answer cannot be read: a pick with no entries in it, or a review with no amount for entry 1', async () => {
+    it('fails a pick whose answer cannot be read', async () => {
         const unreadable = Object.assign(new Error('Unable to find record array in LoreBase response.'), { kind: 'parse' });
-        const pickAsk = vi.fn(async () => { throw unreadable; });
-        expect((await loreForReply({ scene, books: [harborAtlas], ask: pickAsk, pickLimit: 6 })).failures)
-            .toEqual([{ step: 'pick', detail: 'its answer could not be read', error: unreadable }]);
-
-        const reviewAsk = vi.fn(async (_messages, request) => (isPick(request) ? [pickItem(2)] : [{ entry: 2, uses: 'most', leave_out: [] }]));
-        const lore = await loreForReply({ scene, books: [harborAtlas], ask: reviewAsk, pickLimit: 6 });
-        expect(lore.reviewedPicks).toEqual([]);
-        expect(lore.failures).toEqual([{ step: 'review', bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', detail: 'its answer could not be read', seconds: expect.any(Number) }]);
+        const ask = vi.fn(async () => { throw unreadable; });
+        expect((await loreForReply({ scene, books: [harborAtlas], ask, ...roomy })).failure)
+            .toEqual({ detail: 'its answer could not be read', error: unreadable });
     });
 });
 
 describe('the toast for lore left out (D14)', () => {
-    const tryAgain = 'Regenerate the message to try again.';
-
-    it('says a failed pick sends none of the selected entries', () => {
-        expect(leftOutLoreMessage([{ step: 'pick', detail: 'it did not answer within 30 seconds' }], 0)).toBe(
-            `LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. ${tryAgain} Details: it did not answer within 30 seconds`);
-    });
-
-    it("names a failed review's entry, and says whether the other picks go in", () => {
-        expect(leftOutLoreMessage([{ step: 'review', title: 'Tidewardens', detail: 'its answer could not be read' }], 3)).toBe(
-            `LoreBase could not review its pick "Tidewardens", so it is left out of this reply while the other picks go in. ${tryAgain} Details: its answer could not be read`);
-        const both = [{ step: 'review', title: 'Tidewardens', detail: 'HTTP 429' }, { step: 'review', title: 'Fog Season', detail: 'HTTP 502' }];
-        expect(leftOutLoreMessage(both, 2)).toBe(
-            `LoreBase could not review 2 of its picks ("Tidewardens", "Fog Season"), so they are left out of this reply. ${tryAgain} Details: HTTP 429`);
+    it('says a failed pick sends none of the selected entries, and that regenerating tries again', () => {
+        expect(leftOutLoreMessage('it did not answer within 30 seconds')).toBe(
+            'LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. Regenerate the message to try again. Details: it did not answer within 30 seconds');
     });
 
     it("keeps the provider's own error to 320 characters", () => {
-        const message = leftOutLoreMessage([{ step: 'pick', detail: 'x'.repeat(400) }], 0);
-        expect(message.endsWith(`Details: ${'x'.repeat(320)}`)).toBe(true);
+        expect(leftOutLoreMessage('x'.repeat(400)).endsWith(`Details: ${'x'.repeat(320)}`)).toBe(true);
     });
 });
 

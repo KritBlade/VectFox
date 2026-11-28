@@ -1,6 +1,6 @@
 /**
  * The `loreBase` group's writes (W4 of InternalProject/Vectfox/plans/public-api-writes.md, §4.1): a selection's
- * entries, pins and locks, a new, renamed and deleted selection, one entry's keys set or written anew by LoreBase's
+ * entries and locks, a new, renamed and deleted selection, one entry's keys set or written anew by LoreBase's
  * model, and LoreBase's writing of what selected entries lack. Each asks the `lorebase` group's question once for an
  * extension, a delete and the writing every time; each is refused before anything is asked for what it cannot change,
  * and again once the question is answered, as a run or the selection screen may have come meanwhile; and
@@ -75,7 +75,6 @@ vi.mock('../src/features/lorebase/index.js', async () => {
         loreSelectionsOf: books.loreSelectionsOf,
         newLoreSelection: books.newLoreSelection,
         renameLoreSelection: books.renameLoreSelection,
-        setLoreBookPins: books.setLoreBookPins,
         setLoreBookSelection: books.setLoreBookSelection,
         setLoreSelectionLock: books.setLoreSelectionLock,
         selectedUidsOf: (await import('../src/features/lorebase/lorebase-selections-core.js')).selectedUidsOf,
@@ -131,7 +130,7 @@ vi.mock('../src/sillytavern/popup.js', () => ({
 }));
 
 const BOOK = 'Harbor Atlas';
-const GROUP_QUESTION = 'Lore Organizer wants to change your LoreBase selections, pins, locks and keys.';
+const GROUP_QUESTION = 'Lore Organizer wants to change your LoreBase selections, locks and keys.';
 
 /** The book as SillyTavern loads it, and its record with two selections, the first locked to a chat. */
 function harborBook() {
@@ -146,8 +145,8 @@ function harborBook() {
     host.extensionSettings.vectfox.lorebase_books = {
         [BOOK]: {
             selections: [
-                { id: 'first', name: BOOK, selectedEntries: ['0'], pinnedSections: [], lockedToChatIds: ['Mara - 2026-11-20'], lockedToCharacterAvatars: [] },
-                { id: 'night', name: 'Night watch', selectedEntries: ['1-2'], pinnedSections: ['Tides'], lockedToChatIds: [], lockedToCharacterAvatars: ['Mara.png'] },
+                { id: 'first', name: BOOK, selectedEntries: ['0'], lockedToChatIds: ['Mara - 2026-11-20'], lockedToCharacterAvatars: [] },
+                { id: 'night', name: 'Night watch', selectedEntries: ['1-2'], lockedToChatIds: [], lockedToCharacterAvatars: ['Mara.png'] },
             ],
         },
     };
@@ -203,7 +202,7 @@ afterEach(() => {
     vi.clearAllMocks();
 });
 
-describe("a selection's entries, pins and locks", () => {
+describe("a selection's entries and locks", () => {
     it("asks the lorebase question once for an extension, then sets a selection's entries as uid runs and prunes the vectors no selection holds", async () => {
         const { api, log } = await readyApi();
 
@@ -223,14 +222,13 @@ describe("a selection's entries, pins and locks", () => {
         expect(log.lifecycle).toHaveBeenCalledWith(`VectFox public API: Lore Organizer set selection night of lorebook "${BOOK}" to 3 entries`);
     });
 
-    it('sets the pins, trimmed and each once, and locks a selection to a chat, taking that lock off the others, or unlocks it from a character', async () => {
+    it('locks a selection to a chat, taking that lock off the others, or unlocks it from a character', async () => {
         const { api } = await readyApi();
 
-        expect(await api.loreBase.setPins(owned({ selectionId: 'first', sectionNames: [' Secrets ', 'Secrets', 'Keepers'] }))).toEqual({ ok: true });
         expect(await api.loreBase.setLock(owned({ selectionId: 'night', chatFileName: 'Mara - 2026-11-20', isLocked: true }))).toEqual({ ok: true });
         expect(await api.loreBase.setLock(owned({ selectionId: 'night', characterAvatar: 'Mara.png', isLocked: false }))).toEqual({ ok: true });
 
-        expect(selectionOf('first')).toMatchObject({ pinnedSections: ['Secrets', 'Keepers'], lockedToChatIds: [] });
+        expect(selectionOf('first')).toMatchObject({ lockedToChatIds: [] });
         expect(selectionOf('night')).toMatchObject({ lockedToChatIds: ['Mara - 2026-11-20'], lockedToCharacterAvatars: [] });
         expect(host.questions).toHaveLength(1);
     });
@@ -240,11 +238,11 @@ describe("a selection's entries, pins and locks", () => {
         host.answer = false;
 
         const denied = await api.loreBase.setSelection(owned({ selectionId: 'night', entries: [] }));
-        const deniedAgain = await api.loreBase.setPins(owned({ selectionId: 'night', sectionNames: [] }));
+        const deniedAgain = await api.loreBase.setLock(owned({ selectionId: 'night', chatFileName: 'Mara - 2026-11-20', isLocked: true }));
 
         expect([denied, deniedAgain]).toEqual([{ ok: false, reason: 'declined' }, { ok: false, reason: 'declined' }]);
         expect(host.questions).toHaveLength(1);
-        expect(selectionOf('night')).toMatchObject({ selectedEntries: ['1-2'], pinnedSections: ['Tides'] });
+        expect(selectionOf('night')).toMatchObject({ selectedEntries: ['1-2'], lockedToChatIds: [] });
     });
 
     it('answers no-book, no-selection, no-entry and entry-changed before asking, changing nothing', async () => {
@@ -255,7 +253,7 @@ describe("a selection's entries, pins and locks", () => {
             await api.loreBase.setSelection(owned({ selectionId: 'gone', entries: [] })),
             await api.loreBase.setSelection(owned({ selectionId: 'night', entries: [lighthouse, { uid: 9, title: 'Ferry' }] })),
             await api.loreBase.setSelection(owned({ selectionId: 'night', entries: [{ uid: 1, title: 'Tide wardens' }] })),
-            await api.loreBase.setPins(owned({ bookName: 'Tide Tables', selectionId: 'first', sectionNames: [] })),
+            await api.loreBase.setLock(owned({ bookName: 'Tide Tables', selectionId: 'first', chatFileName: 'Mara - 2026-11-20', isLocked: true })),
         ];
 
         expect(answers.map(answer => answer.reason)).toEqual(['no-book', 'no-selection', 'no-entry', 'entry-changed', 'no-selection']);
@@ -291,13 +289,13 @@ describe("a selection's entries, pins and locks", () => {
         expect(await shown).toEqual({ ok: false, reason: 'busy' });
 
         host.screenBook = null;
-        const pins = api.loreBase.setPins(owned({ owner: 'Tide Sorter', selectionId: 'night', sectionNames: ['Secrets'] }));
+        const lock = api.loreBase.setLock(owned({ owner: 'Tide Sorter', selectionId: 'night', chatFileName: 'Mara - 2026-11-20', isLocked: true }));
         await settle();
         const night = selectionOf('night');
         recordOf(BOOK).selections.splice(1, 1);
         host.questions[1].answer(true);
-        expect(await pins).toEqual({ ok: false, reason: 'no-selection' });
-        expect(night).toMatchObject({ selectedEntries: ['1-2'], pinnedSections: ['Tides'] });
+        expect(await lock).toEqual({ ok: false, reason: 'no-selection' });
+        expect(night).toMatchObject({ selectedEntries: ['1-2'], lockedToChatIds: [] });
         expect(host.questions.map(question => question.text[0])).toEqual([GROUP_QUESTION, GROUP_QUESTION.replace('Lore Organizer', 'Tide Sorter')]);
         expect(host.prunes).toEqual([]);
     });
@@ -317,7 +315,7 @@ describe("a selection's entries, pins and locks", () => {
 });
 
 describe('a new, renamed or deleted selection', () => {
-    it('makes a copy of the selection named, its entries and pins but no lock, and on a book with no record its first, named after it', async () => {
+    it('makes a copy of the selection named, its entries but no lock, and on a book with no record its first, named after it', async () => {
         const { api } = await readyApi();
         host.books['Tide Tables'] = { entries: { 0: { uid: 0, comment: 'High water', content: 'Twice a day.' } } };
 
@@ -327,7 +325,7 @@ describe('a new, renamed or deleted selection', () => {
         expect(copy).toEqual({ ok: true, selectionId: expect.any(String), name: 'Harbor Atlas 2' });
         expect(first).toEqual({ ok: true, selectionId: expect.any(String), name: 'Tide Tables' });
         expect([copy, first].every(Object.isFrozen)).toBe(true);
-        expect(selectionOf(copy.selectionId)).toMatchObject({ selectedEntries: ['1-2'], pinnedSections: ['Tides'], lockedToChatIds: [], lockedToCharacterAvatars: [] });
+        expect(selectionOf(copy.selectionId)).toMatchObject({ selectedEntries: ['1-2'], lockedToChatIds: [], lockedToCharacterAvatars: [] });
         expect(recordOf('Tide Tables').selections).toEqual([expect.objectContaining({ id: first.selectionId, selectedEntries: [] })]);
         expect(await api.loreBase.newSelection(owned({ fromSelectionId: 'gone' }))).toEqual({ ok: false, reason: 'no-selection' });
     });
@@ -362,7 +360,7 @@ describe('a new, renamed or deleted selection', () => {
         harborBook();
         host.answer = false;
         const cancelled = await api.loreBase.deleteSelection(owned({ selectionId: 'night' }));
-        await api.loreBase.setPins(owned({ selectionId: 'night', sectionNames: [] }));
+        await api.loreBase.setLock(owned({ selectionId: 'night', chatFileName: 'Mara - 2026-11-20', isLocked: true }));
         const afterDeny = await api.loreBase.deleteSelection(owned({ selectionId: 'night' }));
 
         expect([last, cancelled, afterDeny].map(answer => answer.reason)).toEqual(['last-selection', 'declined', 'declined']);
@@ -499,7 +497,7 @@ describe('writing what selected entries lack', () => {
         host.pending = missingOf();
         host.answer = false;
         const cancelled = await api.loreBase.writeMissing({ owner: 'Lore Organizer', bookNames: [BOOK] });
-        const denied = await api.loreBase.setPins(owned({ selectionId: 'night', sectionNames: [] }));
+        const denied = await api.loreBase.setLock(owned({ selectionId: 'night', chatFileName: 'Mara - 2026-11-20', isLocked: true }));
         const afterDeny = await api.loreBase.writeMissing({ owner: 'Lore Organizer', bookNames: [BOOK] });
 
         host.answer = null;
@@ -563,7 +561,6 @@ describe('a write that cannot be right', () => {
             ['setSelection', owned({ selectionId: 'night', entries: [{ uid: '0', title: 'Lighthouse' }] })],
             ['setSelection', owned({ selectionId: 'night', entries: [{ uid: -1, title: 'Lighthouse' }] })],
             ['setSelection', owned({ selectionId: 'night', entries: [{ uid: 0 }] })],
-            ['setPins', owned({ selectionId: 'night', sectionNames: 'Tides' })], ['setPins', owned({ selectionId: 'night', sectionNames: ['Tides\nSecrets'] })],
             ['setLock', owned({ selectionId: 'night', isLocked: true })],
             ['setLock', owned({ selectionId: 'night', chatFileName: 'Mara - 2026-11-20', characterAvatar: 'Mara.png', isLocked: true })],
             ['setLock', owned({ selectionId: 'night', chatFileName: '', isLocked: true })],

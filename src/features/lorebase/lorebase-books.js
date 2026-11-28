@@ -1,8 +1,7 @@
 /**
  * What VectFox keeps per lorebook for LoreBase (plan §5.2, §5.4, and §3.7 of InternalProject/Vectfox/plans/
  * executed/vectfox-multi-collection-per-chat.md): the book's selections, each with the entries the user selected for LoreBase to
- * decide, the section names whose parts are kept whenever their entry is picked (pins, D10), and the chats and
- * characters it is locked to (D11), each character by its avatar file name; and the entries the book held when the
+ * decide and the chats and characters it is locked to (D11), each character by its avatar file name; and the entries the book held when the
  * selection screen last opened it, so a later one shows as new. Both kinds of entries are kept short, as uid runs
  * (lorebase-uid-runs-core.js). A chat uses one selection of a book at a time, the one
  * locked to it, else the one locked to its character (selectionInUse), and locking a selection takes that lock off the
@@ -48,7 +47,7 @@ function saveLoreBookRecords(...bookNames) {
 }
 
 /**
- * A book's record, or null when the user never selected, pinned, locked or opened anything in it. Reading writes
+ * A book's record, or null when the user never selected, locked or opened anything in it. Reading writes
  * nothing: each reply reads the records of the books it loads. `seenEntries` is missing until the selection screen
  * first opens the book.
  * @param {string} bookName
@@ -211,7 +210,7 @@ export function ensureLoreSelection(bookName) {
 }
 
 /**
- * New selection: a copy of one of the book's selections, its selected entries and pinned sections but none of its locks,
+ * New selection: a copy of one of the book's selections, its selected entries but none of its locks,
  * named by numberedName from the book's name ("Harbor Atlas 2"); on a book with none and no selection named, its first,
  * named after it with nothing selected (ensureLoreSelection).
  * @param {string} bookName
@@ -227,7 +226,6 @@ export function newLoreSelection(bookName, sourceSelectionId) {
     const selection = {
         ...emptySelection(newTimeId(selections.map(item => item.id)), numberedName(bookName, selections.map(item => item.name))),
         selectedEntries: [...source.selectedEntries],
-        pinnedSections: [...source.pinnedSections],
     };
     selections.push(selection);
     saveLoreBookRecords(bookName);
@@ -249,7 +247,7 @@ export function renameLoreSelection(bookName, selectionId, name) {
 }
 
 /**
- * Delete one of a book's selections, with its selected entries, pinned sections and locks; the vectors of the entries
+ * Delete one of a book's selections, with its selected entries and locks; the vectors of the entries
  * no other selection holds go with the book's next prune (pruneBookVectors). A book's last selection stays: Remove from
  * LoreBase removes the book.
  * @param {string} bookName
@@ -273,17 +271,6 @@ export function deleteLoreSelection(bookName, selectionId) {
  */
 export function setLoreBookSelection(bookName, selectionId, entryUids) {
     getLoreSelection(bookName, selectionId).selectedEntries = uidRunsOf(entryUids);
-    saveLoreBookRecords(bookName);
-}
-
-/**
- * Set a selection's section names whose parts are kept whenever their entry is picked, whatever its review says (D10).
- * @param {string} bookName
- * @param {string} selectionId
- * @param {Iterable<string>} sectionNames
- */
-export function setLoreBookPins(bookName, selectionId, sectionNames) {
-    getLoreSelection(bookName, selectionId).pinnedSections = [...new Set([...sectionNames].map(name => String(name).trim()).filter(Boolean))];
     saveLoreBookRecords(bookName);
 }
 

@@ -1,7 +1,7 @@
 /**
  * The `loreBase` group of the `VectFox` object (§3.1 and §4.1 of InternalProject/Vectfox/plans/public-api-writes.md):
  * every lorebook with a LoreBase record and its selections, one book's entries with where their keys and vectors
- * stand, and the writes of the `lorebase` group: a selection's entries, pins and locks, a new, renamed or deleted
+ * stand, and the writes of the `lorebase` group: a selection's entries and locks, a new, renamed or deleted
  * selection, one entry's keys, and LoreBase's writing of what selected entries lack. Each write waits on the user's
  * answer (public-api-questions-core.js), then goes through the route VectFox's own pages take for the same change. An
  * entry is named by its uid and its title, as readBook gives them, so an entry whose uid SillyTavern gave to another
@@ -17,7 +17,7 @@ import {
     BOTH_KINDS, KEYS, deleteLoreSelectionWithVectors, deleteSelectionLines, editedKeys, entryTitle, hasSillyTavernBook, isLoreBaseBackend,
     isLoreBaseWriting, kindsLacking, loadBookEntries, loreBookRecords, loreSelectionsOf, missingCountsOf, newLoreSelection, pruneBookVectors,
     readBookEntryStates, regenerateKeys, renameLoreSelection, saveEditedKeys, selectedEntriesNotReady, selectedUidsOf, selectionInUseHere,
-    selectionScreenBookName, setLoreBookPins, setLoreBookSelection, setLoreSelectionLock, writeMissing, writingProblem,
+    selectionScreenBookName, setLoreBookSelection, setLoreSelectionLock, writeMissing, writingProblem,
 } from '../lorebase/index.js';
 import {
     PUBLIC_API_REASONS, loreBookAnswer, loreBooksAnswer, newSelectionAnswer, refusal, requestObjectOf, storedKeysAnswer, writeMissingAnswer,
@@ -151,7 +151,7 @@ function namedEntriesRefusalOf(bookEntries, named) {
  * @param {() => object} parts.readSettings - VectFox settings, the store itself
  * @param {{mayWrite: (owner: string, groupId: string) => Promise<boolean>,
  *   mayRunAfterAsking: (owner: string, groupId: string, question: object) => Promise<boolean>}} parts.writeQuestions
- * @returns {{listBooks: Function, readBook: Function, setSelection: Function, setPins: Function, setLock: Function,
+ * @returns {{listBooks: Function, readBook: Function, setSelection: Function, setLock: Function,
  *   newSelection: Function, renameSelection: Function, deleteSelection: Function, setKeys: Function,
  *   regenerateKeys: Function, writeMissing: Function}}
  */
@@ -295,32 +295,6 @@ export function createLoreBaseGroup({ isReady, readSettings, writeQuestions }) {
     }
 
     /**
-     * `loreBase.setPins()`: sets the section names whose parts a selection keeps whenever their entry is picked, after
-     * the group's answer.
-     * @param {{owner: string, bookName: string, selectionId: string, sectionNames: string[]}} request
-     * @returns {Promise<Readonly<object>>} `{ ok: true }`, or a refusal (writeRefusalOf, writeOnAnswer)
-     * @throws {TypeError} When the request cannot be right, as a rejection
-     */
-    async function setPins(request) {
-        const call = 'VectFox.loreBase.setPins()';
-        const { owner, bookName, selectionId, sectionNames } = requestObjectOf(request, call, '{ owner, bookName, selectionId, sectionNames }');
-        writeOwnerOf(owner, call);
-        bookNameOf(bookName, call);
-        selectionIdOf(selectionId, call);
-        const pinned = oneLineNamesOf(sectionNames, call, 'sectionNames');
-        return writeOnAnswer({
-            owner,
-            what: `setPins of lorebook "${bookName}"`,
-            refusalOf: () => writeRefusalOf({ bookName, selectionId }),
-            run: async () => {
-                setLoreBookPins(bookName, selectionId, pinned);
-                log.lifecycle(`VectFox public API: ${owner} set the pins of selection ${selectionId} of lorebook "${bookName}"`);
-                return writtenAnswer();
-            },
-        });
-    }
-
-    /**
      * `loreBase.setLock()`: locks a selection to a chat or a character, which takes that lock off the book's other
      * selections, or unlocks it, after the group's answer, as the selection screen's lock switches do.
      * @param {{owner: string, bookName: string, selectionId: string, chatFileName?: string, characterAvatar?: string,
@@ -350,7 +324,7 @@ export function createLoreBaseGroup({ isReady, readSettings, writeQuestions }) {
     }
 
     /**
-     * `loreBase.newSelection()`: a copy of one of the book's selections, its entries and pins but none of its locks, or
+     * `loreBase.newSelection()`: a copy of one of the book's selections, its entries but none of its locks, or
      * on a book with none its first, named after the book with nothing selected, after the group's answer. Locked
      * nowhere: setLock puts it in use.
      * @param {{owner: string, bookName: string, fromSelectionId?: string}} request - fromSelectionId: the selection to
@@ -402,7 +376,7 @@ export function createLoreBaseGroup({ isReady, readSettings, writeQuestions }) {
     }
 
     /**
-     * `loreBase.deleteSelection()`: deletes a selection with its entries, pins and locks, and the vectors of the
+     * `loreBase.deleteSelection()`: deletes a selection with its entries and locks, and the vectors of the
      * entries no other selection holds, after a question every time in the selection delete's own words; a Deny of the
      * `lorebase` group answers `declined` with no question. A book's last selection stays: Remove from LoreBase removes
      * the book.
@@ -567,7 +541,7 @@ export function createLoreBaseGroup({ isReady, readSettings, writeQuestions }) {
     }
 
     return {
-        listBooks, readBook, setSelection, setPins, setLock, newSelection, renameSelection, deleteSelection, setKeys,
+        listBooks, readBook, setSelection, setLock, newSelection, renameSelection, deleteSelection, setKeys,
         regenerateKeys: regenerateEntryKeys, writeMissing: writeMissingOf,
     };
 }

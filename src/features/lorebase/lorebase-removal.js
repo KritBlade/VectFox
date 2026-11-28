@@ -3,7 +3,7 @@
  * one confirm and removal the Database Browser's lorebook row and the WorldInfo page's book row both run as Remove, so
  * both name and delete the same, and the WorldInfo page's Unlink runs too. The confirm names what the book holds now
  * (loreBookHoldings, removalConfirmLines) and whether SillyTavern still has it, and opens on Cancel; then its vectors,
- * its keys and its record go, with its selected entries, pinned sections and locks (removeLoreBook). Remove leaves the
+ * its keys and its record go, with its selected entries and locks (removeLoreBook). Remove leaves the
  * book where SillyTavern loads it. Unlink's confirm says it deletes all of that too and names the open chat's lists it
  * takes the book out of, the chat's books added through LoreBase, the character's Additional Lorebooks, the global list
  * and the chat's Chat Lorebook, which it does once LoreBase holds nothing of the book (unlinkLoreBookFromChat). Each page
@@ -46,7 +46,7 @@ export async function removeLoreBookAfterConfirm(bookName, settings, { shouldUnl
 }
 
 /**
- * Delete one selection of a book with its selected entries, pinned sections and locks (deleteLoreSelection), and on
+ * Delete one selection of a book with its selected entries and locks (deleteLoreSelection), and on
  * Qdrant the vectors of the entries no other selection holds (pruneBookVectors). The book's keys stay, for the entries
  * its other selections hold or may turn on again; the book itself stays in LoreBase. What deleteLoreSelectionAfterConfirm
  * runs once confirmed, and the public API's deleteSelection once its own question, in these words, is answered.

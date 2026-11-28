@@ -1,15 +1,14 @@
 /**
- * LoreBase on a reply, the pure rules (plan §5.6, §5.8 and D8 of InternalProject/Vectfox/plans/
+ * LoreBase on a reply, the pure rules (plan §5.6, §5.8, D8 and D18 of InternalProject/Vectfox/plans/
  * executed/lorebook-semantic-overhaul-passage-index.md): which generations it serves, the books taking part and the entries it
- * decides in them, the pick and one review per pick, all sent at once on a call the caller supplies and each timed for
- * the tester (§5.10), the toast for a turn that left lore out (D14), and when a reply says it leaves out selected entries
- * that have no keys (D17). Pure: no SillyTavern, no network.
+ * decides in them, the pick on a call the caller supplies, timed for the tester (§5.10), its picks sent whole within the
+ * lore budget, the Pick limit and Lore budget each Accuracy choice starts from, the toast for a turn that left lore out
+ * (D14), and when a reply says it leaves out selected entries that have no keys (D17). Pure: no SillyTavern, no network.
  */
 import { counted } from '../../shared/counted.js';
 import { isQuietToLoud } from '../../shared/last-generation-core.js';
 import { ACTIVATE_DECORATOR, DONT_ACTIVATE_DECORATOR, activationDecoratorOf } from './lorebase-decorators-core.js';
-import { pickMessages, readPicks, tableOfContents } from './lorebase-pick-core.js';
-import { hasTemplateCode, partsToSend, readReview, reviewMessages } from './lorebase-review-core.js';
+import { PICK_LIMIT_DEFAULT, PICK_LIMIT_MAX, pickMessages, readPicks, tableOfContents } from './lorebase-pick-core.js';
 import { selectedUidsOf } from './lorebase-selections-core.js';
 import { entryPassages } from './lorebase-splitter.js';
 
@@ -17,20 +16,36 @@ import { entryPassages } from './lorebase-splitter.js';
 // Never impersonate: the pick's prompt (the reply answers the user's last message) was never tested on it.
 const REPLY_GENERATION_TYPES = new Set(['normal', 'swipe', 'regenerate', 'continue']);
 
-// The trials' requests (route_trials.py): room for each answer, and room for a thinking model to reason before it.
+// The trials' requests (route_trials.py): room for the answer, and room for a thinking model to reason before it.
 export const THINKING_TOKEN_ALLOWANCE = 8000;
 const PICK_MAX_TOKENS = 1500 + THINKING_TOKEN_ALLOWANCE;
-const REVIEW_MAX_TOKENS = 2000 + THINKING_TOKEN_ALLOWANCE;
-// The pick and every review run at low reasoning effort (D6).
+// The pick runs at low reasoning effort (D6); T43 measured that its answer at effort none loses lore.
 const REASONING_EFFORT = 'low';
 /**
  * The lorebase_accuracy values (plan §2 of InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md): Fast and Cheap
- * [Jev], the default, Jev in place of Luna's pick and reviews (D16); and High Accuracy, Luna's pick and reviews.
+ * [Jev], the default, Jev in place of Luna's pick (D16); and High Accuracy, Luna's pick (D18).
  */
 export const FAST_AND_CHEAP = 'fast';
 const HIGH_ACCURACY = 'high';
 
-/** A call that has not answered by then fails (§5.8). The trials' slowest pick took 4.8 seconds, their slowest review 9.3. */
+/** The Lore budget on the WorldInfo page, the most tokens a reply's picks send (Q4 of lorebook-multi-vector.md): 4,000 by default, and its bounds. */
+export const LORE_BUDGET_DEFAULT = 4000;
+export const LORE_BUDGET_MIN = 1000;
+export const LORE_BUDGET_MAX = 12000;
+// High Accuracy's Lore budget, T43's: a ceiling its picks rarely reach, so it seldom leaves one out.
+const HIGH_ACCURACY_LORE_BUDGET = 6000;
+
+/**
+ * The Pick limit and Lore budget each Accuracy choice starts from, set when the user picks it in the dropdown, which
+ * they may move after (D18): High Accuracy's those T43 measured, Fast and Cheap [Jev]'s the defaults, which it was
+ * measured at. Fast and Cheap [Jev] reads no Pick limit; its own is put back so High Accuracy's never stays behind it.
+ */
+const ACCURACY_PRESETS = Object.freeze({
+    [FAST_AND_CHEAP]: Object.freeze({ pickLimit: PICK_LIMIT_DEFAULT, loreBudget: LORE_BUDGET_DEFAULT }),
+    [HIGH_ACCURACY]: Object.freeze({ pickLimit: PICK_LIMIT_MAX, loreBudget: HIGH_ACCURACY_LORE_BUDGET }),
+});
+
+/** A call that has not answered by then fails (§5.8). The trials' slowest pick took 4.8 seconds. */
 export const CALL_TIMEOUT_MS = 30000;
 
 const UNREADABLE_ANSWER = 'its answer could not be read';
@@ -127,6 +142,79 @@ export function loreBaseAccuracyOf(value) {
 }
 
 /**
+ * The Pick limit and Lore budget an Accuracy choice starts from (ACCURACY_PRESETS), for the value as it runs
+ * (loreBaseAccuracyOf).
+ * @param {unknown} value - A lorebase_accuracy value
+ * @returns {{pickLimit: number, loreBudget: number}}
+ */
+export function accuracyPresetOf(value) {
+    return ACCURACY_PRESETS[loreBaseAccuracyOf(value)];
+}
+
+/**
+ * The Lore budget from its saved value: a whole number of tokens from the least to the most, or the default for a
+ * setting that holds no number.
+ * @param {unknown} value - The lorebase_lore_budget_tokens setting
+ * @returns {number}
+ */
+export function loreBudgetOf(value) {
+    const tokens = Number.parseInt(value, 10);
+    return Number.isFinite(tokens) ? Math.min(LORE_BUDGET_MAX, Math.max(LORE_BUDGET_MIN, tokens)) : LORE_BUDGET_DEFAULT;
+}
+
+/**
+ * The picks that go in within the lore budget (T37's budgeted_entries), on both choices: in the order given, most
+ * needed first, the first always, and each next one when it keeps the lore within the budget, one that would pass it
+ * skipped and the next tried.
+ * @template {object} Pick
+ * @param {Pick[]} picks - Most needed first
+ * @param {(pick: Pick) => number} tokensOf - A pick's tokens, as it goes whole
+ * @param {number} budget - The lore budget, in those tokens
+ * @returns {Pick[]}
+ */
+export function withinLoreBudget(picks, tokensOf, budget) {
+    const kept = [];
+    let tokens = 0;
+    for (const pick of picks) {
+        const size = tokensOf(pick);
+        if (kept.length && tokens + size > budget) continue;
+        kept.push(pick);
+        tokens += size;
+    }
+    return kept;
+}
+
+/**
+ * A picked entry in the books taking part.
+ * @param {Array<{bookName: string, entries: object[]}>} books
+ * @param {{bookName: string, uid: number}} pick
+ * @returns {object}
+ */
+export function pickedEntryOf(books, pick) {
+    return books.find(book => book.bookName === pick.bookName).entries.find(entry => entry.uid === pick.uid);
+}
+
+/**
+ * An entry's tokens as it goes whole, the splitter's count of its parts: what the lore budget is filled by.
+ * @param {{content?: string}} entry
+ * @returns {number}
+ */
+export function wholeEntryTokens(entry) {
+    return entryPassages(entry).passages.reduce((total, passage) => total + passage.tokens, 0);
+}
+
+/**
+ * A pick as it goes in, whole: its entry, and whether the entry has wrapper tags, for its place in the block.
+ * @param {{bookName: string, uid: number, title: string}} pick
+ * @param {Array<{bookName: string, entries: object[]}>} books - The books taking part
+ * @returns {{bookName: string, uid: number, title: string, hasFrame: boolean}}
+ */
+export function sentPickOf(pick, books) {
+    const { frame } = entryPassages(pickedEntryOf(books, pick));
+    return { bookName: pick.bookName, uid: pick.uid, title: pick.title, hasFrame: Boolean(frame) };
+}
+
+/**
  * What a failed call's toast says went wrong: the call's own error, except for a call that did not answer in time or
  * an answer with nothing to read.
  * @param {unknown} error
@@ -140,46 +228,11 @@ export function callFailureDetail(error) {
 
 const secondsSince = startedAt => (performance.now() - startedAt) / 1000;
 
-/** A pick sent whole with no review: its `uses`, which the tester shows as not reviewed. */
-export const SENT_WHOLE_UNREVIEWED = 'whole';
-
-/**
- * Whether a pick goes whole with no review (T20's luna_keys+one_part_whole): the review could only keep or drop it
- * whole, as it is one part, or has template code, which is sent whole (D9).
- * @param {{content?: string}} entry
- * @param {object[]} passages - The entry's parts, from entryPassages
- * @returns {boolean}
- */
-export function isSentWholeUnreviewed(entry, passages) {
-    return passages.length === 1 || hasTemplateCode(entry.content);
-}
-
-async function reviewPick(pick, { scene, books, ask }) {
-    const book = books.find(candidate => candidate.bookName === pick.bookName);
-    const entry = book.entries.find(candidate => candidate.uid === pick.uid);
-    const { frame, passages } = entryPassages(entry);
-    if (isSentWholeUnreviewed(entry, passages)) {
-        const sentParts = passages.map((_, index) => index + 1);
-        return { reviewedPick: { bookName: pick.bookName, uid: pick.uid, title: pick.title, uses: SENT_WHOLE_UNREVIEWED, frame, passages, sentParts, seconds: null } };
-    }
-    const failure = { step: 'review', bookName: pick.bookName, uid: pick.uid, title: pick.title };
-    const startedAt = performance.now();
-    try {
-        const items = await ask(reviewMessages(scene, pick, passages), { maxTokens: REVIEW_MAX_TOKENS, reasoningEffort: REASONING_EFFORT, identKeys: ['entry'] });
-        const seconds = secondsSince(startedAt);
-        const review = readReview(items, passages.length);
-        if (!review) return { failure: { ...failure, detail: UNREADABLE_ANSWER, seconds } };
-        const sentParts = partsToSend(passages, review, book.pinnedSections);
-        return { reviewedPick: { bookName: pick.bookName, uid: pick.uid, title: pick.title, uses: review.uses, frame, passages, sentParts, seconds } };
-    } catch (error) {
-        return { failure: { ...failure, detail: callFailureDetail(error), error, seconds: secondsSince(startedAt) } };
-    }
-}
-
 /**
  * @typedef {object} ReplyLore
  * @property {number} contentCount - Entries in the table of contents the pick read
- * @property {object[]} picks - From readPicks, most needed first
+ * @property {object[]} picks - Most needed first: on High Accuracy Luna's, from readPicks, those the lore budget left
+ *   out among them; on Fast and Cheap [Jev] Jev's, from jevPicks, all within the budget
  * @property {number} unreadItemCount - Items of the pick's answer that named no entry of the table
  * @property {number|null} pickSeconds - How long the pick took to answer, or to fail; null when it was not asked, as
  *   when Fast and Cheap [Jev]'s search failed or found nothing
@@ -190,31 +243,29 @@ async function reviewPick(pick, { scene, books, ask }) {
  *   search before Jev: the most entries Jev is asked about, how many the search kept, null when the entries were no
  *   more than the seats and nothing was searched, and how long it took (§5 of lorebook-multi-vector.md); absent on
  *   High Accuracy
- * @property {Array<{bookName: string, uid: number, title: string, uses: string, frame: object|null, passages: object[],
- *   sentParts: number[], seconds: number|null}>} reviewedPicks - Each pick whose review was read, with the numbers of
- *   the parts it sends: none when the review says the reply uses none of the entry; and how long its review took; and
- *   each pick sent whole with no review (isSentWholeUnreviewed), its uses SENT_WHOLE_UNREVIEWED and its seconds null
- * @property {Array<{step: string, bookName?: string, uid?: number, title?: string, detail: string, error?: unknown,
- *   seconds?: number}>} failures - The failed pick, or each failed review with its entry and how long it took; `error`
+ * @property {Array<{bookName: string, uid: number, title: string, hasFrame: boolean, jevChance?: number}>} sentPicks -
+ *   The picks that go in, each whole, most needed first, within the lore budget (sentPickOf); on Fast and Cheap [Jev]
+ *   each with Jev's chance of yes, for the reply lore list
+ * @property {{detail: string, error?: unknown}|null} failure - The failed pick, which sends no lore, or null; `error`
  *   is what the call threw, and an answer that could not be read has none
  */
 
 /**
- * The lore for one reply on High Accuracy: the pick of at most `pickLimit` entries over the table of contents of the
- * books taking part, then one review per pick of more than one part, all sent at once, each at low reasoning effort, a
- * one-part pick or one with template code sent whole with no review. A failed pick leaves every selected entry out,
- * and a failed review leaves out only its own entry (D14).
+ * The lore for one reply on High Accuracy (D18): the pick of at most `pickLimit` entries over the table of contents of
+ * the books taking part, at low reasoning effort, its picks sent whole, most needed first, within the lore budget
+ * (withinLoreBudget). A failed pick leaves every selected entry out (D14).
  * @param {object} turn
  * @param {string} turn.scene - From sceneText
- * @param {Array<{bookName: string, entries: object[], pinnedSections: string[], keysByUid?: Record<string, string[]>}>} turn.books -
- *   The books taking part, in book order, each with the entries LoreBase decides in it (decidedEntries) and their keys
+ * @param {Array<{bookName: string, entries: object[], keysByUid?: Record<string, string[]>}>} turn.books - The books
+ *   taking part, in book order, each with the entries LoreBase decides in it (decidedEntries) and their keys
  * @param {(messages: Array<{role: string, content: string}>, request: {maxTokens: number, reasoningEffort: string,
  *   identKeys: string[]}) => Promise<unknown[]>} turn.ask - Sends one call and returns its answer's entries, as
  *   parseJsonArrayFromLlm reads them; throws when the call fails
  * @param {number} turn.pickLimit - The most entries the pick names, from pickLimitOf
+ * @param {number} turn.loreBudget - In tokens, from loreBudgetOf
  * @returns {Promise<ReplyLore>}
  */
-export async function loreForReply({ scene, books, ask, pickLimit }) {
+export async function loreForReply({ scene, books, ask, pickLimit, loreBudget }) {
     const contents = tableOfContents(books);
     let picked;
     let pickTokens = null;
@@ -228,38 +279,31 @@ export async function loreForReply({ scene, books, ask, pickLimit }) {
     } catch (error) {
         return {
             contentCount: contents.length, picks: [], unreadItemCount: 0, pickSeconds: secondsSince(pickStartedAt), pickTokens,
-            reviewedPicks: [], failures: [{ step: 'pick', detail: callFailureDetail(error), error }],
+            sentPicks: [], failure: { detail: callFailureDetail(error), error },
         };
     }
     const pickSeconds = secondsSince(pickStartedAt);
-    const reviews = await Promise.all(picked.picks.map(pick => reviewPick(pick, { scene, books, ask })));
+    const sent = withinLoreBudget(picked.picks, pick => wholeEntryTokens(pickedEntryOf(books, pick)), loreBudget);
     return {
         contentCount: contents.length,
         picks: picked.picks,
         unreadItemCount: picked.unreadItemCount,
         pickSeconds,
         pickTokens,
-        reviewedPicks: reviews.filter(review => review.reviewedPick).map(review => review.reviewedPick),
-        failures: reviews.filter(review => review.failure).map(review => review.failure),
+        sentPicks: sent.map(pick => sentPickOf(pick, books)),
+        failure: null,
     };
 }
 
 /**
- * The toast for a turn that left lore out (D14, §5.8): what failed, what the reply goes on without, and that
- * regenerating the message tries again.
- * @param {Array<{step: string, title?: string, detail: string}>} failures - The failed pick, or the failed reviews; at least one
- * @param {number} pickCount - How many entries the pick named
+ * The toast for a turn that left lore out because its pick failed (D14, §5.8): what the reply goes on without, and
+ * that regenerating the message tries again.
+ * @param {string} detail - What failed, from callFailureDetail
  * @returns {string}
  */
-export function leftOutLoreMessage(failures, pickCount) {
-    const details = `Regenerate the message to try again. Details: ${failures[0].detail.slice(0, DETAIL_CHARACTERS)}`;
-    if (failures[0].step === 'pick') {
-        return `LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. ${details}`;
-    }
-    const titles = failures.map(failure => `"${failure.title}"`).join(', ');
-    const subject = failures.length === 1 ? `its pick ${titles}, so it is` : `${failures.length} of its picks (${titles}), so they are`;
-    const others = pickCount > failures.length ? ' while the other picks go in' : '';
-    return `LoreBase could not review ${subject} left out of this reply${others}. ${details}`;
+export function leftOutLoreMessage(detail) {
+    return 'LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. '
+        + `Regenerate the message to try again. Details: ${detail.slice(0, DETAIL_CHARACTERS)}`;
 }
 
 /** The toast for selected entries a reply leaves out because they have no keys or vectors yet, with where to write them. */

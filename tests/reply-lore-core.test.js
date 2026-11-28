@@ -11,11 +11,11 @@ const titleOf = entry => entry.comment || `entry ${entry.uid}`;
 // The scan's block carried by Harbor Atlas's entry 0 holds that pick and one of Keeper Notes'.
 const picksCarriedBy = entry => (entry.world === 'Harbor Atlas' && entry.uid === 0
     ? [
-        { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', isWhole: false },
-        { bookName: 'Keeper Notes', uid: 7, title: "Oil's Store", isWhole: true, jevChance: 0.82 },
+        { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell' },
+        { bookName: 'Keeper Notes', uid: 7, title: "Oil's Store", jevChance: 0.82 },
     ]
     : null);
-const sillyTavern = (uid, title) => ({ uid, title, source: SILLYTAVERN_SOURCE, isWhole: true, jevChance: null, activation: null });
+const sillyTavern = (uid, title) => ({ uid, title, source: SILLYTAVERN_SOURCE, jevChance: null, activation: null });
 
 describe('replyLoreBooks', () => {
     it("lists a LoreBase block as its picks, each under its own book, and every other entry as SillyTavern's own, in the scan's order", () => {
@@ -29,11 +29,11 @@ describe('replyLoreBooks', () => {
             {
                 bookName: 'Harbor Atlas',
                 entries: [
-                    { uid: 0, title: 'Lighthouse of Vell', source: LOREBASE_SOURCE, isWhole: false, jevChance: null, activation: null },
+                    { uid: 0, title: 'Lighthouse of Vell', source: LOREBASE_SOURCE, jevChance: null, activation: null },
                     sillyTavern(2, 'entry 2'),
                 ],
             },
-            { bookName: 'Keeper Notes', entries: [{ uid: 7, title: "Oil's Store", source: LOREBASE_SOURCE, isWhole: true, jevChance: 0.82, activation: null }] },
+            { bookName: 'Keeper Notes', entries: [{ uid: 7, title: "Oil's Store", source: LOREBASE_SOURCE, jevChance: 0.82, activation: null }] },
         ]);
     });
 

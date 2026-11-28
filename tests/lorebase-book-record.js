@@ -4,9 +4,9 @@
 import { uidRunsOf } from '../src/features/lorebase/lorebase-uid-runs-core.js';
 
 export function oneSelectionRecord({
-    selectedUids = [], pinnedSections = [], lockedToChatIds = [], lockedToCharacterAvatars = [], seenEntries, id = 'first', name = 'First',
+    selectedUids = [], lockedToChatIds = [], lockedToCharacterAvatars = [], seenEntries, id = 'first', name = 'First',
 } = {}) {
-    const record = { selections: [{ id, name, selectedEntries: uidRunsOf(selectedUids), pinnedSections, lockedToChatIds, lockedToCharacterAvatars }] };
+    const record = { selections: [{ id, name, selectedEntries: uidRunsOf(selectedUids), lockedToChatIds, lockedToCharacterAvatars }] };
     if (seenEntries) record.seenEntries = seenEntries;
     return record;
 }

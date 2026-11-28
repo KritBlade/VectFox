@@ -18,7 +18,7 @@ import { textPreview } from '../../shared/text-preview.js';
  * own calls.
  */
 export const PUBLIC_WRITE_GROUPS = Object.freeze([
-    Object.freeze({ id: 'lorebase', label: 'LoreBase', changes: 'your LoreBase selections, pins, locks and keys' }),
+    Object.freeze({ id: 'lorebase', label: 'LoreBase', changes: 'your LoreBase selections, locks and keys' }),
     Object.freeze({ id: 'entitylore', label: 'Entity-Lore', changes: 'your Entity-Lore characters and their entries' }),
     Object.freeze({ id: 'eventbase', label: 'EventBase', changes: 'your EventBase events' }),
 ]);

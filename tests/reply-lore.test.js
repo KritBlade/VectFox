@@ -66,7 +66,7 @@ const SCAN = [
 beforeEach(() => {
     emit('chat_id_changed');
     vi.clearAllMocks();
-    host.carried = new Map([['Harbor Atlas.0', [{ bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', isWhole: true }]]]);
+    host.carried = new Map([['Harbor Atlas.0', [{ bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', jevChance: null }]]]);
     host.activations = new Map();
 });
 
@@ -118,10 +118,10 @@ describe('the latest reply', () => {
         expect(stopReadingActivations).toHaveBeenCalledTimes(2);
     });
 
-    it("shows what brought each entry in: Jev's chance or High Accuracy's parts, SillyTavern's keyword, keywords and logic, or rule, and the loop after the first", async () => {
+    it("shows what brought each entry in: Jev's chance on a pick of Fast and Cheap [Jev], SillyTavern's keyword, keywords and logic, or rule, and the loop after the first", async () => {
         host.carried = new Map([['Harbor Atlas.0', [
-            { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', isWhole: true, jevChance: 0.823 },
-            { bookName: 'Harbor Atlas', uid: 5, title: 'Lantern Room', isWhole: false, jevChance: null },
+            { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', jevChance: 0.823 },
+            { bookName: 'Harbor Atlas', uid: 5, title: 'Lantern Room', jevChance: null },
         ]]]);
         host.activations = new Map([
             ['Tide Tables.3', { primaryKey: ' spring tide ', loop: 1 }],
@@ -140,7 +140,7 @@ describe('the latest reply', () => {
         ]);
         expect((await shown()).details).toEqual([
             "Lighthouse of Vell | Jev's chance: 82% | LoreBase",
-            'Lantern Room | Only the parts the reply needed | LoreBase',
+            'Lantern Room |  | LoreBase',
             'Spring tides | Keyword: spring tide | SillyTavern',
             'Neap tides | Keywords: neap AND ANY moon, quarter | SillyTavern, Loop 2',
             'Background | Constant | SillyTavern',

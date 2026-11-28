@@ -108,7 +108,7 @@ const deleted = () => host.calls.filter(call => call.action === 'delete');
 
 function selectEntries(entries, uids = entries.map(entry => String(entry.uid))) {
     host.books[BOOK] = { entries: Object.fromEntries(entries.map(entry => [entry.uid, entry])) };
-    host.settings.vectfox.lorebase_books = { [BOOK]: oneSelectionRecord({ selectedUids: uids, pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [] }) };
+    host.settings.vectfox.lorebase_books = { [BOOK]: oneSelectionRecord({ selectedUids: uids, lockedToChatIds: [], lockedToCharacterAvatars: [] }) };
 }
 
 beforeEach(async () => {
@@ -368,7 +368,7 @@ describe('deleting vectors', () => {
         await vectors.writeBookVectors(BOOK, [lighthouse, buoy], [lighthouse, buoy], SETTINGS);
         selectEntries([lighthouse, buoy], ['3']);
         host.settings.vectfox.lorebase_books[BOOK].selections.push({
-            id: 'night', name: 'Night watch', selectedEntries: ['4'], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [],
+            id: 'night', name: 'Night watch', selectedEntries: ['4'], lockedToChatIds: [], lockedToCharacterAvatars: [],
         });
         host.calls = [];
         await vectors.pruneBookVectors(BOOK, SETTINGS);

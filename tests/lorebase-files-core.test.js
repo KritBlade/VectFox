@@ -214,7 +214,7 @@ describe("the Database Browser's words", () => {
 describe("Remove from LoreBase's words, the same on both pages, and Unlink's", () => {
     const TENANT = 'vf_lorebase_qdrant_rook_harbor_atlas_19qag9zxydm';
     const holdingsOf = fields => ({
-        bookName: BOOK, selectionCount: 1, selectedCount: 313, pinnedCount: 2, chatLockCount: 1, characterLockCount: 0, keyCount: 313,
+        bookName: BOOK, selectionCount: 1, selectedCount: 313, chatLockCount: 1, characterLockCount: 0, keyCount: 313,
         tenants: [{ collection: 'vf_lorebase_rook', tenant: TENANT, pointCount: 504 }], ...fields,
     });
     const sentencesOf = lines => lines.flatMap(line => [line.text, line.name]).filter(Boolean);
@@ -223,7 +223,7 @@ describe("Remove from LoreBase's words, the same on both pages, and Unlink's", (
         expect(sentencesOf(files.removalConfirmLines(holdingsOf()))).toEqual([
             'Remove ALL of this lorebook from LoreBase?',
             'Lorebook:', BOOK,
-            'Selection:', '313 selected entries and 2 pinned sections',
+            'Selection:', '313 selected entries',
             'Locked to:', '1 chat',
             'Keys:', 'the keys of 313 entries, those edited by hand included',
             'Vectors:', '504 parts',
@@ -239,7 +239,7 @@ describe("Remove from LoreBase's words, the same on both pages, and Unlink's", (
         ] });
         expect(sentencesOf(files.removalConfirmLines(spread))).toContain('534 parts in 2 collections');
 
-        const blank = holdingsOf({ selectedCount: 18, pinnedCount: 0, chatLockCount: 0, characterLockCount: 1, keyCount: 0, tenants: [] });
+        const blank = holdingsOf({ selectedCount: 18, chatLockCount: 0, characterLockCount: 1, keyCount: 0, tenants: [] });
         expect(sentencesOf(files.removalConfirmLines(blank))).toEqual([
             'Remove ALL of this lorebook from LoreBase?',
             'Lorebook:', BOOK,
@@ -258,16 +258,16 @@ describe("Remove from LoreBase's words, the same on both pages, and Unlink's", (
         expect(lines.filter(line => line.status)).toEqual([lines[0]]);
     });
 
-    it("counts a book's selections once it has more than one, with the entries and pins they hold and every lock on them, and says in green where one is deleted", () => {
+    it("counts a book's selections once it has more than one, with the entries they hold and every lock on them, and says in green where one is deleted", () => {
         const several = holdingsOf({ selectionCount: 3, chatLockCount: 2, characterLockCount: 1 });
         const lines = files.removalConfirmLines(several);
         expect(lines[1]).toEqual({ text: 'To delete one selection only, use Choose entries on the WorldInfo page.', status: 'success' });
         expect(sentencesOf(lines).slice(4, 8))
-            .toEqual(['Selections:', '3 selections, 313 selected entries, and 2 pinned sections', 'Locked to:', '2 chats and 1 character']);
+            .toEqual(['Selections:', '3 selections and 313 selected entries', 'Locked to:', '2 chats and 1 character']);
     });
 
     it('names a record with nothing selected, and every lock it holds', () => {
-        const unselected = holdingsOf({ selectedCount: 0, pinnedCount: 0, chatLockCount: 2, characterLockCount: 1 });
+        const unselected = holdingsOf({ selectedCount: 0, chatLockCount: 2, characterLockCount: 1 });
         expect(sentencesOf(files.removalConfirmLines(unselected)).slice(3, 7)).toEqual(['Selection:', 'none', 'Locked to:', '2 chats and 1 character']);
     });
 
@@ -281,7 +281,7 @@ describe("Remove from LoreBase's words, the same on both pages, and Unlink's", (
             question,
             'Lorebook:', BOOK,
             'Unlinked from:', "the global list every chat loads, this character's Additional Lorebooks, and this chat's Chat Lorebook",
-            'Selections:', '2 selections, 313 selected entries, and 2 pinned sections',
+            'Selections:', '2 selections and 313 selected entries',
             'Locked to:', '1 chat',
             'Keys:', 'the keys of 313 entries, those edited by hand included',
             'Vectors:', '504 parts',
@@ -299,7 +299,7 @@ describe("Remove from LoreBase's words, the same on both pages, and Unlink's", (
         expect(sentencesOf(files.removalConfirmLines(holdingsOf(), links, missing))).toContain(
             'SillyTavern no longer has this lorebook. Export its keys and vectors in the Database Browser first to keep a copy.',
         );
-        const blank = holdingsOf({ selectedCount: 0, pinnedCount: 0, keyCount: 0, tenants: [] });
+        const blank = holdingsOf({ selectedCount: 0, keyCount: 0, tenants: [] });
         expect(sentencesOf(files.removalConfirmLines(blank, links, missing))).toEqual([
             'Unlink this lorebook? Unlinking also deletes ALL of it from LoreBase: its vectors, keys, selections and locks.',
             'Lorebook:', BOOK,

@@ -1,7 +1,7 @@
 /**
  * LoreBase's book record (plan §5.4 of InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md, and
  * §3.7 of vectfox-multi-collection-per-chat.md): a book's selections, each with the entries selected for LoreBase to
- * decide, the pinned section names and the locks, and the entries the book held when the selection screen last opened
+ * decide and the locks, and the entries the book held when the selection screen last opened
  * it, in one settings record per book; making, copying, renaming and deleting selections; one selection of a book per
  * chat and per character; the book's selected entries LoreBase decides, read against the book as SillyTavern loads it;
  * whether SillyTavern has a book, by its list of books; each save of a book's selections noting that book as changed,
@@ -22,7 +22,7 @@ const { noteLoreBookChanged } = await import('../src/features/lorebase/lorebase-
 const {
     cleanUpLoreBookLocks, deleteLoreBookRecord, deleteLoreSelection, ensureLoreSelection, getLoreBook, getLoreSelection, hasSillyTavernBook,
     loadDecidedEntries, loreBookRecordCounts, loreBookRecords, loreSelectionsOf, newLoreSelection, onLoreBookChatLocksMoved, renameLoreBookCharacter,
-    renameLoreBookChat, renameLoreSelection, selectedLoreBookNames, selectionInUse, setLoreBookPins, setLoreBookSeenEntries, setLoreBookSelection,
+    renameLoreBookChat, renameLoreSelection, selectedLoreBookNames, selectionInUse, setLoreBookSeenEntries, setLoreBookSelection,
     setLoreSelectionLock,
 } = await import('../src/features/lorebase/lorebase-books.js');
 
@@ -79,19 +79,18 @@ describe("a book's decided entries", () => {
 });
 
 describe('the book record', () => {
-    it("keeps a selection's entries, pins and locks in the book's one settings record", () => {
+    it("keeps a selection's entries and locks in the book's one settings record", () => {
         const id = firstOf(BOOK);
         setLoreBookSelection(BOOK, id, [1, '2', 2]);
-        setLoreBookPins(BOOK, id, ['SEALED KNOWLEDGE', ' ', 'SEALED KNOWLEDGE']);
         setLoreSelectionLock(BOOK, id, { chatId: 'chat-1' }, true);
 
         expect(getLoreBook(BOOK)).toEqual({ selections: [{
-            id, name: BOOK, selectedEntries: ['1-2'], pinnedSections: ['SEALED KNOWLEDGE'], lockedToChatIds: ['chat-1'], lockedToCharacterAvatars: [],
+            id, name: BOOK, selectedEntries: ['1-2'], lockedToChatIds: ['chat-1'], lockedToCharacterAvatars: [],
         }] });
         expect(selectionInUse(BOOK, { chatId: 'chat-1' })?.id).toBe(id);
         expect(selectionInUse(BOOK, { chatId: 'chat-2', characterAvatar: 'keeper-orrin.png' })).toBeNull();
         expect(Object.keys(extension_settings.vectfox)).toEqual(['lorebase_books']);
-        expect(saveSettingsDebounced).toHaveBeenCalledTimes(4);
+        expect(saveSettingsDebounced).toHaveBeenCalledTimes(3);
     });
 
     it('has no record for a book nothing was selected in, and unlocks what it locked', () => {
@@ -191,14 +190,13 @@ describe('the book record', () => {
     it('notes the book of each save of its selections as changed, seen entries left out, for the books card and the public API', () => {
         const id = firstOf(BOOK);
         setLoreBookSelection(BOOK, id, ['1']);
-        setLoreBookPins(BOOK, id, ['RUMORS']);
         setLoreSelectionLock(BOOK, id, { chatId: 'Harbor Night' }, true);
         const night = newLoreSelection(BOOK, id);
         renameLoreSelection(BOOK, night.id, 'Night watch');
         deleteLoreSelection(BOOK, night.id);
         firstOf('Tide Tables');
         deleteLoreBookRecord('Tide Tables');
-        expect(notedBooks()).toEqual([BOOK, BOOK, BOOK, BOOK, BOOK, BOOK, BOOK, 'Tide Tables', 'Tide Tables']);
+        expect(notedBooks()).toEqual([BOOK, BOOK, BOOK, BOOK, BOOK, BOOK, 'Tide Tables', 'Tide Tables']);
 
         vi.mocked(noteLoreBookChanged).mockClear();
         setLoreBookSeenEntries(BOOK, [0, 1]);
@@ -245,20 +243,19 @@ describe('the book record', () => {
 describe("a book's selections", () => {
     it('makes the first one with nothing selected, named after the book, once', () => {
         const first = ensureLoreSelection(BOOK);
-        expect(first).toMatchObject({ name: BOOK, selectedEntries: [], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [] });
+        expect(first).toMatchObject({ name: BOOK, selectedEntries: [], lockedToChatIds: [], lockedToCharacterAvatars: [] });
         expect(ensureLoreSelection(BOOK)).toBe(first);
         expect(loreSelectionsOf(BOOK)).toHaveLength(1);
         expect(saveSettingsDebounced).toHaveBeenCalledTimes(1);
     });
 
-    it('copies one with New selection: its entries and pins, none of its locks, under the next number of the book', () => {
+    it('copies one with New selection: its entries, none of its locks, under the next number of the book', () => {
         const id = firstOf(BOOK);
         setLoreBookSelection(BOOK, id, ['1', '2']);
-        setLoreBookPins(BOOK, id, ['RUMORS']);
         setLoreSelectionLock(BOOK, id, { chatId: 'Harbor Night' }, true);
 
         const second = newLoreSelection(BOOK, id);
-        expect(second).toMatchObject({ name: 'Harbor Lore 2', selectedEntries: ['1-2'], pinnedSections: ['RUMORS'], lockedToChatIds: [], lockedToCharacterAvatars: [] });
+        expect(second).toEqual({ id: second.id, name: 'Harbor Lore 2', selectedEntries: ['1-2'], lockedToChatIds: [], lockedToCharacterAvatars: [] });
         expect(second.id).not.toBe(id);
         // The copy is its own: changing it leaves the one it came from.
         setLoreBookSelection(BOOK, second.id, ['3']);
@@ -271,7 +268,7 @@ describe("a book's selections", () => {
         expect(() => newLoreSelection(BOOK, 'gone')).toThrow(`LoreBase has no selection "gone" of lorebook "${BOOK}".`);
         expect(getLoreBook(BOOK)).toBeNull();
         const first = newLoreSelection(BOOK, null);
-        expect(first).toMatchObject({ name: BOOK, selectedEntries: [], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [] });
+        expect(first).toMatchObject({ name: BOOK, selectedEntries: [], lockedToChatIds: [], lockedToCharacterAvatars: [] });
         expect(loreSelectionsOf(BOOK)).toEqual([first]);
 
         setLoreBookSelection(BOOK, first.id, ['4']);
@@ -289,7 +286,7 @@ describe("a book's selections", () => {
         expect(getLoreSelection(BOOK, id).name).toBe('Arc one');
     });
 
-    it("deletes one with its entries, pins and locks, and keeps a book's last", () => {
+    it("deletes one with its entries and locks, and keeps a book's last", () => {
         const id = firstOf(BOOK);
         const second = newLoreSelection(BOOK, id);
         setLoreSelectionLock(BOOK, second.id, { chatId: 'Harbor Night' }, true);

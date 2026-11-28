@@ -1,12 +1,12 @@
 /**
  * LoreBase's selection screen (plan §5.2 of InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md):
  * a dialog of its own where the user chooses a lorebook's entries for LoreBase to decide, reads any entry whole in a
- * dialog over it, locks the selection it shows to the open chat or its character (D11), and pins section names (D10). It
+ * dialog over it, and locks the selection it shows to the open chat or its character (D11). It
  * edits one of the book's selections (§3.7 of InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md): the
  * one named, else the one in use here, else the book's first, made when it has none. Its list changes which one it edits, not which is
  * in use; New selection copies the one shown and puts the copy in use here, Rename renames it, and Delete, once
  * confirmed, deletes it with the vectors no other selection holds, the WorldInfo row's trash's one delete
- * (deleteLoreSelectionAfterConfirm), a book's last selection staying. Its lock switches and pins are the shown selection's. Every
+ * (deleteLoreSelectionAfterConfirm), a book's last selection staying. Its lock switches are the shown selection's. Every
  * control saves as it changes, as GUI-DNA asks. Turning entries on only selects them: once the screen closes while LoreBase is
  * on, it asks to write the keys and vectors the selected entries lack (D17, §4.3 of InternalProject/Vectfox/plans/
  * executed/lorebook-multi-vector.md), under the progress panel, and turns LoreBase off when they are not written and no entry is
@@ -32,7 +32,7 @@ import { loadWorldInfo, world_names } from '../../sillytavern/world-info.js';
 import { bindGeneBehaviours } from '../../shared/gui-dna/gene-behaviours.js';
 import {
     decidedCountOf, ensureLoreSelection, getLoreBook, getLoreSelection, loreBookRecordCounts, loreSelectionsOf, renameLoreSelection,
-    setLoreBookPins, setLoreBookSeenEntries, setLoreBookSelection, setLoreSelectionLock,
+    setLoreBookSeenEntries, setLoreBookSelection, setLoreSelectionLock,
 } from './lorebase-books.js';
 import { chatBookLocks, chatBookNames, lockTarget, newLoreSelectionHere, selectionInUseHere, whereFor } from './lorebase-chat-books.js';
 import { deleteLoreSelectionAfterConfirm } from './lorebase-removal.js';
@@ -49,15 +49,14 @@ import { isSelectionLockedTo, selectedUidsOf, unionOfSelections } from './loreba
 import { isLoreBaseBackend, isLoreBaseSwitchedOn, turnLoreBaseOff } from './lorebase-switch.js';
 import { onVectorStateChange, pruneBookVectors, readBookVectors, vectorStateOf } from './lorebase-vectors.js';
 import {
-    bookChoices, canToggleRow, categoryList, entryReadiness, entrySectionNames, filterRows, invertTicks, isDecidedRow, liveSelection,
-    pinnableSections, selectionAfterBulk, selectionAfterCategory, selectionFooter, selectionRows, seenEntriesOf, tickAllMatching, tickRange,
-    BADGES,
+    bookChoices, canToggleRow, categoryList, entryReadiness, filterRows, invertTicks, isDecidedRow, liveSelection, selectionAfterBulk,
+    selectionAfterCategory, selectionFooter, selectionRows, seenEntriesOf, tickAllMatching, tickRange, BADGES,
 } from './lorebase-selection-core.js';
 import {
     NEWNESS_CHOICES, SELECTION_IDS as ids, bookFailedMarkup, bookOptions, categoryRowsMarkup, entriesFooterMarkup,
     entryDetailLines, entryRowMarkup, entryTextMarkup, keysEditorLines, keysEditorMarkup, lockNoticeMarkup, noLorebookMarkup,
-    noMatchingEntriesMarkup, noTitleNoticeMarkup, pinsMarkup, readinessSummaryText, renameSelectionFormMarkup, selectionOptions,
-    selectionScreenMarkup, summaryText,
+    noMatchingEntriesMarkup, noTitleNoticeMarkup, readinessSummaryText, renameSelectionFormMarkup, selectionOptions, selectionScreenMarkup,
+    summaryText,
 } from './lorebase-selection-markup.js';
 
 const PAGE_SIZE = 100;
@@ -244,7 +243,6 @@ function renderSelectionList(root, session) {
 }
 
 function renderSelectionSummary(root, session) {
-    byId(root, ids.pins).innerHTML = pinsMarkup(pinnableSections(session.book, shownSelectionOf(session), session.sectionNamesOf));
     renderSummaryText(root, session);
     byId(root, ids.book).innerHTML = bookOptions(currentChoices(session), session.bookName).join('');
     renderSelectionList(root, session);
@@ -437,7 +435,7 @@ async function editKeys(session, uid) {
 
 /**
  * Read a book and show it on one of its selections: the one named, else the one in use here, else its first, made when
- * it has none; its entries, categories, pins, locks and footer.
+ * it has none; its entries, categories, locks and footer.
  * @param {HTMLElement} root
  * @param {object} session
  * @param {string} bookName
@@ -492,12 +490,6 @@ async function showBook(root, session, bookName, selectionId = null) {
     session.book = book;
     session.entryByUid = new Map(Object.values(book.entries ?? {}).map(entry => [String(entry.uid), entry]));
     session.rows = selectionRows(book, { selectedUids: selectedUidsOf(selection), seenEntries });
-    const sectionNames = new Map();
-    session.sectionNamesOf = entry => {
-        const key = `${entry.uid}\u0000${entry.content ?? ''}`;
-        if (!sectionNames.has(key)) sectionNames.set(key, entrySectionNames(entry));
-        return sectionNames.get(key);
-    };
     setLoreBookSeenEntries(bookName, seenEntriesOf(book));
     renderLocks(root, session);
     renderCategories(root, session);
@@ -627,9 +619,6 @@ function bindScreen(root, session) {
             renderLocks(root, session);
             renderSummaryText(root, session);
             renderSelectionList(root, session);
-        } else if (target.matches('[data-lorebase-pin]') && session.selectionId) {
-            const pinned = [...root.querySelectorAll('[data-lorebase-pin]')].filter(pin => pin.checked).map(pin => pin.dataset.lorebasePin);
-            setLoreBookPins(session.bookName, session.selectionId, pinned);
         } else if ([ids.size, ids.readiness, ids.badge, ids.newness].includes(target.id) && session.book) {
             session.shownLimit = PAGE_SIZE;
             renderEntries(root, session);
@@ -677,7 +666,7 @@ export async function openLoreBaseSelection({ bookName = '', selectionId = null 
         decidedCounts,
         bookName: first, selectionId: null, book: null, rows: [], entryByUid: new Map(), ticked: new Set(), anchorUid: null, shownCategory: null,
         shownLimit: PAGE_SIZE,
-        searchTimer: null, sectionNamesOf: entrySectionNames, shownReadiness: new Map(), keyReadProblem: '', otherTakingPartCount: null,
+        searchTimer: null, shownReadiness: new Map(), keyReadProblem: '', otherTakingPartCount: null,
         booksWithChosenLocks: new Set(), booksWithChangedSelection: new Set(),
     };
     bindGeneBehaviours(root);

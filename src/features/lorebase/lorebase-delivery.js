@@ -58,10 +58,11 @@ function makeScanListenerLast() {
 /**
  * Hold a reply's picks for the scan that follows, or hold none. Each interceptor run replaces what the last one held,
  * and makes the scan listener the last again, after any listener added since.
- * @param {{reviewedPicks: object[]}|null} lore - From loreForReply, or null for a generation that gets no pick
+ * @param {{sentPicks: object[]}|null} lore - From loreForReply or loreForReplyByJev, or null for a generation that gets
+ *   no pick
  */
 export function holdLoreForNextScan(lore) {
-    const deliveries = lore ? scanDeliveries(lore.reviewedPicks) : null;
+    const deliveries = lore ? scanDeliveries(lore.sentPicks) : null;
     heldLore = deliveries?.size ? { chatId: getCurrentChatId() ?? null, deliveries } : null;
     holdCount += 1;
     isScanDue = true;
@@ -165,7 +166,7 @@ async function armLoadedScan(loaded) {
  * LoreBase's picks in the block an entry the last scan activated carries, most needed first; null for an entry that
  * carries none, one of SillyTavern's own.
  * @param {{world: string, uid: number|string}} activatedEntry - One of WORLD_INFO_ACTIVATED's entries
- * @returns {Array<{bookName: string, uid: number|string, title: string, isWhole: boolean}>|null}
+ * @returns {Array<{bookName: string, uid: number|string, title: string, jevChance: number|null}>|null}
  */
 export function loreBasePicksCarriedBy(activatedEntry) {
     return lastScanBlocks.get(scanKey(activatedEntry?.world, activatedEntry?.uid)) ?? null;

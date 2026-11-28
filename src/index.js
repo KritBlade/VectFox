@@ -255,10 +255,10 @@ const defaultSettings = {
     lorebase_provider: CONNECTION_PROFILE_PROVIDER,
     lorebase_model: 'openai/gpt-6-luna',    // the model the route trials ran; read only on OpenRouter or vLLM
     lorebase_connection_profile_id: '',     // read only while lorebase_provider is 'connection_profile'
-    lorebase_accuracy: 'fast',              // 'fast', Fast and Cheap [Jev], asks Jev (plan D16); 'high', High Accuracy, is Luna's pick and reviews
+    lorebase_accuracy: 'fast',              // 'fast', Fast and Cheap [Jev], asks Jev (plan D16); 'high', High Accuracy, is Luna's pick (D18)
     lorebase_jev_connection_profile_id: '', // Jev's SillyTavern profile, read only on 'fast'
-    lorebase_lore_budget_tokens: LORE_BUDGET_DEFAULT, // Lore budget on the WorldInfo page: the most tokens Jev's picks send a reply, read only on 'fast'
-    lorebase_pick_limit: PICK_LIMIT_DEFAULT, // Pick limit on the WorldInfo page: the most entries the pick names a reply, 1 to 12, read only on 'high'
+    lorebase_lore_budget_tokens: LORE_BUDGET_DEFAULT, // Lore budget on the WorldInfo page: the most tokens a reply's picks send, on both choices; choosing one sets its own
+    lorebase_pick_limit: PICK_LIMIT_DEFAULT, // Pick limit on the WorldInfo page: the most entries the pick names a reply, 1 to 12, read only on 'high'; choosing one sets its own
     lorebase_enabled: false,                // LoreBase's switch on the WorldInfo page: off until the user turns it on
     lorebase_key_calls_at_once: KEY_CALLS_AT_ONCE_DEFAULT, // Entries at once on the WorldInfo page: entries keyed at once, 1 to 8
 
@@ -472,7 +472,7 @@ const onChatEvent = debounce(async () => await moduleWorker.update(), debounce_t
 
 /**
  * The generation interceptor, which SillyTavern runs after slash commands and never on a dry run: EventBase's reply
- * step (retrieval, the Summarizer and ghosting), and side by side with it LoreBase's pick and reviews, whose picks are
+ * step (retrieval, the Summarizer and ghosting), and side by side with it LoreBase's pick, whose picks are
  * held for SillyTavern's World Info scan once both are done. The chat and context size are the scan's, which LoreBase's
  * tester keeps.
  */

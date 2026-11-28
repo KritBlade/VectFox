@@ -655,13 +655,12 @@ export async function deleteStoredRow(row, settings) {
 
 /**
  * What a book holds in LoreBase, for the confirm of Remove from LoreBase and Unlink (removalConfirmLines in
- * lorebase-files-core.js): its selections, how many entries they hold together, their pinned sections, their locks on
- * chats and on characters, how many of its entries have keys, and each collection holding its vectors with their parts,
+ * lorebase-files-core.js): its selections, how many entries they hold together, their locks on chats and on characters, how many of its entries have keys, and each collection holding its vectors with their parts,
  * from Similharity's listing. Refused while LoreBase writes and off Qdrant, as the removal is, so no confirm offers what
  * would be refused.
  * @param {string} bookName
  * @param {object} settings - VectFox settings
- * @returns {Promise<{bookName: string, selectionCount: number, selectedCount: number, pinnedCount: number,
+ * @returns {Promise<{bookName: string, selectionCount: number, selectedCount: number,
  *   chatLockCount: number, characterLockCount: number, keyCount: number,
  *   tenants: Array<{collection: string, tenant: string, pointCount: number}>}>}
  * @throws {Error} While LoreBase writes, off Qdrant, or when Similharity cannot list them
@@ -677,7 +676,6 @@ export async function loreBookHoldings(bookName, settings) {
         bookName,
         selectionCount: selections.length,
         selectedCount: selectedUidsOf(unionOfSelections(record)).length,
-        pinnedCount: new Set(selections.flatMap(selection => selection.pinnedSections)).size,
         chatLockCount: selections.reduce((sum, selection) => sum + selection.lockedToChatIds.length, 0),
         characterLockCount: selections.reduce((sum, selection) => sum + selection.lockedToCharacterAvatars.length, 0),
         keyCount,
@@ -689,7 +687,7 @@ export async function loreBookHoldings(bookName, settings) {
  * Remove a book from LoreBase (§3.6 of vectfox-multi-collection-per-chat.md), the one removal the Database Browser's
  * lorebook row and the WorldInfo page's book row both run, its Remove and its Unlink, through
  * removeLoreBookAfterConfirm: its vectors in every collection holding them, the cheapest to write again, then its keys,
- * those edited by hand included, then its record, with every selection's selected entries, pinned sections and locks,
+ * those edited by hand included, then its record, with every selection's selected entries and locks,
  * so a delete that fails leaves the book listed with what it still holds. What this session knew of its keys and
  * vectors goes with them. It never changes the lorebook in SillyTavern.
  * @param {string} bookName

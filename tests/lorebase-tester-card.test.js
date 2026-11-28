@@ -4,7 +4,8 @@
  * The WorldInfo page's LoreBase tester card (src/features/settings-panel/lorebase-tester-card.js, plan §5.10 of
  * InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): it lists the open chat's reports newest
  * first and draws the picked one, hiding the Reply list while there is none; it follows the newest report until the
- * user picks an older one; drawing the same report again keeps the parts the user opened; and it measures the report it
+ * user picks an older one; drawing the same report again keeps the list of entries not picked open when the user opened
+ * it; and it measures the report it
  * draws only while the card is shown, drawing it again when the card's tab opens.
  */
 /* global document -- this file runs under the jsdom environment */
@@ -26,13 +27,12 @@ const { bindLoreBaseTester, refreshLoreBaseTester } = await import('../src/featu
 
 const lighthouse = {
     bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', basis: 'named in the chat', certain: true, why: 'Wren asks.',
-    needs: 'the keeper', wholeText: 'whole', failure: null, isInPrompt: null,
-    review: { uses: 'some', seconds: 3, parts: [{ text: 'Kept.', isSent: true }, { text: 'Left out.', isSent: false }], sentText: 'Kept.' },
+    needs: 'the keeper', yes: null, wholeText: 'whole', isSent: true, isInPrompt: null,
 };
 const report = (id, picks = [lighthouse]) => ({
     id, chatId: 'chat-harbor', type: 'normal', accuracy: 'high', madeAt: Date.UTC(2026, 10, 15, 15, 0, id % 60),
-    contentCount: 2, picks, skipped: [{ bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens' }], unreadItemCount: 0, failures: [],
-    seconds: { pick: 2, slowestReview: 3, total: 5 }, isUnderWay: false, messageIndex: id, swipeId: 0,
+    contentCount: 2, picks, skipped: [{ bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens' }], unreadItemCount: 0, failure: null,
+    seconds: { pick: 2, total: 5 }, isUnderWay: false, messageIndex: id, swipeId: 0,
     isMeasuring: false, measureFailure: null, tokens: null, keysState: 'unmeasured', keys: null,
 });
 const list = () => document.getElementById('VectFox_lorebase_report');
@@ -109,18 +109,18 @@ describe('the LoreBase tester card', () => {
         expect(drawnMessage()).toBe('message #124');
     });
 
-    it('keeps open the parts the user opened when it draws the same report again, and folds them for another', () => {
+    it('keeps open the list of entries not picked when the user opened it, as it draws the same report again, and folds it for another', () => {
         host.reports = [report(131)];
         refreshLoreBaseTester();
-        expect([isFolded('[data-lorebase-parts="0"]'), isFolded('[data-lorebase-skipped]')]).toEqual([true, true]);
+        expect(isFolded('[data-lorebase-skipped]')).toBe(true);
 
-        document.querySelector('#VectFox_lorebase_report_body [data-lorebase-parts="0"]').classList.remove('is-collapsed');
+        document.querySelector('#VectFox_lorebase_report_body [data-lorebase-skipped]').classList.remove('is-collapsed');
         host.listener();
-        expect([isFolded('[data-lorebase-parts="0"]'), isFolded('[data-lorebase-skipped]')]).toEqual([false, true]);
+        expect(isFolded('[data-lorebase-skipped]')).toBe(false);
 
         host.reports = [report(132), ...host.reports];
         host.listener();
-        expect(isFolded('[data-lorebase-parts="0"]')).toBe(true);
+        expect(isFolded('[data-lorebase-skipped]')).toBe(true);
     });
 
     it("runs Try a pick on the panel's settings, busy until it ends, then follows the newest report, its try", async () => {

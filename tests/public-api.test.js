@@ -1173,7 +1173,7 @@ describe("the PublicAPI page's answers (§2.2 of the writes plan)", () => {
 
 /** A selection as LoreBase's record keeps it, its entries as uid runs. */
 const loreSelection = (id, name, parts = {}) => ({
-    id, name, selectedEntries: [], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [], ...parts,
+    id, name, selectedEntries: [], lockedToChatIds: [], lockedToCharacterAvatars: [], ...parts,
 });
 
 /** One entry of a book as LoreBase's reader gives it: none of its keys or vectors stored, unless the parts say so. */
@@ -1193,7 +1193,7 @@ describe('the loreBase group: LoreBase\'s books and entries (§3.1 of the writes
     const harborBook = {
         bookName: 'Harbor Atlas',
         selections: [
-            loreSelection('first', 'Harbor Atlas', { selectedEntries: ['0-2', '7'], pinnedSections: ['Tides'], lockedToCharacterAvatars: ['Mara.png'] }),
+            loreSelection('first', 'Harbor Atlas', { selectedEntries: ['0-2', '7'], lockedToCharacterAvatars: ['Mara.png'] }),
             loreSelection('night', 'Night watch', { selectedEntries: ['3'], lockedToChatIds: ['Mara - 2026-11-20@10h00m00s000ms'] }),
         ],
     };
@@ -1206,14 +1206,14 @@ describe('the loreBase group: LoreBase\'s books and entries (§3.1 of the writes
 
         const answer = api.loreBase.listBooks();
 
-        const unlocked = { pinnedSections: [], lockedToChatFileNames: [], lockedToCharacterAvatars: [], isInUse: false };
+        const unlocked = { lockedToChatFileNames: [], lockedToCharacterAvatars: [], isInUse: false };
         expect(answer).toEqual({
             ok: true,
             books: [
                 {
                     bookName: 'Harbor Atlas',
                     selections: [
-                        { ...unlocked, selectionId: 'first', name: 'Harbor Atlas', entryUids: [0, 1, 2, 7], pinnedSections: ['Tides'], lockedToCharacterAvatars: ['Mara.png'] },
+                        { ...unlocked, selectionId: 'first', name: 'Harbor Atlas', entryUids: [0, 1, 2, 7], lockedToCharacterAvatars: ['Mara.png'] },
                         { ...unlocked, selectionId: 'night', name: 'Night watch', entryUids: [3], lockedToChatFileNames: ['Mara - 2026-11-20@10h00m00s000ms'], isInUse: true },
                     ],
                 },
@@ -1221,9 +1221,9 @@ describe('the loreBase group: LoreBase\'s books and entries (§3.1 of the writes
             ],
         });
         const [first, night] = answer.books[0].selections;
-        expect([answer, answer.books, answer.books[0], answer.books[0].selections, first, night, first.entryUids, first.pinnedSections, night.lockedToChatFileNames]
+        expect([answer, answer.books, answer.books[0], answer.books[0].selections, first, night, first.entryUids, first.lockedToCharacterAvatars, night.lockedToChatFileNames]
             .every(Object.isFrozen)).toBe(true);
-        expect(first.pinnedSections).not.toBe(harborBook.selections[0].pinnedSections);
+        expect(first.lockedToCharacterAvatars).not.toBe(harborBook.selections[0].lockedToCharacterAvatars);
     });
 
     it('answers not-ready until VectFox is ready, and backend-unsupported off Qdrant, reading no book', async () => {

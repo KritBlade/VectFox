@@ -4,8 +4,8 @@
  * LoreBase's selection screen (src/features/lorebase/lorebase-selection-screen.js, plan §5.2 of InternalProject/Vectfox/
  * plans/executed/lorebook-semantic-overhaul-passage-index.md), driven as a user would while it is open: it opens on the chat's
  * book with the chat's books first; each row's toggle, a category's toggle and the bulk bar save the selection at
- * once; ticks follow the filters and shift-click; a row's eye button shows its entry and saves nothing; the locks and
- * the pins save; opening a book keeps its uids for the new marks, drops deleted ones from the selection and reads its
+ * once; ticks follow the filters and shift-click; a row's eye button shows its entry and saves nothing; the locks
+ * save; opening a book keeps its uids for the new marks, drops deleted ones from the selection and reads its
  * vectors from Qdrant again. Turning entries on only selects them, writing no keys and needing no model; once the screen
  * closes, it deletes the vectors of the entries turned off, and while LoreBase is on asks to write the keys and vectors
  * the selected entries lack under the progress panel, turning LoreBase off on no only when no entry is ready (§4.3 and
@@ -633,7 +633,7 @@ describe('showing an entry', () => {
         });
     });
 
-    it('says what the pick sees of an entry with no title, keys or review, true on both choices', async () => {
+    it('says what the pick sees of an entry with no title or keys, and what a long or templated one means, true on both choices', async () => {
         host.books['Harbor Atlas'].entries[5] = { uid: 5, comment: '', key: [], content: `<% if (tide) { %>${'The harbor tide rises at dusk. '.repeat(400)}<% } %>`, disable: true };
         await openScreen();
         expect($id('vectfox_lorebase_entries_notice').textContent.trim())
@@ -643,16 +643,16 @@ describe('showing an entry', () => {
         const lines = host.noticePopup.mock.calls[0][0];
         expect(lines).toEqual(expect.arrayContaining([
             { icon: 'fa-power-off', text: 'Disabled in SillyTavern: it is never sent, and LoreBase never picks it.' },
-            { icon: 'fa-code', text: 'Template code: when it is picked, LoreBase sends it whole, never trimmed.' },
+            { icon: 'fa-code', text: 'Template code: it holds template code, such as <% %> blocks.' },
             { icon: 'fa-key', text: 'No keys: LoreBase needs none, as it reads the title and the keys its own model writes.' },
-            { icon: 'fa-ruler-horizontal', text: 'Long: on High Accuracy, the review saves the most tokens on an entry this size. Fast and Cheap [Jev] sends it whole, within the lore budget.' },
+            { icon: 'fa-ruler-horizontal', text: 'Long: a pick goes in whole, so an entry this size takes a big share of the lore budget.' },
             { icon: 'fa-heading', text: 'No title: the pick sees it only as "entry" and its UID, with its keys. Give it a title in World Info.' },
         ]));
         expect(JSON.stringify(lines)).not.toContain('Luna');
     });
 });
 
-describe('locks, pins and books', () => {
+describe('locks and books', () => {
     it('locks the selection shown to the open chat and to its character by its avatar file, and says when either cannot be set', async () => {
         await openScreen();
         change($id('vectfox_lorebase_lock_chat'), true);
@@ -687,14 +687,6 @@ describe('locks, pins and books', () => {
         expect(selection().lockedToCharacterAvatars).toEqual([]);
     });
 
-    it("pins a section of the entries the pick reads", async () => {
-        await openScreen();
-        entryToggle('0').click();
-        const secrets = document.querySelector('[data-lorebase-pin="Secrets"]');
-        change(secrets, true);
-        expect(selection().pinnedSections).toEqual(['Secrets']);
-    });
-
     it('says which book it shows while it is open, following the book chosen, and none once it closes', async () => {
         const opened = openLoreBaseSelection();
         await vi.waitFor(() => expect(rowUids().length).toBeGreaterThan(0));
@@ -723,7 +715,7 @@ describe("a book's selections (§3.7 of vectfox-multi-collection-per-chat.md)", 
     const turnedOn = () => [...document.querySelectorAll('[data-lorebase-action="toggle-entry"][aria-pressed="true"]')].map(button => button.dataset.lorebaseUid);
     const withTwoSelections = () => {
         const harbor = oneSelectionRecord({ selectedUids: ['0'], lockedToChatIds: ['chat-harbor'] });
-        harbor.selections.push({ id: 'second', name: 'Night watch', selectedEntries: ['1', '4'], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [] });
+        harbor.selections.push({ id: 'second', name: 'Night watch', selectedEntries: ['1', '4'], lockedToChatIds: [], lockedToCharacterAvatars: [] });
         host.settings.vectfox.lorebase_books = { 'Harbor Atlas': harbor };
     };
     const renameTo = name => async (lines, form) => {

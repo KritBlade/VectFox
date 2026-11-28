@@ -350,11 +350,11 @@ const stillLoadedSentence = places => `This chat still loads it through ${places
  * row, and of the WorldInfo page's Unlink. Its question in red: Remove's as it deletes the whole book, Unlink's saying
  * that unlinking deletes the whole book too. With more than one selection, Remove's green line naming Choose entries,
  * which deletes one. Then the book, with Unlink the open chat's lists it is unlinked from, each part of it that goes
- * (its selections, when it has more than one, the entries they select and their pinned sections, their locks, its keys
+ * (its selections, when it has more than one, the entries they select, their locks, its keys
  * and its vectors in every collection holding them), and what stays: the book in SillyTavern, or that SillyTavern no
  * longer has it, as Unlink on a book added to the chat and then renamed or deleted there finds; with Unlink the places
  * that still load it there.
- * @param {{bookName: string, selectionCount: number, selectedCount: number, pinnedCount: number, chatLockCount: number,
+ * @param {{bookName: string, selectionCount: number, selectedCount: number, chatLockCount: number,
  *   characterLockCount: number, keyCount: number, tenants: Array<{pointCount: number}>}} holdings - From loreBookHoldings
  *   in lorebase-storage.js
  * @param {{unlinkedFrom: string[], stillLoadedBy: string[]}|null} [links] - chatBookLinks in lorebase-chat-books.js,
@@ -363,7 +363,7 @@ const stillLoadedSentence = places => `This chat still loads it through ${places
  * @returns {object[]} confirmPopup's lines
  */
 export function removalConfirmLines(
-    { bookName, selectionCount, selectedCount, pinnedCount, chatLockCount, characterLockCount, keyCount, tenants }, links = null, { isInSillyTavern = true } = {},
+    { bookName, selectionCount, selectedCount, chatLockCount, characterLockCount, keyCount, tenants }, links = null, { isInSillyTavern = true } = {},
 ) {
     const partCount = tenants.reduce((sum, tenant) => sum + tenant.pointCount, 0);
     const listOrNone = parts => (parts.length ? listWords.format(parts) : 'none');
@@ -372,7 +372,6 @@ export function removalConfirmLines(
     const isUnlink = links !== null;
     const selection = [
         isSeveral ? counted(selectionCount, 'selection') : '', countedIfAny(selectedCount, 'selected entry', 'selected entries'),
-        countedIfAny(pinnedCount, 'pinned section'),
     ].filter(Boolean);
     const locks = [countedIfAny(chatLockCount, 'chat'), countedIfAny(characterLockCount, 'character')].filter(Boolean);
     const collections = tenants.length > 1 ? ` in ${counted(tenants.length, 'collection')}` : '';

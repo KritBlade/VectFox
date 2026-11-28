@@ -8,23 +8,21 @@
  * page, the book, the selection of it shown (the book's selections in a list,
  * with New selection, Rename and Delete), that selection's locks and the
  * filters in a compact card above a split. The
- * start pane holds the categories and the pinned sections; the end pane the
+ * start pane holds the categories; the end pane the
  * entries, each with a tick box for the bulk bar, a button that shows the entry
  * in a dialog of its own, a selected entry's button that edits its LoreBase
  * keys in another, and its own LoreBase toggle.
  * lorebase-selection-screen.js finds each control by its id in SELECTION_IDS and
  * each action by `data-lorebase-action`; a row and its tick box carry the
- * entry's uid, a category row its category, and a pin its section name. Every
+ * entry's uid, and a category row its category. Every
  * value is escaped by the builders. Pure: builds strings.
  * ============================================================================
  */
 
 import {
     button,
-    checkList,
     controlRow,
     emptyState,
-    groupTitle,
     iconButton,
     input,
     listRow,
@@ -57,7 +55,6 @@ export const SELECTION_IDS = Object.freeze({
     badge: 'vectfox_lorebase_badge',
     newness: 'vectfox_lorebase_newness',
     categories: 'vectfox_lorebase_categories',
-    pins: 'vectfox_lorebase_pins',
     entries: 'vectfox_lorebase_entries',
     entriesNotice: 'vectfox_lorebase_entries_notice',
     entriesFooter: 'vectfox_lorebase_entries_footer',
@@ -92,12 +89,12 @@ const UNDECIDABLE_LABELS = {
 
 // What each badge and each reason LoreBase cannot decide an entry means, as the entry's dialog says it.
 const BADGE_NOTES = {
-    [BADGES.templateCode]: 'Template code: when it is picked, LoreBase sends it whole, never trimmed.',
-    [BADGES.mostlyCode]: 'Mostly code: template code fills at least half of it. When it is picked, LoreBase sends it whole.',
+    [BADGES.templateCode]: 'Template code: it holds template code, such as <% %> blocks.',
+    [BADGES.mostlyCode]: 'Mostly code: template code fills at least half of it.',
     [BADGES.enginePrefix]: "Engine: its comment marks it as a game engine's entry, not lore.",
     [BADGES.machineKey]: 'Code keys: every key reads as a code, not a word.',
     [BADGES.keyless]: 'No keys: LoreBase needs none, as it reads the title and the keys its own model writes.',
-    [BADGES.long]: 'Long: on High Accuracy, the review saves the most tokens on an entry this size. Fast and Cheap [Jev] sends it whole, within the lore budget.',
+    [BADGES.long]: 'Long: a pick goes in whole, so an entry this size takes a big share of the lore budget.',
     [BADGES.noTitle]: 'No title: the pick sees it only as "entry" and its UID, with its keys. Give it a title in World Info.',
 };
 const UNDECIDABLE_NOTES = {
@@ -181,9 +178,6 @@ function categoriesPane() {
         ${cardHeader({ icon: 'fa-folder-tree', title: 'Categories', description: 'Turn LoreBase on or off for a whole category.', isCollapsible: false })}
         <div class="vfx-card-body vfx-stack">
             <div id="${ids.categories}" class="vfx-list"></div>
-            ${groupTitle({ icon: 'fa-thumbtack', text: 'Pinned sections' })}
-            <p class="vfx-hint">A pinned section's parts are kept whenever their entry is picked.</p>
-            <div id="${ids.pins}"></div>
         </div>
     </section>`;
 }
@@ -258,7 +252,7 @@ export function deleteSelectionLines(selectionName) {
     return [
         { text: 'Delete this selection?' },
         { text: 'Selection:', name: selectionName },
-        { text: 'Its selected entries, pinned sections and locks go, with the vectors of entries no other selection holds.' },
+        { text: 'Its selected entries and locks go, with the vectors of entries no other selection holds.' },
         { text: 'Where it was in use, LoreBase uses the selection locked to the character instead, or with none, the lorebook fires by its keys there.' },
     ];
 }
@@ -291,7 +285,7 @@ export function lockNoticeMarkup({ hasChat, hasCharacter, groupMemberName = '' }
     return '';
 }
 
-// ── Categories and pins ───────────────────────────────────────────────────────────────────────────────
+// ── Categories ──────────────────────────────────────────────────────────────────────────────────────────
 
 const CATEGORY_STATES = {
     on: { text: 'All on', status: 'success' },
@@ -325,18 +319,6 @@ export function categoryRowsMarkup(categories, { shownCategory, entryCount }) {
         ],
     }));
     return [all, ...rows].join('');
-}
-
-/**
- * The pinned sections: the section names of the entries the pick reads, each with a check box.
- * @param {Array<{name: string, entryCount: number, isPinned: boolean}>} sections - From pinnableSections
- * @returns {string}
- */
-export function pinsMarkup(sections) {
-    if (!sections.length) return '<p class="vfx-hint">Select entries with sections to pin one.</p>';
-    return checkList({ items: sections.map(({ name, entryCount, isPinned }) => ({
-        name: `${name} (${counted(entryCount, 'entry', 'entries')})`, isChecked: isPinned, data: { 'lorebase-pin': name },
-    })) });
 }
 
 // ── Entries ───────────────────────────────────────────────────────────────────────────────────────────

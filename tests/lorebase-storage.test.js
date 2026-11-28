@@ -273,7 +273,7 @@ describe("each book's keys and vectors, counted", () => {
         const { extension_settings } = await import('../src/sillytavern/settings.js');
         await selectBooks();
         extension_settings.vectfox.lorebase_books[BOOK].selections.push({
-            id: 'night', name: 'Night watch', selectedEntries: ['0', '3'], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [],
+            id: 'night', name: 'Night watch', selectedEntries: ['0', '3'], lockedToChatIds: [], lockedToCharacterAvatars: [],
         });
         const harborOf = async selectionId => (await storage.storedCountsOfBooks([{ bookName: BOOK, selectionId }], QDRANT)).get(BOOK);
         expect(await harborOf('night'))
@@ -816,17 +816,17 @@ describe('removing a book from LoreBase', () => {
     const OFF_QDRANT = "LoreBase keeps each entry's keys and vectors in Qdrant. Choose Qdrant as the vector backend on the Core page.";
     const tenantOf = (book, tenant, collection, pointCount) => ({ collection, tenant, book, pointCount, embeddingSource: 'openrouter', embeddingModel: 'baai/bge-m3' });
 
-    // Harbor Atlas: 3 selected entries, a pinned section, a lock on a chat and one on a character, the keys of 2 entries,
+    // Harbor Atlas: 3 selected entries, a lock on a chat and one on a character, the keys of 2 entries,
     // and vectors in the collection LoreBase reads now and in vectfox_main. Desert Atlas: a selection, nothing stored.
     // Wren Journal: keys and vectors, and no record.
     async function recordBooks() {
         const { extension_settings } = await import('../src/sillytavern/settings.js');
         extension_settings.vectfox.lorebase_books = {
             [BOOK]: oneSelectionRecord({
-                selectedUids: ['0', '1', '2'], pinnedSections: ['Rules'], lockedToChatIds: ['Harbor Night'],
+                selectedUids: ['0', '1', '2'], lockedToChatIds: ['Harbor Night'],
                 lockedToCharacterAvatars: ['keeper-orrin.png'], seenEntries: ['0-3'],
             }),
-            'Desert Atlas': oneSelectionRecord({ selectedUids: ['5'], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: ['keeper-orrin.png'] }),
+            'Desert Atlas': oneSelectionRecord({ selectedUids: ['5'], lockedToChatIds: [], lockedToCharacterAvatars: ['keeper-orrin.png'] }),
         };
         host.listing = {
             keys: [{ book: BOOK, entryCount: 2 }, { book: 'Wren Journal', entryCount: 1 }],
@@ -840,17 +840,17 @@ describe('removing a book from LoreBase', () => {
         return extension_settings.vectfox.lorebase_books;
     }
 
-    it("reads what the confirm names: the book's selection, pins and locks, its keys, and its vectors in each collection", async () => {
+    it("reads what the confirm names: the book's selection and locks, its keys, and its vectors in each collection", async () => {
         await recordBooks();
         expect(await storage.loreBookHoldings(BOOK, QDRANT)).toEqual({
-            bookName: BOOK, selectionCount: 1, selectedCount: 3, pinnedCount: 1, chatLockCount: 1, characterLockCount: 1, keyCount: 2,
+            bookName: BOOK, selectionCount: 1, selectedCount: 3, chatLockCount: 1, characterLockCount: 1, keyCount: 2,
             tenants: [
                 { collection: 'vf_lorebase_rabbit', tenant: HARBOR_TENANT, pointCount: 5 },
                 { collection: 'vectfox_main', tenant: HARBOR_TENANT, pointCount: 2 },
             ],
         });
         expect(await storage.loreBookHoldings('Lost Atlas', QDRANT)).toEqual({
-            bookName: 'Lost Atlas', selectionCount: 0, selectedCount: 0, pinnedCount: 0, chatLockCount: 0, characterLockCount: 0, keyCount: 0, tenants: [],
+            bookName: 'Lost Atlas', selectionCount: 0, selectedCount: 0, chatLockCount: 0, characterLockCount: 0, keyCount: 0, tenants: [],
         });
     });
 

@@ -53,15 +53,14 @@ tester.onLoreBaseReportsChange(changes);
 
 const lighthouse = { uid: 0, comment: 'Lighthouse of Vell', content: 'The lighthouse stands on the north cliff of Vell.' };
 const tidewardens = { uid: 1, comment: 'Tidewardens', content: 'The tidewardens read the harbor bells.' };
-const books = [{ bookName: 'Harbor Atlas', entries: [lighthouse, tidewardens], pinnedSections: [] }];
-const passage = text => ({ section: '(intro)', text, tokens: 5 });
+const books = [{ bookName: 'Harbor Atlas', entries: [lighthouse, tidewardens] }];
 const replyLore = () => ({
     contentCount: 2,
     picks: [{ number: 1, bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', basis: 'named in the chat', certain: true, why: 'Wren asks.', needs: 'the keeper' }],
     unreadItemCount: 0,
     pickSeconds: 2.1,
-    reviewedPicks: [{ bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', uses: 'most', frame: null, passages: [passage(lighthouse.content)], sentParts: [1], seconds: 3.4 }],
-    failures: [],
+    sentPicks: [{ bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', hasFrame: false }],
+    failure: null,
 });
 const replyChat = [{ name: 'Keeper Orrin', mes: 'The lamp is lit.' }, { name: 'Wren', mes: 'Who keeps it tonight?' }];
 
@@ -124,7 +123,7 @@ describe("this session's reports", () => {
 
     it('makes no report, with a warning, of lore it cannot read, and never throws into the reply', () => {
         const before = tester.loreBaseReports().length;
-        expect(() => tester.recordReplyReport({ lore: { ...replyLore(), failures: null }, books, type: 'normal', accuracy: 'default', seconds: 1 })).not.toThrow();
+        expect(() => tester.recordReplyReport({ lore: { ...replyLore(), sentPicks: null }, books, type: 'normal', accuracy: 'default', seconds: 1 })).not.toThrow();
         expect(tester.loreBaseReports()).toHaveLength(before);
         expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('could not make'), expect.any(TypeError));
     });
@@ -171,7 +170,7 @@ describe('measuring a report', () => {
         await tester.measureLoreBaseReport(report);
 
         expect(checkWorldInfo).toHaveBeenCalledWith(report.scan.chatForWorldInfo, 8000, true, report.scan.globalScanData);
-        expect(report.tokens).toEqual({ sent: 9, pickedWhole: 9, picks: [{ sent: 9, whole: 9 }], promptWorldInfo: 5 });
+        expect(report.tokens).toEqual({ sent: 9, picked: 9, picks: [9], promptWorldInfo: 5 });
         expect(report.keysState).toBe('measured');
         expect(report.keys).toEqual({ entries: 1, tokens: 6, worldInfo: 9 });
         expect(changes).toHaveBeenCalledTimes(1);
@@ -230,7 +229,7 @@ describe('measuring a report', () => {
         expect([report.type, report.isTry, report.isUnderWay, report.keysState]).toEqual(['try', true, false, 'unavailable']);
 
         await tester.measureLoreBaseReport(report);
-        expect(report.tokens).toEqual({ sent: 9, pickedWhole: 9, picks: [{ sent: 9, whole: 9 }], promptWorldInfo: null });
+        expect(report.tokens).toEqual({ sent: 9, picked: 9, picks: [9], promptWorldInfo: null });
         expect([report.keysState, report.keys]).toEqual(['unavailable', null]);
         expect(checkWorldInfo).not.toHaveBeenCalled();
 

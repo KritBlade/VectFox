@@ -1,9 +1,9 @@
 /**
  * LoreBase's delivery through SillyTavern's World Info scan, the pure rules (plan §5.7 and D14 of InternalProject/
- * Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): what each picked entry sends, and how a scan is armed with
- * it. In the scan's copy of the books, every entry LoreBase decides loses its keys, so SillyTavern's keyword step skips
- * it, and the picks go in as one <VectLorebook> block for each place in the prompt they take, so the prompt shows what
- * LoreBase sent: each pick inside a tag of its own, and the block force-activated as its most needed pick, which
+ * Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): the picks a scan sends, each whole, and how a scan is
+ * armed with them. In the scan's copy of the books, every entry LoreBase decides loses its keys, so SillyTavern's keyword
+ * step skips it, and the picks go in as one <VectLorebook> block for each place in the prompt they take, so the prompt
+ * shows what LoreBase sent: each pick inside a tag of its own, and the block force-activated as its most needed pick, which
  * SillyTavern loaded, so it goes where that entry goes. The book file is never changed. And which books added to the
  * chat through LoreBase a scan still lacks, with their entries as SillyTavern's chat lore holds them (L1 of
  * InternalProject/Vectfox/plans/entity-lore.md). Pure: no SillyTavern, no network.
@@ -57,31 +57,15 @@ export function scanKey(bookName, uid) {
 }
 
 /**
- * What each picked entry sends, keyed by scanKey, most needed first (§5.6): the whole entry, as the scan loads it, when
- * its review kept every part, as it always does for an entry with template code (D9); otherwise the parts it kept, in
- * the entry's order, one to a line, inside the entry's wrapper tags when it has them. Each keeps its title and whether
- * it has wrapper tags, for its place in the block, and Jev's chance of yes, for the reply lore list. A pick whose review
- * kept no part sends nothing, so it has no delivery.
- * @param {Array<{bookName: string, uid: number, title: string, frame: {open: string, close: string}|null,
- *   passages: Array<{text: string}>, sentParts: number[], jevChance?: number}>} reviewedPicks - From loreForReply, or
- *   loreForReplyByJev, whose picks alone carry Jev's chance
- * @returns {Map<string, {isWhole: boolean, text: string, title: string, hasFrame: boolean, jevChance: number|null}>}
+ * The picks a scan sends, keyed by scanKey, most needed first (§5.6, D18): each the whole entry, as the scan loads it,
+ * with its title and whether it has wrapper tags, for its place in the block, and Jev's chance of yes, for the reply
+ * lore list.
+ * @param {Array<{bookName: string, uid: number, title: string, hasFrame: boolean, jevChance?: number}>} sentPicks -
+ *   From loreForReply, or loreForReplyByJev, whose picks alone carry Jev's chance
+ * @returns {Map<string, {title: string, hasFrame: boolean, jevChance: number|null}>}
  */
-export function scanDeliveries(reviewedPicks) {
-    const deliveries = new Map();
-    for (const { bookName, uid, title, frame, passages, sentParts, jevChance = null } of reviewedPicks) {
-        if (!sentParts.length) continue;
-        const hasFrame = Boolean(frame);
-        if (sentParts.length === passages.length) {
-            deliveries.set(scanKey(bookName, uid), { isWhole: true, text: '', title, hasFrame, jevChance });
-            continue;
-        }
-        const kept = sentParts.map(number => passages[number - 1].text);
-        deliveries.set(scanKey(bookName, uid), {
-            isWhole: false, text: (frame ? [frame.open, ...kept, frame.close] : kept).join('\n'), title, hasFrame, jevChance,
-        });
-    }
-    return deliveries;
+export function scanDeliveries(sentPicks) {
+    return new Map(sentPicks.map(({ bookName, uid, title, hasFrame, jevChance = null }) => [scanKey(bookName, uid), { title, hasFrame, jevChance }]));
 }
 
 /** Where SillyTavern puts an entry in the prompt: its position, with the depth and role, or outlet, that position reads. */
@@ -141,10 +125,10 @@ function lorebookBlock(picks) {
  * @param {object} lore
  * @param {(bookName: string) => Set<string>|null} lore.takingPartUidsOf - A book's selected uids where it takes part in
  *   this scan (D11), or null where LoreBase decides none of its entries
- * @param {Map<string, {isWhole: boolean, text: string, title: string, hasFrame: boolean, jevChance?: number|null}>|null}
- *   lore.deliveries - From scanDeliveries, for this scan's reply, or null for a scan that is not one
+ * @param {Map<string, {title: string, hasFrame: boolean, jevChance?: number|null}>|null} lore.deliveries - From
+ *   scanDeliveries, for this scan's reply, or null for a scan that is not one
  * @returns {{forced: object[], sentCount: number, blocks: Array<{key: string, picks: Array<{bookName: string,
- *   uid: number|string, title: string, isWhole: boolean, jevChance: number|null}>}>}} The blocks' forced activations, for
+ *   uid: number|string, title: string, jevChance: number|null}>}>}} The blocks' forced activations, for
  *   WORLDINFO_FORCE_ACTIVATE; how many picks they carry; and each block's picks, most needed first, by the scan key of
  *   the entry that carries it, for the reply lore list
  */
@@ -172,7 +156,7 @@ export function armScan(loaded, { takingPartUidsOf, deliveries }) {
     const forced = [...blocks.values()].map(picks => ({
         ...picks[0].entry,
         content: lorebookBlock(picks.map(({ entry, delivery }) => ({
-            text: withoutDecoratorLines(delivery.isWhole ? entry.content : delivery.text), title: delivery.title, uid: entry.uid, hasFrame: delivery.hasFrame,
+            text: withoutDecoratorLines(entry.content), title: delivery.title, uid: entry.uid, hasFrame: delivery.hasFrame,
         }))),
         group: '',
         useProbability: false,
@@ -180,7 +164,7 @@ export function armScan(loaded, { takingPartUidsOf, deliveries }) {
     const carried = [...blocks.values()].map(picks => ({
         key: scanKey(picks[0].entry.world, picks[0].entry.uid),
         picks: picks.map(({ entry, delivery }) => ({
-            bookName: entry.world, uid: entry.uid, title: delivery.title, isWhole: delivery.isWhole, jevChance: delivery.jevChance ?? null,
+            bookName: entry.world, uid: entry.uid, title: delivery.title, jevChance: delivery.jevChance ?? null,
         })),
     }));
     return { forced, sentCount: sent.size, blocks: carried };

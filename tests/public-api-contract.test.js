@@ -39,8 +39,8 @@ const CONTRACT = Object.freeze({
         chat: { getChatId: 'method', getCollectionInUse: 'method', registerMessageSource: 'method' },
         eventBase: { listEvents: 'method', listCollections: 'method', updateEvent: 'method', deleteEvents: 'method' },
         loreBase: {
-            listBooks: 'method', readBook: 'method', setSelection: 'method', setPins: 'method', setLock: 'method', newSelection: 'method',
-            renameSelection: 'method', deleteSelection: 'method', setKeys: 'method', regenerateKeys: 'method', writeMissing: 'method',
+            listBooks: 'method', readBook: 'method', setSelection: 'method', setLock: 'method', newSelection: 'method', renameSelection: 'method',
+            deleteSelection: 'method', setKeys: 'method', regenerateKeys: 'method', writeMissing: 'method',
         },
         entityLore: { listCharacters: 'method', lock: 'method', allowAgain: 'method', writeNow: 'method', catchUp: 'method', runNow: 'method' },
     },
@@ -69,7 +69,6 @@ const CONTRACT = Object.freeze({
         listBooks: ['ok', 'books'],
         readBook: ['ok', 'bookName', 'entries'],
         setSelection: ['ok'],
-        setPins: ['ok'],
         setLock: ['ok'],
         newSelection: ['ok', 'selectionId', 'name'],
         renameSelection: ['ok'],
@@ -89,7 +88,7 @@ const CONTRACT = Object.freeze({
     // The fields of each book listBooks() gives, of each of its selections, and of each entry readBook() gives, with the
     // states an entry's keys and vectors stand in.
     bookFields: ['bookName', 'selections'],
-    selectionFields: ['selectionId', 'name', 'entryUids', 'pinnedSections', 'lockedToChatFileNames', 'lockedToCharacterAvatars', 'isInUse'],
+    selectionFields: ['selectionId', 'name', 'entryUids', 'lockedToChatFileNames', 'lockedToCharacterAvatars', 'isInUse'],
     entryFields: ['uid', 'title', 'isDecided', 'keys', 'keyState', 'vectorState', 'isReady'],
     entryStates: {
         keyState: ['ready', 'writing', 'failed', 'missing'],
@@ -113,7 +112,6 @@ const CONTRACT = Object.freeze({
         updateEvent: ['owner', 'collectionId', 'eventId', 'changes'],
         deleteEvents: ['owner', 'collectionId', 'eventIds'],
         setSelection: ['owner', 'bookName', 'selectionId', 'entries'],
-        setPins: ['owner', 'bookName', 'selectionId', 'sectionNames'],
         setLock: ['owner', 'bookName', 'selectionId', 'chatFileName', 'isLocked'],
         newSelection: ['owner', 'bookName'],
         renameSelection: ['owner', 'bookName', 'selectionId', 'name'],
@@ -224,7 +222,6 @@ vi.mock('../src/features/lorebase/index.js', async () => {
         loreSelectionsOf: books.loreSelectionsOf,
         newLoreSelection: books.newLoreSelection,
         renameLoreSelection: books.renameLoreSelection,
-        setLoreBookPins: books.setLoreBookPins,
         setLoreBookSelection: books.setLoreBookSelection,
         setLoreSelectionLock: books.setLoreSelectionLock,
         deleteLoreSelectionWithVectors: async (bookName, selectionId) => {
@@ -318,7 +315,7 @@ const LANTERN_ENTRY_STATE = Object.freeze({
 const LANTERN_LORE_WRITE = Object.freeze({ owner: 'Lantern Keeper', bookName: LANTERN_BOOK.bookName });
 
 /** A selection of a book's LoreBase record, as LoreBase keeps it. */
-const loreSelection = (id, name) => ({ id, name, selectedEntries: ['0'], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [] });
+const loreSelection = (id, name) => ({ id, name, selectedEntries: ['0'], lockedToChatIds: [], lockedToCharacterAvatars: [] });
 
 /**
  * The made-up lorebooks in SillyTavern and their LoreBase records: the Lantern Atlas with 3 selections, enough for the
@@ -338,7 +335,6 @@ function putLanternBooks() {
 /** Each LoreBase write's request with every field it needs, the entry and selections the Lantern Atlas holds. */
 const LORE_WRITE_REQUESTS = Object.freeze({
     setSelection: { ...LANTERN_LORE_WRITE, selectionId: 'first', entries: [{ uid: 0, title: 'Lantern wick' }] },
-    setPins: { ...LANTERN_LORE_WRITE, selectionId: 'first', sectionNames: ['Glass'] },
     setLock: { ...LANTERN_LORE_WRITE, selectionId: 'first', chatFileName: 'Wren - 2026-11-28', isLocked: true },
     newSelection: { ...LANTERN_LORE_WRITE },
     renameSelection: { ...LANTERN_LORE_WRITE, selectionId: 'dusk', name: 'Dusk watch' },
@@ -522,7 +518,7 @@ describe('the contract of the calls', () => {
         // LoreBase's writes, each refused before its question: a selection, an entry and a book's last selection it
         // lacks, an entry its uid no longer holds as named, and LoreBase writing.
         refusals.push(
-            await api.loreBase.setPins({ ...LORE_WRITE_REQUESTS.setPins, selectionId: 'gone' }),
+            await api.loreBase.setLock({ ...LORE_WRITE_REQUESTS.setLock, selectionId: 'gone' }),
             await api.loreBase.setKeys({ ...LORE_WRITE_REQUESTS.setKeys, uid: 7 }),
             await api.loreBase.setKeys({ ...LORE_WRITE_REQUESTS.setKeys, title: 'Lantern glass' }),
             await api.loreBase.deleteSelection({ ...LANTERN_LORE_WRITE, bookName: 'Wick Notes', selectionId: 'only' }),

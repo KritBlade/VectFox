@@ -17,7 +17,7 @@ And why not just import the files? Because files move. When I reorganize VectFox
 - [Reading EventBase](#reading-eventbase): a chat's events, then only what changed
 - [Reading LoreBase](#reading-lorebase): the lorebooks LoreBase picks entries from, and where each entry stands
 - [Reading Entity-Lore](#reading-entity-lore): the open chat's characters, and where each one's entry stands
-- [Writing to VectFox](#writing-to-vectfox): editing events, LoreBase's selections, pins, locks and keys, and Entity-Lore's entries, after the user says yes
+- [Writing to VectFox](#writing-to-vectfox): editing events, LoreBase's selections, locks and keys, and Entity-Lore's entries, after the user says yes
 - [Message sources](#message-sources): for summarizers, so VectFox still reads the story right
 - [What VectFox does on each generation](#what-vectfox-does-on-each-generation): replies, quiet generations and slash commands
 - [VectFox's own LLM calls](#vectfoxs-own-llm-calls): for usage trackers
@@ -34,7 +34,7 @@ A few words come up a lot, so here's what I mean by each.
 - **A run**: EventBase reading a chat, window by window, until it's done or stopped. Auto-sync starts one as the chat grows, and so does Vectorize Content on the Action page.
 - **A summarizer**: another extension that swaps old messages for a summary. VectFox's own Summarizer Injection is something else. It sends EventBase's latest events every turn, and it never touches the chat.
 - **LoreBase**: the part of VectFox that picks which lorebook entries each reply gets, out of the entries selected for it.
-- **A selection**: the entries of one lorebook selected for LoreBase, on its selection screen or through `setSelection`, with its pins and locks. A book can have several.
+- **A selection**: the entries of one lorebook selected for LoreBase, on its selection screen or through `setSelection`, with its locks. A book can have several.
 - **Entity-Lore**: the part of VectFox that writes a lorebook entry for each person the story names often, into the chat's own lorebook, and catches it up as their story grows. This page calls each of those people a **character**, which isn't SillyTavern's character card.
 
 ## Getting the object
@@ -77,7 +77,7 @@ Once you have the object, `await VectFox.whenReady()` does the same wait as a pr
 | `chat` | The open chat: `chat.getChatId()` and `chat.getCollectionInUse()`, see The chat, its collection and the settings below. And `chat.registerMessageSource()`, for a summarizer, see Message sources below |
 | `getSettingsSnapshot()` | A frozen copy of the settings that decide what VectFox does to the prompt, whether it marks its LLM requests, and whether other extensions' writes ask the user. Also below |
 | `eventBase` | The events VectFox reads out of a chat: `eventBase.listEvents()`, see Reading EventBase below. The open chat's collections: `eventBase.listCollections()`. And `eventBase.updateEvent()` and `eventBase.deleteEvents()`, see Writing to VectFox below |
-| `loreBase` | The lorebooks LoreBase picks entries from: `loreBase.listBooks()` and `loreBase.readBook()`, see Reading LoreBase below. And their selections, pins, locks and keys: `loreBase.setSelection()` and the other calls of Changing LoreBase below |
+| `loreBase` | The lorebooks LoreBase picks entries from: `loreBase.listBooks()` and `loreBase.readBook()`, see Reading LoreBase below. And their selections, locks and keys: `loreBase.setSelection()` and the other calls of Changing LoreBase below |
 | `entityLore` | The open chat's characters, as Entity-Lore's card on the WorldInfo page lists them: `entityLore.listCharacters()`, see Reading Entity-Lore below. And their locks and entries: `entityLore.lock()` and the other calls of Changing Entity-Lore below |
 
 The object is frozen, so you can't change it or add to it.
@@ -175,7 +175,7 @@ stop();
 | `vectfox_eventbase_events_deleted` | `{ chatId, collectionId, eventIds }` | Events were removed from an EventBase collection in this tab |
 | `vectfox_eventbase_collection_changed` | `{ chatId, collectionId }` | The collection the open chat uses changed, or another chat opened |
 | `vectfox_llm_call_finished` | `{ feature, connection, profileName, provider, model, durationMs, outcome, usage }` | One of VectFox's own LLM calls ended. See VectFox's own LLM calls below |
-| `vectfox_lorebase_book_changed` | `{ bookName }` | A lorebook's selections, pins, locks or keys changed in this tab. See The one about LoreBase below |
+| `vectfox_lorebase_book_changed` | `{ bookName }` | A lorebook's selections, locks or keys changed in this tab. See The one about LoreBase below |
 | `vectfox_entitylore_changed` | `{ chatId }` | A chat's Entity-Lore changed in this tab: a run ended, or a character's lock or record changed. See The one about Entity-Lore below |
 
 ### The ones about EventBase
@@ -194,7 +194,7 @@ When you hear it, read the feed from your cursor (Reading EventBase below). That
 
 ### The one about LoreBase
 
-`vectfox_lorebase_book_changed` comes when a lorebook's LoreBase record or its entries' keys changed: a selection's entries, pins or locks, a selection made, renamed or deleted, a book removed from LoreBase, or keys written, edited, deleted or starting to be written. It comes for changes on VectFox's own pages AND through the API, yours included, about a second after the last change of a burst. So a key run over 300 entries doesn't send 300 events back to back, and a `setSelection`, a `setPins` and a `setLock` one after another send one.
+`vectfox_lorebase_book_changed` comes when a lorebook's LoreBase record or its entries' keys changed: a selection's entries or locks, a selection made, renamed or deleted, a book removed from LoreBase, or keys written, edited, deleted or starting to be written. It comes for changes on VectFox's own pages AND through the API, yours included, about a second after the last change of a burst. So a key run over 300 entries doesn't send 300 events back to back, and a `setSelection`, a `setLock` and a `renameSelection` one after another send one.
 
 When you hear it, read again what you show: `listBooks` for the selections, `readBook` for the entries. Vectors being written don't send it, so read the book again once a `writeMissing` answers. Like the EventBase ones, you only hear it in the tab that made the change.
 
@@ -421,7 +421,7 @@ Both read what VectFox's own pages read, the books card on the WorldInfo page an
 
 ### The books and their selections
 
-`loreBase.listBooks()` answers `{ ok: true, books }`, one for each lorebook LoreBase has a record of. That's every book the user ever selected, pinned or locked something in, or opened in the selection screen, and every book an extension changed through the calls of Changing LoreBase below. Each book is `{ bookName, selections }`.
+`loreBase.listBooks()` answers `{ ok: true, books }`, one for each lorebook LoreBase has a record of. That's every book the user ever selected or locked something in, or opened in the selection screen, and every book an extension changed through the calls of Changing LoreBase below. Each book is `{ bookName, selections }`.
 
 A book can have several selections, and a chat uses ONE of them: the one locked to the chat, or else the one locked to its character. Think of an album with 2 playlists, one for the gym and one for the car. Same songs to pick from, and the car plays the car one.
 
@@ -430,7 +430,6 @@ A book can have several selections, and a chat uses ONE of them: the one locked 
 | `selectionId` | The selection's ID, never used twice in its book |
 | `name` | What VectFox's pages call it |
 | `entryUids` | The `uid` of each entry selected in it |
-| `pinnedSections` | The section names whose parts are always kept when their entry is picked |
 | `lockedToChatFileNames` | The chats it's locked to, each by SillyTavern's chat file name, as `SillyTavern.getContext().getCurrentChatId()` gives it. That's NOT the `chatId` the rest of this page uses, which is the chat's `chat_metadata.integrity` |
 | `lockedToCharacterAvatars` | The characters it's locked to, each by its avatar file name, like `'Mira.png'` |
 | `isInUse` | `true` for the one the open chat uses right now, the same one the WorldInfo page shows. With no chat open, none is |
@@ -539,7 +538,7 @@ It says `'no-chat'` with no chat open, and `'entitylore-blocked'` while Entity-L
 
 ## Writing to VectFox
 
-Your extension can change what VectFox keeps too. `eventBase.updateEvent()` edits an event, and `eventBase.deleteEvents()` deletes events: `capabilities` has `'eventbase.write'` when this VectFox has them. The `loreBase` calls change LoreBase's selections, pins, locks and keys, and write what selected entries lack, see Changing LoreBase below: `capabilities` has `'lorebase.write'` when this VectFox has them. The `entityLore` calls lock characters, allow them again, and write their entries, see Changing Entity-Lore below: `capabilities` has `'entitylore.write'` when this VectFox has them.
+Your extension can change what VectFox keeps too. `eventBase.updateEvent()` edits an event, and `eventBase.deleteEvents()` deletes events: `capabilities` has `'eventbase.write'` when this VectFox has them. The `loreBase` calls change LoreBase's selections, locks and keys, and write what selected entries lack, see Changing LoreBase below: `capabilities` has `'lorebase.write'` when this VectFox has them. The `entityLore` calls lock characters, allow them again, and write their entries, see Changing Entity-Lore below: `capabilities` has `'entitylore.write'` when this VectFox has them.
 
 Each write goes through the exact same code as VectFox's own pages: the Database Browser's Save and Delete for an event, the selection screen's for LoreBase, and the Entity-Lore card's buttons for Entity-Lore. So VectFox's own pages see your change. Every reader of the feed gets an event's edit with a new `cursor`, in every tab. A LoreBase change sends `vectfox_lorebase_book_changed`, and an Entity-Lore one `vectfox_entitylore_changed`.
 
@@ -555,7 +554,7 @@ SillyTavern gives every extension the same access, so VectFox can't tell your ex
 
 VectFox asks once for each kind of change. There are 3, and here's how the question names each one:
 - EventBase's events: "your EventBase events".
-- LoreBase's selections, pins, locks and keys: "your LoreBase selections, pins, locks and keys".
+- LoreBase's selections, locks and keys: "your LoreBase selections, locks and keys".
 - Entity-Lore's characters and entries: "your Entity-Lore characters and their entries".
 
 So the user can let your extension sort lorebook entries and still say no to its event edits.
@@ -630,11 +629,10 @@ Every `loreBase` write takes `owner` and the book's `bookName`, as `listBooks` g
 | Call | What it does |
 |---|---|
 | `setSelection({ owner, bookName, selectionId, entries })` | Sets the entries a selection holds: `entries` is the whole list, `[]` for none |
-| `setPins({ owner, bookName, selectionId, sectionNames })` | Sets the section names whose parts are always kept when their entry is picked |
 | `setLock({ owner, bookName, selectionId, chatFileName, isLocked })` | Locks a selection to a chat, or unlocks it with `isLocked: false`. Give `characterAvatar` in place of `chatFileName` for a character |
-| `newSelection({ owner, bookName, fromSelectionId })` | Makes a copy of a selection, its entries and pins but none of its locks, and answers `{ ok: true, selectionId, name }` |
+| `newSelection({ owner, bookName, fromSelectionId })` | Makes a copy of a selection, its entries but none of its locks, and answers `{ ok: true, selectionId, name }` |
 | `renameSelection({ owner, bookName, selectionId, name })` | Renames a selection |
-| `deleteSelection({ owner, bookName, selectionId })` | Deletes a selection, with its entries, pins and locks. Asks every time |
+| `deleteSelection({ owner, bookName, selectionId })` | Deletes a selection, with its entries and locks. Asks every time |
 | `setKeys({ owner, bookName, uid, title, keys })` | Stores an entry's keys in place of the ones it had, and answers `{ ok: true, keys }` |
 | `regenerateKeys({ owner, bookName, uid, title })` | Has LoreBase's model write an entry's keys anew, 1 call, stores them, and answers `{ ok: true, keys }` |
 | `writeMissing({ owner, bookNames })` | Writes the keys, then the vectors, the selected entries of those books lack. Asks every time |

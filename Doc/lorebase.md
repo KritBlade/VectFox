@@ -8,11 +8,11 @@ A key only knows a word. SillyTavern fires an entry whenever one of its keys sho
 
 Say your book Harbor Atlas has an entry Lighthouse of Vell, 1,500 tokens, with the key "lighthouse". Every time someone says "lighthouse", all 1,500 tokens go in. Even when Wren only says "I can see the lighthouse from here".
 
-Give that entry to LoreBase, and its keys stop firing it. Before each reply, LoreBase reads the last few messages and picks the entries the reply needs. So when Keeper Orrin is about to tell the lighthouse's history, Lighthouse of Vell goes in, and on High Accuracy only its history part. When nobody needs it, nothing goes in.
+Give that entry to LoreBase, and its keys stop firing it. Before each reply, LoreBase reads the last few messages and picks the entries the reply needs. So when Keeper Orrin is about to tell the lighthouse's history, Lighthouse of Vell goes in, whole. When nobody needs it, nothing goes in.
 
 It's like asking a librarian instead of a search box. The search box gives you every book with "lighthouse" on its cover, whole. The librarian asks what you are working on, and hands you the 2 books you need.
 
-On one of my test chats, the keys fired 8 of the entries I gave LoreBase, 5,729 tokens. LoreBase sent 2 of them, cut down to 1,162 tokens.
+On the first scene I tested, the keys fired 64 of the entries I gave LoreBase, 23,361 tokens. LoreBase on High Accuracy sent 5 of them, 3,789 tokens, and all 5 were ones the scene needed.
 
 In the prompt, everything LoreBase sends sits inside a `<VectLorebook>` block, each entry in a tag named after it, like `<Lighthouse_of_Vell>`. So you can tell it apart from SillyTavern's own entries, and so can the AI. The block goes where those entries would go by their World Info position, and picks set to different positions get a block each.
 
@@ -22,7 +22,11 @@ Everything is on VectFox's **WorldInfo** page. The **Main** tab has the **LoreBa
 
 You choose how on the **LoreBase model** card, under **Accuracy**: **Fast and Cheap [Jev]**, the default, or **High Accuracy**.
 
-Think of the librarian from before, working 2 different ways. On High Accuracy, the librarian goes down the list of titles, takes the books you need off the shelf, and reads them, so you only get the chapters you need. On Fast and Cheap, an assistant goes down the same list asking "does this one help?", and hands you the likely books whole, the best first, until your bag is full.
+Think of the librarian from before, working 2 different ways. On High Accuracy, the librarian reads down the list of titles, thinks about what you're working on, and hands you the books you need, the most needed first. On Fast and Cheap, a quick assistant goes down the same list asking "does this one help?" for every book, and hands you the likely ones, the best first. Either way, you get every book WHOLE, and they stop when your bag is full. That bag is the **Lore budget**.
+
+Each choice comes with its own numbers, and the dropdown sets them for you. Choose High Accuracy, and the **Pick limit** goes to 12 entries and the Lore budget to 6,000 tokens. Choose Fast and Cheap, and the Lore budget goes back to 4,000 tokens. Jev has no limit but the Lore budget, so the card hides the Pick limit there.
+
+You can still move both yourself after. Just know that choosing in the dropdown again puts them back.
 
 Both start the same way, before every send, swipe, regenerate and continue. Never on impersonate. LoreBase reads the scene, which is the last 6 messages, up to and including yours. Hidden messages are skipped, and each one goes through your **Text Cleaning** first, with the AI's thinking and any game-system blocks taken out.
 
@@ -39,7 +43,7 @@ Jev is a small model that only answers yes or no questions, with how sure it is.
    ```
    It answers every question with its chance of yes, from 0 to 1, all in 1 call.
 3. **The cut.** Every entry Jev rates above 0.25 is a candidate. The rest are out.
-4. **The lore budget.** The candidates go in WHOLE, the best first, with no review, until the lore budget is full. That's 4,000 tokens by default, and **Lore budget** in the Jev group takes 1,000 to 12,000 tokens. The best one always goes in, even when it's bigger than the budget. After that, an entry that doesn't fit is skipped, and the next one gets its turn.
+4. **The lore budget.** The candidates go in whole, the best first, until the **Lore budget** on the model card is full. Choosing Fast and Cheap sets it to 4,000 tokens, and you can move it from 1,000 to 12,000 tokens. The best one always goes in, even when it's bigger than the budget. After that, an entry that doesn't fit is skipped, and the next one gets its turn.
 
 Say Jev rated these 4 above 0.25, with the budget at 3,000 tokens:
 
@@ -52,30 +56,37 @@ Say Jev rated these 4 above 0.25, with the budget at 3,000 tokens:
 
 ### High Accuracy
 
-On High Accuracy, the LoreBase model does 2 jobs. It picks the entries, and then it reads them.
+On High Accuracy, the LoreBase model picks the entries itself, in 1 call per reply.
 
 1. **The pick.** The LoreBase model reads a list of every ready entry, one line each, with its number, its title and the keys it wrote for it:
    ```
    12. Lighthouse of Vell (lighthouse, Vell, keeper)
    ```
-   Next to the scene, it picks the entries the next reply needs, most needed first, or none. It picks at most the **Pick limit** on the model card: 6 entries by default, and it takes 1 to 12 entries. For each one it says why, and what in it the reply needs.
+   Next to the scene, it picks the entries the next reply needs, most needed first, or none. It picks at most the **Pick limit** on the model card. Choosing High Accuracy sets it to 12 entries, and you can move it from 1 to 12 entries.
 2. **The cache.** The list sits at the very end of the pick's system prompt, and it's the exact same text every reply, until your selection, a title or the keys change. So after the first reply, a provider that caches reads it from its cache, which costs way less. The Pick limit isn't in that part, so changing it keeps the cache. The **LoreBase tester** shows how much it saves, like `Pick read from the cache: 10,141 of the pick's 15,070 prompt tokens`.
-3. **The reviews.** Then the LoreBase model reads each picked entry, 1 call per entry, all at the same time. It gets the entry cut into numbered parts: by the author's own headings first, and into pieces of about 300 tokens where a section is still too long. It says how much of the entry the reply will use, "most", "some" or "none", and which parts are of no use right now. An entry of only 1 part, or one with template code, skips its review and goes in whole.
-4. **What it sends.** Every part the review didn't leave out, in the entry's own order, plus every part of a pinned section. An entry the review says the reply uses none of sends nothing.
+3. **The lore budget.** The picks go in whole, the most needed first, until the **Lore budget** is full, the same way as Fast and Cheap's step 4. Choosing High Accuracy sets it to 6,000 tokens. In my test, its picks never filled it. It's there for a book with long entries, where 12 picks can run past 6,000 tokens. The **LoreBase tester** marks a pick the budget left out as **Over the Lore budget**.
+
+It's slower than Jev because of how it picks. For every pick, it thinks first, then writes down why the reply needs it and what in it the reply needs. That's what makes it pick well, and you can read every one of those reasons in the **LoreBase tester**. In my test, asking for shorter reasons saved about 1 second, and turning its thinking off saved about 2, but both picked worse.
 
 High Accuracy never searches, so it never uses the vectors. Every entry still needs them, though, so you can switch between the 2 any time and no entry drops out.
 
 ### When a call fails
 
-The reply goes on without that lore, and a toast tells you what happened. A failed search, Jev call or pick leaves out every entry you turned on, for that reply. A failed review leaves out only its own entry. Jev and the LoreBase model get 30 seconds to answer each call, and regenerating the message tries again.
+The reply goes on without that lore, and a toast tells you what happened. A failed search, Jev call or pick leaves out every entry you turned on, for that reply. Jev and the LoreBase model get 30 seconds to answer, and regenerating the message tries again.
 
 ### Which one to choose
 
-On my test book of 313 entries, Fast and Cheap cost about $0.0004 a reply, and the whole step took about 1.8 seconds. The search was 1.3 seconds of that. High Accuracy, at its default Pick limit of 6 entries, cost about $0.0018 a reply once the cache kicked in, and the reply waited about 7 seconds for its pick and reviews.
+I tested both on the same book, with 313 entries turned on, on 14 scenes of one chat. Each one ran at the numbers the dropdown sets.
 
-But High Accuracy sends way less, since it cuts entries down to what the reply needs. On that book it sent about 1,400 lore tokens a reply, where Fast and Cheap sent about 3,000 lore tokens. Your chat model reads every one of those tokens. So with a chat model of $1 per million input tokens or more, High Accuracy came out the cheaper one in all.
+Fast and Cheap cost about $0.0004 a reply, and the whole step took about 1.8 seconds. The search was 1.3 seconds of that. High Accuracy cost about $0.0009 a reply, with about 2 in 3 of its prompt read from the cache, and the reply waited about 4 seconds for its pick.
 
-So, Fast and Cheap is the quick one, and it costs about the same on a small book or a huge one. High Accuracy is slower, but it cuts long entries down, so your prompt stays lean.
+Then I had a judge model grade every entry they sent against its scene. About half of what High Accuracy sent was needed. For Fast and Cheap, it was about 4 in 10.
+
+But Fast and Cheap sends more entries, so it catches a bit more. Of the 94 entries those 14 scenes needed, Fast and Cheap sent 48, and High Accuracy 40.
+
+High Accuracy also sent fewer tokens: about 3,300 lore tokens a reply, where Fast and Cheap sent about 4,100. Your chat model reads every one of those tokens. So with a chat model of about $0.60 per million input tokens or more, High Accuracy came out the cheaper one in all.
+
+So, Fast and Cheap is the quick one, and it costs about the same on a small book or a huge one. High Accuracy takes about 2 seconds more, and more of what it sends is what the reply needs.
 
 ## How many LLM calls it makes
 
@@ -93,18 +104,18 @@ Its vectors come from VectFox's embedding model, the same one your chat memory u
 
 **Every reply.** On Fast and Cheap [Jev], a reply is 1 call, to Jev. Above 100 ready entries, the search adds 1 request to your embedding model, which isn't an LLM call.
 
-On High Accuracy, a reply is 1 pick, plus 1 review for each entry it picked. An entry of only 1 part, or one with template code, skips its review. So at the default Pick limit of 6 entries, a reply is at most 1 + 6 = 7 calls. The reviews all go out at the same time, so the reply waits for the slowest one, not for all 6 in a row.
+On High Accuracy, a reply is 1 call too, the pick.
 
 And every reply means EVERY one. Swipe 5 times, and that's 5 picks. In a group chat, each member who answers gets a pick of their own. **Try a pick**, on the **LoreBase tester** tab, costs the same as one reply's pick, and sends no reply.
 
-Say you turn on 200 entries in Harbor Atlas and play 100 replies. Getting them ready is 200 calls, once. On Fast and Cheap, the 100 replies are 100 calls to Jev. On High Accuracy, they're 100 picks plus their reviews, so at most 100 × 7 = 700 calls at the default Pick limit.
+Say you turn on 200 entries in Harbor Atlas and play 100 replies. Getting them ready is 200 calls, once. On Fast and Cheap, the 100 replies are 100 calls to Jev. On High Accuracy, they're 100 picks.
 
 | What | LLM calls | How often |
 |---|---|---|
 | Keys of an entry you turn on | 1 | Once |
 | Its vectors | None, that's the embedding model | Once, and again for each part you edit |
 | A reply on Fast and Cheap [Jev] | 1, to Jev | Every reply |
-| A reply on High Accuracy | 1 pick, and up to 6 reviews | Every reply |
+| A reply on High Accuracy | 1, the pick | Every reply |
 | Regenerate in the pencil, or Regenerate keys | 1 per entry | When you press it |
 | Import of a keys or vectors file | None | When you press it |
 
@@ -124,7 +135,7 @@ If something is missing, the notice at the top of the model card names it.
 
 Then press **Choose entries**, turn on the entries you want LoreBase to decide, and close the screen. Turn on **Use LoreBase**, and VectFox asks to write their keys and vectors, with a progress panel that counts them.
 
-With **Use LoreBase** off, every entry fires by its keys again, like SillyTavern does. Your selections, pins and locks are all kept, so turning it back on picks up where you left off.
+With **Use LoreBase** off, every entry fires by its keys again, like SillyTavern does. Your selections and locks are all kept, so turning it back on picks up where you left off.
 
 ## How I choose entries
 
@@ -142,13 +153,15 @@ I go through a book in the same order every time. Even a book of 300+ entries is
 
 **6. Turn on the small ones too.** Monster and item entries are often 100 tokens or so, but their keys are common words like "King" or "dog". With keys, they ride along on lots of replies just because someone said the word. Turned on, they go in only when the scene is about them. On High Accuracy, each one adds its title and keys to every pick, about 30 tokens on my test book, and the line at the bottom of the screen adds them up for you.
 
-**7. Try it on one chat first.** Writing the keys locks the book to the chat you're in, and only that one. Play 10 replies or so there, and open the **LoreBase tester** tab. It shows what was picked and why, which parts went in, and the tokens next to what SillyTavern's keys would have sent. Happy with it? Lock the book to the character too.
+**7. Try it on one chat first.** Writing the keys locks the book to the chat you're in, and only that one. Play 10 replies or so there, and open the **LoreBase tester** tab. It shows what was picked and why, which picks went in, and the tokens next to what SillyTavern's keys would have sent. Happy with it? Lock the book to the character too.
 
 ## What to expect
 
-LoreBase is picky. On my test book, with 311 of its 320 entries turned on, SillyTavern's keys would have sent 12,000 to 35,000 tokens of those entries on every reply, and only about a quarter of it was useful. LoreBase sent 700 to 2,300 tokens, and almost all of it was useful.
+LoreBase is picky. I tested it on a book with 313 of its 320 entries turned on, on 14 scenes of one chat. SillyTavern's keys would have fired about 67 of those entries on every reply, 19,000 to 39,000 tokens, and a judge model said fewer than 1 in 10 of them was needed. LoreBase sent about 5 entries a reply on High Accuracy and about 9 on Fast and Cheap, 1,400 to 5,600 tokens.
 
-But picky cuts both ways. LoreBase sends what it is sure the next reply needs, and sometimes it leaves out something that would have helped, most often when a scene has many people or many topics at once. So if a reply forgets something, open the tester and look. If LoreBase left that entry out, you can leave it to SillyTavern.
+But picky cuts both ways. Of the 94 entries those scenes needed, the keys sent 88, because they send almost everything. LoreBase sent 40 of them on High Accuracy, and 48 on Fast and Cheap. It sends what it is sure the next reply needs, and sometimes it leaves out something that would have helped, most often when a scene has many people or many topics at once.
+
+So if a reply forgets something, open the tester and look. If LoreBase left that entry out, you can leave it to SillyTavern.
 
 If you play in another language than your book, like Chinese against an English book, turn on more. Keys miss across languages. The LoreBase model doesn't.
 
@@ -169,7 +182,7 @@ It works like the checkboxes in your email inbox. Ticking 20 emails doesn't dele
 
 2 pills tell them apart. The **selected** pill at the top right counts the entries that are on in the selection you see. The **ticked** pill above the list counts your ticks.
 
-Ticks are never saved. They go away when you switch to another book or close the screen. Everything else saves as you click it: the wands, Turn on and Turn off, the locks and the pins.
+Ticks are never saved. They go away when you switch to another book or close the screen. Everything else saves as you click it: the wands, Turn on and Turn off, and the locks.
 
 ### Categories
 
@@ -183,16 +196,6 @@ Each category row says how many entries it has and how many are on, with a pill:
 The category's wand skips engine entries (see the pills below), and entries SillyTavern keeps. You turn engine entries on one by one. So a category of nothing but those has its wand greyed out.
 
 Nothing is saved per category. An entry you add to [Places] later shows up off, with a New pill, so you decide on it yourself.
-
-### Pinned sections
-
-Big entries get cut into parts by their headings, like a character entry with Appearance, History and Speech Style. Those headings are the sections. On High Accuracy, LoreBase sends only the parts the reply needs, so sometimes Speech Style is left out.
-
-If a section should ALWAYS go in when its entry is picked, tick it under **Pinned sections**. Pin Speech Style, and every picked entry with a Speech Style section brings it along, even when the review left it out. The one exception is an entry the review says the reply uses none of. That one sends nothing at all.
-
-Fast and Cheap [Jev] sends every picked entry whole, so pins only matter on High Accuracy.
-
-The list shows the section names in the entries you turned on, the most common first, each with how many entries hold it. It stays empty until you turn on an entry with sections. Pins are per selection.
 
 ### Finding entries
 
@@ -243,12 +246,12 @@ Some pills say why an entry can't be turned on. The rest are there to help you c
 | Empty | It has no text, so LoreBase has nothing to key, pick or send. It can't be turned on, and it can't be ticked. |
 | Disabled | Turned off in World Info. You can turn it on here, but LoreBase skips it until you enable it again. |
 | New | Added to the book since you last opened it on this screen. The first time you open a book, nothing is new. |
-| Template code | Has template code, like `<% %>` blocks. When picked, it goes in whole, never cut. |
+| Template code | Has template code, like `<% %>` blocks. |
 | Mostly code | At least half of it is template code. |
 | Engine | A game engine's entry, like MVU's state entries. |
 | Code keys | Every key looks like a code, such as `#0765792`, not a word. |
 | No keys | Fine for LoreBase. It reads the title and the keys its own model writes, not SillyTavern's. Turned on, LoreBase can even send an entry no key ever fired. |
-| Long | 1,000 tokens or more. On High Accuracy, this is where LoreBase saves the most, since it leaves out the parts the reply doesn't need. On Fast and Cheap [Jev] it goes in whole, so it takes a big bite of the lore budget. |
+| Long | 1,000 tokens or more. Every pick goes in whole, so it takes a big bite of the lore budget. |
 | No title | The pick sees it only as "entry" and its UID, with its keys, so it has way less to go on. Give it a title in World Info first. |
 
 If an entry was on before SillyTavern kept it, or before it went empty, you can still turn it off.
@@ -272,14 +275,14 @@ In a group chat, a book a member loads, their own lorebook or one of their Addit
 
 ## More than one selection of a book
 
-A selection is the entries you turn on in a book, with its pins and its locks. Every book starts with 1, named after the book. Make another when you want a different set of the same book in another chat. Say all of Harbor Atlas in your Wren chat, but only its harbor entries in your Orrin chat. Then you don't turn entries off and on again each time you switch chats.
+A selection is the entries you turn on in a book, with its locks. Every book starts with 1, named after the book. Make another when you want a different set of the same book in another chat. Say all of Harbor Atlas in your Wren chat, but only its harbor entries in your Orrin chat. Then you don't turn entries off and on again each time you switch chats.
 
 All the selections of a book share its keys and vectors. So a new selection writes nothing for the entries the book already has ready.
 
 The row under the book's dropdown is for them. Its list has the book's selections, and the one this chat uses says "(in use here)".
 
 - Picking another one in that list only shows it, so you can change it. It doesn't put it in use.
-- **New selection** copies the one you see, its entries and pins but not its locks, as "Harbor Atlas 2". The copy goes in use in this chat right away.
+- **New selection** copies the one you see, its entries but not its locks, as "Harbor Atlas 2". The copy goes in use in this chat right away.
 - **Rename** gives the one you see a new name.
 - **Delete** deletes the one you see, after asking, with the vectors no other selection needs. A book's last selection can't be deleted.
 
@@ -352,8 +355,8 @@ Some keys and vectors LoreBase can't use here at all: those of a book you delete
 
 There are 4 ways, from small to big. Each one asks first, and says what goes before it goes.
 
-- **Delete**, in Choose entries, deletes 1 selection: its entries, pins and locks, and the vectors no other selection needs. The book and its other selections stay. On the **LoreBase books** card, the trash on a book's row does the same, when the book has 2 or more selections and one of them is in use here.
-- **Remove from LoreBase** deletes everything LoreBase keeps for the book: all its selections, with their entries, pins and locks, its keys AND its vectors. It's the trash on the book's own row in the Database Browser, and the card's trash on any other book. The book stays in SillyTavern and in your chat, so its entries just fire by their keys again.
+- **Delete**, in Choose entries, deletes 1 selection: its entries and locks, and the vectors no other selection needs. The book and its other selections stay. On the **LoreBase books** card, the trash on a book's row does the same, when the book has 2 or more selections and one of them is in use here.
+- **Remove from LoreBase** deletes everything LoreBase keeps for the book: all its selections, with their entries and locks, its keys AND its vectors. It's the trash on the book's own row in the Database Browser, and the card's trash on any other book. The book stays in SillyTavern and in your chat, so its entries just fire by their keys again.
 - **Unlink**, the broken-link button right before the card's trash, deletes everything Remove from LoreBase deletes, and takes the book out of the chat too. It's on each book your chat loads through **Add to this chat**, its Chat Lorebook, the character's Additional Lorebooks or SillyTavern's global list. So it's gone from the card, and **Add a lorebook** offers it again. Careful with the global list: a book there loads in EVERY chat, so it leaves all of them. The character's own lorebook and your persona's have no Unlink, since they load in other chats too. Take those out in SillyTavern.
 - **Delete all**, on the **LoreBase books** card, deletes every LoreBase key and vector in every book, and turns **Use LoreBase** off. Your selections stay, but keys you typed by hand are gone.
 

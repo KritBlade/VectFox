@@ -2,7 +2,7 @@
  * The reply lore list, as the wand menu's Last reply's lore shows it in a dialog: the lines over it, saying how many
  * entries each source chose, and the list, by book, each entry with a pill in its source's colour, LoreBase blue (the
  * accent), SillyTavern green, and a line saying what brought it in when that is known: Jev's chance of yes for a pick
- * of Fast and Cheap [Jev], or the parts High Accuracy kept; for one of SillyTavern's, the keyword that fired it, with
+ * of Fast and Cheap [Jev]; for one of SillyTavern's, the keyword that fired it, with
  * its secondary keys and their logic, or the rule that did, and a loop pill when an entry of an earlier loop fired it.
  */
 import { groupTitle, listRow, stack, statusPill } from '../../shared/gui-dna/gui-dna-core.js';
@@ -52,8 +52,7 @@ function activationLine(activation) {
 }
 
 function loreBaseLine(entry) {
-    if (Number.isFinite(entry.jevChance)) return { text: "Jev's chance", name: `${Math.round(entry.jevChance * 100)}%` };
-    return entry.isWhole ? null : { text: 'Only the parts the reply needed' };
+    return Number.isFinite(entry.jevChance) ? { text: "Jev's chance", name: `${Math.round(entry.jevChance * 100)}%` } : null;
 }
 
 function entryRow(entry) {

@@ -19,7 +19,7 @@ function sceneMessageText(text) {
 }
 
 /**
- * The open chat's scene for the pick and the review.
+ * The open chat's scene for the pick.
  * @returns {Array<{name: string, text: string}>|null} Null when the chat holds no user message with text
  */
 export function sceneMessagesFromChat() {

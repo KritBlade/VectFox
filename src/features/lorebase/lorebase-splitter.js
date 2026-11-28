@@ -1,8 +1,9 @@
 /**
- * Cuts a lorebook entry into the passages LoreBase's review numbers as its parts (plan §5.3 of InternalProject/Vectfox/
- * plans/executed/lorebook-semantic-overhaul-passage-index.md): the author's own markers first, then 300-token windows at line
- * and sentence ends, only inside a section that is still too long. A passage never crosses a section. A <tag> wrapper
- * around the whole entry is its frame, kept apart so what is sent can keep the tags balanced.
+ * Cuts a lorebook entry into passages (plan §5.3 of InternalProject/Vectfox/plans/executed/
+ * lorebook-semantic-overhaul-passage-index.md): LoreBase writes a vector for each, and adds up their sizes for an entry's
+ * tokens against the lore budget. The author's own markers come first, then 300-token windows at line and sentence ends,
+ * only inside a section that is still too long. A passage never crosses a section. A <tag> wrapper around the whole entry
+ * is its frame, kept apart, so the entry goes into LoreBase's block inside its own tags.
  *
  * A port of the benchmark's splitter (InternalProject/Vectfox/tools/lorebase-benchmark/lore_passages.py), which the
  * live tests measured; it cuts the same passages. Its line-and-sentence cutter and packer are shared with the
@@ -213,8 +214,7 @@ export function splitEntry(content, windowTokens = DEFAULT_WINDOW_TOKENS) {
 }
 
 /**
- * An entry's passages, the parts its review numbers: each with its section, its place in the entry and its size
- * (plan §5.3).
+ * An entry's passages: each with its section, its place in the entry and its size (plan §5.3).
  * @param {{uid: number, comment?: string, content?: string}} entry
  * @param {number} [windowTokens]
  * @returns {{title: string, frame: object|null, passages: Array<{section: string, text: string, passageIndex: number, passageCount: number, tokens: number}>}}

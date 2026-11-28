@@ -1,7 +1,6 @@
 /**
  * A lorebook's selections, the pure half (§3.7 of InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md):
- * a book holds one or more selections, each its own selected entries, pinned sections and locks on chats and
- * characters. A chat uses one selection of a book at a time: the one locked to the chat, else the one locked to its
+ * a book holds one or more selections, each its own selected entries and locks on chats and characters. A chat uses one selection of a book at a time: the one locked to the chat, else the one locked to its
  * character (selectionInUseOf). Putting one in use at a place takes that place's lock off the book's others, by the
  * rule EventBase's collections follow too (oneInUseLockChanges in src/shared/one-in-use-locks.js), and New selection
  * names its copy and gives it its ID as EventBase's New collection does (numberedName and newTimeId in
@@ -18,19 +17,18 @@ import { uidRunsOf, uidsOfRuns } from './lorebase-uid-runs-core.js';
  * @property {string} name - What the pages show; a book's first selection is named after the book
  * @property {string[]} selectedEntries - The entries LoreBase decides while the selection is in use, as uid runs
  *   (uidRunsOf); selectedUidsOf reads their uids
- * @property {string[]} pinnedSections - The section names whose parts are kept whenever their entry is picked
  * @property {string[]} lockedToChatIds - The chats using it, each by its file name
  * @property {string[]} lockedToCharacterAvatars - The characters using it, each by its avatar file name
  */
 
 /**
- * A selection with nothing selected, pinned or locked.
+ * A selection with nothing selected or locked.
  * @param {string} id
  * @param {string} name
  * @returns {LoreSelection}
  */
 export function emptySelection(id, name) {
-    return { id, name, selectedEntries: [], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [] };
+    return { id, name, selectedEntries: [], lockedToChatIds: [], lockedToCharacterAvatars: [] };
 }
 
 /**

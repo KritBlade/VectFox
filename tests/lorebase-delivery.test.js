@@ -61,15 +61,12 @@ const { holdLoreForNextScan, initializeLoreBaseDelivery, loreBasePicksCarriedBy,
 
 initializeLoreBaseDelivery();
 
-const passage = text => ({ section: '(intro)', text, tokens: 5 });
-const lighthousePick = sentParts => ({
-    bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', uses: 'some', frame: null,
-    passages: [passage('The lighthouse stands on the north cliff.'), passage('Its keeper is Orrin.')], sentParts,
-});
-// The pick sending its first part, as the scan forces it: inside LoreBase's block, in a tag named by its title.
+// A reply's lore with one pick, sent whole.
+const lighthouseLore = { sentPicks: [{ bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', hasFrame: false }] };
+// The pick as the scan forces it: whole, inside LoreBase's block, in a tag named by its title.
 const lighthouseBlock = {
     uid: 0, world: 'Harbor Atlas', key: ['lighthouse'], group: '', useProbability: false,
-    content: '<VectLorebook>\n<Lighthouse_of_Vell>\nThe lighthouse stands on the north cliff.\n</Lighthouse_of_Vell>\n</VectLorebook>',
+    content: '<VectLorebook>\n<Lighthouse_of_Vell>\nThe lighthouse stands on the north cliff.\nIts keeper is Orrin.\n</Lighthouse_of_Vell>\n</VectLorebook>',
 };
 const loadedScan = () => ({
     globalLore: [
@@ -98,8 +95,8 @@ beforeEach(() => {
         lorebase_enabled: true,
         vector_backend: 'qdrant',
         lorebase_books: {
-            'Harbor Atlas': oneSelectionRecord({ selectedUids: ['0', '1'], pinnedSections: [], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [] }),
-            'Keeper Notes': oneSelectionRecord({ selectedUids: ['7'], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: ['keeper-orrin.png'] }),
+            'Harbor Atlas': oneSelectionRecord({ selectedUids: ['0', '1'], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [] }),
+            'Keeper Notes': oneSelectionRecord({ selectedUids: ['7'], lockedToChatIds: [], lockedToCharacterAvatars: ['keeper-orrin.png'] }),
         },
     };
     holdLoreForNextScan(null);
@@ -117,15 +114,15 @@ describe('the scan listener', () => {
     it('is made the last again each time the interceptor holds, after a listener added since, such as a TavernHelper script', () => {
         const listener = host.listeners.worldinfo_entries_loaded;
         eventSource.makeLast.mockClear();
-        holdLoreForNextScan({ reviewedPicks: [lighthousePick([1])] });
+        holdLoreForNextScan(lighthouseLore);
         holdLoreForNextScan(null);
         expect(eventSource.makeLast.mock.calls).toEqual([['worldinfo_entries_loaded', listener], ['worldinfo_entries_loaded', listener]]);
     });
 });
 
 describe('a reply and the scan that follows (§5.7)', () => {
-    it('blanks the keys of every entry LoreBase decides in the books locked here, and forces the pick with the parts kept, in its block', async () => {
-        holdLoreForNextScan({ reviewedPicks: [lighthousePick([1])] });
+    it('blanks the keys of every entry LoreBase decides in the books locked here, and forces the pick whole, in its block', async () => {
+        holdLoreForNextScan(lighthouseLore);
         const loaded = await scan();
 
         expect(keysOf(loaded)).toEqual([[], [], ['bell'], []]);
@@ -133,17 +130,17 @@ describe('a reply and the scan that follows (§5.7)', () => {
     });
 
     it("says which picks the entry carrying the scan's block holds, and none for another entry or after the next scan", async () => {
-        holdLoreForNextScan({ reviewedPicks: [lighthousePick([1])] });
+        holdLoreForNextScan(lighthouseLore);
         await scan();
 
-        expect(loreBasePicksCarriedBy({ world: 'Harbor Atlas', uid: 0 })).toEqual([{ bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', isWhole: false, jevChance: null }]);
+        expect(loreBasePicksCarriedBy({ world: 'Harbor Atlas', uid: 0 })).toEqual([{ bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', jevChance: null }]);
         expect(loreBasePicksCarriedBy({ world: 'Harbor Atlas', uid: 2 })).toBeNull();
         await scan();
         expect(loreBasePicksCarriedBy({ world: 'Harbor Atlas', uid: 0 })).toBeNull();
     });
 
     it('gives the picks to that scan alone: the next one blanks the same keys and forces nothing', async () => {
-        holdLoreForNextScan({ reviewedPicks: [lighthousePick([1, 2])] });
+        holdLoreForNextScan(lighthouseLore);
         await scan();
         const next = await scan();
 
@@ -152,7 +149,7 @@ describe('a reply and the scan that follows (§5.7)', () => {
     });
 
     it('holds nothing for a generation with no pick, so its scan sends no selected entry', async () => {
-        holdLoreForNextScan({ reviewedPicks: [lighthousePick([1])] });
+        holdLoreForNextScan(lighthouseLore);
         holdLoreForNextScan(null);
         const loaded = await scan();
 
@@ -160,14 +157,14 @@ describe('a reply and the scan that follows (§5.7)', () => {
         expect(keysOf(loaded)).toEqual([[], [], ['bell'], []]);
     });
 
-    it('forces nothing for a pick whose review kept no part', async () => {
-        holdLoreForNextScan({ reviewedPicks: [lighthousePick([])] });
+    it('forces nothing for a reply whose pick named no entry', async () => {
+        holdLoreForNextScan({ sentPicks: [] });
         await scan();
         expect(forcedActivations()).toEqual([]);
     });
 
     it("drops the picks when the chat changed before the scan, as that scan loads another chat's books", async () => {
-        holdLoreForNextScan({ reviewedPicks: [lighthousePick([1])] });
+        holdLoreForNextScan(lighthouseLore);
         host.chatId = 'chat-other';
         const loaded = await scan();
 
@@ -179,7 +176,7 @@ describe('a reply and the scan that follows (§5.7)', () => {
 
 describe('where LoreBase leaves the scan alone', () => {
     it('leaves every key and forces nothing while VectFox is off, and drops the picks held', async () => {
-        holdLoreForNextScan({ reviewedPicks: [lighthousePick([1])] });
+        holdLoreForNextScan(lighthouseLore);
         host.settings.vectfox.enabled = false;
         const loaded = await scan();
         expect(keysOf(loaded)).toEqual([['lighthouse'], ['tidewarden'], ['bell'], ['lamp']]);
@@ -190,7 +187,7 @@ describe('where LoreBase leaves the scan alone', () => {
     });
 
     it('leaves every key and forces nothing while LoreBase is off, its selections kept', async () => {
-        holdLoreForNextScan({ reviewedPicks: [lighthousePick([1])] });
+        holdLoreForNextScan(lighthouseLore);
         host.settings.vectfox.lorebase_enabled = false;
         const loaded = await scan();
         expect(keysOf(loaded)).toEqual([['lighthouse'], ['tidewarden'], ['bell'], ['lamp']]);
@@ -199,7 +196,7 @@ describe('where LoreBase leaves the scan alone', () => {
     });
 
     it("leaves every key and forces nothing while Vector Storage's World Info search is on, as LoreBase sits out", async () => {
-        holdLoreForNextScan({ reviewedPicks: [lighthousePick([1])] });
+        holdLoreForNextScan(lighthouseLore);
         host.isWorldInfoSearchOn = true;
         const loaded = await scan();
         expect(keysOf(loaded)).toEqual([['lighthouse'], ['tidewarden'], ['bell'], ['lamp']]);
@@ -216,9 +213,9 @@ describe('where LoreBase leaves the scan alone', () => {
     it("blanks the keys of a book's selection in use here alone, the chat's lock before the character's, and leaves a book with none in use to its keys", async () => {
         const { 'Harbor Atlas': harbor, 'Keeper Notes': keeper } = host.settings.vectfox.lorebase_books;
         Object.assign(harbor.selections[0], { lockedToChatIds: [], lockedToCharacterAvatars: ['keeper-orrin.png'] });
-        harbor.selections.push({ id: 'night', name: 'Night watch', selectedEntries: ['1'], pinnedSections: [], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [] });
+        harbor.selections.push({ id: 'night', name: 'Night watch', selectedEntries: ['1'], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [] });
         keeper.selections[0].lockedToCharacterAvatars = [];
-        keeper.selections.push({ id: 'elsewhere', name: 'Elsewhere', selectedEntries: ['7'], pinnedSections: [], lockedToChatIds: ['chat-other'], lockedToCharacterAvatars: [] });
+        keeper.selections.push({ id: 'elsewhere', name: 'Elsewhere', selectedEntries: ['7'], lockedToChatIds: ['chat-other'], lockedToCharacterAvatars: [] });
         const loaded = await scan();
         expect(keysOf(loaded)).toEqual([['lighthouse'], [], ['bell'], ['lamp']]);
     });
@@ -237,7 +234,7 @@ describe("the tester's scan as SillyTavern alone (§5.10)", () => {
         const run = vi.fn(() => scan());
         expect(await scanLeftToSillyTavern(run)).toBeNull();
         expect(run).not.toHaveBeenCalled();
-        holdLoreForNextScan({ reviewedPicks: [lighthousePick([1])] });
+        holdLoreForNextScan(lighthouseLore);
         expect(await scanLeftToSillyTavern(run)).toBeNull();
         expect(run).not.toHaveBeenCalled();
     });
@@ -246,7 +243,7 @@ describe("the tester's scan as SillyTavern alone (§5.10)", () => {
         await scan();
         eventSource.emit.mockClear();
         const result = await scanLeftToSillyTavern(async () => {
-            holdLoreForNextScan({ reviewedPicks: [lighthousePick([1])] });
+            holdLoreForNextScan(lighthouseLore);
             return scan();
         });
         expect(result).toBeNull();
@@ -283,7 +280,7 @@ describe("the books added to the chat through LoreBase's Add to this chat (L1 of
         host.worldNames.splice(0, host.worldNames.length, 'Harbor Atlas', 'Keeper Notes', 'Coral Index', 'Tide Tables');
         host.books = { 'Coral Index': CORAL_INDEX, 'Tide Tables': { entries: { 1: { uid: 1, key: ['tide'], content: 'High tide at noon.' } } } };
         host.settings.vectfox.lorebase_books['Coral Index'] = oneSelectionRecord({
-            selectedUids: ['4'], pinnedSections: [], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [],
+            selectedUids: ['4'], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [],
         });
     });
 

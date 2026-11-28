@@ -2,19 +2,15 @@
  * LoreBase's Fast and Cheap [Jev] choice, the pure rules (src/features/lorebase/lorebase-jev-core.js, plan D16 and §5.6 of
  * InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md, §5 of lorebook-multi-vector.md): Jev's
  * state and questions are T22's word for word, as segment_trials.py renders them in the fixture export_trial_prompts.py
- * writes; the entries above 0.25 go whole with no review, best first, within the lore budget, as T37's budgeted_entries
- * sent them; above 100 entries a search's pool is asked about, at 100 or fewer every entry; and a failed search or
+ * writes; the entries above 0.25 go whole, best first, within the lore budget, as T37's budgeted_entries sent them; above 100 entries a search's pool is asked about, at 100 or fewer every entry; and a failed search or
  * request is a failed pick.
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import {
-    LORE_BUDGET_DEFAULT, LORE_BUDGET_MAX, LORE_BUDGET_MIN, POOL_SEATS, jevPicks, jevQuestions, jevState, loreBudgetOf, loreForReplyByJev,
-} from '../src/features/lorebase/lorebase-jev-core.js';
+import { POOL_SEATS, jevPicks, jevQuestions, jevState, loreForReplyByJev } from '../src/features/lorebase/lorebase-jev-core.js';
 import { tableOfContents } from '../src/features/lorebase/lorebase-pick-core.js';
-import { SENT_WHOLE_UNREVIEWED } from '../src/features/lorebase/lorebase-reply-core.js';
+import { wholeEntryTokens } from '../src/features/lorebase/lorebase-reply-core.js';
 import { sceneText } from '../src/features/lorebase/lorebase-scene-core.js';
-import { entryPassages } from '../src/features/lorebase/lorebase-splitter.js';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/lorebase-trial-prompts.json', import.meta.url), 'utf8'));
 
@@ -34,14 +30,6 @@ describe("Jev's question for an entry with no keys", () => {
                 type: 'noul', instructions: 'Does the next reply need the lorebook entry "Section marker"?',
             },
         });
-    });
-});
-
-describe('the lore budget', () => {
-    it('is 4,000 tokens by default, held from 1,000 to 12,000, a whole number', () => {
-        expect([LORE_BUDGET_DEFAULT, LORE_BUDGET_MIN, LORE_BUDGET_MAX]).toEqual([4000, 1000, 12000]);
-        expect([undefined, '', 'many', null].map(loreBudgetOf)).toEqual([4000, 4000, 4000, 4000]);
-        expect([4500, '6000', 500, 20000, 2750.8].map(loreBudgetOf)).toEqual([4500, 6000, 1000, 12000, 2750]);
     });
 });
 
@@ -75,11 +63,11 @@ describe("Jev's picks", () => {
 describe('a reply on Fast and Cheap [Jev]', () => {
     const lighthouse = { uid: 0, comment: 'Lighthouse of Vell', content: '[Cliff]\nThe lighthouse stands on the north cliff.\n[Lamp]\nIts lamp burns all night.' };
     const tidewardens = { uid: 1, comment: 'Tidewardens', content: 'The tidewardens read the harbor bells.' };
-    const books = [{ bookName: 'Harbor Atlas', entries: [lighthouse, tidewardens], pinnedSections: [], keysByUid: { 0: ['lighthouse'], 1: ['tidewardens'] } }];
+    const books = [{ bookName: 'Harbor Atlas', entries: [lighthouse, tidewardens], keysByUid: { 0: ['lighthouse'], 1: ['tidewardens'] } }];
     const scene = 'Wren: Who keeps the lamp tonight?';
     const noSearch = vi.fn(async () => { throw new Error('no search at 100 entries or fewer'); });
 
-    it('asks Jev once about every entry at 100 or fewer, with no search, and sends its picks whole, with no review', async () => {
+    it('asks Jev once about every entry at 100 or fewer, with no search, and sends its picks whole', async () => {
         const ask = vi.fn(async () => ({ yes: { e1: 0.64, e2: 0.2 } }));
         const lore = await loreForReplyByJev({ scene, books, ask, searchPool: noSearch, loreBudget: 3000 });
 
@@ -89,18 +77,14 @@ describe('a reply on Fast and Cheap [Jev]', () => {
         expect(lore.contentCount).toBe(2);
         expect(lore.search).toEqual({ seats: POOL_SEATS, poolCount: null, seconds: null });
         expect(lore.picks.map(pick => [pick.title, pick.yes])).toEqual([['Lighthouse of Vell', 0.64]]);
-        expect(lore.reviewedPicks).toEqual([{
-            bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', uses: SENT_WHOLE_UNREVIEWED, ...entryPassages(lighthouse),
-            sentParts: [1, 2], seconds: null, jevChance: 0.64,
-        }]);
-        expect(lore.failures).toEqual([]);
+        expect(lore.sentPicks).toEqual([{ bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', hasFrame: false, jevChance: 0.64 }]);
+        expect(lore.failure).toBeNull();
         expect(lore.pickSeconds).toEqual(expect.any(Number));
     });
 
     it("counts an entry's tokens as the splitter counts its parts, against the budget", async () => {
         const ask = async () => ({ yes: { e1: 0.64, e2: 0.5 } });
-        const lighthouseTokens = entryPassages(lighthouse).passages.reduce((total, passage) => total + passage.tokens, 0);
-        const tight = await loreForReplyByJev({ scene, books, ask, searchPool: noSearch, loreBudget: lighthouseTokens });
+        const tight = await loreForReplyByJev({ scene, books, ask, searchPool: noSearch, loreBudget: wholeEntryTokens(lighthouse) });
         expect(tight.picks.map(pick => pick.title)).toEqual(['Lighthouse of Vell']);
         const roomy = await loreForReplyByJev({ scene, books, ask, searchPool: noSearch, loreBudget: 3000 });
         expect(roomy.picks.map(pick => pick.title)).toEqual(['Lighthouse of Vell', 'Tidewardens']);
@@ -108,7 +92,7 @@ describe('a reply on Fast and Cheap [Jev]', () => {
 
     describe('above 100 entries', () => {
         const many = Array.from({ length: POOL_SEATS + 5 }, (_, uid) => ({ uid, comment: `Entry ${uid}`, content: `Text of entry ${uid}.` }));
-        const bigBooks = [{ bookName: 'Harbor Atlas', entries: many, pinnedSections: [], keysByUid: {} }];
+        const bigBooks = [{ bookName: 'Harbor Atlas', entries: many, keysByUid: {} }];
 
         it('asks Jev only about the search\'s pool, with the table\'s numbers, and keeps the pool\'s size and the search\'s seconds', async () => {
             const searchPool = vi.fn(async contents => [contents[104], contents[2]]);
@@ -129,8 +113,8 @@ describe('a reply on Fast and Cheap [Jev]', () => {
             expect(ask).not.toHaveBeenCalled();
             expect(lore).toEqual({
                 contentCount: 105, picks: [], unreadItemCount: 0, pickSeconds: null,
-                search: { seats: POOL_SEATS, poolCount: null, seconds: expect.any(Number) }, reviewedPicks: [],
-                failures: [{ step: 'pick', detail: 'the search failed: Query embedding failed', error }],
+                search: { seats: POOL_SEATS, poolCount: null, seconds: expect.any(Number) }, sentPicks: [],
+                failure: { detail: 'the search failed: Query embedding failed', error },
             });
         });
 
@@ -138,7 +122,7 @@ describe('a reply on Fast and Cheap [Jev]', () => {
             const ask = vi.fn();
             const lore = await loreForReplyByJev({ scene, books: bigBooks, ask, searchPool: async () => [], loreBudget: 3000 });
             expect(ask).not.toHaveBeenCalled();
-            expect([lore.picks, lore.failures, lore.search.poolCount, lore.pickSeconds]).toEqual([[], [], 0, null]);
+            expect([lore.picks, lore.failure, lore.search.poolCount, lore.pickSeconds]).toEqual([[], null, 0, null]);
         });
     });
 
@@ -147,8 +131,8 @@ describe('a reply on Fast and Cheap [Jev]', () => {
         const lore = await loreForReplyByJev({ scene, books, ask: async () => { throw error; }, searchPool: noSearch, loreBudget: 3000 });
         expect(lore).toEqual({
             contentCount: 2, picks: [], unreadItemCount: 0, pickSeconds: expect.any(Number),
-            search: { seats: POOL_SEATS, poolCount: null, seconds: null }, reviewedPicks: [],
-            failures: [{ step: 'pick', detail: 'it did not answer within 30 seconds', error }],
+            search: { seats: POOL_SEATS, poolCount: null, seconds: null }, sentPicks: [],
+            failure: { detail: 'it did not answer within 30 seconds', error },
         });
     });
 });

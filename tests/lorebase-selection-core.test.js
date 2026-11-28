@@ -2,12 +2,12 @@
  * LoreBase's selection screen, the pure rules (src/features/lorebase/lorebase-selection-core.js, plan §5.2 of
  * InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): the rows and their badges, the books
  * offered, the categories, the filters, the ticks, what the bulk bar and a category's toggle select, the entries new
- * since the book was last opened, the footer and the pinnable sections.
+ * since the book was last opened, and the footer.
  */
 import { describe, expect, it } from 'vitest';
 import {
-    BADGES, READINESS_CHOICES, bookChoices, categoryList, entryReadiness, filterRows, invertTicks, isEngineLike, liveSelection,
-    pinnableSections, selectionAfterBulk, selectionAfterCategory, selectionFooter, selectionRows, seenEntriesOf, tickAllMatching, tickRange,
+    BADGES, READINESS_CHOICES, bookChoices, categoryList, entryReadiness, filterRows, invertTicks, isEngineLike, liveSelection, selectionAfterBulk,
+    selectionAfterCategory, selectionFooter, selectionRows, seenEntriesOf, tickAllMatching, tickRange,
 } from '../src/features/lorebase/lorebase-selection-core.js';
 import { estimatedTokens } from '../src/features/lorebase/lorebase-splitter.js';
 import { uidRunsOf } from '../src/features/lorebase/lorebase-uid-runs-core.js';
@@ -247,19 +247,5 @@ describe('what the screen keeps and shows about the selection', () => {
             .toEqual({ decidedCount: 2, entryCount: 1, titleTokens: estimatedTokens('1. Fog Season') });
         expect(selectionFooter(BOOK, record)).toEqual({ decidedCount: 2, entryCount: 0, titleTokens: 0 });
         expect(selectionFooter(BOOK, { selectedEntries: [] }, { isReady })).toEqual({ decidedCount: 0, entryCount: 0, titleTokens: 0 });
-    });
-
-    it('offers the section names of the entries the pick reads, most held first, and keeps a pinned name', () => {
-        const book = { entries: {
-            0: { uid: 0, comment: 'Wren', content: 'Intro line.\n[Speech]\nShort and dry.\n[Secrets]\nShe hides the map.' },
-            1: { uid: 1, comment: 'Orrin', content: '[Speech]\nSlow and kind.\n[History]\nKept the lamp for years.' },
-            2: { uid: 2, comment: 'Mara', content: '[Speech]\nQuick.' },
-        } };
-        expect(pinnableSections(book, { selectedEntries: ['0-1'], pinnedSections: ['Secrets', 'Spoilers'] })).toEqual([
-            { name: 'Speech', entryCount: 2, isPinned: false },
-            { name: 'History', entryCount: 1, isPinned: false },
-            { name: 'Secrets', entryCount: 1, isPinned: true },
-            { name: 'Spoilers', entryCount: 0, isPinned: true },
-        ]);
     });
 });

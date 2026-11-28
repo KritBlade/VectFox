@@ -262,7 +262,7 @@ describe("LoreBase's group", () => {
         expect(await questions.mayWrite('Lore Organizer', 'eventbase')).toBe(true);
         expect(user.asked.map(question => question.text[0])).toEqual([
             'Lore Organizer wants to change your EventBase events.',
-            'Lore Organizer wants to change your LoreBase selections, pins, locks and keys.',
+            'Lore Organizer wants to change your LoreBase selections, locks and keys.',
         ]);
         expect(PUBLIC_WRITE_GROUPS.map(group => group.id)).toEqual(['lorebase', 'entitylore', 'eventbase']);
     });
@@ -278,7 +278,7 @@ describe("Entity-Lore's group", () => {
         expect(await questions.mayWrite('Lore Organizer', 'entitylore')).toBe(false);
         expect(await questions.mayWrite('Lore Organizer', 'lorebase')).toBe(true);
         expect(user.asked.map(question => question.text[0])).toEqual([
-            'Lore Organizer wants to change your LoreBase selections, pins, locks and keys.',
+            'Lore Organizer wants to change your LoreBase selections, locks and keys.',
             'Lore Organizer wants to change your Entity-Lore characters and their entries.',
         ]);
     });
@@ -401,7 +401,7 @@ describe('the owner a write names', () => {
 
 describe("the PublicAPI page's answers (§2.2)", () => {
     const EVENTBASE = { id: 'eventbase', label: 'EventBase', changes: 'your EventBase events' };
-    const LOREBASE = { id: 'lorebase', label: 'LoreBase', changes: 'your LoreBase selections, pins, locks and keys' };
+    const LOREBASE = { id: 'lorebase', label: 'LoreBase', changes: 'your LoreBase selections, locks and keys' };
     const ENTITYLORE = { id: 'entitylore', label: 'Entity-Lore', changes: 'your Entity-Lore characters and their entries' };
 
     it('lists each extension that got an answer, in the order each first got one, its groups in the table\'s order, telling each answer kept', async () => {

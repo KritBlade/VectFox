@@ -1,17 +1,14 @@
 /**
  * LoreBase's delivery through SillyTavern's World Info scan, the pure rules (src/features/lorebase/
  * lorebase-delivery-core.js, plan §5.7 and D14 of InternalProject/Vectfox/plans/lorebook-semantic-overhaul-passage-
- * index.md): what each pick sends, and how a scan is armed: the keys of every entry LoreBase decides blanked in the
- * scan's copy, never in SillyTavern's cached book, and the picks force-activated in one <VectLorebook> block for each
- * place in the prompt they take, each pick in a tag of its own.
+ * index.md): the picks a scan sends, each whole, and how a scan is armed: the keys of every entry LoreBase decides
+ * blanked in the scan's copy, never in SillyTavern's cached book, and the picks force-activated in one <VectLorebook>
+ * block for each place in the prompt they take, each pick in a tag of its own.
  */
 import { describe, expect, it } from 'vitest';
 import { addedBooksToLoad, armScan, chatLoreEntriesOf, scanDeliveries, scanKey } from '../src/features/lorebase/lorebase-delivery-core.js';
 
-const passage = text => ({ section: '(intro)', text, tokens: 5 });
-const reviewed = (uid, sentParts, { frame = null, texts = ['The lamp burns all night.', 'The keeper sleeps by day.', 'Gulls nest on the roof.'] } = {}) => ({
-    bookName: 'Harbor Atlas', uid, title: `entry ${uid}`, uses: sentParts.length ? 'some' : 'none', frame, passages: texts.map(passage), sentParts,
-});
+const sentPick = (uid, extra = {}) => ({ bookName: 'Harbor Atlas', uid, title: `entry ${uid}`, hasFrame: false, ...extra });
 
 // The books added to the chat through LoreBase's Add to this chat (L1 of InternalProject/Vectfox/plans/entity-lore.md).
 describe('addedBooksToLoad', () => {
@@ -59,29 +56,18 @@ describe('scanKey', () => {
 });
 
 describe('scanDeliveries', () => {
-    it('sends the whole entry when its review kept every part', () => {
-        expect(scanDeliveries([reviewed(0, [1, 2, 3])]).get('Harbor Atlas.0')).toEqual({ isWhole: true, text: '', title: 'entry 0', hasFrame: false, jevChance: null });
-    });
-
-    it("sends the parts its review kept, in the entry's order, one to a line", () => {
-        expect(scanDeliveries([reviewed(1, [1, 3])]).get('Harbor Atlas.1')).toEqual({
-            isWhole: false, text: 'The lamp burns all night.\nGulls nest on the roof.', title: 'entry 1', hasFrame: false, jevChance: null,
-        });
-    });
-
-    it("keeps the entry's wrapper tags around the parts it sends, so the tags stay balanced", () => {
-        const frame = { open: '<lighthouse>', close: '</lighthouse>' };
-        const delivery = scanDeliveries([reviewed(2, [2], { frame })]).get('Harbor Atlas.2');
-        expect([delivery.text, delivery.hasFrame]).toEqual(['<lighthouse>\nThe keeper sleeps by day.\n</lighthouse>', true]);
+    it('keys each pick by its scan key, most needed first, with its title and whether its entry has wrapper tags', () => {
+        const deliveries = scanDeliveries([sentPick(2), sentPick(0, { hasFrame: true })]);
+        expect([...deliveries.keys()]).toEqual(['Harbor Atlas.2', 'Harbor Atlas.0']);
+        expect(deliveries.get('Harbor Atlas.0')).toEqual({ title: 'entry 0', hasFrame: true, jevChance: null });
     });
 
     it("keeps Jev's chance of yes on a pick of Fast and Cheap [Jev], for the reply lore list", () => {
-        expect(scanDeliveries([{ ...reviewed(5, [1, 2, 3]), jevChance: 0.7 }]).get('Harbor Atlas.5').jevChance).toBe(0.7);
+        expect(scanDeliveries([sentPick(5, { jevChance: 0.7 })]).get('Harbor Atlas.5').jevChance).toBe(0.7);
     });
 
-    it('sends nothing for a pick whose review kept no part', () => {
-        const deliveries = scanDeliveries([reviewed(3, []), reviewed(4, [2])]);
-        expect([...deliveries.keys()]).toEqual(['Harbor Atlas.4']);
+    it('sends nothing when nothing was picked', () => {
+        expect(scanDeliveries([]).size).toBe(0);
     });
 });
 
@@ -118,19 +104,19 @@ describe('armScan', () => {
         expect(harborKeys).toEqual(['lighthouse']);
     });
 
-    const whole = title => ({ isWhole: true, text: '', title, hasFrame: false });
-    // The block two whole picks that go to the same place in the prompt make, titled as given.
+    const whole = title => ({ title, hasFrame: false });
+    // The block two picks that go to the same place in the prompt make, titled as given.
     const blockOfTwo = (firstTitle, secondTitle) => armScan(loadedScan(), {
         takingPartUidsOf, deliveries: new Map([['Harbor Atlas.1', whole(firstTitle)], ['Keeper Notes.7', whole(secondTitle)]]),
     }).forced[0].content;
 
-    it('sends a pick inside a VectLorebook block, as the scan loaded the entry, which goes in whole', () => {
-        const deliveries = new Map([['Harbor Atlas.0', { isWhole: false, text: 'The lamp burns.', title: 'Lantern Room', hasFrame: false }]]);
+    it('sends a pick whole inside a VectLorebook block, as the scan loaded the entry, which goes in whole', () => {
+        const deliveries = new Map([['Harbor Atlas.0', whole('Lantern Room')]]);
         const { forced, sentCount } = armScan(loadedScan(), { takingPartUidsOf, deliveries });
         expect(sentCount).toBe(1);
         expect(forced).toEqual([{
             uid: 0, world: 'Harbor Atlas', key: ['lighthouse'], keysecondary: ['night'],
-            content: '<VectLorebook>\n<Lantern_Room>\nThe lamp burns.\n</Lantern_Room>\n</VectLorebook>',
+            content: '<VectLorebook>\n<Lantern_Room>\nThe lamp burns all night.\n</Lantern_Room>\n</VectLorebook>',
             position: 4, order: 300, depth: 2, group: '', probability: 80, useProbability: false,
         }]);
     });
@@ -139,17 +125,17 @@ describe('armScan', () => {
         const deliveries = new Map([
             ['Keeper Notes.7', { ...whole("Oil's Store"), jevChance: 0.9 }],
             ['Harbor Atlas.1', whole('Tide Tables')],
-            ['Harbor Atlas.0', { isWhole: false, text: 'The lamp burns.', title: 'Lantern Room', hasFrame: false }],
+            ['Harbor Atlas.0', whole('Lantern Room')],
         ]);
         expect(armScan(loadedScan(), { takingPartUidsOf, deliveries }).blocks).toEqual([
             {
                 key: 'Keeper Notes.7',
                 picks: [
-                    { bookName: 'Keeper Notes', uid: 7, title: "Oil's Store", isWhole: true, jevChance: 0.9 },
-                    { bookName: 'Harbor Atlas', uid: 1, title: 'Tide Tables', isWhole: true, jevChance: null },
+                    { bookName: 'Keeper Notes', uid: 7, title: "Oil's Store", jevChance: 0.9 },
+                    { bookName: 'Harbor Atlas', uid: 1, title: 'Tide Tables', jevChance: null },
                 ],
             },
-            { key: 'Harbor Atlas.0', picks: [{ bookName: 'Harbor Atlas', uid: 0, title: 'Lantern Room', isWhole: false, jevChance: null }] },
+            { key: 'Harbor Atlas.0', picks: [{ bookName: 'Harbor Atlas', uid: 0, title: 'Lantern Room', jevChance: null }] },
         ]);
     });
 
@@ -164,11 +150,10 @@ describe('armScan', () => {
     });
 
     it('sends a block for each place in the prompt the picks take, and keeps a pick in its own wrapper tags as they are', () => {
-        const deliveries = new Map([
-            ['Harbor Atlas.1', whole('Tide Tables')],
-            ['Harbor Atlas.0', { isWhole: false, text: '<lamp>\nThe lamp burns.\n</lamp>', title: 'Lantern Room', hasFrame: true }],
-        ]);
-        expect(armScan(loadedScan(), { takingPartUidsOf, deliveries }).forced.map(entry => [entry.uid, entry.position, entry.content])).toEqual([
+        const loaded = loadedScan();
+        loaded.globalLore[0].content = '<lamp>\nThe lamp burns.\n</lamp>';
+        const deliveries = new Map([['Harbor Atlas.1', whole('Tide Tables')], ['Harbor Atlas.0', { title: 'Lantern Room', hasFrame: true }]]);
+        expect(armScan(loaded, { takingPartUidsOf, deliveries }).forced.map(entry => [entry.uid, entry.position, entry.content])).toEqual([
             [1, undefined, '<VectLorebook>\n<Tide_Tables>\nThe tide turns at noon.\n</Tide_Tables>\n</VectLorebook>'],
             [0, 4, '<VectLorebook>\n<lamp>\nThe lamp burns.\n</lamp>\n</VectLorebook>'],
         ]);

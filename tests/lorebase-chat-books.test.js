@@ -141,10 +141,10 @@ describe('chatBookLocks', () => {
     it('counts and locks the selection in use here, the chat lock before the character lock, and every selection with none', async () => {
         host.books['Harbor Atlas'] = bookWith(0, 1, 2);
         const harbor = recordOf({ selected: ['0'], characters: ['keeper-orrin.png'] });
-        harbor.selections.push({ id: 'second', name: 'Second', selectedEntries: ['1-2'], pinnedSections: [], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [] });
+        harbor.selections.push({ id: 'second', name: 'Second', selectedEntries: ['1-2'], lockedToChatIds: ['chat-harbor'], lockedToCharacterAvatars: [] });
         const tide = recordOf({ selected: ['2'] });
         host.books['Tide Tables'] = bookWith(2, 3);
-        tide.selections.push({ id: 'second', name: 'Second', selectedEntries: ['3'], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [] });
+        tide.selections.push({ id: 'second', name: 'Second', selectedEntries: ['3'], lockedToChatIds: [], lockedToCharacterAvatars: [] });
         host.settings.vectfox.lorebase_books = { 'Harbor Atlas': harbor, 'Tide Tables': tide };
 
         const both = [...ONE_SELECTION, { id: 'second', name: 'Second' }];
@@ -239,7 +239,7 @@ describe('the lock a key run makes', () => {
 
     it('leaves a book with more than one selection as the user set it', () => {
         const harbor = recordOf({ selected: ['0'] });
-        harbor.selections.push({ id: 'second', name: 'Second', selectedEntries: ['1'], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [] });
+        harbor.selections.push({ id: 'second', name: 'Second', selectedEntries: ['1'], lockedToChatIds: [], lockedToCharacterAvatars: [] });
         host.settings.vectfox.lorebase_books = { 'Harbor Atlas': harbor };
         expect(lockKeyedBooks(keyRunLockPlace(), ['Harbor Atlas'])).toBeNull();
         expect(harbor.selections.map(selection => selection.lockedToChatIds)).toEqual([[], []]);
@@ -336,7 +336,7 @@ describe("the WorldInfo page's switcher", () => {
 
     beforeEach(() => {
         const harbor = recordOf({ selected: ['0', '1'], chats: ['chat-harbor'] });
-        harbor.selections.push({ id: 'second', name: 'Second', selectedEntries: ['1'], pinnedSections: [], lockedToChatIds: [], lockedToCharacterAvatars: [] });
+        harbor.selections.push({ id: 'second', name: 'Second', selectedEntries: ['1'], lockedToChatIds: [], lockedToCharacterAvatars: [] });
         host.settings.vectfox.lorebase_books = { 'Harbor Atlas': harbor };
     });
 

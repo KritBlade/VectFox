@@ -4,13 +4,12 @@
  * LoreBase cannot decide (SillyTavern keeps it its own, or it is empty), why; the books the screen offers; the categories the comment prefixes make; the filters;
  * where a selected entry stands with its keys and vectors;
  * the ticks the bulk bar acts on; what the bar and a category's toggle select; the entries new since the book was last
- * opened; the footer's count and title tokens; and the section names a book can pin. Pure: no SillyTavern, no DOM.
+ * opened; and the footer's count and title tokens. Pure: no SillyTavern, no DOM.
  */
 import { contentsLine } from './lorebase-pick-core.js';
 import { decidedEntries, undecidableReasonOf } from './lorebase-reply-core.js';
-import { hasTemplateCode } from './lorebase-review-core.js';
 import { selectedUidsOf } from './lorebase-selections-core.js';
-import { INTRO_SECTION, entryCategory, entryTitle, estimatedTokens, splitEntry } from './lorebase-splitter.js';
+import { entryCategory, entryTitle, estimatedTokens } from './lorebase-splitter.js';
 import { runsHoldUid } from './lorebase-uid-runs-core.js';
 
 /** The badges a row can carry, in the order the screen lists them. */
@@ -31,7 +30,7 @@ const ENGINE_LIKE_BADGES = new Set([BADGES.enginePrefix, BADGES.machineKey, BADG
 const ENGINE_PREFIX = /^\s*\[(?:mvu_|initvar)/i;
 const MVU_HELPER_CALL_BLOCK = /\[(?:PRE|POST|llmshare)\]/;
 const TEMPLATE_BLOCK = /<%[\s\S]*?%>/g;
-// An entry this size is cut into several parts, and its review leaves out the most.
+// An entry this size takes a quarter of the default Lore budget or more, as it goes in whole.
 const LONG_ENTRY_TOKENS = 1000;
 // An entry at least this share template code is a template, not lore.
 const MOSTLY_CODE_SHARE = 0.5;
@@ -54,6 +53,9 @@ function isCodeKey(key) {
     const digits = key.match(/\p{N}/gu) ?? [];
     return digits.length > 0 && digits.length * 2 >= characters.length;
 }
+
+// Template code opens with <%, as ST-Prompt-Template writes it.
+const hasTemplateCode = content => String(content ?? '').includes('<%');
 
 function templateCodeShare(content) {
     const codeLength = (content.match(TEMPLATE_BLOCK) ?? []).reduce((total, block) => total + block.length, 0);
@@ -374,32 +376,4 @@ export function selectionFooter(book, selection, { keysOf = () => [], isReady = 
     const titleTokens = entries.reduce((total, entry, index) => total
         + estimatedTokens(`${index + 1}. ${contentsLine({ title: entryTitle(entry), keys: keysOf(String(entry.uid)) })}`), 0);
     return { decidedCount: decided.length, entryCount: entries.length, titleTokens };
-}
-
-/**
- * The section names an entry's parts fall under, each once, the intro left out.
- * @param {{content?: string}} entry
- * @returns {string[]}
- */
-export function entrySectionNames(entry) {
-    return [...new Set(splitEntry(entry.content).passages.map(passage => passage.section).filter(name => name !== INTRO_SECTION))];
-}
-
-/**
- * The section names a selection can pin (D10): those in the entries the pick reads while it is in use, each with how
- * many of them hold it, most held first, and any name already pinned.
- * @param {{entries?: object}|null} book
- * @param {{selectedEntries: string[], pinnedSections?: string[]}|null} selection
- * @param {(entry: object) => string[]} [sectionNamesOf] - entrySectionNames, or a copy that remembers each entry's
- * @returns {Array<{name: string, entryCount: number, isPinned: boolean}>}
- */
-export function pinnableSections(book, selection, sectionNamesOf = entrySectionNames) {
-    const pinned = new Set(selection?.pinnedSections ?? []);
-    const counts = new Map();
-    for (const entry of decidedEntries(book, selection)) {
-        for (const name of sectionNamesOf(entry)) counts.set(name, (counts.get(name) ?? 0) + 1);
-    }
-    for (const name of pinned) if (!counts.has(name)) counts.set(name, 0);
-    return [...counts].map(([name, entryCount]) => ({ name, entryCount, isPinned: pinned.has(name) }))
-        .sort((first, second) => second.entryCount - first.entryCount || first.name.localeCompare(second.name));
 }

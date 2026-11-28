@@ -90,8 +90,7 @@ export function describeLoreBaseConnectionProblem(reason, problem, settings) {
 }
 
 /**
- * One call on LoreBase's connection, its answer's entries read as the trials read them: the pick, a review, or an
- * entry's keys. A request's onUsage is handed the call's token counts, as the provider reported them, once it answers.
+ * One call on LoreBase's connection, its answer's entries read as the trials read them: the pick, or an entry's keys. A request's onUsage is handed the call's token counts, as the provider reported them, once it answers.
  * @param {{model: string, provider: string, vllmUrl?: string, connectionProfileId?: string, connectionProfilePage?: string,
  *   parameterStyle: object}} connection - From resolveLoreBaseLlmConfig, ok
  * @returns {(messages: Array<{role: string, content: string}>, request: {maxTokens: number, reasoningEffort: string|null,

@@ -1,6 +1,6 @@
 /**
- * LoreBase's pick and review (plan §5.6 and D6 of InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md)
- * ask GPT-6 Luna the route trials' prompts word for word, and read its answers as the trials did. The fixture holds
+ * LoreBase's pick (plan §5.6 and D6 of InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md)
+ * asks GPT-6 Luna the route trials' prompt word for word, and reads its answer as the trials did. The fixture holds
  * made-up inputs and the prompts route_trials.py and segment_trials.py themselves render from them; InternalProject/
  * Vectfox/tools/lorebase-benchmark/export_trial_prompts.py writes it.
  */
@@ -9,9 +9,7 @@ import { describe, expect, it } from 'vitest';
 import {
     PICK_LIMIT_DEFAULT, PICK_LIMIT_MAX, PICK_LIMIT_MIN, pickLimitOf, pickMessages, readPicks, tableOfContents,
 } from '../src/features/lorebase/lorebase-pick-core.js';
-import { partsToSend, readReview, reviewMessages } from '../src/features/lorebase/lorebase-review-core.js';
 import { sceneText } from '../src/features/lorebase/lorebase-scene-core.js';
-import { entryPassages } from '../src/features/lorebase/lorebase-splitter.js';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/lorebase-trial-prompts.json', import.meta.url), 'utf8'));
 
@@ -32,15 +30,6 @@ describe("the trials' prompts, word for word", () => {
         expect(pickMessages(scene, keyed, PICK_LIMIT_DEFAULT)).toEqual([
             { role: 'system', content: fixture.keyedPick.system },
             { role: 'user', content: fixture.keyedPick.prompt },
-        ]);
-    });
-
-    it('asks the review of one picked entry what route_trials.py asked', () => {
-        const { number, why, needs } = fixture.reviewedPick;
-        const { passages } = entryPassages(fixture.entries[number - 1]);
-        expect(reviewMessages(scene, { ...contents[number - 1], why, needs }, passages)).toEqual([
-            { role: 'system', content: fixture.review.system },
-            { role: 'user', content: fixture.review.prompt },
         ]);
     });
 });
@@ -103,48 +92,5 @@ describe('the Pick limit', () => {
         const items = [12, 3, 5, 1, 2, 4, 6, 7, 8, 9, 10].map(number => ({ number }));
         expect(readPicks(items, contents, 2).picks.map(pick => pick.number)).toEqual([12, 3]);
         expect(readPicks(items, contents, 10).picks.map(pick => pick.number)).toEqual([12, 3, 5, 1, 2, 4, 6, 7, 8, 9]);
-    });
-});
-
-describe('reading the review', () => {
-    it('reads how much the reply uses and the parts to leave out, each a whole number among the parts', () => {
-        expect(readReview([{ entry: 1, uses: ' Some ', leave_out: [4, '2', ' 3 ', 2, 9, 0, 'two', 1.5] }], 4)).toEqual({ uses: 'some', leaveOut: [2, 3, 4] });
-    });
-
-    it('finds the answer for entry 1 written as a number or as text, with or without parts to leave out', () => {
-        expect(readReview([{ entry: '1', uses: 'none' }], 3)).toEqual({ uses: 'none', leaveOut: [] });
-        expect(readReview([{ entry: 2, uses: 'most' }, { entry: 1, uses: 'most', leave_out: 'all' }], 3)).toEqual({ uses: 'most', leaveOut: [] });
-    });
-
-    it('cannot read an answer with no entry 1, or no amount the prompt offered', () => {
-        expect(readReview([{ entry: 2, uses: 'most' }], 3)).toBeNull();
-        expect(readReview([{ entry: 1, uses: 'all' }], 3)).toBeNull();
-        expect(readReview([{ entry: 1, leave_out: [2] }], 3)).toBeNull();
-        expect(readReview([], 3)).toBeNull();
-    });
-});
-
-describe('what a reviewed pick sends', () => {
-    const passages = [
-        { section: '(intro)', text: 'The drowned bell hangs beneath the harbor.' },
-        { section: 'History', text: '[History]\nIt rang the night the sea wall broke.' },
-        { section: 'Rules', text: '[Rules]\nOnly a keeper may ring it.' },
-    ];
-
-    it("sends every part but those left out, in the entry's order", () => {
-        expect(partsToSend(passages, { uses: 'some', leaveOut: [2] }, [])).toEqual([1, 3]);
-    });
-
-    it('sends a pinned section even when the review leaves it out', () => {
-        expect(partsToSend(passages, { uses: 'some', leaveOut: [1, 3] }, ['Rules'])).toEqual([2, 3]);
-    });
-
-    it('sends nothing when the reply uses none of the entry, pinned sections included', () => {
-        expect(partsToSend(passages, { uses: 'none', leaveOut: [] }, ['Rules'])).toEqual([]);
-    });
-
-    it('sends an entry with template code whole (D9)', () => {
-        const templated = [...passages, { section: 'State', text: '<%= tideLevel %>' }];
-        expect(partsToSend(templated, { uses: 'most', leaveOut: [1, 2] }, [])).toEqual([1, 2, 3, 4]);
     });
 });

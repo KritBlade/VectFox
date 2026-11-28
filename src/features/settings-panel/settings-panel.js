@@ -27,7 +27,7 @@ import {
     showNoCollectionInUse, showStoryArcPage, storyArcPageMarkup, storyLinkPill, storyLinkStatusMarkup, wireStoryArcPage,
 } from '../eventbase/index.js';
 import { getHealthPillHtml, refreshHealthPill } from '../diagnostics/index.js';
-import { keyCallsAtOnceOf, loreBaseAccuracyOf, loreBudgetOf, pickLimitOf } from '../lorebase/index.js';
+import { keyCallsAtOnceOf } from '../lorebase/index.js';
 import { PANEL_TABS, panelNavMarkup, panelPageMarkup, vectfoxOffNoticeMarkup } from './panel-shell-markup.js';
 import { wireSettingsPanel } from './panel-shell.js';
 import { drawerLauncherMarkup } from './drawer-launcher-markup.js';
@@ -41,6 +41,7 @@ import { publicApiPageMarkup } from './publicapi-page-markup.js';
 import { bindPublicApiWritesCard, refreshPublicApiWritesCard } from './publicapi-writes-card.js';
 import { ragPageMarkup } from './rag-page-markup.js';
 import { bindEntityLoreCard, refreshEntityLoreCard } from './entity-lore-card.js';
+import { bindLoreBaseAccuracy } from './lorebase-accuracy-setting.js';
 import { bindLoreBaseBooksCard, refreshLoreBaseBooks } from './lorebase-books-card.js';
 import { bindLoreBaseModelCard, refreshLoreBaseModelCard } from './lorebase-model-card.js';
 import { bindLoreBaseTester, refreshLoreBaseTester } from './lorebase-tester-card.js';
@@ -1450,18 +1451,8 @@ function bindSettingsEvents(settings, callbacks) {
             saveSettingsDebounced();
         });
 
-    // A value the dropdown no longer offers shows as the choice it runs, High Accuracy (loreBaseAccuracyOf).
-    $('#VectFox_lorebase_accuracy')
-        .val(loreBaseAccuracyOf(settings.lorebase_accuracy))
-        .on('change', function() {
-            settings.lorebase_accuracy = String($(this).val());
-            Object.assign(extension_settings.vectfox, settings);
-            saveSettingsDebounced();
-        });
-    // Fast and Cheap [Jev]'s Lore budget: the most tokens Jev's picks send a reply, read by each reply as it starts.
-    bindNumberSetting(settings, { id: 'VectFox_lorebase_lore_budget_tokens', key: 'lorebase_lore_budget_tokens', initial: loreBudgetOf(settings.lorebase_lore_budget_tokens), isInteger: true });
-    // High Accuracy's Pick limit: the most entries the pick names, read by each reply as it starts.
-    bindNumberSetting(settings, { id: 'VectFox_lorebase_pick_limit', key: 'lorebase_pick_limit', initial: pickLimitOf(settings.lorebase_pick_limit), isInteger: true });
+    // LoreBase's Accuracy, and the Pick limit and Lore budget each choice starts from.
+    bindLoreBaseAccuracy(settings);
     // The model card's setup notice and Vectors line, drawn again as its controls change and as the page opens.
     bindLoreBaseModelCard(settings);
 
