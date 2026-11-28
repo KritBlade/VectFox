@@ -4,7 +4,7 @@
  * The settings panel's PublicAPI page on GUI-DNA (src/features/settings-panel/publicapi-page-markup.js): last in the
  * rail, alone in the Development group after StoryArc; two switches, the one settings-panel.js wires to
  * `own_request_mark_enabled` and Suppress all warnings, which publicapi-writes-card.js wires, with the holder of that
- * card's list; the list itself (§2.2 of InternalProject/Vectfox/plans/public-api-writes.md): an empty state, or each
+ * card's list; the list itself (§2.2 of InternalProject/Vectfox/plans/executed/public-api-writes.md): an empty state, or each
  * extension that asked by the name its writes give, with a switch for each group it was answered for, on after Allow,
  * off after Deny, and on and held still while its question waits; the question Suppress all warnings asks before it
  * goes on, opening on Cancel; and the page drawn from GUI-DNA alone.

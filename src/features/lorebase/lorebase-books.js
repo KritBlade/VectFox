@@ -171,7 +171,7 @@ export function loreBookRecordCounts() {
 
 /**
  * Every book with a record, by name, each with its selections in the order they were made: the books the public API's
- * listBooks gives (§3.1 of InternalProject/Vectfox/plans/public-api-writes.md).
+ * listBooks gives (§3.1 of InternalProject/Vectfox/plans/executed/public-api-writes.md).
  * @returns {Array<{bookName: string, selections: LoreSelection[]}>}
  */
 export function loreBookRecords() {

@@ -12,7 +12,7 @@
  * §4.4 of InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md); while LoreBase is off it asks nothing. Each selected
  * row shows where its keys stand, and Regenerate keys writes the ticked entries' keys anew on the panel (D17). While it
  * is open it says which book it shows, whose selections the public API leaves alone then (§7 of
- * InternalProject/Vectfox/plans/public-api-writes.md).
+ * InternalProject/Vectfox/plans/executed/public-api-writes.md).
  */
 /* global document, MouseEvent -- this file runs under the jsdom environment */
 import { beforeEach, describe, expect, it, vi } from 'vitest';

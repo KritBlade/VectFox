@@ -1,6 +1,6 @@
 /**
  * The one notification that a lorebook's LoreBase record or keys changed (src/features/lorebase/lorebase-book-changes.js,
- * §6 of InternalProject/Vectfox/plans/public-api-writes.md): each book told once its changes settle, a burst of them
+ * §6 of InternalProject/Vectfox/plans/executed/public-api-writes.md): each book told once its changes settle, a burst of them
  * once, each book on its own, every listener told until it stops, and a listener that throws logged, the others still
  * told.
  */

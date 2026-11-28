@@ -1,5 +1,5 @@
 /**
- * The question another extension's write waits on (§2 of InternalProject/Vectfox/plans/public-api-writes.md): the
+ * The question another extension's write waits on (§2 of InternalProject/Vectfox/plans/executed/public-api-writes.md): the
  * groups of writes, each asked once per extension and group for the page load; the page load's answers, which the
  * PublicAPI page lists, turns off at once and asks again (§2.2); the calls that ask every time, a delete of events or of
  * a LoreBase selection, LoreBase's writing of what selected entries lack, and Entity-Lore's Run now and Write now, each

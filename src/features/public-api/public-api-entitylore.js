@@ -1,5 +1,5 @@
 /**
- * The `entityLore` group of the `VectFox` object (§3.2 and §4.2 of InternalProject/Vectfox/plans/public-api-writes.md):
+ * The `entityLore` group of the `VectFox` object (§3.2 and §4.2 of InternalProject/Vectfox/plans/executed/public-api-writes.md):
  * the open chat's characters as the Entity-Lore card reads them, and the writes of the `entitylore` group, on the open
  * chat alone (D7), each through the function the card's button calls: Lock, Allow again, Write now, Catch up and Run
  * now. A write on a character takes it only in a state whose row offers its button (entityLoreRowActions), so it does

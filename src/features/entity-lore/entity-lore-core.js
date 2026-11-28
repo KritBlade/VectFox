@@ -973,7 +973,7 @@ export function runNowQuestion({ newCount, catchUpCount, rewriteCount, bookName,
 }
 
 /**
- * The question the public API's Write now asks every time (D6 of InternalProject/Vectfox/plans/public-api-writes.md),
+ * The question the public API's Write now asks every time (D6 of InternalProject/Vectfox/plans/executed/public-api-writes.md),
  * as Run now asks its own: the character and how many events name them, every one of which the entry is written from,
  * as that count sets what the write costs; into which lorebook; what a rewrite does to an entry the user edited; and
  * the requests it makes on LoreBase's model, the name check's first for a new entry. Lines for confirmPopup, each count

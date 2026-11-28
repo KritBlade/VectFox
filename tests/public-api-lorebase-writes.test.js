@@ -1,5 +1,5 @@
 /**
- * The `loreBase` group's writes (W4 of InternalProject/Vectfox/plans/public-api-writes.md, §4.1): a selection's
+ * The `loreBase` group's writes (W4 of InternalProject/Vectfox/plans/executed/public-api-writes.md, §4.1): a selection's
  * entries and locks, a new, renamed and deleted selection, one entry's keys set or written anew by LoreBase's
  * model, and LoreBase's writing of what selected entries lack. Each asks the `lorebase` group's question once for an
  * extension, a delete and the writing every time; each is refused before anything is asked for what it cannot change,

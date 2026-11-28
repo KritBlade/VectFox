@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  *
  * The PublicAPI page's card of other extensions' writes (src/features/settings-panel/publicapi-writes-card.js, §2.2 and
- * §2.3 of InternalProject/Vectfox/plans/public-api-writes.md): Suppress all warnings drawn from its setting, asking
+ * §2.3 of InternalProject/Vectfox/plans/executed/public-api-writes.md): Suppress all warnings drawn from its setting, asking
  * before it goes on, opening on Cancel, held still while its question is open and saved on only after Turn on, and
  * saved off with no question; each extension's switches drawn from the page load's answers as the card is bound, as
  * the page opens and as each answer is kept; a switch turned off denying its group at once, and one turned on asking

@@ -7,7 +7,7 @@
  * entry's title, which a read gives back; a keys file's keys are stored with no LLM call; one book's keys are deleted
  * alone; the keys of the entries a book no longer holds are deleted, so a new entry SillyTavern gives a deleted one's
  * uid gets keys of its own; a change of where a book's keys stand notes the book as changed (§6 of
- * InternalProject/Vectfox/plans/public-api-writes.md); and every call makes Similharity's Qdrant ready first. The progress panel's runs and Delete all are LoreBase's
+ * InternalProject/Vectfox/plans/executed/public-api-writes.md); and every call makes Similharity's Qdrant ready first. The progress panel's runs and Delete all are LoreBase's
  * storage module's (tests/lorebase-storage.test.js). Similharity's routes are a fetch stand-in holding the keys and
  * titles in memory.
  */

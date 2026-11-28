@@ -284,7 +284,7 @@ export async function storedCountsOfBooks(books, settings) {
 
 /**
  * Where each entry of a book stands, selected or not, for the public API's readBook (§3.1 of
- * InternalProject/Vectfox/plans/public-api-writes.md): whether LoreBase decides it in any of the book's selections
+ * InternalProject/Vectfox/plans/executed/public-api-writes.md): whether LoreBase decides it in any of the book's selections
  * (loadDecidedEntries), the keys stored for it, where its keys and its vectors stand, and whether it is ready
  * (isEntryReady). Its keys are read from Similharity and its vectors from Qdrant now, as the selection screen reads them
  * when it opens a book, so the books card and the selection screen then count from the same read. Reads only Qdrant's

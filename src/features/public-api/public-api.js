@@ -7,8 +7,8 @@
  * events; the `loreBase` group (public-api-lorebase.js) reads LoreBase's books and one book's entries, and changes
  * their selections, locks and keys; the `entityLore` group (public-api-entitylore.js) reads the open chat's
  * characters and writes their Entity-Lore entries and locks (§3.1, §3.2, §4.1 and §4.2 of
- * InternalProject/Vectfox/plans/public-api-writes.md). Another
- * extension's write first waits on the user's answer (§2 of InternalProject/Vectfox/plans/public-api-writes.md): the
+ * InternalProject/Vectfox/plans/executed/public-api-writes.md). Another
+ * extension's write first waits on the user's answer (§2 of InternalProject/Vectfox/plans/executed/public-api-writes.md): the
  * write questions kept here for the page load, opened in SillyTavern's popup one at a time, so a reload forgets every
  * answer, and the PublicAPI page lists the answers, denies a group at once and asks its question again (§2.2), drawn
  * again as each answer is kept. `chat.registerMessageSource` keeps the message sources story order asks about each

@@ -7,11 +7,11 @@
  * send, for a usage tracker that reads it (Doc/public-api.md, VectFox's own LLM
  * calls), which the public API writes while it is on (public-api.js); and the
  * card of other extensions' writes (§2.2 and §2.3 of InternalProject/Vectfox/
- * plans/public-api-writes.md): Suppress all warnings, then each extension that
- * asked this page load, with a switch for each kind of change it asked for,
- * which publicapi-writes-card.js draws and wires, and the question Suppress all
- * warnings asks before it goes on. The page's controls keep the ids
- * settings-panel.js and that card find them by. Pure: builds strings.
+ * plans/executed/public-api-writes.md): Suppress all warnings, then each
+ * extension that asked this page load, with a switch for each kind of change it
+ * asked for, which publicapi-writes-card.js draws and wires, and the question
+ * Suppress all warnings asks before it goes on. The page's controls keep the
+ * ids settings-panel.js and that card find them by. Pure: builds strings.
  * ============================================================================
  */
 

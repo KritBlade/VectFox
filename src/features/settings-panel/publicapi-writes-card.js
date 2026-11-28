@@ -1,5 +1,5 @@
 /**
- * The PublicAPI page's card of other extensions' writes (§2.2 and §2.3 of InternalProject/Vectfox/plans/public-api-writes.md).
+ * The PublicAPI page's card of other extensions' writes (§2.2 and §2.3 of InternalProject/Vectfox/plans/executed/public-api-writes.md).
  * Suppress all warnings asks before it goes on, as it lets every extension change and delete VectFox's data with no
  * question, and goes off with no question; it is a setting, so it holds across reloads. Under it, each extension that
  * asked this page load, with a switch for each group it was answered for, on after Allow and off after Deny, read from

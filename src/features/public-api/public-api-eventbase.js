@@ -1,7 +1,7 @@
 /**
  * The `eventBase` group of the `VectFox` object: the feed of a collection's events and removals (§5.3 of
  * InternalProject/Vectfox/plans/executed/vectfox-public-api.md), the open chat's collections, and an event's edit and
- * delete (§3.3 and §4.3 of InternalProject/Vectfox/plans/public-api-writes.md). Each write waits on the user's answer
+ * delete (§3.3 and §4.3 of InternalProject/Vectfox/plans/executed/public-api-writes.md). Each write waits on the user's answer
  * (public-api-questions-core.js), then goes through EventBase's route for an edit of its events, the one the Chunk
  * Visualizer calls, so the feed gives it a change number like any other write. Writes work on Qdrant, where the feed
  * reads the events they name, and answer `backend-unsupported` elsewhere.

@@ -1,6 +1,6 @@
 /**
  * The question another extension's write waits on (src/features/public-api/public-api-questions-core.js, §2 of
- * InternalProject/Vectfox/plans/public-api-writes.md): one question per extension and group for the page load; Deny,
+ * InternalProject/Vectfox/plans/executed/public-api-writes.md): one question per extension and group for the page load; Deny,
  * or a question closed, answering no with no question after; a call that asks every time asking after Allow too, and
  * declined with no question after Deny; questions opened one at a time, in the order the writes came; Suppress all
  * warnings skipping every question and keeping no answer, a Deny given before it still holding; a group added to the

@@ -4,7 +4,7 @@
  * waiting for its listeners; its events (A2, §4.3); its chat group and settings snapshot (R1, §5.2); its eventBase
  * group, the feed of a collection's events and removals (R2, §5.3), which answer `not-ready` until then; and the marker
  * that marks the LLM calls' requests while the PublicAPI page's switch is on (U1). Its writes (W2 and W6 of
- * InternalProject/Vectfox/plans/public-api-writes.md): the open chat's collections, an event's edit and delete, each
+ * InternalProject/Vectfox/plans/executed/public-api-writes.md): the open chat's collections, an event's edit and delete, each
  * after the user's answer, and Suppress all warnings; and the answers the PublicAPI page lists, denies at once and asks
  * again (W7). Its LoreBase reads (W3): every book with a record and its
  * selections, and one book's entries with where their keys and vectors stand. The emitter here behaves as

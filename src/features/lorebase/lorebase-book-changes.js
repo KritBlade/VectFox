@@ -1,6 +1,6 @@
 /**
  * The one notification that a lorebook's LoreBase record or keys changed (§6 of
- * InternalProject/Vectfox/plans/public-api-writes.md): its selections, their entries and locks, or its entries'
+ * InternalProject/Vectfox/plans/executed/public-api-writes.md): its selections, their entries and locks, or its entries'
  * keys and where they stand, through VectFox's own pages or the public API. lorebase-books.js notes each record it
  * saves and lorebase-keys.js each key change; each book is told once its changes settle, so a call that sets a
  * selection, its name and its lock one after the other tells it once. The WorldInfo page's books card draws its list

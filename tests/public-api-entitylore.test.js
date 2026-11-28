@@ -1,5 +1,5 @@
 /**
- * The `entityLore` group (W5 of InternalProject/Vectfox/plans/public-api-writes.md, §3.2 and §4.2): the open chat's
+ * The `entityLore` group (W5 of InternalProject/Vectfox/plans/executed/public-api-writes.md, §3.2 and §4.2): the open chat's
  * characters as the Entity-Lore card reads them, and Lock, Allow again, Write now, Catch up and Run now, each through
  * the function the card's button calls. Guards that:
  *   - listCharacters answers the chat's UUID, its book, and each character's names, event count, state by its public

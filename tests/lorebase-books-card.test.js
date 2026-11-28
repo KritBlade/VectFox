@@ -21,7 +21,7 @@
  * books a writing run locked to its chat (§4.3 and §6.1 of InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md),
  * "this chat" while it is open, a line that goes once another chat is open. A listed book whose selections, locks or
  * keys changed elsewhere, as through the public API, draws the list again, but not while a run writes or the selection
- * screen is open, whose end draws it (§7 of InternalProject/Vectfox/plans/public-api-writes.md).
+ * screen is open, whose end draws it (§7 of InternalProject/Vectfox/plans/executed/public-api-writes.md).
  */
 /* global document -- this file runs under the jsdom environment */
 import { beforeEach, describe, expect, it, vi } from 'vitest';

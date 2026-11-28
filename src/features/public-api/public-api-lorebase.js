@@ -1,5 +1,5 @@
 /**
- * The `loreBase` group of the `VectFox` object (§3.1 and §4.1 of InternalProject/Vectfox/plans/public-api-writes.md):
+ * The `loreBase` group of the `VectFox` object (§3.1 and §4.1 of InternalProject/Vectfox/plans/executed/public-api-writes.md):
  * every lorebook with a LoreBase record and its selections, one book's entries with where their keys and vectors
  * stand, and the writes of the `lorebase` group: a selection's entries and locks, a new, renamed or deleted
  * selection, one entry's keys, and LoreBase's writing of what selected entries lack. Each write waits on the user's

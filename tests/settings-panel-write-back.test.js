@@ -11,7 +11,7 @@
  * OpenRouter and vLLM with the store itself, unshown on an install that never saw it (row N1);
  * that it hands the LLM calls the public API's marker for VectFox's own requests, its switch off on a new install
  * (U1); that it hands LoreBase's notification of a changed book the public API's announcement (W4 of
- * InternalProject/Vectfox/plans/public-api-writes.md); that it hands the panel's PublicAPI page the public API's
+ * InternalProject/Vectfox/plans/executed/public-api-writes.md); that it hands the panel's PublicAPI page the public API's
  * answers to other extensions' writes, with Suppress all warnings off on a new install (W7); and that it hands story
  * order the public API's message sources (H4).
  */

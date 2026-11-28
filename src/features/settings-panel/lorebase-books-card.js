@@ -24,7 +24,7 @@
  * InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md). Each goes through LoreBase's storage module.
  * A listed book whose selections, locks or keys another page or the public API changed draws the list again once the
  * changes settle, except while a run writes or the selection screen is open, whose ends draw it (§7 of
- * InternalProject/Vectfox/plans/public-api-writes.md). The card's status line says how each went,
+ * InternalProject/Vectfox/plans/executed/public-api-writes.md). The card's status line says how each went,
  * and shows every writing run on the progress panel,
  * whichever started it: the entries being written, then what was written and the books the run locked to its chat
  * (§6.1 of lorebook-multi-vector.md), a line that goes once another chat is open.

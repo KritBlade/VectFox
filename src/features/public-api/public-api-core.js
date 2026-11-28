@@ -4,7 +4,7 @@
  * changes an event's edit takes,
  * what a message source's answer says, the mark on VectFox's own requests, readiness and the shape of the `VectFox`
  * object (§4, §5.2, §5.3 and §5.4 of InternalProject/Vectfox/plans/executed/vectfox-public-api.md, and §3 to §6 of
- * InternalProject/Vectfox/plans/public-api-writes.md). No host imports: public-api.js publishes the object, answers its
+ * InternalProject/Vectfox/plans/executed/public-api-writes.md). No host imports: public-api.js publishes the object, answers its
  * calls, asks the message sources and emits the events.
  */
 

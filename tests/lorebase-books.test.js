@@ -5,7 +5,7 @@
  * it, in one settings record per book; making, copying, renaming and deleting selections; one selection of a book per
  * chat and per character; the book's selected entries LoreBase decides, read against the book as SillyTavern loads it;
  * whether SillyTavern has a book, by its list of books; each save of a book's selections noting that book as changed,
- * its seen entries' alone left out (§6 of InternalProject/Vectfox/plans/public-api-writes.md); and Clean up locks
+ * its seen entries' alone left out (§6 of InternalProject/Vectfox/plans/executed/public-api-writes.md); and Clean up locks
  * dropping the locks on chats and characters that no longer exist.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
