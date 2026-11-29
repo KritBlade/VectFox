@@ -856,7 +856,7 @@ VectFox does its work in a generation interceptor, the step SillyTavern runs rig
 | A quiet generation, like another extension's background job | No | No |
 | A send of slash commands only | Nothing runs | Nothing runs |
 
-EventBase memory is the search, Summarizer Injection and ghosting, each one when the user has it on. LoreBase lore is LoreBase's pick from the lorebook entries selected for it.
+EventBase memory is the search, Summarizer Injection and ghosting, each one when the user has it on. The search has its own switch, **Search memory on each reply** on the Core page, for a user who places `/vf-search`'s memory in the prompt themselves. LoreBase lore is LoreBase's pick from the lorebook entries selected for it.
 
 A reply gets everything. VectFox searches the chat's events, sends the most recent ones, takes out the messages it has already read, and LoreBase picks the lore for the scene.
 

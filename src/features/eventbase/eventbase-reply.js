@@ -2,12 +2,13 @@
  * EventBase's reply step, which the manifest's generation interceptor runs before each generation (src/index.js,
  * vectfox_rearrangeChat). It empties the last turn's blocks first, so a turn that injects nothing, a quiet prompt
  * among them, never sends the last turn's memory; then, on any generation but a quiet prompt, while VectFox is on and
- * the chat is long enough, it runs EventBase retrieval, the Summarizer injection and ghosting. Each search is bounded: one that is slow or fails sends the reply without that memory and
+ * the chat is long enough, it runs EventBase retrieval, unless Search memory on each reply is off, then the Summarizer
+ * injection and ghosting. Each search is bounded: one that is slow or fails sends the reply without that memory and
  * says why, and one that settles past its bound publishes nothing (src/features/vector-backend/bounded-retrieval.js).
  * All three read the chat's collection in use, which the step asks the one route for once (collectionInUse); with none
  * in use they read none of the chat's events, and one red toast per reply says so, naming those switched on (D18 of
- * vectfox-multi-collection-per-chat.md). A search outside a reply runs the same retrieval, quietly, and injects nothing
- * (searchEventBaseAsReply).
+ * vectfox-multi-collection-per-chat.md). A search outside a reply runs the same retrieval, quietly, and injects
+ * nothing, whatever Search memory on each reply says (searchEventBaseAsReply).
  */
 import { getCurrentChatId, substituteParams } from '../../sillytavern/chat.js';
 import { log } from '../../sillytavern/log.js';
@@ -49,7 +50,8 @@ function buildSearchQuery(chat, settings) {
  * StoryArc mode and Agent Mode go as on a reply, with the model calls they make there (retrieveEventsForTurn:
  * StoryArc's router, or with StoryArc mode off, Agent Mode's planner), and nothing reaches the prompt. With no text it
  * searches with what a reply would (buildSearchQuery). /vf-search and the public API's eventBase.search() run it (§3.1
- * of InternalProject/Vectfox/plans/slash-commands.md).
+ * of InternalProject/Vectfox/plans/slash-commands.md), whatever Search memory on each reply says: with it off, a Quick
+ * Reply's /vf-search is the chat's one search, its block placed where the user puts it (§3.6).
  * @param {object} settings - VectFox settings
  * @param {{text?: string}} [request]
  * @returns {Promise<{injectionText: string, events: object[], searchedCollectionCount: number|null, failureMessage: string}>}
@@ -104,7 +106,9 @@ export function clearInterceptorPrompts(settings) {
 /**
  * The reply step: EventBase retrieval, the Summarizer injection and ghosting. It empties both blocks first on every
  * generation, then runs on any but a quiet prompt (D4 of vectfox-public-api.md): a quiet generation that is not
- * quiet-to-loud brings its own prompt, so it gets no search and none of the last reply's memory.
+ * quiet-to-loud brings its own prompt, so it gets no search and none of the last reply's memory. With Search memory on
+ * each reply off (should_search_eventbase_on_reply, §3.6 of InternalProject/Vectfox/plans/slash-commands.md), it
+ * searches nothing and sends no memory block, the Summarizer injection and ghosting going on by their own switches.
  * @param {object[]} chat - The chat SillyTavern is about to send
  * @param {object} settings - VectFox settings
  * @param {string} type - SillyTavern's generation type
@@ -137,7 +141,10 @@ export async function runEventBaseReplyStep(chat, settings, type) {
             return;
         }
 
-        const queryText = buildSearchQuery(chat, settings);
+        // Search memory on each reply off: no search text, so the reply searches nothing and sends no memory block.
+        const isSearchingOnReply = settings.should_search_eventbase_on_reply !== false;
+        if (!isSearchingOnReply) log.trace('VectFox: Search memory on each reply is off, so this reply searches no EventBase memory');
+        const queryText = isSearchingOnReply ? buildSearchQuery(chat, settings) : '';
         // The chat's collection for the whole reply, from the one route every reader asks.
         const inUse = collectionInUse(settings);
         warnOfReplyWithoutCollection(inUse, settings, Boolean(queryText));

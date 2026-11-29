@@ -172,6 +172,9 @@ const defaultSettings = {
     position: extension_prompt_types.IN_CHAT,
     protect: 5,
     min_chat_length: 0, // Minimum number of messages in chat before injection starts (0 = no minimum)
+    // Search memory on each reply (Core page → Retrieval): false = a reply neither searches EventBase nor sends its
+    // memory block, which /vf-search then gives a Quick Reply to place; Summarizer Injection and ghosting keep their own switches.
+    should_search_eventbase_on_reply: true,
     retrieval_popup_on_start: true,    // Show popup when retrieval starts
     retrieval_popup_on_result: true,   // Show popup with number of retrieved results
     // How long one turn may spend on any single retrieval (EventBase, the

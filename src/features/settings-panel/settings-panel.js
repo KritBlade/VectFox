@@ -1408,6 +1408,15 @@ function bindSettingsEvents(settings, callbacks) {
             saveSettingsDebounced();
         });
 
+    // Search memory on each reply: off, the reply step searches nothing and sends no memory block (eventbase-reply.js).
+    $('#VectFox_should_search_eventbase_on_reply')
+        .prop('checked', settings.should_search_eventbase_on_reply !== false)
+        .on('change', function() {
+            settings.should_search_eventbase_on_reply = $(this).prop('checked');
+            Object.assign(extension_settings.vectfox, settings);
+            saveSettingsDebounced();
+        });
+
     // Retrieval popups
     $('#VectFox_retrieval_popup_on_start')
         .prop('checked', settings.retrieval_popup_on_start || false)

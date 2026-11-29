@@ -10,7 +10,8 @@
  * (connection plan §1, §3); that start-up schedules the one-time notice on manual
  * OpenRouter and vLLM with the store itself, unshown on an install that never saw it (row N1);
  * that it hands the LLM calls the public API's marker for VectFox's own requests, its switch off on a new install
- * (U1); that it hands LoreBase's notification of a changed book the public API's announcement (W4 of
+ * (U1); that Search memory on each reply starts on, for a new install and one that saved none (§3.6 of
+ * InternalProject/Vectfox/plans/slash-commands.md); that it hands LoreBase's notification of a changed book the public API's announcement (W4 of
  * InternalProject/Vectfox/plans/executed/public-api-writes.md); that it hands the panel's PublicAPI page the public API's
  * answers to other extensions' writes, with Suppress all warnings off on a new install (W7); that it hands story
  * order the public API's message sources (H4); and that it registers VectFox's slash commands once (C1 of
@@ -313,6 +314,11 @@ describe('the mark on VectFox\'s own requests at start-up', () => {
     it('starts the switch off on a new install, and keeps an install\'s saved switch', async () => {
         expect((await loadPage({})).extension_settings.vectfox.own_request_mark_enabled).toBe(false);
         expect((await loadPage({ own_request_mark_enabled: true })).extension_settings.vectfox.own_request_mark_enabled).toBe(true);
+    });
+
+    it('starts Search memory on each reply on for an install that saved none, and keeps an install\'s saved switch', async () => {
+        expect((await loadPage({})).extension_settings.vectfox.should_search_eventbase_on_reply).toBe(true);
+        expect((await loadPage({ should_search_eventbase_on_reply: false })).extension_settings.vectfox.should_search_eventbase_on_reply).toBe(false);
     });
 });
 

@@ -9,10 +9,12 @@
  * last reply's memory, while a quiet-to-loud generation and an impersonation run the step (D4 of
  * vectfox-public-api.md); that a live turn searches EventBase
  * with the last messages, then runs the Summarizer and ghosting, each search bounded, all three on the one route's
- * answer asked once (collectionInUse); that a reply with none in use says so once, naming what was switched on
- * to read the chat's events (D18 of vectfox-multi-collection-per-chat.md); and that a search outside a reply runs the
- * reply's retrieval as a quiet preview, with the text given or a reply's own, and gives its block and its events with
- * the feed's fields (searchEventBaseAsReply, §3.1 of slash-commands.md).
+ * answer asked once (collectionInUse); that with Search memory on each reply off a reply searches nothing and sends no
+ * memory block, the Summarizer and ghosting still running (§3.6 of slash-commands.md); that a reply with none in use
+ * says so once, naming what was switched on to read the chat's events (D18 of vectfox-multi-collection-per-chat.md);
+ * and that a search outside a reply runs the reply's retrieval as a quiet preview, with the text given or a reply's
+ * own, and gives its block and its events with the feed's fields, whatever Search memory on each reply says
+ * (searchEventBaseAsReply, §3.1 of slash-commands.md).
  *
  * The module's SillyTavern wrappers and its EventBase and backend imports are stubbed; constants.js and
  * feature-gate.js stay real.
@@ -171,6 +173,21 @@ describe('runEventBaseReplyStep with the master switch ON', () => {
         expect(chat.map(message => message.mes)).toEqual(['We camped by the river.', 'Where did we leave the map?', '[The scene changes.]', 'Under the cart, I think.']);
     });
 
+    it('searches nothing and sends no memory block with Search memory on each reply off, the Summarizer and ghosting still running', async () => {
+        mocks.collectionInUse.mockReturnValue(IN_USE);
+        const settings = { enabled: true, query: 2, position: 1, depth: 2, should_search_eventbase_on_reply: false };
+        await runEventBaseReplyStep(CHAT, settings, 'normal');
+
+        expect(mocks.runEventBaseRetrieval).not.toHaveBeenCalled();
+        expect(valueOf('3_vectfox_eventbase')).toBe('');
+        expect(mocks.runBoundedRetrieval.mock.calls.map(([, bound]) => bound.contextLabel)).toEqual(['Summarizer']);
+        expect(mocks.runSummarizerInjection).toHaveBeenCalledWith(settings, IN_USE, mocks.boundedRun);
+        expect(mocks.applyGhosting).toHaveBeenCalledWith(CHAT, settings, IN_USE);
+
+        await runEventBaseReplyStep(CHAT, { ...settings, should_search_eventbase_on_reply: true }, 'normal');
+        expect(mocks.runEventBaseRetrieval).toHaveBeenCalledTimes(1);
+    });
+
     it('says once per reply, through the route\'s red toast, what was switched on to read the chat\'s events', async () => {
         const none = { collection: null, reason: 'none-in-use', collections: [{ registryKey: 'qdrant:vf_eventbase_c1' }], lockedElsewhere: [] };
         mocks.collectionInUse.mockReturnValue(none);
@@ -182,6 +199,18 @@ describe('runEventBaseReplyStep with the master switch ON', () => {
         mocks.showNoCollectionInUse.mockClear();
         await runEventBaseReplyStep(CHAT, { enabled: true, query: 2, position: 1, depth: 2 }, 'normal');
         expect(mocks.showNoCollectionInUse).toHaveBeenCalledWith(none, 'this reply read none of its events: retrieval');
+    });
+
+    it('names neither the search nor StoryArc with Search memory on each reply off, and says nothing when nothing else reads', async () => {
+        const none = { collection: null, reason: 'none-in-use', collections: [{ registryKey: 'qdrant:vf_eventbase_c1' }], lockedElsewhere: [] };
+        mocks.collectionInUse.mockReturnValue(none);
+        const settings = { enabled: true, query: 2, position: 1, depth: 2, should_search_eventbase_on_reply: false, story_arc_mode_enabled: true, vector_backend: 'qdrant' };
+        await runEventBaseReplyStep(CHAT, { ...settings, summarizer_injection_enabled: true }, 'normal');
+        expect(mocks.showNoCollectionInUse).toHaveBeenCalledWith(none, 'this reply read none of its events: Summarizer Injection');
+
+        mocks.showNoCollectionInUse.mockClear();
+        await runEventBaseReplyStep(CHAT, settings, 'normal');
+        expect(mocks.showNoCollectionInUse).not.toHaveBeenCalled();
     });
 });
 
@@ -220,6 +249,16 @@ describe('searchEventBaseAsReply', () => {
             failureMessage: '',
         });
         expect(mocks.setExtensionPrompt).not.toHaveBeenCalled();
+    });
+
+    it('searches whatever Search memory on each reply says, as a Quick Reply placing the block has it off', async () => {
+        mocks.chat = [...CHAT];
+        mocks.runEventBaseRetrieval.mockResolvedValueOnce(preview());
+
+        const found = await searchEventBaseAsReply({ ...SETTINGS, should_search_eventbase_on_reply: false }, { text: 'who holds the key' });
+
+        expect(mocks.runEventBaseRetrieval).toHaveBeenCalledTimes(1);
+        expect(found.injectionText).toBe('<VectFoxMemory>\nMara finds a brass key\n</VectFoxMemory>');
     });
 
     it('searches with what a reply would when given no text: the last messages, newest first', async () => {

@@ -3,9 +3,10 @@
  *
  * The settings panel's Core page on GUI-DNA (src/features/settings-panel/core-page-markup.js) and the number boxes on
  * it (number-setting.js): every control keeps the id settings-panel.js wires it by, the rows the wiring shows and hides
- * start hidden, a slider sits beside each short-range number box, the insert batch size sits in the Embedding card and
- * the query keyword budget in the Keyword scoring card, and a number box saves a typed value held to its limits, saves
- * nothing while half-typed, and shows the saved value once left.
+ * start hidden, a slider sits beside each short-range number box, the insert batch size sits in the Embedding card,
+ * the query keyword budget in the Keyword scoring card and Search memory on each reply first in the Retrieval card, and
+ * a number box saves a typed value held to its limits, saves nothing while half-typed, and shows the saved value once
+ * left.
  */
 /* global document -- this file runs under the jsdom environment */
 
@@ -38,7 +39,8 @@ const WIRED_IDS = [
     'VectFox_summarize_openrouter_row', 'VectFox_summarize_openrouter_apikey', 'VectFox_summarize_openrouter_apikey_clear', 'VectFox_summarize_vllm_url_row',
     'VectFox_summarize_vllm_url', 'VectFox_summarize_vllm_apikey', 'VectFox_summarize_vllm_apikey_clear', 'VectFox_summarize_model',
     'VectFox_summarize_model_choose', 'VectFox_summarize_model_list', 'VectFox_generation_rate_limit_calls', 'VectFox_generation_rate_limit_interval',
-    'VectFox_should_send_temperature', 'VectFox_should_use_max_completion_tokens', 'VectFox_should_disable_thinking', 'VectFox_query_depth',
+    'VectFox_should_send_temperature', 'VectFox_should_use_max_completion_tokens', 'VectFox_should_disable_thinking',
+    'VectFox_should_search_eventbase_on_reply', 'VectFox_query_depth',
     'VectFox_min_chat_length', 'VectFox_deduplication_depth', 'VectFox_eventbase_dedup_window_gap', 'VectFox_eventbase_anchor_boost',
     'VectFox_retrieval_timeout_ms', 'VectFox_eventbase_native_rerank_wrapper', 'VectFox_eventbase_native_rerank', 'VectFox_retrieval_popup_on_start',
     'VectFox_retrieval_popup_on_result', 'VectFox_injection_position', 'VectFox_injection_depth_row', 'VectFox_injection_depth',
@@ -83,6 +85,13 @@ describe('Core page markup', () => {
         const batchSize = document.getElementById('VectFox_insert_batch_size').closest('.vfx-field');
         expect(batchSize.querySelector('label[for="VectFox_insert_batch_size"]')).not.toBeNull();
         expect(batchSize.querySelector('.vfx-hint')).not.toBeNull();
+    });
+
+    it('puts Search memory on each reply first in the Retrieval card, a switch across the card', () => {
+        const row = document.getElementById('VectFox_should_search_eventbase_on_reply').closest('.vfx-span');
+        expect(cardTitleOf('VectFox_should_search_eventbase_on_reply')).toBe('Retrieval');
+        expect(row.parentElement.firstElementChild).toBe(row);
+        expect(row.textContent).toContain('Search memory on each reply');
     });
 
     it('pairs a slider with each short-range number box, on the same limits', () => {

@@ -194,6 +194,7 @@ function retrievalCard({ retrievalTimeout }) {
     return `<section class="vfx-card">
         ${cardHeader({ icon: 'fa-magnifying-glass', title: 'Retrieval', description: 'What each turn searches with, and which events it keeps.' })}
         <div class="vfx-card-body vfx-grid">
+            ${switchRow({ id: 'VectFox_should_search_eventbase_on_reply', title: 'Search memory on each reply', description: 'Off: replies search nothing and get no memory block, for /vf-search to place.', isSpan: true })}
             ${field([fieldLabel({ text: 'Query depth', forId: 'VectFox_query_depth' }), sliderNumber({ id: 'VectFox_query_depth', min: 1, max: 20, step: 1, title: 'Query depth' }), hint({ text: 'How many recent messages make up the search text.' })])}
             ${field([fieldLabel({ text: 'Start after', forId: 'VectFox_min_chat_length' }), input({ id: 'VectFox_min_chat_length', type: 'number', min: 0, max: 100, step: 1, placeholder: '0' }), hint({ text: 'Messages a chat needs before memory is injected. 0: from the first.' })])}
             ${field([
