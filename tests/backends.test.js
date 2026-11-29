@@ -193,11 +193,6 @@ describe('VectorBackend Interface', () => {
         expect(backend.supportsHybridSearch()).toBe(false);
     });
 
-    it('sends one item per request by default, as Qdrant does', () => {
-        expect(new VectorBackend().canSendOneItemPerRequest()).toBe(true);
-        expect(new QdrantBackend().canSendOneItemPerRequest()).toBe(true);
-    });
-
     it('should fallback to queryCollection for hybridQuery', async () => {
         const backend = new VectorBackend();
         // hybridQuery calls queryCollection which throws
@@ -231,10 +226,6 @@ describe('StandardBackend', () => {
 
     afterEach(() => {
         vi.restoreAllMocks();
-    });
-
-    it('takes no item on a request of its own, as it merges single items into one write', () => {
-        expect(backend.canSendOneItemPerRequest()).toBe(false);
     });
 
     describe('initialize', () => {

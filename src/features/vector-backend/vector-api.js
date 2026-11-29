@@ -481,33 +481,13 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
         const configuredBatchSize = settings.insert_batch_size || 50;
         const hasRateLimit = !isLocalGpuSource && settings.rate_limit_calls > 0;
 
-        // Parallel-split insert: with `vector_group_embedding_call` (default checked) unchecked,
-        // each item becomes its own embedding+insert POST, fired in parallel waves: when ONE
-        // upstream worker is stuck (SiliconFlow, vLLM-the-software) or ONE routing decision is
-        // bad (OpenRouter), the stuck item retries in isolation while the rest finish normally.
-        // Checked, each batch of up to insert_batch_size items is ONE POST — fewer HTTP calls,
-        // but ONE stuck item hangs the WHOLE batch. Under a rate limit every POST is one call
-        // toward it either way, so a split run sends at most rate_limit_calls items an interval.
-        // Nothing splits for a local provider (one item per request already), for a backend
-        // that merges single items into one write (Standard: canSendOneItemPerRequest), or
-        // when every item carries its vector, as nothing embeds them. The setting applies to
-        // every caller of insertVectorItems: EventBase ingestion, LoreBase's vectors, Chunk
-        // Visualizer saves and collection imports alike. Doc/technical/dev_helper.md, "Embedding
-        // calls that don't get stuck", has the trade-offs.
-        const groupEmbeddingCall = settings?.vector_group_embedding_call === true;
-        const hasItemToEmbed = items.some(item => !item.vector);
-        const shouldParallelSplit = (
-            !groupEmbeddingCall
-            && !isLocalGpuSource
-            && items.length > 1
-            && hasItemToEmbed
-            && backend.canSendOneItemPerRequest()
-        );
-
-        const BATCH_SIZE = (isLocalGpuSource || shouldParallelSplit) ? 1 : configuredBatchSize;
+        // A smaller insert_batch_size is the rescue on a bad provider day: a smaller request comes
+        // back sooner, and a text that fails takes fewer others with it. Doc/technical/dev_helper.md,
+        // "Embedding calls that don't get stuck", has the trade-offs.
+        const BATCH_SIZE = isLocalGpuSource ? 1 : configuredBatchSize;
         const batches = chunkArray(items, BATCH_SIZE);
 
-        log.verbose(`VectFox: Processing ${items.length} items in ${batches.length} batch(es) of up to ${BATCH_SIZE}${hasRateLimit ? ` with rate limit (Max ${settings.rate_limit_calls} calls / ${settings.rate_limit_interval}s)` : ''}${shouldParallelSplit ? ` [parallel-split: ${batches.length} POSTs in waves of up to 16]` : ''}`);
+        log.verbose(`VectFox: Processing ${items.length} items in ${batches.length} batch(es) of up to ${BATCH_SIZE}${hasRateLimit ? ` with rate limit (Max ${settings.rate_limit_calls} calls / ${settings.rate_limit_interval}s)` : ''}`);
 
         if (abortSignal?.aborted) throw Object.assign(new Error('Vectorization stopped by user'), { name: 'AbortError' });
 
@@ -528,10 +508,8 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
             log.lifecycle(`VectFox: hedge enabled — threshold ${hedgeAfterMs}ms, max ${HEDGE_MAX_COUNT} hedges, total budget ${((HEDGE_MAX_COUNT + 1) * hedgeAfterMs) / 1000}s per insert call`);
         }
 
-        // Factored-out per-batch retry+log closure shared by serial and parallel paths.
-        // Each invocation gets its OWN attempt counter and timing — under parallel-split
-        // the per-item logs interleave but each line carries `batch X/Y` so they remain
-        // attributable.
+        // One batch's retries and logs: each batch gets its own attempt counter and timing, and
+        // each line carries `batch X/Y`.
         const makeProcessBatch = (batch, batchIdx, batchItemCount) => async () => {
             let attemptCount = 0;
             await retry(async () => {
@@ -580,60 +558,19 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
             }, RETRY_CONFIG);
         };
 
-        // Every POST, a split item's or a whole batch's, takes one call of the embedding API
-        // rate limit when one is set, and a wait for the limit ends when the run is stopped.
+        // Every POST takes one call of the embedding API rate limit when one is set, and a wait for
+        // the limit ends when the run is stopped.
         const sendRequest = processBatch => (hasRateLimit
             ? dynamicRateLimiter.execute(processBatch, settings, 'embedding', abortSignal)
             : processBatch());
 
-        if (shouldParallelSplit) {
-            // Parallel waves of up to MAX_PARALLEL inserts at once. Each batch is 1 item with
-            // its own RETRY_CONFIG budget and, under a rate limit, its own call, which may wait
-            // for the window. Promise.allSettled lets all in-flight finish even if one fails —
-            // successful ones are durable in Qdrant. If any failed after retries, throw
-            // composite so the coordinator marks the WHOLE batch failed (windows stay unmarked;
-            // resume re-extracts and hash-deterministic upsert idempotently re-inserts the
-            // already-durable items).
-            const MAX_PARALLEL = 16;
-            for (let wave = 0; wave < batches.length; wave += MAX_PARALLEL) {
-                const slice = batches.slice(wave, wave + MAX_PARALLEL);
-                const results = await Promise.allSettled(
-                    slice.map((batch, idx) => sendRequest(makeProcessBatch(batch, wave + idx + 1, batch.length))),
-                );
-                const failed = results.filter(r => r.status === 'rejected');
-                if (failed.length > 0) {
-                    const sample = failed[0].reason;
-                    // Hedge-fatal propagation: if ANY of the wave's failures hit hedge-fatal
-                    // (a race past its first slot with every attempt failed or hung), the upstream is
-                    // genuinely broken for our payload. Propagating isHedgeFatal lets the
-                    // outer _insertWithRetry (eventbase-workflow.js) stop instead of re-running
-                    // a wave that is certain to fail the same way: without it, the composite
-                    // Error would hide the flag and the outer retry would run the whole
-                    // hedged wave 3 times, ~36 minutes in all.
-                    const anyHedgeFatal = failed.some(f => f.reason?.isHedgeFatal === true);
-                    const composite = new Error(
-                        `VectFox: ${failed.length}/${slice.length} parallel inserts in wave failed — first failure: ${sample?.name || 'Error'}: ${sample?.message || sample}`,
-                    );
-                    if (anyHedgeFatal) {
-                        composite.name = 'HedgeFatalError';
-                        composite.isHedgeFatal = true;
-                    }
-                    throw composite;
-                }
-                if (onProgress) {
-                    onProgress(Math.min(wave + slice.length, items.length), items.length);
-                }
-            }
-        } else {
-            // One POST at a time: grouped batches, a local provider's single items, Standard's
-            // batches and items that carry their vectors.
-            for (let i = 0; i < batches.length; i++) {
-                await sendRequest(makeProcessBatch(batches[i], i + 1, batches[i].length));
-                if (onProgress) {
-                    const embeddedCount = (i + 1) * BATCH_SIZE;
-                    const actualEmbedded = Math.min(embeddedCount, items.length);
-                    onProgress(actualEmbedded, items.length);
-                }
+        // One POST at a time.
+        for (let i = 0; i < batches.length; i++) {
+            await sendRequest(makeProcessBatch(batches[i], i + 1, batches[i].length));
+            if (onProgress) {
+                const embeddedCount = (i + 1) * BATCH_SIZE;
+                const actualEmbedded = Math.min(embeddedCount, items.length);
+                onProgress(actualEmbedded, items.length);
             }
         }
 

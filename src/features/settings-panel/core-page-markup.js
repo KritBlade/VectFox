@@ -129,12 +129,11 @@ function embeddingCard() {
                 ],
                 hintMarkup: hint({ text: 'Most embedding calls per interval. 0: no limit. Local providers are never limited.' }),
             })}
-            ${switchRow({ id: 'VectFox_vector_group_embedding_call', title: 'Group embedding calls', description: 'One request per batch, cheaper. Off: one per text on Qdrant, so a stuck text stalls alone.' })}
             ${field([
                 fieldLabel({ text: 'Insert batch size', forId: 'VectFox_insert_batch_size', hasHelp: true }),
                 sliderNumber({ id: 'VectFox_insert_batch_size', min: 10, max: 100, step: 10, title: 'Batch size' }),
                 hint({ text: 'Texts per embedding request. Local servers always send one.' }),
-                detail({ text: 'It counts while Group embedding calls is on, and on Standard either way. Off, each text is a request of its own and a call toward Max calls. Events come in small batches, so it barely touches them.' }),
+                detail({ text: 'Lower it when a provider struggles.' }),
             ])}
             ${switchRow({ id: 'VectFox_vector_hedge_enabled', title: 'Hedge slow calls', description: 'Resends a call silent for 15 s, first answer wins. Only OpenRouter, vLLM, Custom profiles.' })}
         </div>

@@ -1010,7 +1010,7 @@ function bindSettingsEvents(settings, callbacks) {
             // The hedge and pipelined mode stay on with the standard backend: _vectraWriteQueues in
             // src/features/vector-backend/standard.js serializes inserts per collection, so hedge
             // duplicates queue behind the primary instead of racing it, and a hedge helps less here
-            // than on Qdrant. Parallel-split never runs on it: insertVectorItems sends it whole batches.
+            // than on Qdrant.
             applyBackendHybridDefaults(settings.vector_backend);
             updateNativeHybridUI();
             log.lifecycle(`VectFox: Vector backend changed to ${settings.vector_backend}`);
@@ -1633,21 +1633,6 @@ function bindSettingsEvents(settings, callbacks) {
         .prop('checked', settings.eventbase_disable_pipeline ?? false)
         .on('change', function() {
             settings.eventbase_disable_pipeline = $(this).prop('checked');
-            Object.assign(extension_settings.vectfox, settings);
-            saveSettingsDebounced();
-        });
-
-    // Group embedding-call toggle (default checked = 1 batched POST per batch).
-    // Unchecked = parallel-split, 1 POST per item, each one call toward a rate limit. It reaches
-    // every insertVectorItems caller: EventBase ingestion, LoreBase's vectors, Chunk
-    // Visualizer saves and collection imports.
-    // UI lives on the Core page → Embedding card (the setting's actual scope).
-    // It splits nothing for a local provider (1 item per request already), on the standard
-    // backend (it merges single items into one write) or for items that carry their vectors.
-    $('#VectFox_vector_group_embedding_call')
-        .prop('checked', !!settings.vector_group_embedding_call)
-        .on('change', function() {
-            settings.vector_group_embedding_call = $(this).prop('checked');
             Object.assign(extension_settings.vectfox, settings);
             saveSettingsDebounced();
         });

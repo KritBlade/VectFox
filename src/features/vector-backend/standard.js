@@ -106,9 +106,7 @@ const RELOAD_FOR_PLUGIN = 'The Standard backend started without finding Similhar
 // mutate → write the same JSON-backed index file, and they race. Under load the
 // client gets truncated-JSON 500s (`Unexpected non-whitespace character after
 // JSON at position X`, X varying with the file size at corruption time) and the
-// Vectra index on disk is corrupted. So insertVectorItems never splits a batch
-// for this backend (canSendOneItemPerRequest is false), with Group embedding
-// calls off too.
+// Vectra index on disk is corrupted.
 //
 // Two layers working together prevent it:
 //
@@ -216,15 +214,6 @@ export class StandardBackend extends VectorBackend {
         const data = await response.json();
         // Native API returns array of hashes directly
         return Array.isArray(data) ? data : [];
-    }
-
-    /**
-     * An insert of one item does not go out alone here: the coalesce above merges single items
-     * sent at once into one write, so insertVectorItems sends this backend whole batches.
-     * @returns {boolean}
-     */
-    canSendOneItemPerRequest() {
-        return false;
     }
 
     /**

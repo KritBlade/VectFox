@@ -390,6 +390,13 @@ describe('Dead code is removed (cleanup contract)', () => {
         });
     });
 
+    describe('Group embedding calls — its switch and the split into one text per request', () => {
+        it('no source reads vector_group_embedding_call, shows its switch or splits a batch into single texts', () => {
+            const offenders = grepSourcesWithLines(/\bvector_group_embedding_call\b|\bshouldParallelSplit\b|\bcanSendOneItemPerRequest\b/);
+            expect(offenders, offenders.join('\n')).toEqual([]);
+        });
+    });
+
     describe('Compare re-rank — its unread setting', () => {
         it('no source reads eventbase_compare_rerank, but the migration that deletes it from saved settings', () => {
             const migration = 'src/app/settings-migration-compare-rerank-setting.js';

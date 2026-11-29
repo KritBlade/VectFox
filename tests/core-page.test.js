@@ -35,7 +35,7 @@ const WIRED_IDS = [
     'VectFox_vllm_alt_endpoint_row', 'VectFox_vllm_alt_endpoint_url',
     'VectFox_vllm_model', 'VectFox_vllm_api_key', 'VectFox_vllm_api_key_clear', 'VectFox_openrouter_model', 'VectFox_openrouter_model_choose',
     'VectFox_openrouter_model_list', 'VectFox_openrouter_apikey', 'VectFox_openrouter_apikey_clear', 'VectFox_rate_limit_calls', 'VectFox_rate_limit_interval',
-    'VectFox_vector_group_embedding_call', 'VectFox_insert_batch_size', 'VectFox_vector_hedge_enabled', 'VectFox_summarize_provider', 'VectFox_summarize_settings',
+    'VectFox_insert_batch_size', 'VectFox_vector_hedge_enabled', 'VectFox_summarize_provider', 'VectFox_summarize_settings',
     'VectFox_summarize_openrouter_row', 'VectFox_summarize_openrouter_apikey', 'VectFox_summarize_openrouter_apikey_clear', 'VectFox_summarize_vllm_url_row',
     'VectFox_summarize_vllm_url', 'VectFox_summarize_vllm_apikey', 'VectFox_summarize_vllm_apikey_clear', 'VectFox_summarize_model',
     'VectFox_summarize_model_choose', 'VectFox_summarize_model_list', 'VectFox_generation_rate_limit_calls', 'VectFox_generation_rate_limit_interval',
@@ -85,6 +85,9 @@ describe('Core page markup', () => {
         const batchSize = document.getElementById('VectFox_insert_batch_size').closest('.vfx-field');
         expect(batchSize.querySelector('label[for="VectFox_insert_batch_size"]')).not.toBeNull();
         expect(batchSize.querySelector('.vfx-hint')).not.toBeNull();
+        // Its (?) opens the one piece of advice it carries.
+        expect(batchSize.querySelector('.vfx-help-toggle')).not.toBeNull();
+        expect(batchSize.querySelector('.vfx-detail').textContent).toBe('Lower it when a provider struggles.');
     });
 
     it('puts Search memory on each reply first in the Retrieval card, a switch across the card', () => {

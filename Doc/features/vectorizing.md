@@ -77,14 +77,15 @@ Each window's events are replaced by what the new read finds, and a window that 
 
 ## Built to finish
 
-Long stories on bad connections are where a simple vectorizer dies. One stuck embedding call, one flaky timeout, and a 2,000-message run is wrecked halfway. So VectFox has 4 safety nets, and each one catches a different kind of trouble.
+Long stories on bad connections are where a simple vectorizer dies. One stuck embedding call, one flaky timeout, and a 2,000-message run is wrecked halfway. So VectFox has 3 safety nets, and each one catches a different kind of trouble.
 
 - **It remembers every window it read.** Each event carries the messages it came from, and VectFox keeps a record of the windows it read. So a run that stops, for whatever reason, picks up exactly where it stopped, even after you close the browser.
 - **Hedge slow calls.** A call that goes silent for 15 seconds is sent again on a fresh connection, and the first answer wins. A single stuck worker doesn't freeze the whole run anymore. It's on by default, for OpenRouter, vLLM and a Custom profile. It's skipped for Transformers, Ollama, llama.cpp and KoboldCpp, where a second connection lands on the same server anyway.
-- **Group embedding calls**, on by default, sends 1 request per batch, which is cheaper. Turn it off when a provider has a bad day: then it's 1 request per text, so a stuck text stalls only itself and the rest go through. Each text is then 1 call toward **Max calls**, 60 a minute by default, so raise it, or set it to 0, if the run gets slow. That's on Qdrant. Standard sends its texts together either way.
 - **Reading and storing at once.** While 1 batch of events is being stored, the next one is already being read, so the run never waits on 1 slow step. **Wait for each batch**, on the **ChatHistory** page, turns that off, if your backend needs it.
 
 Basically, the worse it gets, a longer story, a flakier connection, a slower provider, the harder they work. The run recovers and finishes instead of stalling.
+
+When your provider has a bad day, also lower **Insert batch size**, under **Core**, then **Embedding**, to 10. Smaller requests come back sooner, and a text that fails takes fewer others with it.
 
 The [FAQ](../getting-started/faq.md#vectorizing-is-slow) has more on speed, the rate limit, and the 2 embedding settings above.
 

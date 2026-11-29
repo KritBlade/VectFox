@@ -31,7 +31,6 @@ const SETTINGS = {
     insert_batch_size: 50,
     rate_limit_calls: 60,
     rate_limit_interval: 60,
-    vector_group_embedding_call: true,
     vector_hedge_after_ms: 15000,
     embedding_provider: 'custom',
 };
