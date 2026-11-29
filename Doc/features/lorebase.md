@@ -18,6 +18,52 @@ In the prompt, everything LoreBase sends sits inside a `<VectLorebook>` block, e
 
 Everything is on VectFox's **WorldInfo** page. The **Main** tab has the **LoreBase books** card, for your books and their entries, and the **LoreBase model** card, for how it picks. The **LoreBase tester** tab shows what it did on each reply.
 
+## Quick start
+
+This is the short way in. You choose the entries, turn LoreBase on, and it writes everything it needs by itself. The rest of this page is the how and the why, for when you want it.
+
+Before you start, VectFox needs Qdrant as its vector backend, an embedding model that works, and a model on the **LoreBase model** card. On the default, Fast and Cheap [Jev], that card needs a Jev profile too. [Before you turn it on](#before-you-turn-it-on) has the whole list, and the notice at the top of the model card names anything missing.
+
+### 1. Press Choose entries
+
+It's on VectFox's **WorldInfo** page, **Main** tab, in the **LoreBase books** card, which lists the lorebooks your chat loads. Your book isn't there? Add it with **Add a lorebook**, under the list, and the screen opens on it by itself.
+
+![The LoreBase books card and its Choose entries button](../../image/lorebase-choose-entries-button.webp)
+
+### 2. Turn on the entries LoreBase decides
+
+The quick way is the wand on each category, on the left. 1 press turns on the whole category, and its pill says **All on**.
+
+![Each category's wand](../../image/lorebase-category-wands.webp)
+
+Most lorebooks are plain lore: characters, places, items, history. For those, I just press every wand. It's pretty safe, as the wands skip what SillyTavern has to keep, like constant entries, and the entries that drive a game engine.
+
+The one kind to look at first is a book with template code, the `<% %>` blocks a game card's book carries. Its rows say **Template code**. Before you press every wand on a book like that, read [How I choose entries](#how-i-choose-entries).
+
+Rather pick them yourself? Narrow the list with the filters (1): a word to search, a size, a badge. Then press the wand of each entry you want (4). Or press **Tick all matching** (2), which ticks every entry the filters show, then **Turn on** (3), which turns every ticked one on.
+
+![The filters, Tick all matching, Turn on and each entry's wand](../../image/lorebase-pick-by-hand.webp)
+
+A tick alone does nothing, though. It only marks a row for those buttons. The wand is what turns an entry on, see [Ticked is NOT on](#ticked-is-not-on).
+
+### 3. Close the screen
+
+**Close** is at the bottom right. Every wand saved as you pressed it, so there's nothing else to save.
+
+### 4. Turn on Use LoreBase
+
+It's the switch at the top of the same card. VectFox asks before it writes anything: press **Write keys and vectors**.
+
+![The question when you turn Use LoreBase on](../../image/lorebase-write-keys-question.webp)
+
+That's where LoreBase does the work for you. Its model reads each entry you turned on and writes its keys, the people, places, things and events in it, 1 call per entry. VectFox's embedding model makes its vectors. A progress panel counts them as they go, and each entry gets them only once.
+
+Use LoreBase is on right away (1). Once the writing is done, the book's row says **Ready** and **Locked to this chat** (2). LoreBase locked the book to the chat you have open, so only this chat changes.
+
+![The book ready and locked to this chat](../../image/lorebase-book-ready.webp)
+
+Basically, that's it. Send your next message, and LoreBase picks the entries for that reply. The **LoreBase tester** tab, next to **Main**, shows what it picked and why.
+
 ## How it picks
 
 You choose how on the **LoreBase model** card, under **Accuracy**: **Fast and Cheap [Jev]**, the default, or **High Accuracy**.
@@ -135,7 +181,7 @@ A few things have to be set first:
 
 If something is missing, the notice at the top of the model card names it.
 
-Then press **Choose entries**, turn on the entries you want LoreBase to decide, and close the screen. Turn on **Use LoreBase**, and VectFox asks to write their keys and vectors, with a progress panel that counts them.
+With those set, the [Quick start](#quick-start) takes it from there.
 
 With **Use LoreBase** off, every entry fires by its keys again, like SillyTavern does. Your selections and locks are all kept, so turning it back on picks up where you left off.
 
