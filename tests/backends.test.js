@@ -348,6 +348,28 @@ describe('StandardBackend', () => {
             expect(sent.metadata).toMatchObject({ keywords: ['gate'], importance: 7, event_type: 'discovery' });
         });
 
+        it('sends each call in its own POST, one at a time per collection, while another collection writes at once', async () => {
+            const calls = [];
+            fetchMock.mockImplementation((url, init) => new Promise(resolve => calls.push({
+                collectionId: JSON.parse(init.body).collectionId,
+                hashes: JSON.parse(init.body).items.map(item => item.hash),
+                answer: () => resolve(mockFetchResponse({})),
+            })));
+            const first = backend.insertVectorItems('harbor-collection', [sampleItems[0]], defaultSettings);
+            const second = backend.insertVectorItems('harbor-collection', [sampleItems[1]], defaultSettings);
+            const elsewhere = backend.insertVectorItems('pier-collection', [sampleItems[0]], defaultSettings);
+
+            // The harbor's second call waits for its first; the pier's goes out beside it.
+            await vi.waitFor(() => expect(calls.map(call => call.collectionId).sort()).toEqual(['harbor-collection', 'pier-collection']));
+            calls.find(call => call.collectionId === 'harbor-collection').answer();
+            await first;
+            await vi.waitFor(() => expect(calls).toHaveLength(3));
+            calls.forEach(call => call.answer());
+            await Promise.all([second, elsewhere]);
+
+            expect(calls.filter(call => call.collectionId === 'harbor-collection').map(call => call.hashes)).toEqual([[12345], [67890]]);
+        });
+
         it('should throw on insert failure', async () => {
             fetchMock.mockResolvedValueOnce(mockFetchError(500, 'Insert failed'));
 

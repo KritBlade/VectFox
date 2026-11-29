@@ -283,12 +283,7 @@ Either way the provider's error reaches the retries, which wait. `RETRY_CONFIG` 
 
 The Standard backend, SillyTavern's Vectra through the plugin, can't take many HTTP calls at once: the plugin's answers break under load. 12 parallel POSTs with the hedge gave 2.1 MB 500s of cut-off JSON from the plugin (`[similharity] chunks/insert error: SyntaxError: Unexpected non-whitespace character after JSON at position 2140978`), and a broken Vectra index on disk, most likely from HTTP/2 mixing the answers.
 
-So [standard.js](../../src/features/vector-backend/standard.js) folds calls made at once into 1 batched POST, in 2 layers:
-
-1. **Coalesce.** Single-item calls for the same `collectionId` that arrive within `COALESCE_DELAY_MS`, 5 ms, are merged into 1 batched POST. The state is `_pendingCoalesce: Map<collectionId, {items, resolvers, settings, abortSignal, timer}>`.
-2. **Queue.** The batched POSTs go out 1 at a time per collection, through a chain of promises. That handles hedge copies, as a copy 15 s later would race the first call otherwise, callers with several items that skip the coalesce, and any caller that comes later. The state is `_vectraWriteQueues: Map<collectionId, Promise>`.
-
-Both are keyed by `collectionId`, so different collections still run in parallel, and `insertVectorItems`'s callers never see either. So a Standard user can keep every one of these settings at its default without hitting the plugin's bug.
+So [standard.js](../../src/features/vector-backend/standard.js) queues its writes: each `insertVectorItems` call is 1 POST, and it waits for the one in flight for its collection, through a chain of promises (`_vectraWriteQueues: Map<collectionId, Promise>`). That covers a run's batches, a hedge copy 15 s after the first call, which would race it otherwise, and callers writing at once. The queue is keyed by `collectionId`, so different collections still run in parallel, and `insertVectorItems`'s callers never see it. So a Standard user can keep every one of these settings at its default without hitting the plugin's bug.
 
 </details>
 
@@ -297,7 +292,7 @@ Both are keyed by `collectionId`, so different collections still run in parallel
 
 - [vector-api.js](../../src/features/vector-backend/vector-api.js): `callWithHedge`, the `shouldRetry` filter, the `makeProcessBatch` wiring and the `AbortError` short cut
 - [eventbase-workflow.js](../../src/features/eventbase/eventbase-workflow.js): `_insertWithRetry`, which lets a hedge-fatal through, and where `eventbase_disable_pipeline` is read
-- [standard.js](../../src/features/vector-backend/standard.js): the coalesce and the write queue per collection
+- [standard.js](../../src/features/vector-backend/standard.js): the write queue per collection
 - [core-page-markup.js](../../src/features/settings-panel/core-page-markup.js): the Core page's Embedding card, Hedge and Insert batch size, wired in [settings-panel.js](../../src/features/settings-panel/settings-panel.js), which also wires the ChatHistory page's Wait for each batch, drawn by [chathistory-page-markup.js](../../src/features/settings-panel/chathistory-page-markup.js)
 - [src/index.js](../../src/index.js): the defaults
 - `InternalProject/Vectfox/plans/executed/embedding-resilience-hedge-and-diagnostics.md`: the design, the failures seen and the acceptance criteria

@@ -99,7 +99,7 @@ async function getProviderSpecificParams(settings, isQuery = false) {
 const RELOAD_FOR_PLUGIN = 'The Standard backend started without finding Similharity, so reload the page to let it find the plugin.';
 
 // ----------------------------------------------------------------------------
-// Per-collection coalesce + queue for plugin safety
+// One write at a time per collection, for the plugin's sake
 // ----------------------------------------------------------------------------
 // The similharity plugin's standard/Vectra path does NOT synchronize concurrent
 // writes to the same collection. Concurrent POSTs to /chunks/insert each load →
@@ -108,28 +108,12 @@ const RELOAD_FOR_PLUGIN = 'The Standard backend started without finding Similhar
 // JSON at position X`, X varying with the file size at corruption time) and the
 // Vectra index on disk is corrupted.
 //
-// Two layers working together prevent it:
-//
-//   1. COALESCE — single-item calls arriving for the same collection within a
-//      tiny window (COALESCE_DELAY_MS) get merged into one batched POST.
-//
-//   2. QUEUE — serializes the resulting batched POSTs per collection. Needed
-//      to handle:
-//        - Hedge duplicates (15s later they'd fire a 2nd POST that would race
-//          the primary if not serialized)
-//        - Multi-item calls, which bypass coalesce
-//        - Any other code path that calls insertVectorItems concurrently
-//      Plugin only ever sees 1 in-flight write per collection.
-//
-// Different collections still run in parallel — both maps are keyed by
-// collectionId so unrelated work doesn't bottleneck. Coalesce + queue are
-// transparent to callers of insertVectorItems.
-const _pendingCoalesce = new Map();   // collectionId → { items, resolvers, settings, abortSignal, timer }
+// So every insert waits for the one in flight for its collection (_queuedInsert),
+// and the plugin only ever sees 1 write per collection at a time: a run's batches,
+// a hedge copy sent 15 s after the first call, and callers writing at once alike.
+// Different collections still run in parallel, as the queue is keyed by
+// collectionId. Callers of insertVectorItems never see it.
 const _vectraWriteQueues = new Map(); // collectionId → Promise (latest tail)
-const COALESCE_DELAY_MS = 5;          // Debounce. Calls made at once arrive
-                                      // within microseconds; 5ms catches them
-                                      // all without perceptibly delaying a
-                                      // solo call.
 
 export class StandardBackend extends VectorBackend {
     constructor() {
@@ -218,49 +202,14 @@ export class StandardBackend extends VectorBackend {
 
     /**
      * Inserts vector items, through the plugin when it is there (it keeps their metadata), else
-     * through SillyTavern's own route. The two layers above keep the plugin's Vectra path to one
-     * write per collection at a time: a single-item call waits COALESCE_DELAY_MS for siblings to
-     * the same collection and goes out with them in one POST, and every POST queues behind the
-     * one in flight for its collection (`_queuedInsert`). Inserts into different collections run
-     * in parallel. Abort is checked again when a call's turn comes, and each caller gets its own
-     * result.
+     * through SillyTavern's own route. Each call is its own POST, queued behind the one in flight for
+     * its collection (`_queuedInsert`), so the plugin's Vectra path takes one write per collection at a
+     * time, and inserts into different collections run in parallel. Abort is checked again when a
+     * call's turn comes.
      */
     async insertVectorItems(collectionId, items, settings, abortSignal = null) {
         if (items.length === 0) return;
-
-        if (items.length > 1) {
-            // A batch needs no coalescing: it queues behind any other write in flight for the
-            // same collection.
-            return this._queuedInsert(collectionId, items, settings, abortSignal);
-        }
-
-        // A single item waits COALESCE_DELAY_MS for siblings to the same collection, and goes
-        // out with them.
-        return new Promise((resolve, reject) => {
-            let pending = _pendingCoalesce.get(collectionId);
-            if (!pending) {
-                pending = {
-                    items: [],
-                    resolvers: [],
-                    settings,         // The first caller's settings and abort signal
-                    abortSignal,      // go with the merged POST.
-                    timer: null,
-                };
-                _pendingCoalesce.set(collectionId, pending);
-                pending.timer = setTimeout(() => {
-                    _pendingCoalesce.delete(collectionId);
-                    // Hand the merged batch off to the queue. Resolution
-                    // fan-out happens here: all coalesced callers see the
-                    // same success/failure from the single underlying call.
-                    this._queuedInsert(collectionId, pending.items, pending.settings, pending.abortSignal).then(
-                        () => pending.resolvers.forEach(r => r.resolve()),
-                        (err) => pending.resolvers.forEach(r => r.reject(err)),
-                    );
-                }, COALESCE_DELAY_MS);
-            }
-            pending.items.push(items[0]);
-            pending.resolvers.push({ resolve, reject });
-        });
+        return this._queuedInsert(collectionId, items, settings, abortSignal);
     }
 
     /**

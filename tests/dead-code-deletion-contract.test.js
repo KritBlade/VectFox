@@ -3,11 +3,12 @@
  * VectFox DEAD CODE DELETION — REGRESSION CONTRACT TEST
  * ============================================================================
  *
- * Pins the state after the dead-code cleanups in InternalProject/Vectfox/plans/executed/
- * (delete-dead-chunk-chat-and-temporal-decay.md, unwire-dead-chat-vectorize-options.md,
- * centralize-collection-listing.md) and B7 and B29 of plans/lorebook-semantic-overhaul-
- * passage-index.md, which deleted the old vectorized lorebook path and retired ChunkBase:
- * the removed code stays deleted, and the live code beside it stays in place.
+ * Pins the state after VectFox's dead-code deletions, one describe each: the plans in
+ * InternalProject/Vectfox/plans/executed/ (delete-dead-chunk-chat-and-temporal-decay.md,
+ * unwire-dead-chat-vectorize-options.md, centralize-collection-listing.md), B7 and B29 of
+ * plans/lorebook-semantic-overhaul-passage-index.md, which deleted the old vectorized lorebook
+ * path and retired ChunkBase, and the settings and code paths deleted since. The removed code
+ * stays deleted, and the live code beside it stays in place.
  *
  * Static analysis only: it reads source files and imports none of them, so it needs no
  * SillyTavern mocks and still runs when a module fails to resolve.
@@ -393,6 +394,13 @@ describe('Dead code is removed (cleanup contract)', () => {
     describe('Group embedding calls — its switch and the split into one text per request', () => {
         it('no source reads vector_group_embedding_call, shows its switch or splits a batch into single texts', () => {
             const offenders = grepSourcesWithLines(/\bvector_group_embedding_call\b|\bshouldParallelSplit\b|\bcanSendOneItemPerRequest\b/);
+            expect(offenders, offenders.join('\n')).toEqual([]);
+        });
+    });
+
+    describe('Standard\'s merging of single-item inserts made at once', () => {
+        it('no source merges them into one POST: each insert is its own, queued per collection', () => {
+            const offenders = grepSourcesWithLines(/\b_pendingCoalesce\b|\bCOALESCE_DELAY_MS\b/);
             expect(offenders, offenders.join('\n')).toEqual([]);
         });
     });
