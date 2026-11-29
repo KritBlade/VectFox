@@ -102,7 +102,7 @@ vi.mock('../src/features/eventbase/eventbase-injection.js', () => ({ formatEvent
 vi.mock('../src/features/eventbase/story-arc-links.js', () => ({ linkNewStoryEvents: vi.fn() }));
 vi.mock('../src/features/collections/collection-metadata.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    isCollectionEnabled: () => true, isCollectionActiveForContextAnyKey: () => true,
+    isCollectionEnabled: () => true, isCollectionActiveHere: () => true,
     setCollectionLock: vi.fn(), getChatLockedCollections: () => [],
 }));
 vi.mock('../src/shared/progress-tracker.js', () => ({

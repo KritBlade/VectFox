@@ -18,7 +18,7 @@ import {
     ensureCollectionMeta,
     getCollectionMeta,
     setCollectionMeta,
-    isCollectionActiveForContext,
+    isCollectionActiveHere,
 } from './collection-metadata.js';
 import { log } from '../../sillytavern/log.js';
 // Import from collection-ids.js - single source of truth for collection ID operations
@@ -159,7 +159,7 @@ export function registerCollection(collectionId) {
  * derivation when iterating the registry. Callers narrow the result by
  * collection-id prefix and/or these flags as their UX requires — they should
  * NOT re-derive ownership themselves and should NOT call
- * isCollectionActiveForContext when iterating the listing.
+ * isCollectionActiveHere when iterating the listing.
  *
  * Calls registerCollection(key) for every entry (idempotent) to guarantee the
  * `creatorHandle` stamp exists before the ownership check, even when callers
@@ -209,8 +209,8 @@ export function getCollectionListing(settings) {
             isOwn = collectionId.toLowerCase().includes(`_${ownHandle}_`);
         }
 
-        // Lock state lives at the registry-key form — match the writer side.
-        const isActive = isCollectionActiveForContext(registryKey, { chatId, characterId });
+        // Active here, its locks read under both key forms.
+        const isActive = isCollectionActiveHere(registryKey, { chatId, characterId });
 
         return { registryKey, collectionId, backend, meta, isOwn, isActive };
     });

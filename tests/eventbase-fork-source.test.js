@@ -26,7 +26,7 @@ vi.mock('../src/features/collections/index.js', () => ({
     getCollectionMeta: vi.fn(),
     registerCollection: vi.fn(),
     // A lock as the Database Browser's Active here reads it: here, to the parent chat.
-    isCollectionActiveForContextAnyKey: (keys, { chatId }) => chatId === 'Harbor Night' && keys.some(key => host.lockedToParent.has(key)),
+    isCollectionActiveHere: (key, { chatId }) => chatId === 'Harbor Night' && host.lockedToParent.has(key),
     removeCollectionLock: vi.fn(),
     setCollectionLock: vi.fn(),
     setCollectionMeta: vi.fn(),

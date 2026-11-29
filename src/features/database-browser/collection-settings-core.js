@@ -5,7 +5,7 @@
  * What the Database Browser shows of a collection's locks: the lock switch's
  * wording, the lock summary and the lock dialog's lists (collection-dialogs.js),
  * and the listing's Active here line (database-browser.js). A collection reads
- * one kind of lock, by its scope, as isCollectionActiveForContext does: a
+ * one kind of lock, by its scope, as isCollectionActiveHere does: a
  * chat-scoped one its chat locks, a character-scoped one its character locks.
  * A lock of the other kind saved before is shown as one it does not read, with
  * its Remove; nothing deletes it by itself. Pure.

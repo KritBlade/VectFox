@@ -2364,7 +2364,7 @@ test('TEST 016 — stampAutoSyncMarker smart placement (production-function smok
 //  `isCollectionEnabled` / `setCollectionEnabled` are the pause button.
 //  EventBase retrieval searches a live collection only when it is not paused
 //  and is locked to the current chat (`isCollectionEnabled`, then
-//  `isCollectionActiveForContextAnyKey`, in eventbase-workflow.js). A paused
+//  `isCollectionActiveHere`, in eventbase-chat-collections.js). A paused
 //  collection stays out even with its lock in place, and pausing never
 //  touches the lock.
 //

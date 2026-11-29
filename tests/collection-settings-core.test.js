@@ -1,6 +1,6 @@
 /**
  * Unit tests for src/features/database-browser/collection-settings-core.js — what the Database Browser shows of a
- * collection's locks, each by the kind its scope reads, as isCollectionActiveForContext does: the lock switch and
+ * collection's locks, each by the kind its scope reads, as isCollectionActiveHere does: the lock switch and
  * summary say what a lock does here, the lock dialog lists and offers that kind and marks a lock of the other kind as
  * not read, the listing's Active here line names the lock that counts, and character 0 counts as a character.
  */

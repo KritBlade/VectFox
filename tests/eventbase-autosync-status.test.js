@@ -58,7 +58,7 @@ vi.mock('../src/features/eventbase/eventbase-retrieval.js', () => ({ retrieveEve
 vi.mock('../src/features/eventbase/agentic-retrieval.js', () => ({ retrieveEventsForTurn: vi.fn() }));
 vi.mock('../src/features/eventbase/eventbase-injection.js', () => ({ formatEventsForInjectionDetailed: vi.fn() }));
 vi.mock('../src/features/collections/collection-metadata.js', () => ({
-    isCollectionEnabled: vi.fn(), isCollectionActiveForContextAnyKey: vi.fn(), setCollectionLock: vi.fn(), setCollectionMeta: vi.fn(),
+    isCollectionEnabled: vi.fn(), isCollectionActiveHere: vi.fn(), setCollectionLock: vi.fn(), setCollectionMeta: vi.fn(),
 }));
 vi.mock('../src/shared/progress-tracker.js', () => ({ progressTracker: {} }));
 vi.mock('../src/sillytavern/log.js', () => ({ log: { lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn(), warn: vi.fn(), error: vi.fn(), enabled: () => false } }));

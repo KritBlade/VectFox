@@ -63,7 +63,7 @@ vi.mock('../src/features/collections/index.js', async () => {
         registerCollection: vi.fn((key) => { if (!host.registry.includes(key)) host.registry.push(key); }),
         getCollectionLocks: locksOf,
         // As the Database Browser's Active here: a chat lock counts on a collection scoped to chats.
-        isCollectionActiveForContextAnyKey: (keys, { chatId }) => keys.some(key => key && host.scopes.get(key) !== 'character' && locksOf(key).includes(chatId)),
+        isCollectionActiveHere: (key, { chatId }) => host.scopes.get(key) !== 'character' && locksOf(key).includes(chatId),
         isCollectionEnabled: key => !host.paused.has(key),
         setCollectionLock: vi.fn((key, chatId) => host.locks.set(key, [...new Set([...locksOf(key), chatId])])),
         removeCollectionLock: vi.fn((key, chatId) => host.locks.set(key, locksOf(key).filter(id => id !== chatId))),

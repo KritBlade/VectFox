@@ -68,7 +68,7 @@ vi.mock('../src/features/eventbase/eventbase-injection.js', () => ({ formatEvent
 // The real records, where each collection keeps its pointer; locks and pauses are left out.
 vi.mock('../src/features/collections/collection-metadata.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    isCollectionEnabled: () => true, isCollectionActiveForContextAnyKey: () => true,
+    isCollectionEnabled: () => true, isCollectionActiveHere: () => true,
     setCollectionLock: vi.fn(), getChatLockedCollections: () => [],
 }));
 vi.mock('../src/shared/progress-tracker.js', () => ({ progressTracker: new Proxy({}, { get: () => () => {} }) }));

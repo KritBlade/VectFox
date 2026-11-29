@@ -328,6 +328,28 @@ export function cleanupOrphanedMeta(actualCollectionIds) {
 // ============================================================================
 
 /**
+ * The records a collection's locks can sit in: its registry key's ("backend:id"), where every lock is written now, then
+ * the bare ID's, where an older version wrote them. Every lock read takes both and every lock removal clears both, so a
+ * lock from before registry keys counts, shows and comes off like any other. A bare ID has its one record.
+ * @param {string} collectionKey - The registry key, or a bare ID
+ * @returns {string[]}
+ */
+function lockRecordKeysOf(collectionKey) {
+    const { collectionId } = parseRegistryKey(collectionKey);
+    return collectionId && collectionId !== collectionKey ? [collectionKey, collectionId] : [collectionKey];
+}
+
+/**
+ * The given lists as one, each lock once.
+ * @param {Array<Array<string|number>>} lists
+ * @returns {Array<string|number>}
+ */
+function locksOnce(lists) {
+    const seen = new Set();
+    return lists.flat().filter(lock => !seen.has(String(lock)) && seen.add(String(lock)));
+}
+
+/**
  * Maintains the reverse index: extension_settings.vectfox.chat_lock_index[chatId] = [collectionId, ...]
  * @param {string} collectionId
  * @param {string|null} addChatId - chat to add collectionId to (null = skip)
@@ -407,22 +429,24 @@ export function setCollectionLock(collectionId, chatId) {
 }
 
 /**
- * Removes a specific chat from a collection's lock list
- * @param {string} collectionId
+ * Removes a chat from a collection's locks, under both its key forms (lockRecordKeysOf). The bare ID's record is changed
+ * only when it holds that lock.
+ * @param {string} collectionKey - The registry key, or a bare ID
  * @param {string} chatId - Chat ID to remove from lock list
  */
-export function removeCollectionLock(collectionId, chatId) {
-    if (!collectionId || !chatId) return;
-    const meta = getCollectionMeta(collectionId);
-    const update = {};
-
-    // The old single-value lockedToChatId joins the list, and is cleared below.
-    update.lockedToChatIds = chatLocksOf(meta).filter(id => String(id) !== String(chatId));
-    update.lockedToChatId = null; // Clear old format
-
-    setCollectionMeta(collectionId, update);
-    _updateChatLockIndex(collectionId, null, chatId);
-    log.lifecycle(`VectFox: Removed chat ${chatId} from collection ${collectionId} locks`);
+export function removeCollectionLock(collectionKey, chatId) {
+    if (!collectionKey || !chatId) return;
+    for (const key of lockRecordKeysOf(collectionKey)) {
+        // The old single-value lockedToChatId joins the list, and is cleared below.
+        const locks = chatLocksOf(getCollectionMeta(key));
+        if (key !== collectionKey && !locks.some(id => String(id) === String(chatId))) continue;
+        setCollectionMeta(key, {
+            lockedToChatIds: locks.filter(id => String(id) !== String(chatId)),
+            lockedToChatId: null, // Clear old format
+        });
+        _updateChatLockIndex(key, null, chatId);
+        log.lifecycle(`VectFox: Removed chat ${chatId} from collection ${key} locks`);
+    }
 }
 
 /**
@@ -468,21 +492,26 @@ export async function followChatRenameOfCollections(renamed) {
 }
 
 /**
- * Clears all locks for a collection (removes from all chats)
- * @param {string} collectionId
+ * Clears every lock of a collection, its chats' and its characters', under both its key forms (lockRecordKeysOf). The
+ * bare ID's record is changed only when one is saved.
+ * @param {string} collectionKey - The registry key, or a bare ID
  */
-export function clearCollectionLock(collectionId) {
-    setCollectionLock(collectionId, null);
+export function clearCollectionLock(collectionKey) {
+    for (const key of lockRecordKeysOf(collectionKey)) {
+        if (key !== collectionKey && !extension_settings?.vectfox?.collections?.[key]) continue;
+        setCollectionLock(key, null);
+        setCollectionMeta(key, { lockedToCharacterIds: [] });
+    }
 }
 
 /**
- * Gets the array of locked chat IDs for a collection, or empty array if not locked: `lockedToChatIds`, then the old
- * single-value `lockedToChatId` when the list lacks it (chatLocksOf)
- * @param {string} collectionId
+ * Gets the chats a collection is locked to, or empty array if not locked: under both its key forms (lockRecordKeysOf),
+ * each record's `lockedToChatIds`, then the old single-value `lockedToChatId` when the list lacks it (chatLocksOf)
+ * @param {string} collectionKey - The registry key, or a bare ID
  * @returns {string[]}
  */
-export function getCollectionLocks(collectionId) {
-    return chatLocksOf(getCollectionMeta(collectionId));
+export function getCollectionLocks(collectionKey) {
+    return locksOnce(lockRecordKeysOf(collectionKey).map(key => chatLocksOf(getCollectionMeta(key))));
 }
 
 /**
@@ -522,7 +551,7 @@ export function setCollectionCharacterLock(collectionId, characterId) {
     const update = {};
 
     characterId = String(characterId);
-    let locks = Array.isArray(meta.lockedToCharacterIds) ? [...meta.lockedToCharacterIds] : [];
+    const locks = characterLocksOf(meta);
 
     // Add character if not already present
     if (!locks.includes(characterId)) {
@@ -535,33 +564,38 @@ export function setCollectionCharacterLock(collectionId, characterId) {
 }
 
 /**
- * Removes a specific character from a collection's character lock list
- * @param {string} collectionId
+ * Removes a character from a collection's character locks, under both its key forms (lockRecordKeysOf). The bare ID's
+ * record is changed only when it holds that lock.
+ * @param {string} collectionKey - The registry key, or a bare ID
  * @param {string} characterId - Character ID to remove from lock list
  */
-export function removeCollectionCharacterLock(collectionId, characterId) {
-    if (!collectionId || !characterId) return;
-    const meta = getCollectionMeta(collectionId);
-    const update = {};
-
-    let locks = Array.isArray(meta.lockedToCharacterIds) ? [...meta.lockedToCharacterIds] : [];
-
-    // Remove the character
-    locks = locks.filter(id => String(id) !== String(characterId));
-
-    update.lockedToCharacterIds = locks;
-    setCollectionMeta(collectionId, update);
-    log.lifecycle(`VectFox: Removed character ${characterId} from collection ${collectionId} locks`);
+export function removeCollectionCharacterLock(collectionKey, characterId) {
+    if (!collectionKey || !characterId) return;
+    for (const key of lockRecordKeysOf(collectionKey)) {
+        const locks = characterLocksOf(getCollectionMeta(key));
+        if (key !== collectionKey && !locks.some(id => String(id) === String(characterId))) continue;
+        setCollectionMeta(key, { lockedToCharacterIds: locks.filter(id => String(id) !== String(characterId)) });
+        log.lifecycle(`VectFox: Removed character ${characterId} from collection ${key} locks`);
+    }
 }
 
 /**
- * Gets the array of locked character IDs for a collection, or empty array if not locked
- * @param {string} collectionId
+ * The characters one record is locked to.
+ * @param {object} record - A collection's metadata
+ * @returns {Array<string|number>}
+ */
+function characterLocksOf(record) {
+    return Array.isArray(record?.lockedToCharacterIds) ? [...record.lockedToCharacterIds] : [];
+}
+
+/**
+ * Gets the characters a collection is locked to, under both its key forms (lockRecordKeysOf), or empty array if not
+ * locked
+ * @param {string} collectionKey - The registry key, or a bare ID
  * @returns {string[]}
  */
-export function getCollectionCharacterLocks(collectionId) {
-    const meta = getCollectionMeta(collectionId);
-    return Array.isArray(meta.lockedToCharacterIds) ? [...meta.lockedToCharacterIds] : [];
+export function getCollectionCharacterLocks(collectionKey) {
+    return locksOnce(lockRecordKeysOf(collectionKey).map(key => characterLocksOf(getCollectionMeta(key))));
 }
 
 /**
@@ -612,47 +646,28 @@ export function cleanUpCollectionLocks(targets, { shouldApply }) {
 }
 
 /**
- * Single source of truth for whether a collection is active here: the Collection Settings
- * lock switch and the Database Browser's Active here pill both derive from this. Scope decides which lock list is consulted:
- *   - scope='chat'      → chat-lock list, match against current chat
- *   - scope='character' → character-lock list, match against current character
- * @param {string} collectionId
- * @param {{chatId?: string, characterId?: string|number}} context
+ * Whether a collection is active here: locked to the chat or the character given, by the kind of lock its scope reads.
+ * The one check for it: the Database Browser's Active here pill and filter (getCollectionListing's isActive), the
+ * Collection Settings lock switch, and EventBase choosing a chat's collection and what a reply searches all ask it.
+ *   - scope 'chat'      → its chat locks, against chatId
+ *   - scope 'character' → its character locks, against characterId
+ * Its locks are read under both key forms (lockRecordKeysOf), so a lock saved under the bare ID by an older version
+ * counts; its scope is the record of the key given, which getCollectionMeta resolves to 'chat' or 'character'.
+ * @param {string} collectionKey - The registry key ("backend:id"), or a bare ID
+ * @param {{chatId?: string|null, characterId?: string|number|null}} [context] - What is open; a chat collection is
+ *   active only with a chatId, a character collection only with a characterId
  * @returns {boolean}
  */
-export function isCollectionActiveForContext(collectionId, { chatId, characterId } = {}) {
-    if (!collectionId) return false;
-    const meta = getCollectionMeta(collectionId);
-    // getCollectionMeta resolves scope to 'chat' or 'character' for every collection,
-    // including those created before scope stamping (see getEffectiveScope).
-    if (meta.scope === 'chat') {
-        return Boolean(chatId && isCollectionLockedToChat(collectionId, chatId));
+export function isCollectionActiveHere(collectionKey, { chatId, characterId } = {}) {
+    if (!collectionKey) return false;
+    const { scope } = getCollectionMeta(collectionKey);
+    if (scope === 'chat') {
+        return Boolean(chatId && isCollectionLockedToChat(collectionKey, chatId));
     }
-    if (meta.scope === 'character') {
-        return Boolean(characterId && isCollectionLockedToCharacter(collectionId, String(characterId)));
+    if (scope === 'character') {
+        return Boolean(characterId && isCollectionLockedToCharacter(collectionKey, String(characterId)));
     }
     return false;
-}
-
-/**
- * Key-tolerant wrapper over {@link isCollectionActiveForContext} — the single
- * entry point for "is this collection active for the current chat/character?"
- * when you hold raw keys instead of a getCollectionListing entry.
- *
- * Lock + scope metadata can live under EITHER key form: the DB Browser pause
- * toggle and the registry write under the registry-key ("backend:id"), while the
- * Collection Settings lock switch can write under the bare collectionId. So a
- * caller that has a collection object must check both forms; this collapses that
- * into one call so the active-resolution logic stays in one place. Returns true
- * if active under ANY supplied form.
- *
- * @param {string|string[]} keys - registryKey and/or bare id (falsy entries skipped)
- * @param {{chatId?: string, characterId?: string|number}} [context]
- * @returns {boolean}
- */
-export function isCollectionActiveForContextAnyKey(keys, context = {}) {
-    const list = Array.isArray(keys) ? keys : [keys];
-    return list.some(key => key && isCollectionActiveForContext(key, context));
 }
 
 /**

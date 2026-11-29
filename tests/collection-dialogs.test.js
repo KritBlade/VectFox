@@ -32,7 +32,7 @@ const collections = vi.hoisted(() => ({
     removeCollectionCharacterLock: vi.fn(),
     isCollectionLockedToCharacter: vi.fn(),
     getCollectionCharacterLockCount: vi.fn(),
-    isCollectionActiveForContext: vi.fn(),
+    isCollectionActiveHere: vi.fn(),
 }));
 
 vi.mock('../src/features/collections/index.js', () => ({ ...collections }));
@@ -83,7 +83,7 @@ beforeEach(() => {
     collections.getCollectionCharacterLocks.mockReturnValue([]);
     collections.getCollectionLockCount.mockReturnValue(0);
     collections.getCollectionCharacterLockCount.mockReturnValue(0);
-    collections.isCollectionActiveForContext.mockImplementation(() => host.isActive);
+    collections.isCollectionActiveHere.mockImplementation(() => host.isActive);
     host.isActive = false;
     host.meta = {};
 });

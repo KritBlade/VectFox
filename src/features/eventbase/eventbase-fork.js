@@ -20,7 +20,7 @@ import {
     getCollectionListing,
     getCollectionMeta,
     registerCollection,
-    isCollectionActiveForContextAnyKey,
+    isCollectionActiveHere,
     removeCollectionLock,
     setCollectionMeta,
     fetchPortableChunks,
@@ -91,7 +91,7 @@ export async function findEventBaseForkSource(settings) {
         .map(entry => ({
             registryKey: entry.registryKey,
             collectionId: entry.collectionId,
-            isLockedToParentChat: isCollectionActiveForContextAnyKey([entry.registryKey, entry.collectionId], { chatId: parentChatId }),
+            isLockedToParentChat: isCollectionActiveHere(entry.registryKey, { chatId: parentChatId }),
         }));
     // Each candidate's windows read: its record's and those its events show, which one it cannot read lacks.
     for (const candidate of candidates) {
@@ -221,7 +221,7 @@ export async function forkEventBaseFromSource(settings, source) {
         useChatCollection(targetRegistryKey, { chatId });
         for (const shared of sharedCollectionsLockedHere({ chatUUID, chatId }).otherChats) {
             if (shared.collectionId !== source.collectionId) continue;
-            for (const lockKey of [shared.registryKey, shared.collectionId]) removeCollectionLock(lockKey, chatId);
+            removeCollectionLock(shared.registryKey, chatId);
         }
 
         const { tip, sourceHashLists } = summarizeCopiedWindows(copiedChunks);

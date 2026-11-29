@@ -26,7 +26,7 @@ import {
     removeCollectionCharacterLock,
     isCollectionLockedToCharacter,
     getCollectionCharacterLockCount,
-    isCollectionActiveForContext,
+    isCollectionActiveHere,
 } from '../collections/index.js';
 import { getContext, getCurrentChatId } from '../../sillytavern/chat.js';
 import { lockCollectionToOpenChat } from '../eventbase/index.js';
@@ -118,7 +118,7 @@ function lockAreaView(collectionId) {
     const isCharacterScope = scope !== 'chat';
     return {
         scope,
-        isOn: isCollectionActiveForContext(collectionId, { chatId, characterId }),
+        isOn: isCollectionActiveHere(collectionId, { chatId, characterId }),
         switchState: lockSwitchState({ isCharacterScope, hasChat, hasCharacter }),
         summary: lockSummary({
             isCharacterScope,

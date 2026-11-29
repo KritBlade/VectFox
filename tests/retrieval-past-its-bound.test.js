@@ -52,7 +52,7 @@ vi.mock('../src/features/eventbase/eventbase-chat-collections.js', () => {
     };
 });
 vi.mock('../src/features/collections/collection-metadata.js', () => ({
-    isCollectionEnabled: () => true, isCollectionActiveForContextAnyKey: () => true,
+    isCollectionEnabled: () => true, isCollectionActiveHere: () => true,
     setCollectionLock: vi.fn(), setCollectionMeta: vi.fn(), getChatLockedCollections: () => [],
 }));
 vi.mock('../src/features/vector-backend/vector-api.js', () => ({

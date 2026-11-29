@@ -631,17 +631,17 @@ const TYPE_FILTER_TYPES = Object.freeze({
 /**
  * Whether a collection passes the Collections page's filters.
  * @param {object} collection
- * @param {Map<string, boolean>} isActiveById Active for the current chat, by registry key and by bare id
+ * @param {Map<string, boolean>} isActiveByKey Active here, by registry key
  * @returns {boolean}
  */
-function passesFilters(collection, isActiveById) {
+function passesFilters(collection, isActiveByKey) {
   const { scope, collectionType, status, searchQuery, onlyActiveForChat } = browserState.filters;
-  // Lock counts are keyed by registry-key form ("backend:id"), the key setCollectionLock writes to.
+  // The lock counts read both key forms from the registry key, as Active here does.
   const lookupKey = collectionKey(collection);
   if (scope === "chat" && getCollectionLockCount(lookupKey) <= 0) return false;
   if (scope === "character" && getCollectionCharacterLockCount(lookupKey) <= 0) return false;
   // The Active here pill's own source, so the filter keeps exactly the collections that show it.
-  if (onlyActiveForChat && !isActiveById.get(lookupKey)) return false;
+  if (onlyActiveForChat && !isActiveByKey.get(lookupKey)) return false;
   const allowedTypes = TYPE_FILTER_TYPES[collectionType];
   if (allowedTypes && !allowedTypes.includes(collection.type)) return false;
   if (status === "enabled" && !collection.enabled) return false;
@@ -801,15 +801,12 @@ function toggleLoreBaseFlag(key) {
  * StoryArc links rows, and draws LoreBase's rows after the collections, then Show leftovers when there are some.
  */
 function renderCollections() {
-  // One read of the lock state for the filter pass and every row: getCollectionListing computes each entry's
-  // isActive with isCollectionActiveForContext, keyed both ways. See Doc/technical/collection_helper.md, "Listing collections".
-  const isActiveById = new Map();
-  for (const entry of getCollectionListing(browserState.settings)) {
-    isActiveById.set(entry.collectionId, entry.isActive);
-    isActiveById.set(entry.registryKey, entry.isActive);
-  }
+  // One read of the lock state for the filter pass and every row: getCollectionListing gives each entry's isActive
+  // (isCollectionActiveHere), by its registry key. See Doc/technical/collection_helper.md, "Listing collections".
+  const isActiveByKey = new Map();
+  for (const entry of getCollectionListing(browserState.settings)) isActiveByKey.set(entry.registryKey, entry.isActive);
 
-  const shown = browserState.collections.filter((collection) => passesFilters(collection, isActiveById));
+  const shown = browserState.collections.filter((collection) => passesFilters(collection, isActiveByKey));
   browserState.shownKeys = shown.map(collectionKey);
   for (const key of [...browserState.bulkSelected]) {
     if (!browserState.shownKeys.includes(key)) browserState.bulkSelected.delete(key);
@@ -826,7 +823,7 @@ function renderCollections() {
     return;
   }
   container.html([
-    ...shown.map((collection) => collectionEntryMarkup(collectionRowView(collection, isActiveById))),
+    ...shown.map((collection) => collectionEntryMarkup(collectionRowView(collection, isActiveByKey))),
     ...loreBaseBooks.map((rows) => loreBaseBookMarkup(loreBaseBookView(rows))),
     leftovers.length ? loreBaseLeftoversMarkup({
       lorebookCount: leftovers.length,
@@ -841,10 +838,10 @@ function renderCollections() {
 /**
  * A collection's row as plain values, for collectionEntryMarkup.
  * @param {object} collection
- * @param {Map<string, boolean>} isActiveById
+ * @param {Map<string, boolean>} isActiveByKey - Active here, by registry key
  * @returns {object}
  */
-function collectionRowView(collection, isActiveById) {
+function collectionRowView(collection, isActiveByKey) {
   const key = collectionKey(collection);
   const hasMultipleModels = collection.models?.length > 1;
   return {
@@ -860,7 +857,7 @@ function collectionRowView(collection, isActiveById) {
     embedding: embeddingOfCollection(collection),
     model: hasMultipleModels ? (collection.model || "(default)") : "",
     hasMultipleModels,
-    activeHereLine: activeHereLine(collection, isActiveById),
+    activeHereLine: activeHereLine(collection, isActiveByKey),
     canCompact: canCompactCollection(collection),
     hasStoryLinks: hasStoryLinksRow(collection),
     storyLinksDescription: browserState.storyLinkDescriptions.get(key) ?? "",
@@ -881,16 +878,14 @@ function embeddingOfCollection(collection) {
 
 /**
  * Which lock makes a collection active in the current chat, in words, or "" when none does: the kind its scope reads,
- * as isCollectionActiveForContext() reads only that one (activeLockLine). Locks elsewhere show in Collection Settings.
+ * as isCollectionActiveHere() reads only that one (activeLockLine). Locks elsewhere show in Collection Settings.
  * @param {object} collection
- * @param {Map<string, boolean>} isActiveById
+ * @param {Map<string, boolean>} isActiveByKey - Active here, by registry key
  * @returns {string}
  */
-function activeHereLine(collection, isActiveById) {
-  const isActive = isActiveById.get(collection.registryKey || `${collection.backend}:${collection.id}`) === true
-    || isActiveById.get(collection.id) === true;
-  if (!isActive) return "";
-  // Registry-key form, so two collections sharing a bare ID on different backends keep their own locks.
+function activeHereLine(collection, isActiveByKey) {
+  if (isActiveByKey.get(collectionKey(collection)) !== true) return "";
+  // The chats it is locked to, under both key forms, as Active here reads them.
   return activeLockLine({ isCharacterScope: collection.scope !== "chat", chatLockCount: getCollectionLockCount(collectionKey(collection)) });
 }
 

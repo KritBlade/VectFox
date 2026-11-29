@@ -699,9 +699,9 @@ export async function importCollection(exportData, settings, options = {}) {
         progressTracker.updateProgress(4, 'Saving metadata...');
 
         // Import is treated as a conversion → activation state must start fresh.
-        // Clear any chat locks from a prior collection with the same ID first so the
-        // chat_lock_index reverse map stays consistent; lockedToCharacterIds + autoSync
-        // are zeroed via importedMeta below (no reverse map to maintain).
+        // Clear every lock of a prior collection with the same ID first, under both key
+        // forms, so the chat_lock_index reverse map stays consistent and no lock an older
+        // version saved under the bare ID makes it active; autoSync is zeroed via importedMeta below.
         clearCollectionLock(registryKey);
 
         // An export of a collection with no typed name carries its ID as the name. Only a

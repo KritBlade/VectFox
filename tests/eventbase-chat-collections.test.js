@@ -33,7 +33,7 @@ vi.mock('../src/features/collections/collection-loader.js', () => ({
 }));
 vi.mock('../src/features/collections/collection-metadata.js', () => ({
     getChatLockedCollections: vi.fn(() => host.lockedKeys),
-    isCollectionActiveForContextAnyKey: vi.fn(() => false),
+    isCollectionActiveHere: vi.fn(() => false),
 }));
 vi.mock('../src/features/eventbase/eventbase-schema.js', () => ({ buildEmbedText: vi.fn() }));
 vi.mock('../src/sillytavern/log.js', () => ({

@@ -489,7 +489,7 @@ These DOM events are VectFox's own signals between its pages. What other extensi
 ## Things not to do
 
 - Don't fire the auto-sync switch's `input` handler from a refresh or an auto-sync path, beside the 1 case above. Set `prop('checked', x)` and save the settings right there.
-- Don't add backend calls to the checks behind a switch's state. `isCollectionActiveForContext` reads memory only, and `getChatAutoSyncStatus` already makes 2, the events' listing and the tip's probe.
+- Don't add backend calls to the checks behind a switch's state. `isCollectionActiveHere` reads memory only, and `getChatAutoSyncStatus` already makes 2, the events' listing and the tip's probe.
 - Don't call `clearWindowCache` on a window size change. Stamp the marker.
 - Don't write your own version of the window record's functions. They run inside the run's loop, and a copy breaks the record.
 
