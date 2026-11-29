@@ -79,9 +79,10 @@ function ensureCollectionsObject() {
  *   2. Parsed from the collection ID structure (via `parseCollectionId`):
  *      - `vf_eventbase_*` / `vf_archiveevent_*` → 'chat'
  *      - `vf_lorebook_*` → 'character'
- *   3. Default 'character', the wider scope. Only reached for unparseable IDs
- *      (parser returns 'unknown' sentinel) and legacy stored values like the
- *      retired 'global'.
+ *   3. Default 'character', the wider scope, for an ID the parser can't read
+ *      (its 'unknown' sentinel).
+ * A stored value that is neither 'chat' nor 'character', like the legacy
+ * 'unknown' or the retired 'global', counts as none: 2 and 3 decide.
  *
  * @param {string} collectionIdOrRegistryKey - bare ID or "backend:id"
  * @param {object} [meta] - already-loaded meta (avoids re-reading from storage)

@@ -983,19 +983,8 @@ export async function loadAllCollections(settings, autoDiscover = true) {
             log.trace(`VectFox: Loading collection: ${collectionId} (backend: ${registryBackend || 'unknown'}, source: ${registrySource || 'unknown'})`);
 
             // First check stored metadata for user-defined contentType (authoritative source)
-            const storedMeta = getCollectionMeta(registryKey) || getCollectionMeta(collectionId);
+            const storedMeta = getCollectionMeta(registryKey);
             const parsedMeta = parseCollectionId(collectionId);
-
-            // One-time migration: scope='global' is no longer supported. Rewrite to 'character'
-            // so the rest of the codebase only has to handle 'character' and 'chat'. The collection
-            // stays inactive until the user locks it in Collection Settings (its lock switch, or Manage locks).
-            if (storedMeta.scope === 'global') {
-                const collectionsMap = extension_settings?.vectfox?.collections || {};
-                const writeKey = collectionsMap[registryKey] ? registryKey : collectionId;
-                setCollectionMeta(writeKey, { scope: 'character' });
-                storedMeta.scope = 'character';
-                log.verbose(`VectFox: Migrated ${collectionId} from scope='global' to scope='character'`);
-            }
 
             // `storedMeta.scope` is already auto-resolved by getCollectionMeta
             // (always returns 'chat' or 'character', never null or 'unknown').

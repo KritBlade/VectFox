@@ -295,7 +295,7 @@ A record saved by an older VectFox may hold `scope: 'unknown'`. It keeps working
 
 **There's no global scope.** `COLLECTION_SCOPES` in `src/shared/collection-ids.js` holds `CHARACTER`, `CHAT` and `UNKNOWN`, the last for an ID that can't be parsed. `parseCollectionId` gives `'character'` for `vf_lorebook_*`, `'chat'` for `vf_eventbase_*` and `vf_archiveevent_*`, and `'unknown'` for anything else, which `getEffectiveScope` turns into `'character'`.
 
-A stored `scope: 'global'` reads like any other value that isn't `'chat'` or `'character'`: `getCollectionMeta` gives the scope its ID says, `'chat'` for an EventBase or archive ID and `'character'` for any other. The value itself stays on disk. `loadAllCollections` still has a check meant to rewrite it to `'character'`, but it never fires, since the scope it tests has already been through `getEffectiveScope`. Never add another `scope === 'global'` branch: route anything that might hold it through `getEffectiveScope`. Such a collection has no lock of its scope's kind, so its switch in Collection Settings shows off until the user turns it on, which for a character's calls `setCollectionCharacterLock(collectionKey, String(currentCharacterId))`.
+A stored `scope: 'global'` reads like any other value that isn't `'chat'` or `'character'`: `getCollectionMeta` gives the scope its ID says, `'chat'` for an EventBase or archive ID and `'character'` for any other. The value itself stays on disk, and nothing reads it. Never add a `scope === 'global'` branch: route anything that might hold it through `getEffectiveScope`. Such a collection has no lock of its scope's kind, so its switch in Collection Settings shows off until the user turns it on, which for a character's calls `setCollectionCharacterLock(collectionKey, String(currentCharacterId))`.
 
 </details>
 
@@ -430,7 +430,7 @@ With **Read windows already read again** on, Vectorize asks none of these. After
 
 - Don't write your own copy of `isCollectionActiveForContext`. If you need it somewhere new, import it.
 - Don't write to `lockedToChatIds` or `lockedToCharacterIds` directly. Use `setCollectionLock`, `removeCollectionLock`, `setCollectionCharacterLock` and `removeCollectionCharacterLock`, or `cleanUpCollectionLocks` for every record at once. The chat-lock functions keep the `chat_lock_index` reverse map in step, and `cleanUpCollectionLocks` builds it again. The 1 exception is an import, which writes a fresh record, `lockedToCharacterIds: []` and auto-sync off included, through `setCollectionMeta`.
-- Don't add `scope === 'global'` checks. The 1 in `loadAllCollections` never fires, see [Scope](#scope-chat-or-character).
+- Don't add `scope === 'global'` checks. A stored `'global'` already reads as the scope its ID gives, see [Scope](#scope-chat-or-character).
 - Don't pass bare IDs to `queryCollection` (`src/features/vector-backend/vector-api.js`). It routes by the backend prefix through `resolveBackendForCollection`, and a bare ID works only when its shape shows the backend. The registry key is the input it expects.
 - Don't detect the backend by hand, like `id.includes('_qdrant_') ? 'qdrant' : 'standard'`. Use `resolveBackendForCollection(id)`, which gives the bare ID you need for the backend call anyway.
 
