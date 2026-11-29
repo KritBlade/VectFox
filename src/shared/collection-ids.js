@@ -534,11 +534,9 @@ export function parseCollectionId(collectionId) {
 }
 
 /**
- * Extracts backend and source from a registry key
- * Registry keys can be:
- * - "backend:source:collectionId" (new format)
- * - "source:collectionId" (migration format)
- * - "collectionId" (legacy format)
+ * Splits a registry key into its backend and its bare collection ID. A registry key is "backend:collectionId", its
+ * backend one of standard, vectra or qdrant; anything else is a bare ID from before registry keys, given back whole
+ * with a null backend. `source` is always null.
  *
  * @param {string} registryKey Registry key to parse
  * @returns {{backend: string|null, source: string|null, collectionId: string}} Parsed key
