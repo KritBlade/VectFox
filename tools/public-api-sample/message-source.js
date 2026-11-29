@@ -1,6 +1,6 @@
 /**
  * A message source for InlineSummary: the worked example of the Message sources section of VectFox's developer page
- * (Doc/public-api.md). It tells VectFox which messages each InlineSummary summary stands for, so VectFox reads a
+ * (Doc/developers/public-api.md). It tells VectFox which messages each InlineSummary summary stands for, so VectFox reads a
  * summarized chat as the story it was. It uses only the VectFox object, so it can go in InlineSummary itself, a fork of
  * it, or a small extension of your own that runs beside it.
  *

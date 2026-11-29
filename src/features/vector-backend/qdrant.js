@@ -386,7 +386,7 @@ export class QdrantBackend extends VectorBackend {
         }
         try {
             if (!insertedCollectionRegistrar) throw new Error('no registrar set: index.js calls setInsertedCollectionRegistrar() at startup');
-            // The canonical registry-key form ("backend:id") — see Doc/collection_helper.md
+            // The canonical registry-key form ("backend:id") — see Doc/technical/collection_helper.md
             // (storage-key convention). A bare collectionId would leave a duplicate registry
             // entry that the DB Browser shows as a phantom "VECTRA"-badged 0-chunk orphan,
             // because no prefix defaults to the standard backend in the badge logic.

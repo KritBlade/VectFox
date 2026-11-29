@@ -1,5 +1,5 @@
 // tools/check-profile-request-signal.mjs — SillyTavern must hand the signal VectFox gives a request on a connection
-// profile to fetch as is. VectFox's mark on its own requests rides that signal (Doc/public-api.md, "The mark on
+// profile to fetch as is. VectFox's mark on its own requests rides that signal (Doc/developers/public-api.md, "The mark on
 // VectFox's requests"), and on a profile SillyTavern makes the fetch. VectFox passes the signal as `custom.signal` to
 // getContext().ConnectionManagerRequestService.sendRequest (src/sillytavern/connection-profiles.js). This check reads
 // SillyTavern's source and follows the signal from there to every fetch that can send the request:
@@ -233,7 +233,7 @@ if (problems.length) {
     console.error(`[${TAG}] FAIL: ${problems.length} problem(s). SillyTavern ${version} no longer hands a profile `
         + "request's signal to fetch in a way this check can follow. If it now wraps or drops the signal, VectFox's mark "
         + 'no longer goes out with a request on a profile, though vectfox_llm_call_finished still reports the call. '
-        + 'Read the change, then update this check, or how VectFox hands over its signal and what Doc/public-api.md '
+        + 'Read the change, then update this check, or how VectFox hands over its signal and what Doc/developers/public-api.md '
         + 'tells a tracker.');
     process.exit(1);
 }

@@ -46,7 +46,7 @@ export const VECTOR_LIST_LIMIT = 10000;
  * "too slow" number. Unlike the write path, a stalled read is neither hedged
  * nor retried -- it fails soft (one turn without memory, self-corrects next
  * message), so a single bounded attempt is the right tradeoff. See
- * Doc/dev_helper.md sec 6.8.
+ * Doc/technical/dev_helper.md sec 6.8.
  */
 export const RETRIEVAL_TIMEOUT_DEFAULT_MS = 15000;
 

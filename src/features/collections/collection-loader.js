@@ -1000,7 +1000,7 @@ export async function loadAllCollections(settings, autoDiscover = true) {
             // `storedMeta.scope` is already auto-resolved by getCollectionMeta
             // (always returns 'chat' or 'character', never null or 'unknown').
             // No defensive read needed here — the canonical resolution lives
-            // in getEffectiveScope. See Doc/collection_helper.md.
+            // in getEffectiveScope. See Doc/technical/collection_helper.md.
             const metadata = {
                 type: storedMeta.contentType || parsedMeta.type,
                 scope: storedMeta.scope,

@@ -80,7 +80,7 @@ export async function synchronizeChat(settings, triggerEvent = null) {
             isAutoSync: true,
             // The collection in use, resolved above. Left to itself, ingestion builds the ID from the live character
             // name, which in a group chat is whoever speaks this turn, so each speaker would get a collection of their
-            // own that nothing reading the collection in use ever sees (Doc/collection_helper.md, collectionInUse).
+            // own that nothing reading the collection in use ever sees (Doc/technical/collection_helper.md, collectionInUse).
             collectionIdOverride: activeCollection.collectionId,
             // No popup when the user's own message triggered the sync: it shows after the reply, never mid-generation.
             suppressAutoSyncPopup: triggerEvent === 'MESSAGE_SENT',

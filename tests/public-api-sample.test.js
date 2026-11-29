@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  *
- * The public API's sample consumers (tools/public-api-sample/, the worked examples of Doc/public-api.md), as another
+ * The public API's sample consumers (tools/public-api-sample/, the worked examples of Doc/developers/public-api.md), as another
  * extension runs them against a VectFox object. The event reader reads the collection in use whole, then each
  * collection from its own cursor, page after page, on each run, removal and change of collection, waits for one read of
  * a collection before the next, keeps what it had on a no, and starts on `vectfox_ready` when it loads first. The usage

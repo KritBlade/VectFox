@@ -469,7 +469,7 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
         // batched with it. The embedding API rate limit does not apply to them: it guards
         // a provider's request quota, and a local server has none.
         // API-based sources, a Custom profile's server included, send up to insert_batch_size
-        // items per request; how the server embeds a batch per provider is in Doc/dev_helper.md §6.
+        // items per request; how the server embeds a batch per provider is in Doc/technical/dev_helper.md §6.
         const localGpuSources = new Set(['transformers', 'ollama', 'llamacpp', 'koboldcpp']);
         const isLocalGpuSource = localGpuSources.has(settings.embedding_provider);
         const configuredBatchSize = settings.insert_batch_size || 50;
@@ -748,7 +748,7 @@ export async function searchCollectionsTogether(collectionIds, searchTexts, topK
  * @returns {Promise<{ hashes: number[], metadata: object[]}>} - Hashes and metadata of the results
  */
 export async function queryCollection(collectionId, searchText, topK, settings, queryVector = null) {
-    // Canonical routing (Doc/collection_helper.md): resolveBackendForCollection accepts either form
+    // Canonical routing (Doc/technical/collection_helper.md): resolveBackendForCollection accepts either form
     //   (registry-key "backend:id" or bare ID) and returns the backend label
     //   plus the BARE collectionId for downstream calls. Falls back to
     //   getBackend(settings) only when BOTH resolution paths fail, which

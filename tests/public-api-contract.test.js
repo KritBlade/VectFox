@@ -8,7 +8,7 @@
  * its entry, a state a character stands in, a value an LLM call's report names, a field of a message source or of what
  * it is asked with, how deep story order opens summaries, or the key, place, fields or label of the mark on VectFox's own
  * requests is renamed, removed or added, when `apiVersion` differs from the contract's, and when the developer page
- * (Doc/public-api.md) leaves a name out or names an event VectFox does not emit. A field a request may give is checked
+ * (Doc/developers/public-api.md) leaves a name out or names an event VectFox does not emit. A field a request may give is checked
  * with a value it can hold and with one it cannot, so a rename of it goes red as one of a field it needs does. A change
  * to CONTRACT follows the version rule (§4.4, D3): an added name raises apiVersion's minor version; a removed, renamed
  * or changed one raises its major version.
@@ -741,7 +741,7 @@ describe('the contract of the mark on VectFox\'s own requests', () => {
 
 describe('the developer page', () => {
     // The page's inline code, its examples left out: an example may name anything.
-    const page = readFileSync(fileURLToPath(new URL('../Doc/public-api.md', import.meta.url)), 'utf8');
+    const page = readFileSync(fileURLToPath(new URL('../Doc/developers/public-api.md', import.meta.url)), 'utf8');
     const inlineCode = [...page.replace(/```[\s\S]*?```/g, '').matchAll(/`([^`\n]+)`/g)].map(match => match[1]);
     const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const isNamed = name => inlineCode.some(code => new RegExp(`(^|[^A-Za-z0-9_])${escaped(name)}($|[^A-Za-z0-9_])`).test(code));

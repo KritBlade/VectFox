@@ -4,7 +4,7 @@
  * ============================================================================
  * The settings panel's PublicAPI page on GUI-DNA, in the Development group: the
  * switch that puts VectFox's mark on the signal of each request its LLM calls
- * send, for a usage tracker that reads it (Doc/public-api.md, VectFox's own LLM
+ * send, for a usage tracker that reads it (Doc/developers/public-api.md, VectFox's own LLM
  * calls), which the public API writes while it is on (public-api.js); and the
  * card of other extensions' writes (§2.2 and §2.3 of InternalProject/Vectfox/
  * plans/executed/public-api-writes.md): Suppress all warnings, then each

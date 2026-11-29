@@ -48,6 +48,8 @@ A full rewrite still happens when a character's names change. You merge 2 names 
 
 Everything is on VectFox's **WorldInfo** page, on the **Entity-Lore** tab.
 
+![The Entity-Lore tab](../../image/entity-lore.webp)
+
 - **Use Entity-Lore** turns it on. It's off by default, and it needs StoryArc mode and **Use LoreBase**. This switch is for ALL your chats, not just the one you have open. When you turn it on and something is due, it asks Run now's question right away.
 - **Write at** (10 events by default, 3 to 50): a named character gets an entry once this many events name them.
 - **Catch up every** (30 events by default, 10 to 100): after this many more events, their entry catches up.

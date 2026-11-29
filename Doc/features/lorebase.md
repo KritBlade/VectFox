@@ -22,6 +22,8 @@ Everything is on VectFox's **WorldInfo** page. The **Main** tab has the **LoreBa
 
 You choose how on the **LoreBase model** card, under **Accuracy**: **Fast and Cheap [Jev]**, the default, or **High Accuracy**.
 
+![The LoreBase model card](../../image/lorebase.webp)
+
 Think of the librarian from before, working 2 different ways. On High Accuracy, the librarian reads down the list of titles, thinks about what you're working on, and hands you the books you need, the most needed first. On Fast and Cheap, a quick assistant goes down the same list asking "does this one help?" for every book, and hands you the likely ones, the best first. Either way, you get every book WHOLE, and they stop when your bag is full. That bag is the **Lore budget**.
 
 Each choice comes with its own numbers, and the dropdown sets them for you. Choose High Accuracy, and the **Pick limit** goes to 12 entries and the Lore budget to 6,000 tokens. Choose Fast and Cheap, and the Lore budget goes back to 4,000 tokens. Jev has no limit but the Lore budget, so the card hides the Pick limit there.

@@ -477,7 +477,7 @@ async function isQdrantReachable() {
  * (test marked ⏭️ in report, not failed) when ANY of these are true:
  *
  *   1. The Similharity plugin isn't installed — qdrant requires it
- *      (see Doc/dev_helper.md §15 plugin-dependency policy).
+ *      (see Doc/technical/dev_helper.md §15 plugin-dependency policy).
  *   2. VectFox settings have no `qdrant_url` / `qdrant_host` configured —
  *      this is case 2 in §15's 3-environment matrix (plugin installed but
  *      user runs standard backend only).
@@ -490,7 +490,7 @@ async function isQdrantReachable() {
  */
 async function skipIfQdrantUnavailable() {
     if (!(await isSimilharityPluginAvailable())) {
-        test.skip(true, 'Similharity plugin not installed — qdrant requires it. See Doc/dev_helper.md §15.');
+        test.skip(true, 'Similharity plugin not installed — qdrant requires it. See Doc/technical/dev_helper.md §15.');
     }
     if (!(await hasQdrantConfig())) {
         test.skip(true, 'Qdrant URL/host not configured in VectFox settings (case 2: plugin-only standard backend usage).');
@@ -629,7 +629,7 @@ test('TEST 002 — Qdrant EventBase: insert + field check', async () => {
         console.log(`${TEST} Insert complete ✓`);
 
         try {
-            // Per Doc/collection_helper.md (canonical-API rule): use
+            // Per Doc/technical/collection_helper.md (canonical-API rule): use
             // getBackend so the shared singleton (with pluginAvailable +
             // Qdrant init already done) is returned.
             // A fresh `new QdrantBackend()` would skip that initialization.
@@ -852,7 +852,7 @@ test('TEST 004 — DB Browser: listing + delete (qdrant)', async () => {
         console.log(`${TEST} Inserted ${testItems.length} chunks → ${registryKey}`);
 
         try {
-            // Per Doc/collection_helper.md (canonical-API rule): use
+            // Per Doc/technical/collection_helper.md (canonical-API rule): use
             // getBackend so the shared, initialized singleton is returned. A
             // fresh `new QdrantBackend()` would skip the plugin probe and
             // Qdrant init that happens at first use.
@@ -996,7 +996,7 @@ test('TEST 006 — Standard EventBase: insert + parseEmbedText recovery', async 
         console.log(`${TEST} Insert complete ✓`);
 
         try {
-            // Per Doc/collection_helper.md (canonical-API rule): use
+            // Per Doc/technical/collection_helper.md (canonical-API rule): use
             // getBackend so the shared, initialized singleton is returned. A
             // fresh `new StandardBackend()` would have pluginAvailable=false
             // until initialize() runs — silently routing every call to the
@@ -1818,7 +1818,7 @@ test('TEST 013 — Synthetic E2E qdrant: EventBase round-trip', async () => {
 //
 // Why this test exists:
 //   Auto-sync's correctness rests on the WINDOW FINGERPRINT CACHE (see
-//   Doc/dev_helper.md §4 and Doc/collection_helper.md "Chat Auto-Sync").
+//   Doc/technical/dev_helper.md §4 and Doc/technical/collection_helper.md "Chat Auto-Sync").
 //   Without it, every auto-sync trigger would re-extract every window from
 //   the beginning of chat — burning LLM tokens and duplicating events.
 //
@@ -2564,7 +2564,7 @@ test('TEST 017 — Pause button (enabled=false) keeps a locked EventBase out of 
 //  TEST 019 — AutoSync refresh smoke: the refresh path does not mutate locks
 // ═══════════════════════════════════════════════════════════════════
 //
-//  Doc/collection_helper.md → "Manual vs auto-sync paths" calls out the
+//  Doc/technical/collection_helper.md → "Manual vs auto-sync paths" calls out the
 //  load-bearing rule: `refreshAutoSyncCheckbox` must NEVER mutate lock
 //  state. It is a pure UI mirror — it reads collection state and updates
 //  `prop('checked', …)` / status text only. The forbidden footgun is

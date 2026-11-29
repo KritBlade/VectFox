@@ -1,6 +1,6 @@
 /**
  * An EventBase reader for VectFox's public API: the worked example of the Reading EventBase section of VectFox's
- * developer page (Doc/public-api.md). It keeps the events of each EventBase collection it has read, with one cursor per
+ * developer page (Doc/developers/public-api.md). It keeps the events of each EventBase collection it has read, with one cursor per
  * collection, and catches up when VectFox says a run ended, events were removed, or the chat moved to another
  * collection. It uses only the VectFox object and SillyTavern's eventSource, so it can go in any extension.
  */

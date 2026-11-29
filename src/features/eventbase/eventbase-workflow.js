@@ -218,7 +218,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // different character speaks, scattering events across siblings that nothing reading the collection in
     // use ever sees. The route takes only the chat's own collections, so another chat's collection locked in
     // for retrieval never captures this chat's events. Trusting the registry instead of recomputing the ID is
-    // the rule in Doc/collection_helper.md: the registry is the source of truth for which collection holds a
+    // the rule in Doc/technical/collection_helper.md: the registry is the source of truth for which collection holds a
     // chat's data.
     const collectionId = collectionIdOverride || resolveEventBaseRunTarget(settings, uuid)?.collectionId;
     if (!collectionId) {
@@ -372,7 +372,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // TEST 015 (this marker filter, window-size-change protection) in
     // tests/Eventbase-test.spec.js, with tests/eventbase-autosync-marker.test.js
     // for the windows built from the marker, cover the two-layer auto-sync
-    // safety story. Doc/collection_helper.md → "Auto-sync" explains the
+    // safety story. Doc/technical/collection_helper.md → "Auto-sync" explains the
     // contract. Any change here — guard, operator (>= vs >), or filter shape
     // — must be reviewed against those tests and the doc. The boundary `>=`
     // is load-bearing: a window starts exactly AT the marker, so `>` would
@@ -1257,7 +1257,7 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
         // The story's length, in the message numbers the events' windows hold, for recency and "already in context".
         chatLength: storyMessages().length,
         settings,
-        // Canonical routing (Doc/collection_helper.md): the registry-key form
+        // Canonical routing (Doc/technical/collection_helper.md): the registry-key form
         // ("backend:id") searches each locked collection on the backend it was
         // created with, so a Standard and a Qdrant EventBase can be locked together.
         liveCollectionIds: lockedLiveCollections.map(c => c.registryKey),

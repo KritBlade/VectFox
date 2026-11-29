@@ -17,7 +17,7 @@
  * the slot's active key. With the plugin absent, insert, query and multi-collection search stop before any request
  * (refuseSillyTavernEmbeddingRoute); with it, multi-collection search queries each collection through the plugin.
  *
- * See Doc/dev_helper.md §15 for the full plugin dependency policy.
+ * See Doc/technical/dev_helper.md §15 for the full plugin dependency policy.
  *
  * !! DO NOT add any unconditional plugin calls here !!
  *

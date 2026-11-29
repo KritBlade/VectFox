@@ -392,7 +392,7 @@ VectFox.on('vectfox_eventbase_events_deleted', ({ collectionId }) => { catchUpWi
 
 The handlers start the read and don't return it, so they never hold up the other extensions listening.
 
-[`tools/public-api-sample/event-reader.js`](../tools/public-api-sample/event-reader.js) is this reader whole, ready to copy into your extension. It also waits for one read of a collection to end before it starts the next, so 2 events close together never read the same changes twice.
+[`tools/public-api-sample/event-reader.js`](../../tools/public-api-sample/event-reader.js) is this reader whole, ready to copy into your extension. It also waits for one read of a collection to end before it starts the next, so 2 events close together never read the same changes twice.
 
 ### Another tab, another device
 
@@ -819,7 +819,7 @@ If your function throws, or answers something it shouldn't, the console says so 
 
 ### A worked example: InlineSummary
 
-[`tools/public-api-sample/message-source.js`](../tools/public-api-sample/message-source.js) is a message source for InlineSummary. InlineSummary swaps a range of messages for one summary and keeps the originals in one of 3 places, and the sample reads all 3:
+[`tools/public-api-sample/message-source.js`](../../tools/public-api-sample/message-source.js) is a message source for InlineSummary. InlineSummary swaps a range of messages for one summary and keeps the originals in one of 3 places, and the sample reads all 3:
 - On the summary itself, `ILS_Data.OriginalMessages`, since InlineSummary 1.2.0.
 - In the summary's `extra`, before 1.2.0.
 - In brasen56's fork, in `chat_metadata.ILS_Originals`, under the `Ref` the summary holds.
@@ -941,7 +941,7 @@ The mark tells you whose request is going out, and the event is the full record.
 
 So a tracker uses both, for 2 different jobs. The mark keeps VectFox's requests out of the chat's own count as they go out. The event is VectFox's own count, one per call, with its tokens. Nothing ties a request to its event, so count them apart, and don't try to pair them up.
 
-[`tools/public-api-sample/usage-tracker.js`](../tools/public-api-sample/usage-tracker.js) does both in one small tracker, ready to copy into your extension.
+[`tools/public-api-sample/usage-tracker.js`](../../tools/public-api-sample/usage-tracker.js) does both in one small tracker, ready to copy into your extension.
 
 ## What you don't need the API for
 

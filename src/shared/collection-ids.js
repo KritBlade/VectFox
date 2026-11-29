@@ -71,7 +71,7 @@ export const KNOWN_BACKEND_LABELS = Object.freeze(['standard', 'qdrant', 'vectra
  * Normalize backend names used in IDs.
  * Keeps old alias "vectra" mapped to "standard" to avoid split IDs.
  * Exported (was private) so collection-export.js and any other caller stops
- * rolling its own version. See Doc/collection_helper.md (single-source-of-truth rule).
+ * rolling its own version. See Doc/technical/collection_helper.md (single-source-of-truth rule).
  *
  * @param {string} backend
  * @returns {string} normalized backend label suitable for use in a collection ID

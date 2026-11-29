@@ -81,7 +81,7 @@ A search costs the same as a reply's search. That's an embedding call, plus the 
 
 `/vf-search` works whatever **Search memory on each reply** says. That switch only decides whether a reply searches by itself.
 
-`return=object` gives you the events as JSON instead of the text. Each one has `eventId`, `summary`, `cause`, `result`, `characters`, `locations`, `importance`, `storyTime`, `sceneTime`, `windowStart`, `windowEnd` and `cursor`, in the order the search ranked them. [Doc/public-api.md](public-api.md) says what each field holds. This one shows the first event's summary in a toast:
+`return=object` gives you the events as JSON instead of the text. Each one has `eventId`, `summary`, `cause`, `result`, `characters`, `locations`, `importance`, `storyTime`, `sceneTime`, `windowStart`, `windowEnd` and `cursor`, in the order the search ranked them. [Doc/developers/public-api.md](../developers/public-api.md) says what each field holds. This one shows the first event's summary in a toast:
 
 ```
 /vf-search return=object Mira's compass | /setvar key=found |

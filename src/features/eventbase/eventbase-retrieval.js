@@ -309,7 +309,7 @@ export async function searchArchiveEvents(archiveCollections, searchText, topK, 
     const pieces = searchPieces(searchText, settings);
     const perArchive = await Promise.all(archiveCollections.map(async ({ registryKey, collectionId }) => {
         try {
-            // Canonical routing (Doc/collection_helper.md): the registry-key form
+            // Canonical routing (Doc/technical/collection_helper.md): the registry-key form
             // searches each archive on the backend it was created with.
             const pieceResults = await Promise.all(pieces.map(piece => searchEventCollection(registryKey, piece, topK, settings)));
             return dedupeEventsByIdentity(pieceResults.flatMap(({ hashes, metadata }) => (hashes?.length

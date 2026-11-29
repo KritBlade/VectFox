@@ -1,6 +1,6 @@
 /**
  * A usage tracker for VectFox's public API: the worked example of the VectFox's own LLM calls section of VectFox's
- * developer page (Doc/public-api.md). It files each model request as it goes out, VectFox's by the mark on its signal
+ * developer page (Doc/developers/public-api.md). It files each model request as it goes out, VectFox's by the mark on its signal
  * and every other one as the chat's, and counts VectFox's calls from `vectfox_llm_call_finished`, which comes after
  * each call with its tokens. The mark is there only while the user has it switched on, on VectFox's PublicAPI page,
  * so the event is the full count of VectFox's calls. It uses only the VectFox object and SillyTavern's eventSource.

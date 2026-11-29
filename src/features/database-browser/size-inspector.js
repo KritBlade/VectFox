@@ -63,7 +63,7 @@ async function runScan() {
         // One path lists collections for the Database Browser and auto-sync:
         // loadAllCollections handles plugin discovery, (backend, collectionId) collisions, scope
         // migration and each entry's source and model, so each entry carries
-        // { id, registryKey, backend, source, model, chunkCount }. See Doc/collection_helper.md.
+        // { id, registryKey, backend, source, model, chunkCount }. See Doc/technical/collection_helper.md.
         const settings = extension_settings?.vectfox;
         if (!settings) {
             throw new Error("VectFox settings not initialized");
