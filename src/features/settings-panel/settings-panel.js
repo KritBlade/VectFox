@@ -1007,10 +1007,10 @@ function bindSettingsEvents(settings, callbacks) {
             // one the user briefly clicked.
             await _refreshQdrantPluginAvailability();
 
-            // No feature is switched off on the standard backend: _vectraWriteQueues in
-            // src/features/vector-backend/standard.js serializes inserts per collection, so hedge,
-            // parallel-split and pipelined mode stay on. Hedge duplicates queue behind the primary instead
-            // of racing it, so a hedge helps less here than on Qdrant.
+            // The hedge and pipelined mode stay on with the standard backend: _vectraWriteQueues in
+            // src/features/vector-backend/standard.js serializes inserts per collection, so hedge
+            // duplicates queue behind the primary instead of racing it, and a hedge helps less here
+            // than on Qdrant. Parallel-split never runs on it: insertVectorItems sends it whole batches.
             applyBackendHybridDefaults(settings.vector_backend);
             updateNativeHybridUI();
             log.lifecycle(`VectFox: Vector backend changed to ${settings.vector_backend}`);
@@ -1638,12 +1638,12 @@ function bindSettingsEvents(settings, callbacks) {
         });
 
     // Group embedding-call toggle (default checked = 1 batched POST per batch).
-    // Unchecked = parallel-split, 1 POST per item, while no rate limit is set. It reaches
+    // Unchecked = parallel-split, 1 POST per item, each one call toward a rate limit. It reaches
     // every insertVectorItems caller: EventBase ingestion, LoreBase's vectors, Chunk
     // Visualizer saves and collection imports.
     // UI lives on the Core page → Embedding card (the setting's actual scope).
-    // Skipped automatically for local providers (Ollama uses batch=1 per item;
-    // rate-limit forces serial via dynamicRateLimiter).
+    // It splits nothing for a local provider (1 item per request already), on the standard
+    // backend (it merges single items into one write) or for items that carry their vectors.
     $('#VectFox_vector_group_embedding_call')
         .prop('checked', !!settings.vector_group_embedding_call)
         .on('change', function() {

@@ -93,7 +93,7 @@ A few settings look like they matter for EventBase and barely do, or the other w
 
 | Setting | Where | For EventBase? | What it does |
 | --- | --- | --- | --- |
-| **Insert batch size** (`insert_batch_size`, 50) | Core, Embedding | Yes, barely | The most texts per insert request for an API embedding source ([How Similharity embeds 1 insert](#how-similharity-embeds-1-insert)), for every `insertVectorItems` caller: EventBase's run, LoreBase's vectors, Chunk Visualizer saves and collection imports. Local Transformers, Ollama, llama.cpp and KoboldCpp always send 1 text per request, and with Group embedding calls off and no rate limit, every text is its own request. EventBase inserts small batches, 2 to 10 events a window, so it rarely splits one |
+| **Insert batch size** (`insert_batch_size`, 50) | Core, Embedding | Yes, barely | The most texts per insert request for an API embedding source ([How Similharity embeds 1 insert](#how-similharity-embeds-1-insert)), for every `insertVectorItems` caller: EventBase's run, LoreBase's vectors, Chunk Visualizer saves and collection imports. Local Transformers, Ollama, llama.cpp and KoboldCpp always send 1 text per request, and with Group embedding calls off, every text is its own request on Qdrant. EventBase inserts small batches, 2 to 10 events a window, so it rarely splits one |
 | **Skip visible events** (`deduplication_depth`, 0 is off) | Core | Yes | Read in `eventbase-retrieval.js`. Drops the events whose window falls in the last N messages of the chat, which are in the prompt already |
 | **Keyword scoring** card (Method, BM25 k1 and b, Fusion, RRF K) | Core, Keyword scoring | A1 and A2 only | Standard's controls. On Qdrant, hybrid is always A3, and these do nothing. Method (`keyword_scoring_method`) picks A1 or A2 for the Database Browser's search only, as EventBase uses `eventbase_keyword_scoring_method`. See [Which setting reaches which path](hybrid-backend-comparison.md#which-setting-reaches-which-path) |
 | **Query keyword budget** (`hybrid_keyword_level`) | Core, Keyword scoring | Yes, on Standard | Read only by A1's `scoreResults()` and A2's `hybridSearch()`, so it caps the query keywords EventBase's search scores on Standard. A3 doesn't use it, as its sparse encoder takes the whole query |
@@ -120,7 +120,7 @@ In the plugin, `getVectorsForSource(...)` in Similharity's `index.js` decides. 1
 On VectFox's side (`insertVectorItems` in `src/features/vector-backend/vector-api.js`):
 
 - The local GPU sources, `transformers`, `ollama`, `llamacpp` and `koboldcpp`, always send 1 item per insert request. So the 120 s request timeout bounds 1 embedding, and an item that fails to embed fails only its own request. `insert_batch_size` and the embedding API rate limit (`rate_limit_calls`, `rate_limit_interval`) don't apply to them.
-- API sources, `custom` included, send up to `insert_batch_size` items per request while `vector_group_embedding_call` is on, the default, or a rate limit is set, which it is by default. Otherwise each item is its own request, sent in parallel waves.
+- API sources, `custom` included, send up to `insert_batch_size` items per request while `vector_group_embedding_call` is on, the default. Off, each item is its own request, sent in parallel waves, except on Standard and for items that carry their vectors. Each request counts as 1 call toward the embedding API rate limit.
 
 </details>
 
@@ -190,7 +190,7 @@ Key files: `src/features/eventbase/eventbase-workflow.js` for the coordinator an
 
 3 switches keep a long run going when the embedding provider has a bad day:
 
-- **Group embedding calls**, on the Core page's Embedding card, sends a whole batch in 1 request. Off, it sends 1 request per text, but only while the embedding rate limit is off too, and that limit is on by default.
+- **Group embedding calls**, on the Core page's Embedding card, sends a whole batch in 1 request. Off, it sends 1 request per text on Qdrant, each 1 call toward the embedding rate limit.
 - **Hedge slow calls**, on the same card, sends a call again on a fresh connection when it goes silent for 15 seconds.
 - **Wait for each batch**, on the ChatHistory page, turns off [reading and storing at once](#reading-and-storing-at-once).
 
@@ -207,11 +207,11 @@ They sit in `insertVectorItems` ([vector-api.js](../../src/features/vector-backe
 | Hedge slow calls | `vector_hedge_after_ms` | On (`15000`) | A copy at 15 s when the first call stalls |
 | Wait for each batch | `eventbase_disable_pipeline` | Off (`false`) | Reads and stores overlap |
 
-**Group is on by default.** The hedge covers stalls on a connection, and 1 batched POST is 1 connection per wave instead of N, a smaller target when the provider's gateway routes by connection. Turning it off, with the rate limit off too, is the rescue when the provider starts failing whole batches with 500s.
+**Group is on by default.** The hedge covers stalls on a connection, and 1 batched POST is 1 connection per wave instead of N, a smaller target when the provider's gateway routes by connection. Turning it off is the rescue when the provider starts failing whole batches with 500s.
 
 - **On:** every item of a batch goes in 1 POST: Similharity's `/chunks/insert` on Qdrant and on Standard with the plugin, SillyTavern's `/api/vector/insert` on Standard without it. Fewer API calls, less for the hedge to cover, and best on a healthy cloud API. The catch: 1 stuck item holds up the whole batch until the hedge fires.
-- **Off, with no rate limit:** each item gets its own POST, sent in parallel waves of up to 16. A stuck worker upstream blocks only its own item. But it's N times the connections, and on a bursty cloud API that routes by connection, that can make routing stalls worse instead of escaping them.
-- **A rate limit keeps the batches whole,** and sends them one after another either way, as `dynamicRateLimiter` needs the calls in a row. The embedding rate limit is on by default, 60 calls every 60 s (`rate_limit_calls`, `rate_limit_interval`), so on the defaults, turning Group off changes nothing. Local providers skip it too, as they send 1 text at a time already. It's independent of the hedge, see the table below.
+- **Off:** each item gets its own POST, sent in parallel waves of up to 16. A stuck worker upstream blocks only its own item. But it's N times the connections, and on a bursty cloud API that routes by connection, that can make routing stalls worse instead of escaping them. Nothing splits on Standard, which merges single items sent at once into 1 write anyway (`canSendOneItemPerRequest()` is false there, see the Standard backend below), nor when every item carries its vector, like a LoreBase vectors file's, as nothing embeds them. Local providers send 1 text at a time already.
+- **The rate limit counts every POST as 1 call,** a batch's or a split item's, through `dynamicRateLimiter`. It's on by default, 60 calls every 60 s (`rate_limit_calls`, `rate_limit_interval`), so with Group off a run stores at most 60 texts a minute, and 1,200 texts take at least 20 minutes. Raising Max calls, or 0 for no limit, makes it faster. A wait for the limit ends at once when the run is stopped. Local providers skip it. It's independent of the hedge, see the table below.
 
 **Hedge slow calls,** on at 15,000 ms: when an embedding POST hasn't answered in 15 s, the same request goes out again on a fresh HTTP connection, and the first answer wins. A late loser does no harm, as it writes the same Qdrant point with the same data, the ID coming from the event's hash. It helps gateways with many upstreams, OpenRouter, or SiliconFlow behind the `vllm` slot, get past a stalled route in seconds instead of SillyTavern's 120 s timeout. Off is 0 ms, and the insert goes out with no hedge around it.
 
@@ -286,7 +286,7 @@ The Standard backend, SillyTavern's Vectra through the plugin, can't take many H
 
 So [standard.js](../../src/features/vector-backend/standard.js) folds calls made at once into 1 batched POST, in 2 layers:
 
-1. **Coalesce.** Single-item calls for the same `collectionId` that arrive within `COALESCE_DELAY_MS`, 5 ms, are merged back into 1 batched POST. That keeps 1 POST per burst on this backend even with Group off. The state is `_pendingCoalesce: Map<collectionId, {items, resolvers, settings, abortSignal, timer}>`.
+1. **Coalesce.** Single-item calls for the same `collectionId` that arrive within `COALESCE_DELAY_MS`, 5 ms, are merged into 1 batched POST. Group off doesn't split batches for this backend: `canSendOneItemPerRequest()` is false here, so `insertVectorItems` sends it whole batches either way. The state is `_pendingCoalesce: Map<collectionId, {items, resolvers, settings, abortSignal, timer}>`.
 2. **Queue.** The batched POSTs go out 1 at a time per collection, through a chain of promises. That handles hedge copies, as a copy 15 s later would race the first call otherwise, callers with several items that skip the coalesce, and any caller that comes later. The state is `_vectraWriteQueues: Map<collectionId, Promise>`.
 
 Both are keyed by `collectionId`, so different collections still run in parallel, and `insertVectorItems`'s callers never see either. So a Standard user can run all 3 switches at their defaults without hitting the plugin's bug.

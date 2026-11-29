@@ -58,6 +58,7 @@ async function _invalidateCorpusStats(collectionId, reason) {
     }
 }
 import { retry } from '../../shared/retry.js';
+import { waitUnlessAborted } from '../../shared/abortable-wait.js';
 import {
     RETRY_MAX_ATTEMPTS,
     RETRY_INITIAL_DELAY_MS,
@@ -98,14 +99,19 @@ export class DynamicRateLimiter {
      * @param {string} [label] Optional source tag for the "rate limit reached" log
      *   (e.g. 'embedding', 'extraction', 'agent') so logs are distinguishable now
      *   that more than one limiter instance exists.
+     * @param {AbortSignal|null} [abortSignal] A stop: it ends a wait for the limit at once, with an
+     *   AbortError, and a stopped call takes no place in the window.
      * @returns {Promise<any>} Result of the function
      */
-    async execute(fn, settings, label = '') {
+    async execute(fn, settings, label = '', abortSignal = null) {
         const maxCalls = settings.rate_limit_calls || 0; // 0 = disabled
         const intervalMs = (settings.rate_limit_interval || 60) * 1000;
 
         if (maxCalls <= 0) {
             return await fn();
+        }
+        if (abortSignal?.aborted) {
+            throw Object.assign(new Error('Stopped by user while waiting for the rate limit'), { name: 'AbortError' });
         }
 
         // Clean up old timestamps
@@ -119,11 +125,11 @@ export class DynamicRateLimiter {
 
             if (waitTime > 0) {
                 log.verbose(`VectFox: Rate limit reached${label ? ` [${label}]` : ''}. Waiting ${Math.round(waitTime / 1000)}s...`);
-                await new Promise(resolve => setTimeout(resolve, waitTime + 100)); // Add small buffer
+                await waitUnlessAborted(waitTime + 100, abortSignal); // Add small buffer
             }
 
-            // Recursive call to re-check
-            return this.execute(fn, settings, label);
+            // Recursive call to re-check, which also ends a wait a stop cut short
+            return this.execute(fn, settings, label, abortSignal);
         }
 
         // Add timestamp and execute
@@ -475,28 +481,33 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
         const configuredBatchSize = settings.insert_batch_size || 50;
         const hasRateLimit = !isLocalGpuSource && settings.rate_limit_calls > 0;
 
-        // Parallel-split insert — see InternalProject/Vectfox/plans/executed/embedding-resilience-hedge-and-diagnostics.md §5.
-        // Runs only when `vector_group_embedding_call` (default checked) is unchecked, the
-        // provider is not local, and the embedding API rate limit is off — the rate limit
-        // needs serial execution through dynamicRateLimiter. Each item then becomes its own
-        // embedding+insert POST, fired in parallel waves: when ONE upstream worker is stuck
-        // (SiliconFlow, vLLM-the-software) or ONE routing decision is bad (OpenRouter), the
-        // stuck item retries in isolation while the rest finish normally. Checked, each
-        // batch of up to insert_batch_size items is ONE POST — fewer HTTP calls, but ONE
-        // stuck item hangs the WHOLE batch. The setting applies to every caller of
-        // insertVectorItems: EventBase ingestion, LoreBase's vectors, Chunk Visualizer saves and collection imports alike.
+        // Parallel-split insert: with `vector_group_embedding_call` (default checked) unchecked,
+        // each item becomes its own embedding+insert POST, fired in parallel waves: when ONE
+        // upstream worker is stuck (SiliconFlow, vLLM-the-software) or ONE routing decision is
+        // bad (OpenRouter), the stuck item retries in isolation while the rest finish normally.
+        // Checked, each batch of up to insert_batch_size items is ONE POST — fewer HTTP calls,
+        // but ONE stuck item hangs the WHOLE batch. Under a rate limit every POST is one call
+        // toward it either way, so a split run sends at most rate_limit_calls items an interval.
+        // Nothing splits for a local provider (one item per request already), for a backend
+        // that merges single items into one write (Standard: canSendOneItemPerRequest), or
+        // when every item carries its vector, as nothing embeds them. The setting applies to
+        // every caller of insertVectorItems: EventBase ingestion, LoreBase's vectors, Chunk
+        // Visualizer saves and collection imports alike. Doc/technical/dev_helper.md, "Embedding
+        // calls that don't get stuck", has the trade-offs.
         const groupEmbeddingCall = settings?.vector_group_embedding_call === true;
+        const hasItemToEmbed = items.some(item => !item.vector);
         const shouldParallelSplit = (
             !groupEmbeddingCall
             && !isLocalGpuSource
-            && !hasRateLimit
             && items.length > 1
+            && hasItemToEmbed
+            && backend.canSendOneItemPerRequest()
         );
 
         const BATCH_SIZE = (isLocalGpuSource || shouldParallelSplit) ? 1 : configuredBatchSize;
         const batches = chunkArray(items, BATCH_SIZE);
 
-        log.verbose(`VectFox: Processing ${items.length} items in ${batches.length} batch(es) of up to ${BATCH_SIZE}${hasRateLimit ? ` with rate limit (Max ${settings.rate_limit_calls} calls / ${settings.rate_limit_interval}s)` : ''}${shouldParallelSplit ? ` [parallel-split: ${batches.length} concurrent POSTs in waves of up to 16]` : ''}`);
+        log.verbose(`VectFox: Processing ${items.length} items in ${batches.length} batch(es) of up to ${BATCH_SIZE}${hasRateLimit ? ` with rate limit (Max ${settings.rate_limit_calls} calls / ${settings.rate_limit_interval}s)` : ''}${shouldParallelSplit ? ` [parallel-split: ${batches.length} POSTs in waves of up to 16]` : ''}`);
 
         if (abortSignal?.aborted) throw Object.assign(new Error('Vectorization stopped by user'), { name: 'AbortError' });
 
@@ -569,21 +580,25 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
             }, RETRY_CONFIG);
         };
 
+        // Every POST, a split item's or a whole batch's, takes one call of the embedding API
+        // rate limit when one is set, and a wait for the limit ends when the run is stopped.
+        const sendRequest = processBatch => (hasRateLimit
+            ? dynamicRateLimiter.execute(processBatch, settings, 'embedding', abortSignal)
+            : processBatch());
+
         if (shouldParallelSplit) {
-            // Parallel waves of up to MAX_PARALLEL concurrent inserts. Each batch is 1
-            // item with its own RETRY_CONFIG budget. Promise.allSettled lets all in-flight
-            // finish even if one fails — successful ones are durable in Qdrant. If any
-            // failed after retries, throw composite so the coordinator marks the WHOLE
-            // batch failed (windows stay unmarked; resume re-extracts and hash-deterministic
-            // upsert idempotently re-inserts the already-durable items).
+            // Parallel waves of up to MAX_PARALLEL inserts at once. Each batch is 1 item with
+            // its own RETRY_CONFIG budget and, under a rate limit, its own call, which may wait
+            // for the window. Promise.allSettled lets all in-flight finish even if one fails —
+            // successful ones are durable in Qdrant. If any failed after retries, throw
+            // composite so the coordinator marks the WHOLE batch failed (windows stay unmarked;
+            // resume re-extracts and hash-deterministic upsert idempotently re-inserts the
+            // already-durable items).
             const MAX_PARALLEL = 16;
             for (let wave = 0; wave < batches.length; wave += MAX_PARALLEL) {
                 const slice = batches.slice(wave, wave + MAX_PARALLEL);
                 const results = await Promise.allSettled(
-                    slice.map((batch, idx) => {
-                        const processBatch = makeProcessBatch(batch, wave + idx + 1, batch.length);
-                        return processBatch();
-                    }),
+                    slice.map((batch, idx) => sendRequest(makeProcessBatch(batch, wave + idx + 1, batch.length))),
                 );
                 const failed = results.filter(r => r.status === 'rejected');
                 if (failed.length > 0) {
@@ -610,14 +625,10 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
                 }
             }
         } else {
-            // Existing serial path — preserves rate-limited and local-GPU semantics.
+            // One POST at a time: grouped batches, a local provider's single items, Standard's
+            // batches and items that carry their vectors.
             for (let i = 0; i < batches.length; i++) {
-                const processBatch = makeProcessBatch(batches[i], i + 1, batches[i].length);
-                if (hasRateLimit) {
-                    await dynamicRateLimiter.execute(processBatch, settings);
-                } else {
-                    await processBatch();
-                }
+                await sendRequest(makeProcessBatch(batches[i], i + 1, batches[i].length));
                 if (onProgress) {
                     const embeddedCount = (i + 1) * BATCH_SIZE;
                     const actualEmbedded = Math.min(embeddedCount, items.length);

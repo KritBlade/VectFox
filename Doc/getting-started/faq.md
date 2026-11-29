@@ -79,11 +79,15 @@ Also raise **Windows at once** on Vectorize Content's Chat page, so EventBase re
 
 ### Long waits or "500" errors while vectorizing
 
-Turn off **Group embedding calls**, under **Core**, then **Embedding**, and set **Max calls** there to 0.
+Turn off **Group embedding calls**, under **Core**, then **Embedding**.
 
 By default, VectFox packs a whole batch of text into 1 request to your embedding provider. That's faster and cheaper while everything is healthy. But when the provider, or a gateway in front of it like OpenRouter, has a bad moment, that 1 big request can hang or come back as a `500`, and the whole batch fails together.
 
-With both off, VectFox sends 1 request per text. So when 1 text lands on a stuck server, only that text waits, and the rest go through. It's a bit more traffic, but it routes around a shaky provider instead of going down with it. The rate limit has to go too, because with one set, VectFox sends the batches whole, one after another, whatever Group embedding calls says. On a free tier, keep an eye on its own limit then. Leave both on normally, and turn them off the moment you see batch-wide timeouts or `500`s.
+With it off, VectFox sends 1 request per text. So when 1 text lands on a stuck server, only that text waits, and the rest go through. It's a bit more traffic, but it routes around a shaky provider instead of going down with it. Leave it on normally, and turn it off the moment you see batch-wide timeouts or `500`s.
+
+Each text is then 1 call toward **Max calls**, just above the switch, 60 a minute by default. So a long run gets slower: 1,200 texts take at least 20 minutes. Raise **Max calls** if your provider allows more, or set it to 0 for no limit. On a free tier, keep an eye on its own limit then.
+
+That's on Qdrant. On Standard, VectFox sends the texts together either way, as SillyTavern's own vector storage can't take many writes at once, so the switch changes nothing there.
 
 ### What does "Hedge slow calls" do?
 

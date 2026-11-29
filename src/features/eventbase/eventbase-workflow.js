@@ -30,6 +30,7 @@ import { retrieveEventsForTurn } from './agentic-retrieval.js';
 import { collectionInUse, noCollectionInUseText, resolveEventBaseRunTarget, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
 import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from './eventbase-injection.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
+import { waitUnlessAborted } from '../../shared/abortable-wait.js';
 import { isInvalidModelConfigError, notifyInvalidModel, notifyMemoryNotInjected } from '../../shared/model-config-notifier.js';
 import { log } from '../../sillytavern/log.js';
 import { announceRunEnded } from './eventbase-announcements.js';
@@ -44,23 +45,6 @@ const MAX_WINDOWS_TO_RESEND_WITHOUT_PROGRESS = 8;
 
 /** A notice that stays until the user closes it. */
 const STICKY_TOAST_OPTIONS = { timeOut: 0, extendedTimeOut: 0 };
-
-/**
- * Waits before a re-send pass, ending early when the user presses Stop.
- * @param {number} delayMs
- * @param {AbortSignal|null} abortSignal
- * @returns {Promise<void>}
- */
-function _waitBeforeResendPass(delayMs, abortSignal) {
-    return new Promise((resolve) => {
-        let timer = null;
-        abortSignal?.addEventListener('abort', () => {
-            clearTimeout(timer);
-            resolve();
-        }, { once: true });
-        timer = setTimeout(resolve, delayMs);
-    });
-}
 
 /**
  * Resolve the auto-sync extraction window size in MESSAGES from the per-user
@@ -972,7 +956,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
             const backoffMs = WINDOW_RESEND_BACKOFF_MS[resendPassesDone];
             log.warn(`[EventBase] Sending ${windowsToResend.length} failed window(s) again in ${backoffMs / 1000}s, pass ${pass}/${WINDOW_RESEND_BACKOFF_MS.length}`);
             progressTracker.updateProgress(windows.length, `Sending ${windowsToResend.length} failed window(s) again, pass ${pass}/${WINDOW_RESEND_BACKOFF_MS.length}...`);
-            await _waitBeforeResendPass(backoffMs, abortSignal);
+            await waitUnlessAborted(backoffMs, abortSignal);
             if (abortSignal?.aborted) continue; // the top of the loop ends the run
 
             // These windows are in flight again: a tally counts them if they fail again.

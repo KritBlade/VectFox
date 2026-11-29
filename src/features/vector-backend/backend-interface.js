@@ -169,6 +169,17 @@ export class VectorBackend {
     }
 
     /**
+     * Whether an insert of one item reaches the server as a request of its own. With Group
+     * embedding calls off, insertVectorItems sends one item per request only to a backend
+     * that can: for one that merges single items sent at once into one write, splitting a
+     * batch would only spend a rate-limit call on each item.
+     * @returns {boolean}
+     */
+    canSendOneItemPerRequest() {
+        return true;
+    }
+
+    /**
      * Perform hybrid search using dense vectors plus a backend-side lexical/text
      * signal. Default implementation falls back to regular vector search.
      * Override in backends with native/server-side hybrid support.
