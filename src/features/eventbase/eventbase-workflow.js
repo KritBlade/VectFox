@@ -275,7 +275,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     log.lifecycle(`[EventBase] Story language: ${storyLanguage.isCjkStory ? 'CJK' : 'not CJK'}; the "${storyLanguage.promptMode}" extraction prompt (CJK tokenizer mode "${settings.cjk_tokenizer_mode || 'intl'}")`);
 
     // The windows the collection's events show, which count as read with the record's (§3.3 of
-    // InternalProject/Vectfox/plans/eventbase-window-record.md). A record trimmed to them cannot be read without them:
+    // InternalProject/Vectfox/plans/executed/eventbase-window-record.md). A record trimmed to them cannot be read without them:
     // the windows it left to the events would read as unread, and their events be stored twice. So the run stops.
     const eventWindows = await loadEventWindows(registryKey, settings);
     if (!eventWindows.isRead && readEventBaseProgress(registryKey).isTrimmed) {

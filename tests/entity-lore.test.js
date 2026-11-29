@@ -45,7 +45,7 @@
  *     entry's LoreBase keys at the run's end and again at each run, never while LoreBase writes or before the entry has
  *     keys; a link whose book the chat no longer loads reads as due; a title two books share links nothing; Allow again
  *     takes the name off those keys and keeps the two apart, or says why it failed (E1 to E3 of
- *     InternalProject/Vectfox/plans/entity-lore-names-across-languages.md),
+ *     InternalProject/Vectfox/plans/executed/entity-lore-names-across-languages.md),
  *   - the names the first ask answers named are asked about again, alone, shown the other books' author keys, and take
  *     that answer, an unread one keeping named; no second ask when no name is named or no key is shown; a failed second
  *     ask fails the whole check, so nothing is written and every name is asked about again at the next run (E5).

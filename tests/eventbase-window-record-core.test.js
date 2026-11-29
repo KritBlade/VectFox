@@ -1,6 +1,6 @@
 /**
  * The pure parts of EventBase's window record (src/features/eventbase/eventbase-window-record-core.js, §2 and §3 of
- * InternalProject/Vectfox/plans/eventbase-window-record.md): a window's fingerprint, the windows a listing's events
+ * InternalProject/Vectfox/plans/executed/eventbase-window-record.md): a window's fingerprint, the windows a listing's events
  * show, whether a listing holds the events' payload, what a record keeps once trimmed, and the windows an export writes.
  */
 import { describe, it, expect } from 'vitest';

@@ -1,7 +1,7 @@
 /**
  * settings-migration-eventbase-records-of-other-accounts.test.js — EventBase's record leaves every EventBase and archive
  * collection that is not this account's (src/app/settings-migration-eventbase-records-of-other-accounts.js, D5 of
- * InternalProject/Vectfox/plans/eventbase-window-record.md):
+ * InternalProject/Vectfox/plans/executed/eventbase-window-record.md):
  *   - another account's collection of a chat the account imported loses its record, and keeps the rest of its metadata
  *   - the account's own collections, one locked to its chat, and one with a creatorHandle keep theirs
  *   - a collection that is not EventBase's is left as it is

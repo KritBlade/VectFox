@@ -45,7 +45,7 @@ import { writeStoredFields } from './eventbase-write-turns.js';
 //                          the chat's first read, by New collection and by Start over
 // Every function below that takes a registryKey reads or writes that collection's
 // pointer, and only through readEventBaseProgress and writeEventBaseProgress. The record keeps only what the
-// collection cannot show (InternalProject/Vectfox/plans/eventbase-window-record.md): every window a run reads goes
+// collection cannot show (InternalProject/Vectfox/plans/executed/eventbase-window-record.md): every window a run reads goes
 // on it, and each load of the event windows trims from it those the events show.
 // Deleting the collection deletes its record, the pointer with it.
 
@@ -1072,7 +1072,7 @@ export function windowsReadOf(registryKey) {
 }
 
 /**
- * Load the windows a collection's events show (§3.1 of InternalProject/Vectfox/plans/eventbase-window-record.md), once
+ * Load the windows a collection's events show (§3.1 of InternalProject/Vectfox/plans/executed/eventbase-window-record.md), once
  * a page load: every event listed, page by page, its window kept in memory, and the record trimmed of the windows the
  * events show (§3.4). Calls during a load share it. A load that cannot read keeps nothing, so the next call reads
  * again; one that began before the collection's windows were forgotten (clearWindowCache, a delete or an import)

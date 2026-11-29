@@ -1,6 +1,6 @@
 /**
  * The one-time cleanup of EventBase's window records (src/app/eventbase-window-record-cleanup.js, §3.6 of
- * InternalProject/Vectfox/plans/eventbase-window-record.md): every EventBase and archive collection on the backend in
+ * InternalProject/Vectfox/plans/executed/eventbase-window-record.md): every EventBase and archive collection on the backend in
  * use whose record lists windows has its events loaded, which trims it; the flag is set once each one read or came back
  * without payload, and not while any listing failed.
  */

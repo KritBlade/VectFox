@@ -164,7 +164,7 @@ export async function saveEntryWithVectors(bookName, uid, fields, settings) {
 /**
  * Add names to the LoreBase keys of some entries, or take them off, in any case, each entry's other keys kept: as
  * Entity-Lore links a chat's own name for a character to that character's entry in a book it did not write, or the user
- * allows the name again (E2 of InternalProject/Vectfox/plans/entity-lore-names-across-languages.md). An entry LoreBase
+ * allows the name again (E2 of InternalProject/Vectfox/plans/executed/entity-lore-names-across-languages.md). An entry LoreBase
  * holds no keys for is left as it is: keys stored for it would read as written, so its own would never be written
  * (writeMissing writes those of the entries with none), and a name joins them once they are. The keys are read from
  * Similharity first, each book once, as a Regenerate keys may have rewritten them. No model call. Refused while LoreBase

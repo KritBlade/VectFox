@@ -78,7 +78,7 @@ describe('the keys the user types', () => {
     });
 });
 
-describe('a name added to an entry\'s keys, or taken off them (E2 of InternalProject/Vectfox/plans/entity-lore-names-across-languages.md)', () => {
+describe('a name added to an entry\'s keys, or taken off them (E2 of InternalProject/Vectfox/plans/executed/entity-lore-names-across-languages.md)', () => {
     it('adds the name after the keys, trimmed, or takes it off in any case, the other keys kept in their order', () => {
         expect(keysWithName(['lighthouse', 'keeper'], ' Ysolde ', true)).toEqual(['lighthouse', 'keeper', 'Ysolde']);
         expect(keysWithName([], 'Ysolde', true)).toEqual(['Ysolde']);

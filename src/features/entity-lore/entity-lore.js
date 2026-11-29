@@ -35,7 +35,7 @@
  * another book gets no entry: the record keeps the link, and the name joins
  * that entry's LoreBase keys at the run's end, again at every run while the
  * link holds, as a Regenerate keys rewrites them; Allow again takes it off
- * (E2 of InternalProject/Vectfox/plans/entity-lore-names-across-languages.md).
+ * (E2 of InternalProject/Vectfox/plans/executed/entity-lore-names-across-languages.md).
  * The first entry creates the
  * chat's book and adds it to the chat (D1, D11), only while that chat is open;
  * each new entry joins the selection in use there, and LoreBase writes the

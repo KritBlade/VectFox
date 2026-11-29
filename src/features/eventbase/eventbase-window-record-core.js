@@ -3,7 +3,7 @@
  * EVENTBASE WINDOW RECORD — the windows a collection's events show
  * ============================================================================
  * A collection's window record (its pointer's extractedWindows, eventbase-store.js) keeps only the windows its events
- * cannot show (InternalProject/Vectfox/plans/eventbase-window-record.md): every event EventBase stores carries its
+ * cannot show (InternalProject/Vectfox/plans/executed/eventbase-window-record.md): every event EventBase stores carries its
  * window's message hashes (source_message_hashes), so a window with an event read back from the collection is read.
  * These are the pure parts: a window's fingerprint, the windows a listing's events show, whether a listing holds the
  * events' payload at all, and what a record keeps once trimmed. No host or feature imports.
@@ -76,7 +76,7 @@ export function everyWindowRead(recordWindows, eventFingerprints) {
 }
 
 /**
- * The windows read an export of a collection writes (§3.7 of InternalProject/Vectfox/plans/eventbase-window-record.md):
+ * The windows read an export of a collection writes (§3.7 of InternalProject/Vectfox/plans/executed/eventbase-window-record.md):
  * its record's and those its exported events show, so the file stands on its own on any backend.
  *
  * @param {string[]} recordWindows - The record's extractedWindows
