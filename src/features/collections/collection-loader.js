@@ -785,7 +785,8 @@ export async function cleanupCorruptedCollections() {
                     source: collection.source || 'transformers',
                     collectionId,
                     reason,
-                    registryKey: `${backend}:${collection.source}:${collectionId}`,
+                    // The key discovery registers a plugin collection under, so the registry entry goes with it.
+                    registryKey: buildRegistryKey(collectionId, backend),
                 });
             }
         }
