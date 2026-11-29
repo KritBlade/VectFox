@@ -109,7 +109,7 @@ StoryArc needs Qdrant, and its link model adds 1 small LLM call per message. [St
 
 LoreBase picks the lorebook entries each reply needs, instead of letting their keys fire them. You choose which entries it decides. Every other entry stays SillyTavern's, and fires by its keys like it always did.
 
-A key only knows a word. Say your book has a 1,500-token entry Lighthouse of Vell, keyed "lighthouse". Every time someone says "lighthouse", all 1,500 tokens go in, even when Wren only says "I can see the lighthouse from here". LoreBase sends it when the scene actually needs it.
+In stock SillyTavern, a key only knows a word. Say your book has a 1,500-token entry, Lighthouse of Vell, keyed "lighthouse". Every time someone says "lighthouse", SillyTavern puts all 1,500 tokens in, even when Wren only says "I can see the lighthouse from here". LoreBase looks at what the scene is about instead, and sends that entry only when the scene actually needs it.
 
 I built it from the ground up, so if you used the lorebook vectors of VectHare or an older VectFox, they don't carry over. Before I built it, I read how a lot of other extensions and products pick lore, and I needed a fair way to score them against mine. So I used the WorldsApart extension's benchmark, and ran 40+ tests on 3 lorebooks of 300+, 400+ and 1000+ entries. LoreBase sends fewer entries that make way more sense, for less money, in about 1 second a reply.
 

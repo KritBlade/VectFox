@@ -79,11 +79,11 @@ Also raise **Windows at once** on Vectorize Content's Chat page, so EventBase re
 
 ### Long waits or "500" errors while vectorizing
 
-Turn off **Group embedding calls**, under **Core**, then **Embedding**.
+Turn off **Group embedding calls**, under **Core**, then **Embedding**, and set **Max calls** there to 0.
 
 By default, VectFox packs a whole batch of text into 1 request to your embedding provider. That's faster and cheaper while everything is healthy. But when the provider, or a gateway in front of it like OpenRouter, has a bad moment, that 1 big request can hang or come back as a `500`, and the whole batch fails together.
 
-With it off, VectFox sends 1 request per text. So when 1 text lands on a stuck server, only that text waits, and the rest go through. It's a bit more traffic, but it routes around a shaky provider instead of going down with it. Leave it on normally, and turn it off the moment you see batch-wide timeouts or `500`s.
+With both off, VectFox sends 1 request per text. So when 1 text lands on a stuck server, only that text waits, and the rest go through. It's a bit more traffic, but it routes around a shaky provider instead of going down with it. The rate limit has to go too, because with one set, VectFox sends the batches whole, one after another, whatever Group embedding calls says. On a free tier, keep an eye on its own limit then. Leave both on normally, and turn them off the moment you see batch-wide timeouts or `500`s.
 
 ### What does "Hedge slow calls" do?
 
@@ -91,7 +91,7 @@ It's a safety net for stuck embedding calls, and it's on by default. Sometimes a
 
 With hedging, a call that's silent for 15 seconds is sent again on a fresh connection, without cancelling the first one. Whichever answers first wins. The fresh one usually lands on a healthy worker, so you're back in seconds, not minutes. Sending the same text twice is harmless, since the second copy just writes the exact same thing.
 
-Leave it on. It only does anything when something is already going wrong. It works on OpenRouter and vLLM, and it's skipped for local models, where a second connection lands on the same server anyway.
+Leave it on. It only does anything when something is already going wrong. It works on every provider that isn't on your own computer, OpenRouter, vLLM and a Custom profile, and it's skipped for local models, where a second connection lands on the same server anyway.
 
 ### Replies got slow
 

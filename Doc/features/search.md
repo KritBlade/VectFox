@@ -42,17 +42,17 @@ The browser runs a vector search for the top ~100 candidates (`topK × 2`, at mo
 
 ### A2: Standard, with Hybrid
 
-The same first step as A1, the ~100 events that feel related. But A2 is smarter about the order. It ranks that batch twice, once by meaning and once by words, blends the 2 lists, and gives a bonus to the events that do well on both. It's the one I recommend if you stay on Standard.
+The same first step as A1, the ~100 events that feel related. But A2 is smarter about the order. It scores that batch by meaning and by words, blends the 2 scores into 1, a bit more meaning than words, and gives a bonus to the events that do well on both. It's the one I recommend if you stay on Standard.
 
 The catch is the same as A1's. A2 can only reorder the 100 it already grabbed. It still can't pull in a word match that missed the first step. Only A3 fixes that.
 
 <details>
 <summary>Technical detail</summary>
 
-The browser runs a vector search for the top ~100 candidates (`topK × 3`, at most 100), then ranks that same pool 2 ways, by vector similarity and by BM25, and fuses the 2 lists:
+The browser runs a vector search for the top ~100 candidates (`topK × 3`, at most 100), then scores that same pool 2 ways, by vector similarity and by BM25, and blends them:
 
-- **RRF (Reciprocal Rank Fusion)** combines the lists by each result's position, not its raw score.
-- **The bonus**: a result in both lists gets up to +8%. A result in 1 list only takes a small penalty, ×0.55 for vector only and ×0.60 for words only.
+- **The blend**: a result that matches both ways scores `0.55 × similarity + 0.45 × BM25`, with BM25 squashed to 0 to 1. RRF (Reciprocal Rank Fusion), which ranks the 2 lists by position, only nudges that, by 5% to 10%.
+- **The bonus**: a result that matches both ways gets up to +8%. A result that matches 1 way only takes a penalty, ×0.55 for vector only and ×0.60 for words only.
 
 So BM25 can reorder what the vector search returned, but it can't find a match the vector search missed. Say you search "Astrid drinks the potion". If the vector search returned an event about Astrid and a potion, both lists rank it and the bonus lifts it. If the one event that says it is outside the top 100, A2 never sees it.
 
@@ -85,7 +85,7 @@ The browser only boosts exact phrases, removes near-duplicates, and merges the r
 | Needs Qdrant | No | No | Yes, free |
 | Words are searched in | The top ~100 by meaning only | The top ~100 by meaning only | Every event in the collection |
 | Can miss a word-only match | Yes | Yes | No |
-| How the scores join | `0.5 × vector + 0.5 × BM25`, in the browser | RRF and a bonus for both, in the browser | Native RRF, on the server |
+| How the scores join | `0.5 × vector + 0.5 × BM25`, in the browser | A 0.55 and 0.45 blend with a bonus for both, in the browser | Native RRF, on the server |
 | Ranking and filters | In the browser | In the browser | On the server |
 | Agent Mode | No | No | Yes |
 | Calls per search | 1 | 1 | 1 |

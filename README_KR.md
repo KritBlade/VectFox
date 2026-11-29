@@ -111,7 +111,7 @@ StoryArc에는 Qdrant가 필요하고, 링크 모델이 메시지마다 작은 L
 
 LoreBase는 키로 발동시키는 대신, 각 응답에 필요한 로어북 항목을 골라냅니다. 어떤 항목을 맡길지는 여러분이 정합니다. 나머지 항목은 그대로 SillyTavern의 것이고, 늘 하던 대로 키로 발동합니다.
 
-키는 단어 하나만 압니다. 예를 들어 로어북에 1,500토큰짜리 항목 Lighthouse of Vell이 있고, 키가 "lighthouse"라고 해 봅시다. 누군가 "lighthouse"라고 말할 때마다 1,500토큰이 통째로 들어갑니다. Wren이 "I can see the lighthouse from here"라고만 말해도 그렇습니다. LoreBase는 장면이 정말 필요로 할 때만 보냅니다.
+기본 SillyTavern에서는 키가 단어 하나만 압니다. 예를 들어 로어북에 1,500토큰짜리 항목 Lighthouse of Vell이 있고, 키가 "lighthouse"라고 해 봅시다. 누군가 "lighthouse"라고 말할 때마다 SillyTavern은 1,500토큰을 통째로 넣습니다. Wren이 "I can see the lighthouse from here"라고만 말해도 그렇습니다. LoreBase는 장면이 무엇에 관한 것인지 보고, 장면이 정말 필요로 할 때만 그 항목을 보냅니다.
 
 처음부터 새로 만들었기 때문에, VectHare나 예전 VectFox의 로어북 벡터는 이어지지 않습니다. 만들기 전에 다른 익스텐션과 제품들이 로어를 어떻게 고르는지 많이 살펴봤고, 그것들과 제 것을 공정하게 비교할 방법이 필요했습니다. 그래서 WorldsApart 익스텐션의 벤치마크를 써서, 300개 이상, 400개 이상, 1000개 이상의 항목을 가진 로어북 3개로 40번 넘게 테스트했습니다. LoreBase는 더 적고, 더 말이 되는 항목을, 더 싸게, 응답당 약 1초에 보냅니다.
 

@@ -111,7 +111,7 @@ StoryArc 需要 Qdrant，它的連結模型每則訊息會多 1 次小的 LLM �
 
 LoreBase 會挑出每則回覆需要的世界書條目，而不是讓它們的關鍵字去觸發。哪些條目交給它，由你決定。其他條目還是 SillyTavern 的，照舊靠關鍵字觸發。
 
-關鍵字只認得一個詞。假設你的世界書有一個 1,500 tokens 的條目 Lighthouse of Vell，關鍵字是「lighthouse」。每次有人提到「lighthouse」，整整 1,500 tokens 都會塞進去，就算 Wren 只是說「I can see the lighthouse from here」。LoreBase 只在場景真的需要時才送。
+在原版 SillyTavern 裡，關鍵字只認得一個詞。假設你的世界書有一個 1,500 tokens 的條目 Lighthouse of Vell，關鍵字是「lighthouse」。每次有人提到「lighthouse」，SillyTavern 就會把整整 1,500 tokens 塞進去，就算 Wren 只是說「I can see the lighthouse from here」。LoreBase 則是看場景在講什麼，只在場景真的需要時才送這個條目。
 
 我是從零開始打造它的，所以如果你用過 VectHare 或舊版 VectFox 的世界書向量，它們不會沿用過來。在做之前，我研究了很多其他擴充功能和產品是怎麼挑世界書的，而且我需要一個公平的方式來跟我的比較。所以我用了 WorldsApart 擴充功能的基準測試，在 300+、400+ 和 1000+ 條目的 3 本世界書上跑了 40+ 次測試。LoreBase 送出的條目更少、更合理、更便宜，每則回覆大約 1 秒。
 
