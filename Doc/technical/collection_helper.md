@@ -44,7 +44,7 @@ Code outside a feature imports them through the feature's `index.js` (`src/featu
 
 ## The 2 forms of a collection's ID
 
-Every collection has 2 forms of its ID. The bare ID, like `vf_eventbase_qdrant_rabbit_...`, and the registry key, which puts the backend in front: `qdrant:vf_eventbase_qdrant_rabbit_...`.
+Every collection has 2 forms of its ID. The bare ID, like `vf_eventbase_qdrant_wren_...`, and the registry key, which puts the backend in front: `qdrant:vf_eventbase_qdrant_wren_...`.
 
 Everything about a collection is stored under its registry key: its locks, its pause, its auto-sync switch, how far it has read. So reading it with the bare ID doesn't fail. It reads an empty record, and the collection looks unlocked, not paused and off. It's like looking up a friend's number without the area code. You don't get an error, you get a stranger.
 
@@ -64,11 +64,11 @@ So never route by the default backend. `resolveBackendForCollection` reads the b
 ```js
 import { resolveBackendForCollection } from '../../shared/collection-ids.js';
 
-const { backend, collectionId } = resolveBackendForCollection('qdrant:vf_lorebook_qdrant_rabbit_mychat_1779...');
-// { backend: 'qdrant', collectionId: 'vf_lorebook_qdrant_rabbit_mychat_1779...' }
+const { backend, collectionId } = resolveBackendForCollection('qdrant:vf_eventbase_qdrant_wren_harbor_keeper_1f0c...');
+// { backend: 'qdrant', collectionId: 'vf_eventbase_qdrant_wren_harbor_keeper_1f0c...' }
 
-const { backend: b2, collectionId: c2 } = resolveBackendForCollection('vf_eventbase_standard_rabbit_your_wives_uuid');
-// { backend: 'standard', collectionId: 'vf_eventbase_standard_rabbit_your_wives_uuid' }
+const { backend: b2, collectionId: c2 } = resolveBackendForCollection('vf_eventbase_standard_wren_harbor_keeper_uuid');
+// { backend: 'standard', collectionId: 'vf_eventbase_standard_wren_harbor_keeper_uuid' }
 // No "backend:" in front, so the backend comes from the ID's second segment, where "vectra" reads as "standard"
 ```
 
