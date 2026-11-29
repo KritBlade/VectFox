@@ -6,7 +6,7 @@ VectFox is a memory extension for SillyTavern, made for long stories. It pulls t
 
 **Languages:** **English** | [繁體中文](README_ZH.md) | [日本語](README_JP.md) | [한국어](README_KR.md)
 
-![](assets/20260514_163417_vectfox.jpg)
+![vectfox-banner](image/vectfox_banner.jpg)
 
 ## Contents
 
@@ -95,9 +95,12 @@ A normal memory search finds the 10 events that look the closest to your message
 
 Every event gets linked to the earlier events it belongs with. So when the search finds 1 event, StoryArc can walk the whole chain, from step 1 all the way to now.
 
-Think about asking a friend "how did you two end up together?". They don't hand you 10 random photos from their phone. They start from the day they met and walk you through it. The normal search is the photos. StoryArc is your friend telling the story.
+For example, I typed: "I began to recount the whole story regarding Vera and her father, 'Shadow Wing', starting from the time we set off for Atlantis."
 
-Say you type "I tell her the whole story of Elena and her father, from the night we left the harbor." On a long story, those details are spread over 500+ messages, and no single search gets all of them. StoryArc gets the whole chain, in time order, and the prose comes back with details that are just too exact to be made up by the AI.
+The prose actually showed me the following story.  You know the story below is not made up by AI because it's just too detailed; these are actual events that happened in the story.   The details in the story below come from scattered individual events spanning across 500+ messages, and there is no way older version of Vectfox without Story-Arc would be able to get all these details in one single memory recall.  The Story-Arc is able to pinpoint the complete event chain from how I set off for Atlantis all the way to the present, which spans across 500+ messages.
+
+![story-arc-example](image/story-arc-example.jpg)
+
 
 The catch? The longer the chain, the more it sends. A chain across 500+ replies can send 8,000+ tokens. On a story of 2,500+ messages that's tiny, but it's not free.
 
@@ -111,7 +114,7 @@ LoreBase picks the lorebook entries each reply needs, instead of letting their k
 
 In stock SillyTavern, a key only knows a word. Say your book has a 1,500-token entry, Lighthouse of Vell, keyed "lighthouse". Every time someone says "lighthouse", SillyTavern puts all 1,500 tokens in, even when Wren only says "I can see the lighthouse from here". LoreBase looks at what the scene is about instead, and sends that entry only when the scene actually needs it.
 
-I built it from the ground up, so if you used the lorebook vectors of VectHare or an older VectFox, they don't carry over. Before I built it, I read how a lot of other extensions and products pick lore, and I needed a fair way to score them against mine. So I used the WorldsApart extension's benchmark, and ran 40+ tests on 3 lorebooks of 300+, 400+ and 1000+ entries. LoreBase sends fewer entries that make way more sense, for less money, in about 1 second a reply.
+I built it from the ground up, so if you used the lorebook vectors of VectHare or an older VectFox, they don't carry over. Before I built it, I read how a lot of other extensions and products pick lore, and other off the shelf product like Obsidian, Graphiti, Hindsight, etc, and I needed a fair way to score them against mine. So I used the WorldsApart extension's benchmark, and ran 40+ tests on 3 lorebooks of 300+, 400+ and 1000+ entries. LoreBase sends fewer entries that make way more sense, for less money, in as low as 1 second a reply.
 
 There are 2 ways it picks:
 
@@ -154,7 +157,9 @@ Basically, a 2,000-message story sends about the same number of raw messages as 
 
 Plain search can only look for what you literally typed. Agent Mode adds a small planner model that reads your recent chat and writes a few more searches from other angles, like what led up to it, or who else was there. Those add up to 5 events the normal search missed.
 
-It needs Qdrant, and it doesn't run while StoryArc mode is on, since StoryArc does that job better. [The search](Doc/features/search.md#agent-mode) has the details.
+It needs Qdrant, and it doesn't run while StoryArc mode is on, since StoryArc does that job better. [The search](Doc/features/search.md#agent-mode) has the details.  Please note that you do not need Agent mode enable if you are using Story-Arc.  Story-Arc is a step up of Agent mode.
+
+
 
 ### True multi-language support
 
