@@ -390,6 +390,16 @@ describe('Dead code is removed (cleanup contract)', () => {
         });
     });
 
+    describe('Compare re-rank — its unread setting', () => {
+        it('no source reads eventbase_compare_rerank, but the migration that deletes it from saved settings', () => {
+            const migration = 'src/app/settings-migration-compare-rerank-setting.js';
+            // Compare per event's eventbase_compare_rerank_verbose is read, and the word boundary leaves it out.
+            const offenders = grepSourcesWithLines(/\beventbase_compare_rerank\b/).filter(hit => !hit.startsWith(`${migration}:`));
+            expect(existsRel(migration)).toBe(true);
+            expect(offenders, offenders.join('\n')).toEqual([]);
+        });
+    });
+
     describe('LoreBase B7 — the old vectorized lorebook path', () => {
         it('features/world-info, its vector search and rename check, is gone', () => {
             expect(existsRel('src/features/world-info')).toBe(false);
