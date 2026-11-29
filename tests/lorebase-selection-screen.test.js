@@ -93,6 +93,7 @@ vi.mock('../src/features/lorebase/lorebase-vectors.js', () => ({
     },
 }));
 
+const { log } = await import('../src/sillytavern/log.js');
 const { notifyInvalidModel } = await import('../src/shared/model-config-notifier.js');
 const { openLoreBaseSelection, selectionScreenBookName } = await import('../src/features/lorebase/lorebase-selection-screen.js');
 const { summaryText } = await import('../src/features/lorebase/lorebase-selection-markup.js');
@@ -178,6 +179,21 @@ describe('opening the screen', () => {
         await openScreen();
         expect([...$id('vectfox_lorebase_book').options].map(option => option.textContent))
             .toEqual(['Harbor Atlas (this chat), 1 selected', 'Voyage Log, 1 selected', 'Zeta Notes']);
+    });
+
+    it("says why a book cannot be shown, and logs it, rather than loading forever, and still shows another book chosen", async () => {
+        host.settings.vectfox.lorebase_books = { 'Harbor Atlas': { selectedUids: ['1'], seenUids: ['0', '1'] } };
+        void openLoreBaseSelection();
+        await vi.waitFor(() => expect($id('vectfox_lorebase_entries').textContent).toContain('This lorebook could not be opened'));
+        expect($id('vectfox_lorebase_entries').textContent).toContain('LoreBase cannot read its record of lorebook "Harbor Atlas": the record has no selections list');
+        expect(log.error).toHaveBeenCalledWith('LoreBase: the selection screen could not show lorebook "Harbor Atlas":', expect.any(Error));
+        expect(selectionScreenBookName()).toBe('Harbor Atlas');
+        // No action runs on a book shown in part.
+        actionButton('tick-all').click();
+        expect(document.querySelector('[data-lorebase-ticked-count]').textContent).toBe('0 ticked');
+
+        change($id('vectfox_lorebase_book'), 'Voyage Log');
+        await vi.waitFor(() => expect(rowUids()).toEqual(['7']));
     });
 
     it('marks an entry added since the last opening as new, and drops deleted entries from the selection', async () => {

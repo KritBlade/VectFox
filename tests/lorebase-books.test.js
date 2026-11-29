@@ -278,6 +278,22 @@ describe("a book's selections", () => {
         expect(() => getLoreSelection(BOOK, 'gone')).toThrow(`LoreBase has no selection "gone" of lorebook "${BOOK}".`);
     });
 
+    it('refuses, saying why and what to do, to change a record with no selections list, and Remove from LoreBase still deletes it', () => {
+        const oldRecord = { selectedUids: ['1'], lockedToChatIds: ['Harbor Night'], lockedToCharacterAvatars: [], seenUids: ['1', '2'] };
+        extension_settings.vectfox.lorebase_books = { [BOOK]: structuredClone(oldRecord) };
+        const why = `LoreBase cannot read its record of lorebook "${BOOK}": the record has no selections list, as one saved before a `
+            + 'lorebook could hold more than one selection. Remove the lorebook from LoreBase on its WorldInfo row or in the '
+            + 'Database Browser, then add it again.';
+        expect(() => ensureLoreSelection(BOOK)).toThrow(why);
+        expect(() => newLoreSelection(BOOK, null)).toThrow(why);
+        expect(() => setLoreBookSeenEntries(BOOK, ['1'])).toThrow(why);
+        expect(getLoreBook(BOOK)).toEqual(oldRecord);
+        expect(saveSettingsDebounced).not.toHaveBeenCalled();
+
+        deleteLoreBookRecord(BOOK);
+        expect(getLoreBook(BOOK)).toBeNull();
+    });
+
     it('renames one, and refuses a name with nothing in it', () => {
         const id = firstOf(BOOK);
         renameLoreSelection(BOOK, id, '  Arc one  ');

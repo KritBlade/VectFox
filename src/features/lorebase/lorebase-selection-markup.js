@@ -262,9 +262,9 @@ export function noLorebookMarkup() {
     return emptyState({ icon: 'fa-book', text: 'SillyTavern has no lorebook yet. Make one in World Info first.' });
 }
 
-/** The entries pane when the book could not be read. */
+/** The entries pane when the book could not be read or shown, with the reason. */
 export function bookFailedMarkup(reason) {
-    return notice({ status: 'danger', text: 'This lorebook could not be read', name: reason });
+    return notice({ status: 'danger', text: 'This lorebook could not be opened', name: reason });
 }
 
 /**

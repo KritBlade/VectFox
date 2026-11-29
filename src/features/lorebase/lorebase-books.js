@@ -188,9 +188,21 @@ export function selectedLoreBookNames() {
         .map(([bookName]) => bookName);
 }
 
+/**
+ * A book's record to change, made with no selection when it has none.
+ * @param {string} bookName
+ * @returns {{selections: LoreSelection[], seenEntries?: string[]}}
+ * @throws {Error} When its record has no selections list, as a record saved before a book could hold more than one
+ *   selection: no code converts one, so the error says how to start the book again
+ */
 function recordFor(bookName) {
     const books = allBooks();
     books[bookName] ??= { selections: [] };
+    if (!Array.isArray(books[bookName].selections)) {
+        throw new Error(`LoreBase cannot read its record of lorebook "${bookName}": the record has no selections list, as one `
+            + 'saved before a lorebook could hold more than one selection. Remove the lorebook from LoreBase on its WorldInfo row '
+            + 'or in the Database Browser, then add it again.');
+    }
     return books[bookName];
 }
 
@@ -199,6 +211,7 @@ function recordFor(bookName) {
  * screen opens on a book never opened, and Add a lorebook locks.
  * @param {string} bookName
  * @returns {LoreSelection}
+ * @throws {Error} When the book's record has no selections list (recordFor)
  */
 export function ensureLoreSelection(bookName) {
     const record = recordFor(bookName);
@@ -217,7 +230,7 @@ export function ensureLoreSelection(bookName) {
  * @param {string|null} sourceSelectionId - The selection to copy; null copies the book's first, or makes it when the
  *   book has none
  * @returns {LoreSelection} The new selection, locked nowhere
- * @throws {Error} When the book has no selection of that ID
+ * @throws {Error} When the book has no selection of that ID, or its record has no selections list (recordFor)
  */
 export function newLoreSelection(bookName, sourceSelectionId) {
     if (!sourceSelectionId && !loreSelectionsOf(bookName).length) return ensureLoreSelection(bookName);
@@ -279,6 +292,7 @@ export function setLoreBookSelection(bookName, selectionId, entryUids) {
  * with no note of a change: the readers of that notification read no seen entries.
  * @param {string} bookName
  * @param {Iterable<string|number>} entryUids
+ * @throws {Error} When the book's record has no selections list (recordFor)
  */
 export function setLoreBookSeenEntries(bookName, entryUids) {
     recordFor(bookName).seenEntries = uidRunsOf(entryUids);

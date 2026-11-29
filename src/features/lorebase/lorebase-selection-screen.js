@@ -477,24 +477,31 @@ async function showBook(root, session, bookName, selectionId = null) {
     }
     await countOtherBooksTakingPart(session, bookName);
     if (session.bookName !== bookName) return;
-    // The record as it stood says which entries are new; then it keeps the entries the book holds now.
-    const seenEntries = getLoreBook(bookName)?.seenEntries;
-    for (const selection of loreSelectionsOf(bookName)) {
-        const live = liveSelection(book, selection);
-        if (live.length === selectedUidsOf(selection).length) continue;
-        setLoreBookSelection(bookName, selection.id, live);
-        session.booksWithChangedSelection.add(bookName);
+    try {
+        // The record as it stood says which entries are new; then it keeps the entries the book holds now.
+        const seenEntries = getLoreBook(bookName)?.seenEntries;
+        for (const selection of loreSelectionsOf(bookName)) {
+            const live = liveSelection(book, selection);
+            if (live.length === selectedUidsOf(selection).length) continue;
+            setLoreBookSelection(bookName, selection.id, live);
+            session.booksWithChangedSelection.add(bookName);
+        }
+        const selection = selectionId ? getLoreSelection(bookName, selectionId) : selectionShownFor(bookName);
+        session.selectionId = selection.id;
+        session.book = book;
+        session.entryByUid = new Map(Object.values(book.entries ?? {}).map(entry => [String(entry.uid), entry]));
+        session.rows = selectionRows(book, { selectedUids: selectedUidsOf(selection), seenEntries });
+        setLoreBookSeenEntries(bookName, seenEntriesOf(book));
+        renderLocks(root, session);
+        renderCategories(root, session);
+        renderEntries(root, session);
+        renderSelectionSummary(root, session);
+    } catch (error) {
+        // The screen's actions read session.book, so a book shown in part offers none.
+        log.error(`LoreBase: the selection screen could not show lorebook "${bookName}":`, error);
+        Object.assign(session, { selectionId: null, book: null, rows: [], entryByUid: new Map() });
+        byId(root, ids.entries).innerHTML = bookFailedMarkup(String(error?.message || error));
     }
-    const selection = selectionId ? getLoreSelection(bookName, selectionId) : selectionShownFor(bookName);
-    session.selectionId = selection.id;
-    session.book = book;
-    session.entryByUid = new Map(Object.values(book.entries ?? {}).map(entry => [String(entry.uid), entry]));
-    session.rows = selectionRows(book, { selectedUids: selectedUidsOf(selection), seenEntries });
-    setLoreBookSeenEntries(bookName, seenEntriesOf(book));
-    renderLocks(root, session);
-    renderCategories(root, session);
-    renderEntries(root, session);
-    renderSelectionSummary(root, session);
 }
 
 /** Show another selection of the book shown, its entries' rows turned on and off as it selects them. */
