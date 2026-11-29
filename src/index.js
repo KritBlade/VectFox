@@ -35,7 +35,7 @@ import { migrateLegacyApiKeys } from './shared/api-keys.js';
 import { migration_setting_name_for_connection } from './app/settings-migration-connection-setting-names.js';
 import { migration_embedding_source_key } from './app/settings-migration-embedding-provider-key.js';
 import { migration_remove_semantic_world_info_settings } from './app/settings-migration-semantic-world-info-settings.js';
-import { migration_remove_compare_rerank_setting } from './app/settings-migration-compare-rerank-setting.js';
+import { migration_remove_retired_settings } from './app/settings-migration-retired-settings.js';
 import { migration_remove_chunkbase_settings } from './app/settings-migration-chunkbase-settings.js';
 import { migration_remove_retired_collection_fields } from './app/settings-migration-collection-retired-fields.js';
 import { migration_eventbase_progress_into_collections } from './app/settings-migration-eventbase-progress.js';
@@ -569,11 +569,11 @@ jQuery(async () => {
         await saveSettings();
     }
 
-    // Delete Compare re-rank's old setting, which nothing reads: its switch saves the `rerank` log domain. Idempotent.
-    // See src/app/settings-migration-compare-rerank-setting.js.
-    const _compareRerankRemoval = migration_remove_compare_rerank_setting(extension_settings.vectfox);
-    if (_compareRerankRemoval.migrated > 0) {
-        log.lifecycle(`VectFox: Removed ${_compareRerankRemoval.migrated} unread setting(s): ${_compareRerankRemoval.keys.join(', ')}`);
+    // Delete the settings nothing reads any more, each named in its list with what replaced it. Idempotent.
+    // See src/app/settings-migration-retired-settings.js.
+    const _retiredSettingRemoval = migration_remove_retired_settings(extension_settings.vectfox);
+    if (_retiredSettingRemoval.migrated > 0) {
+        log.lifecycle(`VectFox: Removed ${_retiredSettingRemoval.migrated} retired setting(s): ${_retiredSettingRemoval.keys.join(', ')}`);
         const { saveSettings } = await import('./sillytavern/settings.js');
         await saveSettings();
     }
