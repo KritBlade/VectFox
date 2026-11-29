@@ -101,6 +101,7 @@ const STATE_LINES = Object.freeze({
     behind: 'Behind.',
     'up-to-date': 'Up to date.',
     'read-past-chat-end': 'EventBase read further than the chat now goes.',
+    paused: 'Paused while VectFox is off.',
 });
 
 /**
@@ -116,10 +117,13 @@ const STATE_LINES = Object.freeze({
  */
 export function chatStatusOf({ isVectFoxOn, status }) {
     const hasCollectionInUse = typeof status.chatMessageCount === 'number';
+    // While VectFox is off, the AutoSync page says a collection in use is paused, as its status lists no events then
+    // (getChatAutoSyncStatus with shouldProbeBackend false) and so cannot tell behind from up to date.
+    const state = hasCollectionInUse && !isVectFoxOn ? 'paused' : STATE_WORDS[status.state] ?? status.state;
     const readMessageCount = hasCollectionInUse && typeof status.readMessageCount === 'number' ? status.readMessageCount : null;
     return {
         isVectFoxOn,
-        state: STATE_WORDS[status.state] ?? status.state,
+        state,
         collectionName: hasCollectionInUse ? status.collectionName ?? null : null,
         isAutoSyncOn: hasCollectionInUse ? status.isAutoSyncOn === true : null,
         messageCount: hasCollectionInUse ? status.chatMessageCount : null,

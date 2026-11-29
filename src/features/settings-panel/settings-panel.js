@@ -313,7 +313,7 @@ export async function refreshAutoSyncCheckbox(settings) {
         isOnForChat,
         chatMessageCount: typeof status.chatMessageCount === 'number' ? status.chatMessageCount : null,
         vectorizedCount,
-        isLatestTurnSettling: status.state === 'fully-vectorized' && settleGap > 0,
+        isLatestTurnSettling: isVectFoxOn && status.state === 'fully-vectorized' && settleGap > 0,
         unfinishedWindowCount: status.unfinishedWindowCount,
     }));
 }

@@ -120,6 +120,7 @@ The `state` is one of these:
 - `behind`: messages are waiting to be read.
 - `up-to-date`: EventBase has read everything it can.
 - `read-past-chat-end`: EventBase read further than the chat goes now, like after you deleted messages.
+- `paused`: VectFox is off, so EventBase reads nothing. The counts are what it knew last.
 
 Every field from `collectionName` down is `null` when no collection is in use. The counts are `null` too before EventBase is known to have read anything. So check a count isn't `null` before you compare it with a number, or SillyTavern's `/if` stops the script.
 

@@ -1427,10 +1427,11 @@ export function isChatFullyVectorized(messages, settings, registryKey, windowSiz
  * Evaluate chat auto-sync state for the current chat. Used by the AutoSync page's
  * switch and status, and by the switch's enable flow.
  *
- * Reads the registry and the collection's pointer, in its record. The one
- * backend call is the vectorization-tip probe (ensureVectorizationTip), which runs
- * when the tip is not cached yet or is far behind the chat. Passive refreshes while VectFox is disabled
- * pass `shouldProbeBackend: false` (report the cached tip alone, never call the backend).
+ * Reads the registry and the collection's pointer, in its record. Its backend calls are 2: the listing of the
+ * collection's events, once a page load (loadEventWindows), and the vectorization-tip probe (ensureVectorizationTip),
+ * when the tip is not cached yet or is far behind the chat. Passive refreshes while VectFox is off pass
+ * `shouldProbeBackend: false`: neither runs, and the status reads the record, the windows this page load listed
+ * already, and the cached tip.
  * The collection is the chat's collection in use, through the one route every reader and writer asks (collectionInUse).
  *
  * Returns one of:
@@ -1464,7 +1465,7 @@ export function isChatFullyVectorized(messages, settings, registryKey, windowSiz
  *
  * @param {object} settings - extension_settings.vectfox
  * @param {object} [options]
- * @param {boolean} [options.shouldProbeBackend=true] - false = never query the backend for the tip
+ * @param {boolean} [options.shouldProbeBackend=true] - false: call no backend, neither the events' listing nor the tip's probe
  * @returns {Promise<object>}
  */
 export async function getChatAutoSyncStatus(settings, { shouldProbeBackend = true } = {}) {
@@ -1501,8 +1502,9 @@ export async function getChatAutoSyncStatus(settings, { shouldProbeBackend = tru
     const commitBoundary = getCommitBoundary(messages, settings);
     const committedMessages = commitBoundary < messages.length ? messages.slice(0, commitBoundary) : messages;
     const autoSyncWindowSize = getAutoSyncWindowSize(settings);
-    // The windows the collection's events show count as read; unread, the status reads the record alone.
-    await loadEventWindows(match.registryKey, settings);
+    // The windows the collection's events show count as read; unread, the status reads the record alone. While
+    // probing is off nothing is listed, so the windows an earlier listing of this page load kept count, and no others.
+    if (shouldProbeBackend) await loadEventWindows(match.registryKey, settings);
     const fullyVectorized = isChatFullyVectorized(committedMessages, settings, match.registryKey, autoSyncWindowSize, 0,
         autoSyncFirstWindowStart(match.registryKey, autoSyncWindowSize));
 

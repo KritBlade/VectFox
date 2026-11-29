@@ -1,12 +1,13 @@
 /**
  * getChatAutoSyncStatus — the backend probe a passive refresh skips, and the collection it reports on.
  *
- * The auto-sync status feeds the Chat Auto-Sync checkbox + LED. Its one backend
- * call is the vectorization-tip probe (ensureVectorizationTip), which runs on a cold
- * or far-behind tip. The panel refreshes this status on every chat change, including
- * while VectFox is disabled — and a disabled VectFox must not call the backend. These
- * tests lock in that `shouldProbeBackend: false` reads only the cached tip while the
- * default probes; that the collection is the one route's answer (collectionInUse);
+ * The auto-sync status feeds the Chat Auto-Sync checkbox + LED. Its backend calls are
+ * the listing of the collection's events (loadEventWindows) and the vectorization-tip
+ * probe (ensureVectorizationTip), on a cold or far-behind tip. The panel refreshes this
+ * status on every chat change, including while VectFox is disabled — and a disabled
+ * VectFox must not call the backend. These tests lock in that `shouldProbeBackend: false`
+ * lists nothing and reads only the cached tip while the default lists and probes; that
+ * the collection is the one route's answer (collectionInUse);
  * that a chat with collections but none in use is told from one with none, with why
  * (§2.2 and D18 of vectfox-multi-collection-per-chat.md); that a run on such a
  * chat writes nothing; and that a collection in use comes with its name, its auto-sync
@@ -101,6 +102,18 @@ describe('getChatAutoSyncStatus — a chat with none of its collections in use (
         mocks.collectionInUse.mockReturnValue(NONE_IN_USE);
         await expect(runEventBaseIngestion({ messages: [{ mes: 'm0' }], chatUUID: 'uuid-1', settings: {} }))
             .rejects.toThrow('EventBase: No collection is in use in this chat, so EventBase writes nothing here.');
+    });
+});
+
+describe('getChatAutoSyncStatus — the backend calls a passive refresh skips', () => {
+    it('lists the collection\'s events by default, and nothing when probing is off', async () => {
+        const { loadEventWindows } = await import('../src/features/eventbase/eventbase-store.js');
+        loadEventWindows.mockClear();
+        await getChatAutoSyncStatus({});
+        expect(loadEventWindows).toHaveBeenCalledWith('qdrant:vf_eventbase_c1', {});
+        loadEventWindows.mockClear();
+        await getChatAutoSyncStatus({}, { shouldProbeBackend: false });
+        expect(loadEventWindows).not.toHaveBeenCalled();
     });
 });
 

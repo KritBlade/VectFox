@@ -57,6 +57,12 @@ describe('chatStatusOf', () => {
         }
     });
 
+    it('says a collection in use is paused while VectFox is off, as the AutoSync page does, keeping its counts', () => {
+        expect(chatStatusOf({ isVectFoxOn: false, status: BEHIND })).toMatchObject({ isVectFoxOn: false, state: 'paused', messageCount: 40, readMessageCount: 30 });
+        expect(chatStatusOf({ isVectFoxOn: false, status: { ...BEHIND, state: 'fully-vectorized' } }).state).toBe('paused');
+        expect(chatStatusText(chatStatusOf({ isVectFoxOn: false, status: BEHIND }))).toMatch(/failed windows: 2\. Paused while VectFox is off\.$/);
+    });
+
     it('gives no counts without a collection in use', () => {
         const noneInUse = { state: 'none-locked', collections: [{ registryKey: 'qdrant:vf_eventbase_c1', name: 'Harbor chat' }], noneInUseText: 'None in use here.' };
         expect(chatStatusOf({ isVectFoxOn: false, status: noneInUse })).toEqual({
