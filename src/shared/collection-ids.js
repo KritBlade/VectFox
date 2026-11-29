@@ -49,9 +49,9 @@ export const COLLECTION_TYPES = {
 
 /** Collection scopes: `'chat'` or `'character'`, the two the Vectorize Content
  * modal offers (`UNKNOWN` marks unparseable IDs, which `getEffectiveScope` then
- * defaults to `'character'`). There is no global scope: `loadAllCollections`
- * (collection-loader.js) rewrites a stored `scope: 'global'` to `'character'`
- * on first read, so do not add a GLOBAL constant.
+ * defaults to `'character'`). There is no global scope: a stored `scope: 'global'`
+ * reads as the scope its ID gives (getEffectiveScope in collection-metadata.js),
+ * so do not add a GLOBAL constant.
  */
 export const COLLECTION_SCOPES = {
     CHARACTER: 'character',

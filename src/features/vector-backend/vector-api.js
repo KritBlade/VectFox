@@ -469,7 +469,7 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
         // batched with it. The embedding API rate limit does not apply to them: it guards
         // a provider's request quota, and a local server has none.
         // API-based sources, a Custom profile's server included, send up to insert_batch_size
-        // items per request; how the server embeds a batch per provider is in Doc/technical/dev_helper.md §6.
+        // items per request; how the server embeds a batch per provider is in Doc/technical/dev_helper.md, "How Similharity embeds 1 insert".
         const localGpuSources = new Set(['transformers', 'ollama', 'llamacpp', 'koboldcpp']);
         const isLocalGpuSource = localGpuSources.has(settings.embedding_provider);
         const configuredBatchSize = settings.insert_batch_size || 50;
@@ -484,7 +484,7 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
         // stuck item retries in isolation while the rest finish normally. Checked, each
         // batch of up to insert_batch_size items is ONE POST — fewer HTTP calls, but ONE
         // stuck item hangs the WHOLE batch. The setting applies to every caller of
-        // insertVectorItems: EventBase ingestion, Chunk Visualizer saves and collection imports alike.
+        // insertVectorItems: EventBase ingestion, LoreBase's vectors, Chunk Visualizer saves and collection imports alike.
         const groupEmbeddingCall = settings?.vector_group_embedding_call === true;
         const shouldParallelSplit = (
             !groupEmbeddingCall

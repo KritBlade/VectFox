@@ -1637,9 +1637,10 @@ function bindSettingsEvents(settings, callbacks) {
             saveSettingsDebounced();
         });
 
-    // Group embedding-call toggle (default unchecked = parallel-split per item).
-    // Checked = legacy batched POST. Path-agnostic — affects both EventBase ingestion
-    // and document vectorization via the shared insertVectorItems entry point.
+    // Group embedding-call toggle (default checked = 1 batched POST per batch).
+    // Unchecked = parallel-split, 1 POST per item, while no rate limit is set. It reaches
+    // every insertVectorItems caller: EventBase ingestion, LoreBase's vectors, Chunk
+    // Visualizer saves and collection imports.
     // UI lives on the Core page → Embedding card (the setting's actual scope).
     // Skipped automatically for local providers (Ollama uses batch=1 per item;
     // rate-limit forces serial via dynamicRateLimiter).

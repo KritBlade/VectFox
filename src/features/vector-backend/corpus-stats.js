@@ -10,7 +10,7 @@
  *
  * Gated by settings.bm25_use_corpus_idf. When ON, A1/A2 client-side BM25
  * paths plug these stats into BM25Scorer instead of computing IDF over the
- * local ANN candidate set. See dev_helper.md §8 (A1/A2 vs A3).
+ * local ANN candidate set. See Doc/technical/hybrid-backend-comparison.md, "Collection-wide word rarity".
  *
  * Lifecycle:
  *   - Built lazily on the first getCorpusStats(collectionId) call after page
@@ -82,7 +82,7 @@ export async function getCorpusStats(collectionId, settings) {
 
 async function _buildStats(collectionId, settings) {
     // Plugin gate — /chunks/list is a plugin-only endpoint. On standard-backend
-    // setups without the plugin (Doc/technical/dev_helper.md §15 case 1), calling it
+    // setups without the plugin (setup 1 of "The e2e tests in 3 setups", Doc/technical/dev_helper.md), calling it
     // produces a 404 that lights up the DevTools network panel red even though
     // the corpus-IDF feature legitimately falls back to local-IDF BM25.
     //

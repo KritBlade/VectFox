@@ -802,7 +802,7 @@ function toggleLoreBaseFlag(key) {
  */
 function renderCollections() {
   // One read of the lock state for the filter pass and every row: getCollectionListing computes each entry's
-  // isActive with isCollectionActiveForContext, keyed both ways. See Doc/technical/collection_helper.md:54.
+  // isActive with isCollectionActiveForContext, keyed both ways. See Doc/technical/collection_helper.md, "Listing collections".
   const isActiveById = new Map();
   for (const entry of getCollectionListing(browserState.settings)) {
     isActiveById.set(entry.collectionId, entry.isActive);

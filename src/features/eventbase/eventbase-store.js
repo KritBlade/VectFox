@@ -57,7 +57,7 @@ const _readMessageHashSets = new WeakMap(); // extractedWindows array → Set<me
 
 // The tip, in memory: the pointer's tip once read, or a tip probed from the
 // collection's events (ensureVectorizationTip) that is not stored. The Auto-Sync page
-// shows it as "vectorization: N msgs". Written by the ingestion loop after each
+// shows it as "vectorized: N messages". Written by the ingestion loop after each
 // window it marks extracted; probed only when neither memory nor the record has one,
 // and once per page load when the known tip is far behind the chat.
 const _vectorizationTipByRegistryKey = new Map(); // registry key → number (tip)

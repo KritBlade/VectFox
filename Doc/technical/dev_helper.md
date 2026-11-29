@@ -1,510 +1,598 @@
-# Dev Helper
+# Dev notes
 
-## 1) Pipeline Architecture — EventBase Only
+These are my notes on the parts of VectFox's code that don't have a page of their own, for whoever works on it. 3 subjects do:
 
-EventBase is the **only** retrieval path. Chat history, live and uploaded archive `.jsonl`, goes through EventBase ingestion (`runEventBaseIngestion` in `eventbase-workflow.js`) into `vf_eventbase_*` and `vf_archiveevent_*` collections, and the reply step (`runEventBaseReplyStep` in `eventbase-reply.js`) searches them through EventBase retrieval (`eventbase-workflow.js` → `eventbase-retrieval.js`). Nothing else is vectorized or searched.
+- [Collections, locks and routing](collection_helper.md): how a collection is named and found, which backend a search goes to, and the functions to call for all of it.
+- [Auto-sync](auto-sync.md): how EventBase keeps track of what it read, the window record, the start marker and the auto-sync switch.
+- [Hybrid search: the 3 paths](hybrid-backend-comparison.md): A1, A2 and A3, and which setting reaches which.
 
-Lorebooks are not in it. LoreBase (`src/features/lorebase/`), while its switch on the WorldInfo page is on, picks the entries a reply needs and sends them through SillyTavern's own World Info scan, inside one `<VectLorebook>` block for each place in the prompt they take, and never runs beside the World Info search of SillyTavern's Vector Storage. Each question it answers has one route every caller asks, so a fix reaches them all: which entries it decides (`isDecidedEntry` in `lorebase-reply-core.js`, on the selection screen's rows `isDecidedRow`); how many of a book's selected entries it decides, the "N selected" every page shows (`decidedCountOf` in `lorebase-books.js`); whether an entry is ready, with its keys and its vectors from the embedding model set now, the only entries a reply sends and the ones every page counts (`isEntryReady` in `lorebase-readiness.js`); whether keys or vectors can be written, and the model card's setup line (`writingProblem` and `loreBaseSetupProblem` in `lorebase-setup.js`); and which selection of a book a chat uses (`selectionInUseHere` in `lorebase-chat-books.js`): the one locked to the chat, else the one locked to the character the chat loads the book through (`whereFor`), in a group chat the member drafted for the reply, and between replies the member whose lorebook it is, so the WorldInfo page lists every member's books. A book with none in use fires by its keys there. Vectors are written one point per part by VectFox's embedding model through `insertVectorItems` (`lorebase-vectors.js`), and what this session read of them is kept per Qdrant collection. A book's record holds its selections (`lorebase-books.js`), each its own selected entries, pinned sections and locks. Keys and vectors are per entry, shared by every selection, so writes and prunes cover every entry any selection holds. Every book of a SillyTavern account is a tenant, by its `vf_lorebase_qdrant_<account>_...` ID, of one Qdrant collection: `vectfox_main` while One shared collection is on, else `vf_lorebase_<account>`. Discovery and the registry skip every `vf_lorebase_` ID (`getCollectionFilterReason` in `collection-loader.js`), so no LoreBase tenant is ever a collection there. The Database Browser draws each book's keys and vectors as LoreBase rows from Similharity's own listing, `/lorebase/books`, which LoreBase's storage module reads in one place (`listLoreBaseStorage` in `lorebase-storage.js`), and exports, imports and deletes them a row at a time through that module, which the WorldInfo page's books card writes and deletes them through too; a tenant is deleted only by `deleteTenantPoints`, Delete all's included. Remove from LoreBase, on a lorebook's row of the browser's list and on the books card's row of each book LoreBase holds anything of (`hasLoreBaseHoldings`: a record, keys, or vectors in the collection read now), deletes a book's vectors, keys and record (its selections, with their selected entries, pinned sections and locks) through one confirm and removal both call (`removeLoreBookAfterConfirm` in `lorebase-removal.js`, over `loreBookHoldings` and `removeLoreBook` in the storage module); the books card's leaves the book in the chat. The books card's Unlink, on the row of a book the chat loads through its Chat Lorebook, its characters' Additional Lorebooks or SillyTavern's global list, runs the same confirm and removal, then unlinks the book from those (`unlinkLoreBookFromChat` in `lorebase-chat-books.js`). On a book row whose dropdown shows one of its 2 or more selections in use here, the trash deletes that selection alone, through the one selection delete Choose entries' Delete runs too (`deleteLoreSelectionAfterConfirm` in `lorebase-removal.js`, which prunes the vectors no other selection holds). Every LoreBase call to Similharity's routes makes its Qdrant connection ready first (`lorebase-routes.js`). Its tester (`lorebase-tester.js`) keeps a report of each reply in page memory, for the WorldInfo page's tester card.
+## What's on this page
 
-### Collections deleted at start
+- [EventBase is the only memory path](#eventbase-is-the-only-memory-path)
+- [LoreBase, beside it](#lorebase-beside-it)
+- [Collections deleted at start](#collections-deleted-at-start)
+- [Chat files](#chat-files)
+- [Where each setting sits](#where-each-setting-sits)
+- [How Similharity embeds 1 insert](#how-similharity-embeds-1-insert)
+- [Reading and storing at once](#reading-and-storing-at-once)
+- [Embedding calls that don't get stuck](#embedding-calls-that-dont-get-stuck)
+- [Tokenizing any language](#tokenizing-any-language)
+- [Agent Mode](#agent-mode)
+- [The Similharity plugin](#the-similharity-plugin)
+- [The e2e tests in 3 setups](#the-e2e-tests-in-3-setups)
+- [Reading the values in the console](#reading-the-values-in-the-console)
 
-Two kinds of collection that nothing searches are deleted once collection discovery has filled the registry and SillyTavern has loaded. `deleteRetiredCollections` in `src/app/retired-collections.js`, which network start-up runs, deletes both and shows one notice with both parts' lines. A collection that could not be deleted is tried again at the next start.
+## EventBase is the only memory path
 
-- **Old lorebook collections** (`vf_lorebook_*`, vectorized before LoreBase; `lorebase-old-collections.js`): each one's chat and character locks move to the first selection of its book, which its ID names, and the notice names the books, says LoreBase writes its own keys and vectors for the entries chosen, and gives the steps to have LoreBase decide a book's entries, ending with Write keys and vectors, which locks the book to the chat.
-- **Collections of sources Vectorize Content does not read** (`retired-content-collections.js`): `vf_character_*`, `vf_document_*`, and any other collection whose stored `contentType` names a character card, a document, a web page, a wiki or YouTube (`retiredContentKindOf` in `retired-content-collections-core.js`). The notice counts them, and `validateImportData` refuses an export of one.
+EventBase is the only thing VectFox vectorizes and searches for a chat's memory. A live chat and a chat file you upload both go through EventBase's run, into a collection of events, and the reply step searches those. Nothing else of a chat is vectorized or searched. The only other vectors VectFox writes are LoreBase's, for lorebook entries, below.
 
-### Archive Chat History
+<details>
+<summary>Technical detail</summary>
 
-A chat file chosen as Vectorize Content's Source is extracted like the live chat, into a `vf_archiveevent_*` collection: event-shaped, with the same schema as live EventBase, and searched beside the live collection by the same re-ranker. Archive event collections are **not** auto-locked to any chat after ingestion. To retrieve from one in a chat, switch on "Active for this chat" in its Collection Settings, or lock it with Manage locks.
+- The run is `runEventBaseIngestion` in `eventbase-workflow.js`. It writes `vf_eventbase_*` collections for a live chat and `vf_archiveevent_*` for a chat file.
+- The reply step is `runEventBaseReplyStep` in `eventbase-reply.js`. It searches them through `eventbase-workflow.js` and `eventbase-retrieval.js`.
 
----
+</details>
 
-## 4) EventBase Window Dedup — Fingerprint Cache
+## LoreBase, beside it
 
-### How it works (O(1), no DB query)
+Lorebooks aren't part of EventBase. While **Use LoreBase** is on, on the WorldInfo page, LoreBase picks the entries a reply needs and hands them to SillyTavern's own World Info scan, inside 1 `<VectLorebook>` block for each place in the prompt they take. On Fast and Cheap [Jev], it searches its entries' vectors on every reply first. It never runs beside the World Info search of SillyTavern's Vector Storage.
 
-A window counts as read when the collection's record holds it or one of its events, read back with its payload, carries its message hashes ([Doc/technical/collection_helper.md](collection_helper.md), "The pointer" and "The smart marker"). The record keeps only the windows the events do not show. Three tiers:
+Each question LoreBase answers has 1 route that every caller asks. So a fix in one place reaches every page that shows the answer.
 
-| Tier          | Where                                                                                       | Shape                          | When built                                                                                  |
-| ------------- | ------------------------------------------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------- |
-| **Persisted** | `extension_settings.vectfox.collections[<registry key>].eventbaseProgress.extractedWindows` | Flat`string[]` of fingerprints | A new array each time a window is marked, or a load of the events trims it; the settings save debounced |
-| **In-memory** | `_extractedWindowSets` and `_readMessageHashSets` (module-scope `WeakMap`s keyed by the array) | A `Set<string>` of fingerprints and one of message hashes per array | Built on first access to an array; carried to the new array a mark writes |
-| **Loaded** | `_eventWindowsByRegistryKey` (module-scope `Map` keyed by registry key) | The fingerprints and message hashes of the windows the collection's events show | Listed once a page load by `loadEventWindows`; forgotten with the record by `clearWindowCache`, and on a delete or an import |
+<details>
+<summary>The routes</summary>
 
-The persisted array is what survives a reload. The `Set`s are what make the lookup actually O(1) — `array.includes` would be O(N) and chats with thousands of windows would degrade. Keyed by the array itself, a Set never outlives it: a record whose array is replaced, as an import replaces it, is read again.
+- **Which entries it decides:** `isDecidedEntry` in `lorebase-reply-core.js`, and on the selection screen's rows `isDecidedRow`.
+- **How many of a book's selected entries it decides,** the "N selected" every page shows: `decidedCountOf` in `lorebase-books.js`.
+- **Whether an entry is ready,** with its keys and its vectors from the embedding model set now. Those are the only entries a reply sends, and the ones every page counts: `isEntryReady` in `lorebase-readiness.js`.
+- **Whether keys or vectors can be written,** and the model card's setup line: `writingProblem` and `loreBaseSetupProblem` in `lorebase-setup.js`.
+- **Which selection of a book a chat uses:** `selectionInUseHere` in `lorebase-chat-books.js`. It's the one locked to the chat, else the one locked to the character the chat loads the book through (`whereFor`). In a group chat it's the member drafted for the reply, and between replies the member whose lorebook it is, so the WorldInfo page lists every member's books. A book with none in use fires by its keys there.
 
-- **Fingerprint format:** sorted source hashes joined by comma, e.g. `"123,456,789"` (built by `windowFingerprint(hashes)`), so each holds one hash per message of its window.
-- **On extraction:** `markWindowExtracted(sourceHashes, registryKey)` — writes the collection's window list with the fingerprint added, and both Sets with it. Called in `eventbase-workflow.js` after each successful `insertEvents`.
-- **On dedup check:** `isWindowAlreadyExtracted(sourceHashes, registryKey)` — true when the array's fingerprint Set or the loaded event windows have the window, or their message hashes have every message of it, so a window of any size whose messages were all read is not read again (§2.7 of `vectfox-multi-collection-per-chat.md`) — synchronous, O(1) per message.
-- **Quick-exit check:** `isLastWindowExtracted(messages, windowSize, step, registryKey, hashFn)` — checks just the *last* window. Avoids building the full window list when nothing needs work. Used as a pre-flight gate before the per-window loop. A hit says nothing about earlier windows, because a run carries on past a failed one.
-- **Failed windows:** `markWindowUnfinished(sourceHashes, registryKey)` writes the fingerprint to the collection's `unfinishedWindows`, and `markWindowExtracted` takes it off, with every failed window whose messages have all been read since. `getUnfinishedWindowFingerprints(registryKey, windowSize)` reads the windows of one size, counting the hashes in each fingerprint. The re-send rules are in [Doc/technical/collection_helper.md](collection_helper.md), under "When a window fails".
-- **Cache invalidation:** `clearWindowCache(registryKey)` drops the collection's window list, its trim mark, its unfinished record and the windows its events showed. `clearExtractionCaches` clears them together with the vectorization tip, as a chat's first read, Start over and a chat file's Vectorize do before reading. Deleting the collection deletes its record, and `clearCachesForDeletedOrImportedCollection` forgets its tip in memory, so the next read and the next vectorization run go by what the collection holds now.
-- **Why NOT chat_metadata:** `chat_metadata` is only saved to disk when ST saves the chat (e.g. when a message is generated). Stopping mid-vectorization and reloading Chrome would lose all fingerprints written during that run. `extension_settings` + `saveSettingsDebounced` persists immediately.
+</details>
 
-### Key files
+<details>
+<summary>Where its keys and vectors live</summary>
 
-- `src/features/eventbase/eventbase-store.js` — `readEventBaseProgress`, `writeEventBaseProgress`, `markWindowExtracted`, `markWindowUnfinished`, `getUnfinishedWindowFingerprints`, `forgetUnfinishedWindowsNotInChat`, `isWindowAlreadyExtracted`, `isLastWindowExtracted`, `clearWindowCache`, `loadEventWindows`, `keepWindowsOfRemovedEvents`, plus the private `_extractedWindowSets` and `_eventWindowsByRegistryKey` maps
-- `src/features/eventbase/eventbase-window-record-core.js` — `windowFingerprint`, the windows events show, whether a listing holds their payload, and what a record keeps once trimmed
-- `src/features/eventbase/eventbase-workflow.js` — calls `isLastWindowExtracted` as the pre-flight gate, `isWindowAlreadyExtracted` per-window inside the loop, `markWindowExtracted` after `insertEvents` succeeds, and `markWindowUnfinished` for each window that fails
+- The vectors are written by VectFox's embedding model, 1 point per part, through `insertVectorItems` (`lorebase-vectors.js`). What this session read of them is kept per Qdrant collection.
+- A book's record holds its selections (`lorebase-books.js`), each with its own selected entries and its locks, to chats and to characters (`LoreSelection` in `lorebase-selections-core.js`). Keys and vectors are per entry, shared by every selection, so writes and prunes cover every entry any selection holds.
+- Every book of a SillyTavern account is a tenant of 1 Qdrant collection, by its `vf_lorebase_qdrant_<account>_...` ID: `vectfox_main` while One shared collection is on, else `vf_lorebase_<account>`.
+- Collection discovery and the registry skip every `vf_lorebase_` ID (`getCollectionFilterReason` in `collection-loader.js`), so no LoreBase tenant is ever a collection there.
+- The Database Browser draws each book's keys and vectors as LoreBase rows from Similharity's own listing, `/lorebase/books`, which LoreBase's storage module reads in 1 place (`listLoreBaseStorage` in `lorebase-storage.js`). It exports, imports and deletes them a row at a time through that module, and the WorldInfo page's books card writes and deletes them through it too. A tenant is deleted only by `deleteTenantPoints`, Delete all's included.
+- **Remove from LoreBase**, on a lorebook's row of the browser's list and on the books card's row of each book LoreBase holds anything of (`hasLoreBaseHoldings`: a record, keys, or vectors in the collection read now), deletes a book's vectors, keys and record, its selections with their selected entries and locks. Both go through 1 question and 1 removal (`removeLoreBookAfterConfirm` in `lorebase-removal.js`, over `loreBookHoldings` and `removeLoreBook` in the storage module). The books card's leaves the book in the chat.
+- **Unlink**, on the books card's row of a book the chat loads through its Chat Lorebook, its characters' Additional Lorebooks, SillyTavern's global list or LoreBase's own Add to this chat, runs the same question and removal, then unlinks the book from those (`unlinkLoreBookFromChat` in `lorebase-chat-books.js`). A book only the character's own lorebook or the persona's loads has no Unlink, as those reach other chats.
+- **The trash on a book row** whose dropdown shows 1 of its 2 or more selections in use here deletes that selection alone, through the same selection delete as Choose entries' Delete (`deleteLoreSelectionAfterConfirm` in `lorebase-removal.js`, which prunes the vectors no other selection holds).
+- Its calls to Similharity's key and storage routes go through `lorebase-routes.js`, which gets Similharity's Qdrant connection ready first, as Similharity holds none after a SillyTavern restart until a VectFox sends one. Jev's call, `/lorebase/decisions`, fetches on its own (`lorebase-jev.js`).
+- Its tester (`lorebase-tester.js`) keeps a report of each reply in page memory, for the WorldInfo page's tester card.
 
----
+</details>
 
-## 5) GUI Settings — Tab Placement & EventBase Relevance
+## Collections deleted at start
 
-Settings are grouped by which path consumes them:
+2 kinds of collection that nothing searches anymore are deleted once, at start. That's once collection discovery has filled the registry and SillyTavern has loaded. 1 notice covers both, and a collection that couldn't be deleted is tried again at the next start.
 
-| Setting                                                                                  | UI tab                      | EventBase relevant? | What it actually does                                                                                |
-| ---------------------------------------------------------------------------------------- | --------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------- |
-| **Insert batch size** (`insert_batch_size`, default 50)                                  | Core → Embedding            | **Yes**, barely     | Max texts per insert request for API embedding sources (see §6), for every `insertVectorItems` caller: EventBase ingestion, Chunk Visualizer saves and collection imports. Local Transformers / Ollama / llama.cpp / KoboldCpp always send 1 text per request, and with Group embedding calls off and no rate limit every text is its own request. EventBase inserts small batches (2–10 events per window), so it rarely splits one. |
-| **Skip visible events** (`deduplication_depth`, default 0 = off)                                                    | Core                        | **Yes**             | Used in`eventbase-retrieval.js` as `settings.deduplication_depth`. Filters out retrieved events whose source window falls within the last N messages of the current chat — avoids injecting content already visible in context. 0 = disabled. |
-| **Keyword scoring card** (Method, BM25 k1/b, Fusion, RRF K) | Core → Keyword scoring | **A1/A2 only**      | These are Vectra (Standard backend) controls. On Qdrant, hybrid is always A3 server-side native — k1/b/RRF K are managed by Qdrant's`modifier: idf` and the `fusion: rrf` API, and these UI knobs have no effect. Method (`keyword_scoring_method`) picks A1 or A2 for the Database Browser's search only: EventBase callers inject `ebSettings` with `keyword_scoring_method` overridden from `eventbase_keyword_scoring_method` (internal, defaults `'bm25'`, not in UI). See §11 for the full matrix. |
-| **Query keyword budget** (`hybrid_keyword_level`)                                        | Core → Keyword scoring      | **Yes**, on Standard | Read only by`scoreResults()` (A1) and `hybridSearch()` (A2), so it caps the query keywords EventBase's search scores on the Standard backend. A3 doesn't use it — the sparse-vector encoder tokenizes the full query and Qdrant handles IDF weighting. |
+<details>
+<summary>Technical detail</summary>
 
----
+`deleteRetiredCollections` in `src/app/retired-collections.js`, which the network start-up runs, deletes both and shows the notice with both parts' lines.
 
-## 6) Similharity Plugin — How One Insert Request Is Embedded
+- **Old lorebook collections**, `vf_lorebook_*`, vectorized before LoreBase (`lorebase-old-collections.js`). Each one's chat and character locks move to the first selection of its book, which its ID names. The notice names the books, says LoreBase writes its own keys and vectors for the entries chosen, and gives the steps to have LoreBase decide a book's entries, ending with Write keys and vectors, which locks the book to the chat.
+- **Collections of sources Vectorize Content doesn't read** (`retired-content-collections.js`): `vf_character_*`, `vf_document_*`, and any other collection whose stored `contentType` names a character card, a document, a web page, a wiki or YouTube (`retiredContentKindOf` in `retired-content-collections-core.js`). The notice counts them, and `validateImportData` refuses an export of one.
 
-Plugin: `../similharity/index.js`, `getVectorsForSource(...)`. One insert request carries N texts; the embedding source decides how they are embedded (T = one embedding call):
+</details>
 
-| Source | How the N texts are embedded | Time for one request |
+## Chat files
+
+A chat file picked as Vectorize Content's Source is read the same way as a live chat, into a `vf_archiveevent_*` collection. Its events have the same shape as a live chat's, and they're searched beside the live collection, by the same ranking.
+
+An archive collection isn't locked to any chat after it's read. To use it in a chat, turn on **Active for this chat** in its Collection Settings, or lock it with **Manage locks**.
+
+## Where each setting sits
+
+A few settings look like they matter for EventBase and barely do, or the other way round. Here's what each one really does.
+
+| Setting | Where | For EventBase? | What it does |
+| --- | --- | --- | --- |
+| **Insert batch size** (`insert_batch_size`, 50) | Core, Embedding | Yes, barely | The most texts per insert request for an API embedding source ([How Similharity embeds 1 insert](#how-similharity-embeds-1-insert)), for every `insertVectorItems` caller: EventBase's run, LoreBase's vectors, Chunk Visualizer saves and collection imports. Local Transformers, Ollama, llama.cpp and KoboldCpp always send 1 text per request, and with Group embedding calls off and no rate limit, every text is its own request. EventBase inserts small batches, 2 to 10 events a window, so it rarely splits one |
+| **Skip visible events** (`deduplication_depth`, 0 is off) | Core | Yes | Read in `eventbase-retrieval.js`. Drops the events whose window falls in the last N messages of the chat, which are in the prompt already |
+| **Keyword scoring** card (Method, BM25 k1 and b, Fusion, RRF K) | Core, Keyword scoring | A1 and A2 only | Standard's controls. On Qdrant, hybrid is always A3, and these do nothing. Method (`keyword_scoring_method`) picks A1 or A2 for the Database Browser's search only, as EventBase uses `eventbase_keyword_scoring_method`. See [Which setting reaches which path](hybrid-backend-comparison.md#which-setting-reaches-which-path) |
+| **Query keyword budget** (`hybrid_keyword_level`) | Core, Keyword scoring | Yes, on Standard | Read only by A1's `scoreResults()` and A2's `hybridSearch()`, so it caps the query keywords EventBase's search scores on Standard. A3 doesn't use it, as its sparse encoder takes the whole query |
+
+## How Similharity embeds 1 insert
+
+1 insert request carries several texts. How long it takes depends on how the plugin sends them to the embedding provider: some providers take a whole batch in 1 call, others get 1 call per text, one after another.
+
+So the same batch can cost about 1 embedding call's time, or 50 of them in a row.
+
+<details>
+<summary>Technical detail</summary>
+
+In the plugin, `getVectorsForSource(...)` in Similharity's `index.js` decides. 1 insert request carries N texts, and T is 1 embedding call:
+
+| Source | How the N texts are embedded | Time for 1 request |
 | --- | --- | --- |
-| `openai`, `openrouter`, `togetherai`, `mistral`, `electronhub` | one batched `/embeddings` call per 100 texts (`getOpenAIBatchVector`) | about T |
-| `custom`, a Custom profile's own server | one batched `/embeddings` call per 32 texts (`openai-style-embedding.js`) | about T |
-| `nomicai`, `cohere` | N single-text calls in parallel (`Promise.all`) | about T, but N calls against the provider's limits |
-| every other source, including `vllm` and the local `transformers` / `ollama` / `llamacpp` / `koboldcpp` | one after another | about N × T |
+| `openai`, `openrouter`, `togetherai`, `mistral`, `electronhub` | 1 batched `/embeddings` call per 100 texts (`getOpenAIBatchVector`) | About T |
+| `custom`, a Custom profile's own server | 1 batched `/embeddings` call per 32 texts (`openai-style-embedding.js`) | About T |
+| `vllm` | 1 batched `/v1/embeddings` call per 32 texts (`vllm-embedding.js`) | About T |
+| `nomicai`, `cohere` | N calls of 1 text, all at once (`Promise.all`) | About T, but N calls against the provider's limits |
+| Every other source, the local `transformers`, `ollama`, `llamacpp` and `koboldcpp` included | One after another | About N × T |
 
-VectFox side (`insertVectorItems` in `src/features/vector-backend/vector-api.js`):
+On VectFox's side (`insertVectorItems` in `src/features/vector-backend/vector-api.js`):
 
-- Local GPU sources (`transformers`, `ollama`, `llamacpp`, `koboldcpp`) always send 1 item per insert request, so the 120s request timeout bounds one embedding and an item that fails to embed fails only its own request. `insert_batch_size` and the embedding API rate limit (`rate_limit_calls` / `rate_limit_interval`) do not apply to them.
-- API sources, `custom` included, send up to `insert_batch_size` items per request while `vector_group_embedding_call` is on (default) or a rate limit is set; otherwise each item is its own request, fired in parallel waves (parallel-split).
-- A grouped `vllm` request therefore costs about N × T inside one request.
+- The local GPU sources, `transformers`, `ollama`, `llamacpp` and `koboldcpp`, always send 1 item per insert request. So the 120 s request timeout bounds 1 embedding, and an item that fails to embed fails only its own request. `insert_batch_size` and the embedding API rate limit (`rate_limit_calls`, `rate_limit_interval`) don't apply to them.
+- API sources, `custom` included, send up to `insert_batch_size` items per request while `vector_group_embedding_call` is on, the default, or a rate limit is set, which it is by default. Otherwise each item is its own request, sent in parallel waves.
 
----
+</details>
 
-## 6.5) EventBase Ingestion — Pipelined Extract / Insert
+## Reading and storing at once
 
-Design: `InternalProject/Vectfox/plans/executed/eventbase-extract-insert-pipeline.md`.
+A run does 2 kinds of work for each batch of windows: the LLM reads them into events, then the events are embedded and stored. Those 2 use different servers, so there's no reason to wait for one before starting the other.
 
-The `runEventBaseIngestion` loop in `src/features/eventbase/eventbase-workflow.js` overlaps extraction and insertion. The extract phase and the insert phase use independent infrastructure (the LLM HTTP lane and the vector-store HTTP lane), so a serial loop — dispatch 8 extracts, await all, await the batched insert, next 8 — would leave each lane idle while the other works.
+It's like a laundromat. While 1 load dries, the next one washes. Waiting for the dryer before you start the next wash just doubles the time.
 
-### How it works
+So the run overlaps them: while batch N is being stored, batch N+1 is already being read. On a 2,382-message chat, that's about 25 minutes instead of 40.
 
-`runEventBaseIngestion` runs a single-slot pipeline coordinator. At any moment, at most one extract batch AND one insert batch are in flight. When batch N's extract resolves, its result is queued; the coordinator immediately fires (a) batch N's insert AND (b) batch N+1's extract in the same iteration tick. They run concurrently. The steady-state cycle is `max(extract_phase, insert_phase)` instead of `extract_phase + insert_phase`.
+<details>
+<summary>How it works</summary>
 
-Three private helpers inside `runEventBaseIngestion` hold the logic — no separate module, no exported API:
+The design is in `InternalProject/Vectfox/plans/executed/eventbase-extract-insert-pipeline.md`.
 
-| Helper | Role |
-|---|---|
-| `_runOneExtractBatch(slice, batchFirstIdx)` | The per-window extract logic (Promise.allSettled on 8 LLM calls), as a function the coordinator calls as a black box. Returns `{ allEvents, hashesToMark, endsExtracted, batchResults, ... }`. |
-| `_insertWithRetry(events, batchFirstIdx)` | Wraps `insertEvents` with up to 3 attempts and exponential-ish backoff (500ms / 1000ms). On exhaustion throws `EventBaseFatalError` with `code: 'insert_failed_max_retries'` carrying Qdrant's error text. UI catch in `src/features/eventbase/content-vectorizer.js::runEventBaseBackfill` surfaces it via `noticePopup`. |
-| `_finalizeBatch(extractResult)` | Calls `_insertWithRetry`, then `markWindowExtracted` + `setVectorizationTip` in that order, then tally + progress updates. The state-mutation order is the "no corrupted state" invariant — we never mark a window as covered before its events are durable in Qdrant. |
+`runEventBaseIngestion` in `src/features/eventbase/eventbase-workflow.js` runs a coordinator with 1 slot each: at any moment, at most 1 read batch AND 1 store batch are in flight. When batch N's read is done, its result is queued, and in the same step the coordinator starts batch N's store AND batch N+1's read, which run at the same time. So a steady cycle takes the longer of the 2 phases, not their sum.
 
-### The coordinator (state machine)
+A batch is as many windows as run at once (`CONCURRENCY`, `min(8, parallelWindows)`): **Windows at once** on Vectorize Content's Chat page for a manual run, 1 to 8, and 3 for auto-sync, which rarely has more than 1 window waiting.
 
-Four state variables: `nextBatchFirstIdx` (cursor), `pendingExtract`, `pendingInsert`, `queuedResult`. Order is load-bearing:
+5 private helpers inside `runEventBaseIngestion` hold the logic, with no separate module and no exported API:
+
+| Helper | What it does |
+| --- | --- |
+| `_runOneExtractBatch(windowsSlice)` | The read of the batch's windows, 1 LLM call each, all at once (`Promise.allSettled`), as a black box the coordinator calls. Gives `{ allEvents, hashesToMark, endsExtracted, batchResults, ... }` |
+| `_insertWithRetry(events, batchFirstIdx)` | `insertEvents` with up to 3 attempts, 5 s then 10 s apart. A configuration error, like a collection holding another vector size, fails the same way every time, so it stops the run at once as an `EventBaseFatalError` with `code: 'invalid_model_config'`, which pauses auto-sync. When the attempts run out it throws one with `code: 'insert_failed_max_retries'`, carrying Qdrant's error text, which the catch in `runEventBaseBackfill` (`src/features/eventbase/content-vectorizer.js`) shows in a `noticePopup` |
+| `_recordUnfinishedWindow(win, wasTimedOut, tally)` | Puts a window that failed or timed out on the unfinished record (`markWindowUnfinished`) and counts it |
+| `_finalizeBatch(extractResult)` | Calls `_insertWithRetry`, then `markWindowExtracted` and `setVectorizationTip` in that order, then replaces the earlier events of the windows read again, and adds up the tally. That order is what keeps the state sound: a window is never marked read before its events are safely in Qdrant |
+| `_updateProgressAfterFinalize(extractResult)` | Draws the progress once a batch is stored, which the coordinator calls |
+
+The coordinator has 4 variables: `nextBatchFirstIdx`, the cursor, `pendingExtract`, `pendingInsert` and `queuedResult`. Their order matters:
 
 ```js
 while (true) {
-    // Dispatch INSERT FIRST so queuedResult clears, then dispatch EXTRACT
-    // against the updated state. The reverse order has queuedResult block
-    // the new extract in the same tick the insert is about to consume it.
-    if (!pendingInsert && queuedResult !== null) { /* start insert */ }
-    if (!pendingExtract && nextBatchFirstIdx < windows.length) { /* start extract */ }
+    // Start the STORE first, so queuedResult clears, then start the READ against the new state.
+    // The other order has queuedResult block the new read in the same step the store is about to take it.
+    if (!pendingInsert && queuedResult !== null) { /* start the store */ }
+    if (!pendingExtract && nextBatchFirstIdx < windows.length) { /* start the read */ }
     if (!pendingExtract && !pendingInsert) break;
 
     const winner = await Promise.race([extractKey, insertKey].filter(Boolean));
-    // extract resolved → set queuedResult
-    // insert resolved → fold tally, fire _updateProgressAfterFinalize
+    // a read finished: set queuedResult
+    // a store finished: add up the tally, run _updateProgressAfterFinalize
 }
 ```
 
-The insert-first ordering is load-bearing: checking whether an extract can start against the pre-iteration `queuedResult` blocks the new extract on the result the insert is about to drain, and the pipeline silently degrades to serial (22-second batches instead of 12).
+Store first is what makes it work. Checking whether a read can start against the `queuedResult` from before the step blocks the new read on the result the store is about to take, and the pipeline quietly turns serial again: 22-second batches instead of 12. A new read still waits while a result is queued, and in serial mode while a store runs. When every window is through, the loop sends the failed ones again, up to 2 more passes ([When a window fails](auto-sync.md#when-a-window-fails)).
 
-### Throughput
+**Speed.** An LLM read takes about 10 to 12 s per window at the median, up to about 22 s at the 99th percentile, and a store about 5 to 8 s. So each store hides under the next read, and a whole run takes about 35% less time than a serial loop. If reads were faster than stores, the stores would set the pace instead. Either way a steady cycle is the longer of the 2 phases.
 
-LLM extract (~10–12s p50, up to ~22s p99 per window) dominates insert (~5–8s), so each insert hides under the next extract and a full run takes about 35% less wall time than a serial loop (about 25 instead of 40 minutes on a 2,382-message chat). If extract were faster than insert the win would be insert-bounded instead; either way the steady-state cycle is the longer of the two phases, not their sum.
+**What it doesn't do, on purpose:**
 
-### What this design deliberately doesn't do
+- **No queue deeper than 1.** 1 slot gets the whole steady gain. A deeper queue would only add memory and make stopping harder, as the slow phase sets the pace whatever the buffer.
+- **No second copy of a slow LLM call.** With perfect overlap, 1 window of 22 s in a batch still holds the batch to 22 s. Racing a duplicate request after a while is the next lever if speed matters more, at the cost of tokens on the slow windows.
+- **No store per window.** That breaks the plugin's embedding batches and runs N times slower, so stores stay grouped per batch.
+- **No change to the data.** The pipeline doesn't touch EventBase's schema, Qdrant's payload or what a search returns.
 
-- **No multi-slot queue.** Single-slot captures the full steady-state win; deeper queue would only add memory pressure and complicate abort. The slow stage always gates throughput regardless of buffer depth.
-- **No speculative re-issue of slow LLM calls.** Even with perfect pipelining, one 22s window in a batch of 8 pins wall time at 22s. That is the next lever if speed matters more: race a duplicate request after a threshold and take whichever returns first, at the cost of tokens on tail windows.
-- **No per-window insert.** Per-window inserts break the Similharity plugin's embedding batching and run N× slower; inserts stay coalesced per batch.
-- **No data shape changes.** The pipeline does not touch the EventBase schema, the Qdrant payload or retrieval semantics.
+**Stopping.** Stop waits for the store in flight to finish, about 6 s, then ends with `progressTracker.complete(false, 'Stopped by user')`. A read in flight is awaited and thrown away, as its events were never stored, and so is a `queuedResult`. The next run reads those windows again from a clean state, since the window record never got them. That's the same rule again: nothing is marked read before it's stored.
 
-### Abort behavior
+**Who runs it.** All 3 callers, auto-sync through `synchronizeChat`, a manual run through `runEventBaseOnOpenChat`, and a chat file's upload, use the same function and get the overlap. They pass different flags (`isAutoSync`, `suppressAutoSyncPopup`, `parallelWindows`, `collectionIdOverride`), and none of those touches the order of reads and stores.
 
-Pressing Stop mid-pipeline waits for the in-flight insert to complete before exiting (~6s latency), then fires `progressTracker.complete(false, 'Stopped by user')`. Any in-flight extract is awaited and discarded (its events were never inserted). Any `queuedResult` is discarded (same reason). On the next run, those windows re-extract from a clean state — the fingerprint cache wasn't updated for them, so dedup correctly identifies them as new. This is the "no corrupted state" invariant in action.
+Key files: `src/features/eventbase/eventbase-workflow.js` for the coordinator and its helpers, `content-vectorizer.js` (`runEventBaseBackfill`) for the `insert_failed_max_retries` popup, and the plan above for the edge cases.
 
-### Compatibility with other code paths
+</details>
 
-The coordinator lives entirely inside `runEventBaseIngestion`. All 3 production callers (auto-sync via `synchronizeChat`, manual backfill via `runEventBaseOnOpenChat`, archive file upload) hit the same helper and get the pipelined behavior — they pass different flags (`isAutoSync`, `suppressAutoSyncPopup`, `parallelWindows`, `collectionIdOverride`). None of those flags interact with the extract/insert ordering.
+## Embedding calls that don't get stuck
 
-### Key files
+3 switches keep a long run going when the embedding provider has a bad day:
 
-- `src/features/eventbase/eventbase-workflow.js` — the coordinator + helpers
-- `src/features/eventbase/content-vectorizer.js::runEventBaseBackfill` — catch branch for the `insert_failed_max_retries` popup
-- `InternalProject/Vectfox/plans/executed/eventbase-extract-insert-pipeline.md` — design, edge-case table, acceptance criteria
+- **Group embedding calls**, on the Core page's Embedding card, sends a whole batch in 1 request. Off, it sends 1 request per text, but only while the embedding rate limit is off too, and that limit is on by default.
+- **Hedge slow calls**, on the same card, sends a call again on a fresh connection when it goes silent for 15 seconds.
+- **Wait for each batch**, on the ChatHistory page, turns off [reading and storing at once](#reading-and-storing-at-once).
 
----
+The hedge is the clever one. It's like waiting for a taxi. When the first one doesn't show after 15 minutes, you call a second one, and you take whichever comes first. A stuck connection usually stays stuck, but a new one goes through right away.
 
-## 6.8) Embedding-Call Resilience — Group / Hedge / Pipelined
+<details>
+<summary>The 3 switches</summary>
 
-Three related features sit inside `insertVectorItems` ([`src/features/vector-backend/vector-api.js`](../../src/features/vector-backend/vector-api.js)) and the EventBase coordinator ([`src/features/eventbase/eventbase-workflow.js`](../../src/features/eventbase/eventbase-workflow.js)). Group and Hedge affect every caller of `insertVectorItems`: EventBase ingestion, Chunk Visualizer saves and collection imports. Wait for each batch affects EventBase ingestion only, since it switches the coordinator. UI lives on the **Core page → Embedding card** (Group + Hedge) and the **ChatHistory page** (Wait for each batch).
+They sit in `insertVectorItems` ([vector-api.js](../../src/features/vector-backend/vector-api.js)) and EventBase's coordinator ([eventbase-workflow.js](../../src/features/eventbase/eventbase-workflow.js)). Group and Hedge reach every caller of `insertVectorItems`: EventBase's run, LoreBase's vectors, Chunk Visualizer saves and collection imports. Wait for each batch reaches only EventBase's run, as it switches the coordinator.
 
-### Defaults
+| Switch | Key | Default | On the wire |
+| --- | --- | --- | --- |
+| Group embedding calls | `vector_group_embedding_call` | On (`true`) | 1 POST per batch |
+| Hedge slow calls | `vector_hedge_after_ms` | On (`15000`) | A copy at 15 s when the first call stalls |
+| Wait for each batch | `eventbase_disable_pipeline` | Off (`false`) | Reads and stores overlap |
 
-| Checkbox | Setting key | Default | Wire shape |
-|---|---|---|---|
-| Group embedding calls | `vector_group_embedding_call` | ☑ **true** | 1 POST per batch |
-| Hedge slow calls | `vector_hedge_after_ms` | ☑ **15000** | Duplicate fires at 15s if primary stalls |
-| Wait for each batch | `eventbase_disable_pipeline` | ☐ **false** | Pipelined extract↔insert overlap |
+**Group is on by default.** The hedge covers stalls on a connection, and 1 batched POST is 1 connection per wave instead of N, a smaller target when the provider's gateway routes by connection. Turning it off, with the rate limit off too, is the rescue when the provider starts failing whole batches with 500s.
 
-Group is on by default: hedge protects against connection-level stalls, and one batched POST is a smaller blast surface (1 connection per wave) than N parallel POSTs (N connections per wave) when the upstream gateway routes by connection. Turning Group off is the one-click rescue if upstream starts returning batch-wide 500s.
+- **On:** every item of a batch goes in 1 POST: Similharity's `/chunks/insert` on Qdrant and on Standard with the plugin, SillyTavern's `/api/vector/insert` on Standard without it. Fewer API calls, less for the hedge to cover, and best on a healthy cloud API. The catch: 1 stuck item holds up the whole batch until the hedge fires.
+- **Off, with no rate limit:** each item gets its own POST, sent in parallel waves of up to 16. A stuck worker upstream blocks only its own item. But it's N times the connections, and on a bursty cloud API that routes by connection, that can make routing stalls worse instead of escaping them.
+- **A rate limit keeps the batches whole,** and sends them one after another either way, as `dynamicRateLimiter` needs the calls in a row. The embedding rate limit is on by default, 60 calls every 60 s (`rate_limit_calls`, `rate_limit_interval`), so on the defaults, turning Group off changes nothing. Local providers skip it too, as they send 1 text at a time already. It's independent of the hedge, see the table below.
 
-### Group embedding calls (`vector_group_embedding_call`)
+**Hedge slow calls,** on at 15,000 ms: when an embedding POST hasn't answered in 15 s, the same request goes out again on a fresh HTTP connection, and the first answer wins. A late loser does no harm, as it writes the same Qdrant point with the same data, the ID coming from the event's hash. It helps gateways with many upstreams, OpenRouter, or SiliconFlow behind the `vllm` slot, get past a stalled route in seconds instead of SillyTavern's 120 s timeout. Off is 0 ms, and the insert goes out with no hedge around it.
 
-**Checked (default):** all items in a batch ship in one POST to ST's `/api/vector/insert`. Cheaper (fewer API calls), a smaller connection surface for hedge to protect, best on healthy cloud APIs. Downside: one stuck item hangs the whole batch until hedge fires.
+- It skips the local GPU sources (`localGpuSources`: Ollama, Transformers, llama.cpp, KoboldCpp) whatever the setting, as a new connection to a single local server routes nowhere new, and hedges every other source. The UI's label says "OpenRouter and vLLM only", but a Custom profile's server is hedged too. The code is what decides.
 
-**Unchecked:** parallel-split — each item gets its own HTTP POST, fired in parallel waves of up to 16. Containment-focused: a stuck upstream worker only blocks that one item. N× the connection surface; on bursty cloud APIs with connection-affinity routing this can amplify routing stalls rather than escape them.
+**Wait for each batch,** off by default, overlaps the reads and stores, about 35% less time when reads take longer than stores, the usual case. On, each batch is embedded before the next is read, which gets slightly more events on a very bursty cloud API, where overlapping can make 1 key fight itself. It reads `settings?.eventbase_disable_pipeline === true` in `runEventBaseIngestion`, so only an explicit `true` turns it serial.
 
-Skipped automatically for local providers (Ollama already uses batch=1) and rate-limited setups (`dynamicRateLimiter` requires serial execution). The setting is independent of hedge — see _Composition_ below.
+</details>
 
-### Hedge slow calls (`vector_hedge_after_ms`)
+<details>
+<summary>Where the hedge fires, and why not on a search</summary>
 
-**Checked (default = 15000ms):** if an embedding POST hasn't returned in 15s, fire a duplicate request on a fresh HTTP connection. Race-first-wins via Promise — whichever finishes first settles the call. Late losers harmlessly upsert the same Qdrant point with identical data (hash-deterministic on event_id). Helps multi-upstream gateways (OpenRouter, SiliconFlow behind the `vllm` slot) recover from connection-level routing stalls in seconds instead of waiting through ST's 120s timeout.
+There's exactly 1 call of `callWithHedge`, inside `insertVectorItems`, the embedding WRITE. Everything that stores goes through it and gets the hedge for free:
 
-**Unchecked = 0ms:** disabled. Insert call goes directly without hedge wrapper.
+| What | Hedged | Path |
+| --- | --- | --- |
+| Vectorize Content, chat to EventBase | Yes | `content-vectorizer.js` > `runEventBaseIngestion` > `insertEvents` > `insertVectorItems` |
+| Auto-sync | Yes | `synchronizeChat` > `runEventBaseIngestion({ isAutoSync: true })` > `insertEvents` > `insertVectorItems` |
+| A search before a reply | No | `queryCollection` > `getQueryVector`, which embeds the query once, with 1 retry on a failure, and every route and fallback reuses that vector |
+| Agent Mode | No | `agentic-retrieval.js` only calls `queryCollection` and `retrieveEvents`. It never stores, so it never meets the hedge |
 
-Gated to skip `localGpuSources` (Ollama / transformers / llama.cpp / KoboldCpp) regardless of the setting — a new connection to a local single-endpoint server wouldn't change routing. UI label intentionally drops the per-provider list to keep the hint short; the runtime gate is the authoritative behavior.
+Auto-sync isn't a path of its own. It's the same `runEventBaseIngestion` > `insertVectorItems` chain as the button, called with `isAutoSync: true`, so a stalled write hurts the same whether the user pressed the button or a message started it.
 
-**Where hedge fires (write path only).** There is exactly ONE `callWithHedge` call site: inside `insertVectorItems` ([vector-api.js:541](../../src/features/vector-backend/vector-api.js#L541)) — the embedding **write** path. Everything that ingests goes through it and inherits hedge for free:
+Why searches aren't hedged:
 
-| Operation | Hedges? | Path |
-|---|---|---|
-| Manual **Vectorize Content** (chat → EventBase) | ✅ | `src/features/eventbase/content-vectorizer.js` → `runEventBaseIngestion` → `insertEvents` → `insertVectorItems` |
-| **Auto-Sync** | ✅ | `synchronizeChat` → `runEventBaseIngestion({ isAutoSync: true })` → `insertEvents` → `insertVectorItems` |
-| **Retrieval / per-turn search** | ❌ | `queryCollection` → `getQueryVector` (embeds the query once, one retry on failure) → every route and fallback reuses that vector. No hedge wrapper anywhere on this path. |
-| **Agent Mode** | ❌ | `agentic-retrieval.js` only calls `queryCollection` / `retrieveEvents` — it never inserts, so it never reaches the hedge. |
+1. **A write meets a stall way more often.** A run sends hundreds of embedding POSTs over minutes, so at least 1 landing on a stuck worker is likely, and 1 stall freezes the whole run until SillyTavern's 120 s timeout. A search embeds 1 or 2 short texts, the last message and the search text, and answers well under 15 s.
+2. **15 s is longer than a healthy search.** The hedge fires only after 15 s of silence, so it would almost never fire on a search. It would be dead weight on the hot path.
+3. **A stalled search costs little. A stalled run costs a lot.** A hung search costs 1 turn with less or no memory, and the next message fixes it. A hung run wastes minutes of a long batch and leaves the user watching a frozen progress bar.
+4. **Only a write is safe to send twice.** A second write is a no-op, as it writes the same point with the same data. A second query isn't harmful, but it buys nothing on a path that's fast already. Agent Mode sends up to 6 searches at once already, so hedging each one would multiply its cost for no gain.
 
-Note that **auto-sync is not a separate path** — it's the same `runEventBaseIngestion → insertVectorItems` chain as the manual button, just invoked with `isAutoSync: true`, so it gets the same protection: a stalled embedding write hurts equally whether the user clicked the button or an ST message event triggered it.
+**The read side's own limit.** A search has a plain timeout per turn instead. The hedge's machinery, 4 attempts over 60 s, its fatal escape, Continue to resume, is built for long write batches and would be too much for 1 read. Every search of a turn runs through `runBoundedRetrieval()` ([bounded-retrieval.js](../../src/features/vector-backend/bounded-retrieval.js)), in `runEventBaseReplyStep()` ([eventbase-reply.js](../../src/features/eventbase/eventbase-reply.js)). That's the step the generation interceptor `vectfox_rearrangeChat` in `src/index.js`, the manifest's `generate_interceptor`, runs beside LoreBase's pick. It bounds the EventBase search (`runEventBaseRetrieval`) and Summarizer Injection.
 
-**Why search and Agent Mode are deliberately NOT hedged:**
+- The reply goes without a search that misses its bound, and that search publishes nothing when it settles: `runBoundedRetrieval()` hands it a bounded run that ends when the bound passes, and both searches check it before they set their block or show a toast of what they found.
+- LoreBase isn't bounded by it. Its pick, and Jev's call on Fast and Cheap [Jev], each have their own 30-second limit (`CALL_TIMEOUT_MS` in [lorebase-reply-core.js](../../src/features/lorebase/lorebase-reply-core.js)), while its search on Fast and Cheap [Jev] has none. Its picks are held for SillyTavern's World Info scan once both halves are done (`prepareLoreBesideRetrieval` in [lorebase-reply.js](../../src/features/lorebase/lorebase-reply.js)).
+- The bound is `retrieval_timeout_ms`, on the Core page under Retrieval, read through `resolveRetrievalTimeoutMs()` ([retrieval-budget.js](../../src/shared/retrieval-budget.js)). Its default, `RETRIEVAL_TIMEOUT_DEFAULT_MS = 15000` ([constants.js](../../src/shared/constants.js)), matches the hedge's 15 s, for 1 "too slow" number. EventBase adds more on top on Qdrant (`retrievalModeExtraBudgetMs`, through `resolveEventBaseRetrievalTimeoutMs()`): Agent Mode's planner timeout and search timeout, or with StoryArc mode on, 3 planner timeouts and 1 search timeout.
+- It's a SOFT timeout, a `Promise.race`. When it runs out, the turn goes on and the message is sent WITHOUT that memory: `runBoundedRetrieval` catches the timeout or the error, logs it, shows a toast, and gives the caller's fallback instead of throwing. The reply step passes none, and it emptied its blocks before the search, so the turn puts in nothing from that source. The `fetch` left behind keeps running until SillyTavern's server timeout ends it, as the read fetches carry no `AbortSignal`. So it's "stop waiting", not "cancel".
+- A stall isn't retried. 1 bounded try is the right trade, as a stalled search costs 1 turn and fixes itself on the next. A query embedding that FAILS, like a provider's 429 "The engine is currently overloaded", is different: it fails fast, so `getQueryVector` ([vector-api.js](../../src/features/vector-backend/vector-api.js)) tries it once more, then fails the search. That's the only retry on EventBase's read side, as the query is embedded once and every route and fallback reuses the vector. LoreBase's search embeds its texts the same way, with the same 1 retry (`searchCollectionsTogether`).
 
-1. **Read vs. write asymmetry in stall exposure.** Ingestion fires hundreds of embedding POSTs over minutes — the probability that *at least one* lands on a stuck upstream worker is high, and a single stall freezes the whole run until ST's ~120s timeout. A retrieval embeds **one** short query and returns in well under the 15s hedge threshold; the exposure window hedge is designed to catch barely exists on the read side.
-2. **The 15s threshold is longer than a healthy query.** Hedge only fires *after* 15s of silence. A normal query-embed + vector search completes in a fraction of that, so in practice hedge would almost never trigger on a search even if it were wired in — it'd be dead weight on the hot path.
-3. **A stalled search fails soft; a stalled ingest fails expensive.** If a retrieval embed genuinely hangs, the cost is one turn with degraded/no memory injection — annoying but self-correcting on the next message. A hung ingest wastes minutes of a long batch run and can leave the user staring at a frozen progress bar. Hedge's value is highest exactly where the blast radius is largest.
-4. **Idempotency only holds for writes.** Hedge's "fire a duplicate, race-first-wins, discard the loser" trick is safe because a duplicate **write** is a no-op (hash-deterministic Qdrant upsert overwrites the same point with identical data). A duplicate **query** isn't harmful, but it also buys nothing — you'd just pay for two embeds to shave time off a path that's already fast (see #2). Agent Mode compounds this: it already fans out 1–4 parallel queries, so adding per-query hedging would multiply planner-stage API cost for no latency win on an already-parallel, already-fast stage.
+Agent Mode's searches run inside the reply step's EventBase bound, and its planner's LLM call has a bound of its own, `AbortSignal.timeout(agentic_retrieval_timeout_ms)` ([agentic-retrieval.js](../../src/features/eventbase/agentic-retrieval.js)). That one IS a real cancel, as it's a fetch Agent Mode's own code makes.
 
-**Read-path timeout.** The read path is hardened with a plain per-turn timeout rather than the hedge race — the hedge machinery (4 attempts over 60s, hedge-fatal escape, Continue-to-resume) is tuned for long write batches and would be overkill for a one-shot read. Every per-turn retrieval runs through `runBoundedRetrieval()` ([`src/features/vector-backend/bounded-retrieval.js`](../../src/features/vector-backend/bounded-retrieval.js)): in `runEventBaseReplyStep()` ([`src/features/eventbase/eventbase-reply.js`](../../src/features/eventbase/eventbase-reply.js)), which the generation interceptor `vectfox_rearrangeChat` in `src/index.js` (the manifest's `generate_interceptor`) runs beside LoreBase's pick and reviews, the EventBase retrieval (`runEventBaseRetrieval`) and the summarizer injection. The reply goes without a retrieval that misses its bound, and that retrieval publishes nothing when it settles: `runBoundedRetrieval()` hands it a bounded run that ends when the bound passes, and both retrievals check it before they set their block or show a toast of what they found. LoreBase's pick and reviews are not bounded by it: each of their calls has its own 30-second limit (`CALL_TIMEOUT_MS` in [`src/features/lorebase/lorebase-reply-core.js`](../../src/features/lorebase/lorebase-reply-core.js)), and their picks are held for SillyTavern's World Info scan once both halves are done (`prepareLoreBesideRetrieval` in [`src/features/lorebase/lorebase-reply.js`](../../src/features/lorebase/lorebase-reply.js)). The budget is the `retrieval_timeout_ms` setting (Core page → Retrieval), read through `resolveRetrievalTimeoutMs()` ([src/shared/retrieval-budget.js](../../src/shared/retrieval-budget.js)); its default, `RETRIEVAL_TIMEOUT_DEFAULT_MS = 15000` ([src/shared/constants.js](../../src/shared/constants.js)), matches the write-side hedge threshold for one consistent "too slow" number. EventBase adds the Agent Mode budget on top (`resolveEventBaseRetrievalTimeoutMs()`).
+With Group on, 1 hedge rescues the whole batch. With Group off, each item is hedged on its own. Both work, and Group on gets more out of each hedge.
 
-It's a **soft** timeout (Promise.race): on expiry the turn proceeds and the message sends WITHOUT that memory source — `runBoundedRetrieval` catches the timeout or error, logs it, toasts the user, and returns the caller's fallback instead of throwing; the reply step passes none, and it emptied its blocks before the search, so the turn injects nothing from that source. The orphaned `fetch` keeps running until ST's server-side timeout reaps it — there is no client `AbortSignal` on the read fetches, so this is a "stop waiting", not a "cancel the request". A stall is not retried: a stalled retrieval fails soft (one turn without memory, self-corrects next message), so a single bounded attempt is the right tradeoff. A query embedding that FAILS (e.g. a provider 429 "The engine is currently overloaded") is different — it fails fast, so `getQueryVector` ([src/features/vector-backend/vector-api.js](../../src/features/vector-backend/vector-api.js)) retries it once, then fails the query. That is the only retry on the read path: the query is embedded once and every route and fallback reuses that vector, so a fallback never re-embeds.
+</details>
 
-Agent Mode is covered by the reply step's EventBase bound (its fan-out `queryCollection` calls run inside it), and additionally bounds its planner LLM call separately via `AbortSignal.timeout(agentic_retrieval_timeout_ms)` ([agentic-retrieval.js](../../src/features/eventbase/agentic-retrieval.js)) — that one IS a hard cancel because it's a fresh fetch the agent code owns directly.
+<details>
+<summary>When every attempt fails</summary>
 
-**Independence from Group setting.** Hedge wraps whatever payload is on the wire — 1 item or 50 items. With Group=ON, one hedge fire rescues the entire batch. With Group=OFF, hedge fires per-item independently. Both work; Group=ON has higher ROI per hedge fire.
+When the race went past its first slot, 15 s, and every attempt failed or hung, `callWithHedge` throws an error with `name === 'HedgeFatalError'` and `isHedgeFatal === true`. `RETRY_CONFIG.shouldRetry` and `_insertWithRetry`, EventBase's outer retry in `eventbase-workflow.js`, both check that flag and don't retry, as more retries would only start another round of hedging against the same stalled provider. The user presses Continue later to resume, and the window record keeps it free of duplicates, with Qdrant writing the same points again.
 
-### Hedge-fatal escape
+2 failures never become fatal, as a fresh connection sent at once can't beat them:
 
-When the race ran past its first slot (15s) and every attempt failed or hung, `callWithHedge` throws an error with `name === 'HedgeFatalError'` and `isHedgeFatal === true`. Both `RETRY_CONFIG.shouldRetry` and `_insertWithRetry` (the outer EventBase retry in `eventbase-workflow.js`) check this flag and skip retrying — more retries would just trigger another round of hedging against the same stalled upstream. User presses Continue button later to resume; the existing window-cache semantics ensure no duplicates on resume thanks to hash-deterministic Qdrant upserts.
+- A **rate limit**, a 429, or "rate limit" or "too many requests" in the error, as Similharity carries a provider's 429 inside a 500, ends the race at once with that error.
+- 4 attempts that **all fail inside the first slot** end it with the last error.
 
-Two failures never become hedge-fatal, as a fresh connection fired at once cannot beat them. A **rate limit** (a 429, or "rate limit" / "too many requests" in the error: Similharity carries an embedding provider's 429 inside a 500) ends the race at once with that error, and four attempts that **all fail within the first slot** end it with the last one. Either way the provider's error reaches the retries, which wait: `RETRY_CONFIG` retries a rate limit, a timeout and the network and 5xx words up to 4 attempts, 5s, 8s and 8s apart, and `_insertWithRetry` runs that 3 times, 5s and 10s apart, before EventBase stops. A rate limit that lasts costs 12 requests over about 80s rather than ending the run in 2s.
+Either way the provider's error reaches the retries, which wait. `RETRY_CONFIG` retries a rate limit, a timeout, and the network words and 502, 503 and 504, up to 4 attempts, 5 s, 8 s and 8 s apart. A bare 500 is retried only when its message holds another of those words. `_insertWithRetry` runs all that 3 times, 5 s and 10 s apart, before EventBase stops. So a rate limit that lasts costs 12 requests over about 80 s, instead of ending the run in 2 s. Neither retries a configuration error, which fails the same way every time.
 
-### Wait for each batch (`eventbase_disable_pipeline`)
+| Layer | With the hedge on |
+| --- | --- |
+| The coordinator, overlapping or serial | A hedge-fatal comes up as fatal, the windows stay unmarked, and the user resumes with Continue |
+| `_insertWithRetry`, the outer retry, in both modes | Retries anything but an `AbortError`, a hedge-fatal and a configuration error, 3 attempts 5 s and 10 s apart. A hedge-fatal escapes its 3 attempts, and a configuration error stops the run at once |
+| `retry` in `src/shared/retry.js`, the inner one | `shouldRetry` is false for a hedge-fatal and a configuration error. Otherwise it retries a `TimeoutError`, a rate limit and the words in `RETRY_CONFIG.shouldRetry`, up to 4 attempts, 5 s, 8 s and 8 s apart |
+| The hedge, `callWithHedge` | The first call at 0, copies at 15 s, 30 s and 45 s, and a failed attempt starts the next at once. A hard stop at 60 s. An `AbortError`, a configuration error and a rate limit end the race at once with that error. Attempts that all fail inside the first slot end it with the last one, not as hedge-fatal |
+| The parallel waves, Group off only | When ANY item's failure has `isHedgeFatal`, the wave's error gets it too, so the outer retry stops instead of spending about 12 minutes a wave on a wave sure to fail again |
+| `insertVectorItems` on the backend, Similharity to SillyTavern to the provider to Qdrant | 1 call per hedge attempt |
 
-**Off (default):** pipelined coordinator. Batch N's insert overlaps batch N+1's extract via a single-slot queue — about 35% less wall time when extract dominates insert (the common case).
+</details>
 
-**On:** serial — each batch finishes embedding before the next batch starts extracting. Slightly higher event yield on very bursty cloud APIs, where pipelining can create per-key contention.
+<details>
+<summary>The Standard backend, which can't take many calls at once</summary>
 
-Read-site semantics: `settings?.eventbase_disable_pipeline === true` (`eventbase-workflow.js:201`). Only an explicit `true` enables serial; missing/false/undefined gives pipelined.
+The Standard backend, SillyTavern's Vectra through the plugin, can't take many HTTP calls at once: the plugin's answers break under load. 12 parallel POSTs with the hedge gave 2.1 MB 500s of cut-off JSON from the plugin (`[similharity] chunks/insert error: SyntaxError: Unexpected non-whitespace character after JSON at position 2140978`), and a broken Vectra index on disk, most likely from HTTP/2 mixing the answers.
 
-### Composition
+So [standard.js](../../src/features/vector-backend/standard.js) folds calls made at once into 1 batched POST, in 2 layers:
 
-| Layer | Behavior with hedge enabled |
-|---|---|
-| Coordinator (EventBase pipelined or serial) | Hedge-fatal bubbles up as a fatal; windows stay unmarked; user resumes via Continue. |
-| Outer `_insertWithRetry` (pipelined mode) | Catches anything except AbortError AND hedge-fatal, 3 attempts 5s and 10s apart. Hedge-fatal escapes the 3-attempt outer retry budget. |
-| Inner `retry` (`src/shared/retry.js`) | `shouldRetry` returns false for hedge-fatal. Otherwise retries on TimeoutError, a rate limit and the keyword set in `RETRY_CONFIG.shouldRetry`, up to 4 attempts 5s, 8s and 8s apart. |
-| Hedge (`callWithHedge`) | Primary at t=0, hedge at t=15s, 30s, 45s; a failed attempt fires the next at once. Hard fatal cutoff at t=60s. AbortError, a configuration error and a rate limit end the race at once with that error; attempts that all fail within the first slot end it with the last one, not hedge-fatal. |
-| Parallel-split wave composite (Group=OFF only) | If ANY individual failure is `isHedgeFatal=true`, the composite Error inherits the flag — outer retry short-circuits instead of burning ~12min/wave on a wave certain to fail again. |
-| Backend `insertVectorItems` (similharity → ST → provider → Qdrant) | One call per hedge invocation. |
+1. **Coalesce.** Single-item calls for the same `collectionId` that arrive within `COALESCE_DELAY_MS`, 5 ms, are merged back into 1 batched POST. That keeps 1 POST per burst on this backend even with Group off. The state is `_pendingCoalesce: Map<collectionId, {items, resolvers, settings, abortSignal, timer}>`.
+2. **Queue.** The batched POSTs go out 1 at a time per collection, through a chain of promises. That handles hedge copies, as a copy 15 s later would race the first call otherwise, callers with several items that skip the coalesce, and any caller that comes later. The state is `_vectraWriteQueues: Map<collectionId, Promise>`.
 
-### Standard-backend safety — coalesce + queue
+Both are keyed by `collectionId`, so different collections still run in parallel, and `insertVectorItems`'s callers never see either. So a Standard user can run all 3 switches at their defaults without hitting the plugin's bug.
 
-The **Standard backend** (ST's Vectra via similharity plugin) cannot tolerate high HTTP concurrency — the plugin's response handling corrupts under concurrent load: 12 simultaneous parallel-split POSTs + hedge produce 2.1 MB truncated-JSON 500s from the plugin (`[similharity] chunks/insert error: SyntaxError: Unexpected non-whitespace character after JSON at position 2140978`) plus on-disk Vectra index corruption, likely from HTTP/2 response-buffer multiplexing.
+</details>
 
-[`src/features/vector-backend/standard.js`](../../src/features/vector-backend/standard.js) absorbs concurrent calls into one batched POST per concurrency window via two layers:
+<details>
+<summary>Key files</summary>
 
-1. **Coalesce** — single-item calls arriving within `COALESCE_DELAY_MS` (5ms) for the same `collectionId` get merged back into one batched POST. This keeps "1 POST per concurrency window" on this backend even when Group=OFF (parallel-split) is active. State: `_pendingCoalesce: Map<collectionId, {items, resolvers, settings, abortSignal, timer}>`.
-2. **Queue** — the resulting batched POSTs serialize per-collection via a Promise chain. Handles hedge duplicates (a 15s-later hedge POST would race the primary if not serialized), multi-item callers that bypass coalesce, and any future concurrent caller. State: `_vectraWriteQueues: Map<collectionId, Promise>`.
+- [vector-api.js](../../src/features/vector-backend/vector-api.js): `callWithHedge`, the `shouldRetry` filter, the `makeProcessBatch` wiring and the `AbortError` short cut
+- [eventbase-workflow.js](../../src/features/eventbase/eventbase-workflow.js): `_insertWithRetry`, which lets a hedge-fatal through, and where `eventbase_disable_pipeline` is read
+- [standard.js](../../src/features/vector-backend/standard.js): the coalesce and the write queue per collection
+- [core-page-markup.js](../../src/features/settings-panel/core-page-markup.js): the Core page's Embedding card, Group and Hedge, wired in [settings-panel.js](../../src/features/settings-panel/settings-panel.js), which also wires the ChatHistory page's Wait for each batch, drawn by [chathistory-page-markup.js](../../src/features/settings-panel/chathistory-page-markup.js)
+- [src/index.js](../../src/index.js): the defaults
+- `InternalProject/Vectfox/plans/executed/embedding-resilience-hedge-and-diagnostics.md`: the design, the failures seen and the acceptance criteria
 
-Both maps key by `collectionId`, so unrelated collections still run in parallel. Coalesce + queue are invisible to `insertVectorItems` callers.
+</details>
 
-So standard-backend users can run all 3 features (Group / Hedge / Pipelined) at their defaults without tripping the plugin bug.
+## Tokenizing any language
 
-### Key files
+The keyword side of the search cuts text into words, at insert and at query time. It doesn't care about the language. A language with spaces is split on its words, and a language without spaces, like Chinese or Japanese, goes through the browser's own word segmenter.
 
-- [`src/features/vector-backend/vector-api.js`](../../src/features/vector-backend/vector-api.js) — `callWithHedge` helper + `shouldRetry` filter + `makeProcessBatch` wiring + AbortError short-circuit
-- [`src/features/eventbase/eventbase-workflow.js`](../../src/features/eventbase/eventbase-workflow.js) `_insertWithRetry` — hedge-fatal short-circuit; `disablePipeline` read-site
-- [`src/features/vector-backend/standard.js`](../../src/features/vector-backend/standard.js) — coalesce + per-collection write queue
-- [`src/features/settings-panel/core-page-markup.js`](../../src/features/settings-panel/core-page-markup.js) — Core page → Embedding card (Group, Hedge), wired in [`settings-panel.js`](../../src/features/settings-panel/settings-panel.js), which also wires the ChatHistory page (Wait for each batch), drawn by [`chathistory-page-markup.js`](../../src/features/settings-panel/chathistory-page-markup.js)
-- [`src/index.js`](../../src/index.js) — defaults
-- `InternalProject/Vectfox/plans/executed/embedding-resilience-hedge-and-diagnostics.md` — design, observed failure modes, acceptance criteria
+Insert and query share 1 set of building blocks, so the 2 can never cut the same text differently.
 
----
+<details>
+<summary>Technical detail</summary>
 
-## 7) Hybrid Search and EventBase
+| Part | What |
+| --- | --- |
+| The shared building blocks | `src/features/keyword-search/script-segmentation.js`: `CJK_SPAN_RE`, `CJK_CHAR_RE`, `KANA_RE`, `LATIN_TOKEN_RE`, `NON_WORD_RE`, `localeForSpan()`, `getSegmenter()` |
+| Insert | `src/features/keyword-search/bm25-scorer.js`: `tokenize()`, which `encodeSparseVector()` in `src/features/vector-backend/sparse-vector-encoder.js` calls |
+| Query | `src/features/keyword-search/query-keyword-extractor.js`: `extractQueryKeywords()` and `isCJKToken()` |
+| Stop words | Picked per mode through `src/features/keyword-search/language-modes.js` (`LANGUAGE_MODES`) and `isStopWord()` in `stop-words.js`. Each CJK tokenizer mode names its `stopLocales`, like `korean` with `['en','ko']`, and only those lists are read. English is always on |
 
-Recency on the EventBase side is the `_recencyBonus` term of the 4-weight re-ranker in [`eventbase-retrieval.js`](../../src/features/eventbase/eventbase-retrieval.js), computed from `source_window_end` and `chatLength`.
+- **Scripts with spaces**, Latin, Cyrillic, Greek, Arabic and so on, are split by Unicode-aware patterns: `LATIN_TOKEN_RE` (`\p{L}...`) for query keywords, `NON_WORD_RE` (`[^\p{L}\p{M}\p{N}_\s]`) for BM25. Accents stay, so `café`, `niño` and `résumé` stay whole.
+- **Scripts without spaces**, CJK Han, Kana, Hangul, Thai, Lao, Myanmar and Khmer, are matched by `CJK_SPAN_RE`, sent to the right `Intl.Segmenter` locale by `localeForSpan()`, and split into pairs of characters when that API isn't there.
+- **Adding a language** is 1 Unicode range in `CJK_SPAN_RE` and `CJK_CHAR_RE`, and 1 `[/range/, 'locale']` line in `SCRIPT_LOCALE_MAP`. Nothing else changes.
+- **Combining marks** (`\p{M}`) stay in `LATIN_TOKEN_RE` and `NON_WORD_RE`, so Indic words, with their matras and virama, and Arabic ones, with their harakat, stay whole instead of falling apart.
 
-### hybrid-search.js — Used indirectly (do not wire directly)
+**Stop words follow the CJK tokenizer dropdown,** not 1 list of everything. `language-modes.js` holds 1 record per mode with its `stopLocales`, and `tokenize()` at insert and `extractQueryKeywords()` at query both filter with `isStopWord(token, stopLocalesForMode(mode))`. A Korean collection reads `['en','ko']` only, never the Chinese list. Traditional and Simplified are told apart only by the `jieba_tw` and `jieba` modes.
 
-**Module:** [`src/features/vector-backend/hybrid-search.js`](../../src/features/vector-backend/hybrid-search.js)
-**Decision:** ✅ EventBase benefits from it — but through `queryCollection()`, not by direct call.
+- **Adding a language's stop list** is an `ITS_STOP_WORDS` array, 1 `xx: ITS_STOP_WORDS` line in `STOP_WORDS_BY_LOCALE` (`stop-words.js`), and 1 record in `LANGUAGE_MODES`. The dropdown, the enum and the choice all come from that array.
+- **A stop list only adds.** A mode whose `stopLocales` name no list just skips the filter, and its text still tokenizes, indexes and searches.
+- **Qdrant collections vectorized under the old single list,** A3 only: their sparse vectors may still hold other languages' stop words, while queries filter per mode, always a subset. The only words that can differ are another language's stop words inside this collection's text, which the different alphabets make rare. It's not a crash or lost data, and dense search isn't affected. Vectorizing again lines it up, and nothing forces it. A1 and A2 work out BM25 at query time, so they aren't affected.
 
-EventBase retrieval (`retrieveEvents()` in `src/features/eventbase/eventbase-retrieval.js`) calls `queryCollection()` directly (via an `ebSettings` shim that pins `keyword_scoring_method` to `eventbase_keyword_scoring_method || 'bm25'`). Inside `queryCollection()`, the A1/A2/A3 routing decides whether to invoke `clientSideHybridSearch()` (A2) or the backend's native hybrid (A3, `backend.hybridQuery()`). On Standard backend, EventBase is always A1 unless `eventbase_keyword_scoring_method` is explicitly set to `'hybrid'`. On Qdrant, A3 (native sparse + server-side RRF) is the **only** hybrid path; `hybrid_native_prefer` (hidden settings.json key, default `true`) switches it to A2 for testing.
+**What's supported.** Officially, CJK and English. Accented Latin (Spanish, French, Vietnamese...), Cyrillic, Greek, Arabic, Thai and others tokenize correctly for BM25, but have no stemmer of their own (Porter is English only, and skipped for CJK) and no stop words beyond English and CJK. They work, they're not tuned.
 
-Do **not** call `hybridSearch()` directly from `eventbase-retrieval.js` or `eventbase-workflow.js`. It operates at the backend/collection layer — returns raw `{ hashes, metadata }` and bypasses `queryCollection()`'s A1/A2/A3 routing, the store schema hydration, and EventBase-specific field population (`score`, `importance`, etc.).
+This is about the keyword side only. Dense search was always language-neutral, as the embedding model does it. `query-keyword-extractor.js` picks the query keywords A1 and A2 score. A3's sparse query vector is `encodeSparseQuery`, which runs `tokenize()` over the whole query in the browser and is sent to the server as `sparseQueryVector`.
 
-### Summary table
+</details>
 
-| Module                                      | Add directly to EventBase? | Reason                                                                                               |
-| ------------------------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------- |
-| [`hybrid-search.js`](../../src/features/vector-backend/hybrid-search.js) | No (used indirectly)       | EventBase inherits A2/A3 hybrid automatically via`queryCollection()`. Direct calls would bypass `queryCollection()`'s routing and the store layer. |
+## Agent Mode
 
----
+Agent Mode is a small planner model that runs beside EventBase's normal search. It reads the recent chat, not the normal search's hits, and writes up to 6 more searches from other angles, which run at once against Qdrant.
 
-## 8) Retrieval Paths — A1 / A2 / A3 Comparison
+It only ever adds. The normal search keeps every seat it won, and the planner's searches add up to 5 events from outside its results. It needs Qdrant, and it doesn't run in StoryArc mode, whose router, thread pick and block cut use the link model instead. [The search](../features/search.md#agent-mode) is the user's side.
 
-Three retrieval paths exist. The path is chosen automatically inside `queryCollection()` based on (a) backend and (b) `keyword_scoring_method`. EventBase and the Query Tester flow through this dispatch, and the Database Browser's search through `queryMultipleCollections()`, which mirrors it.
+<details>
+<summary>The files and the flow</summary>
 
-|                                                                                   | **A1 — BM25 re-rank**                                                                                | **A2 — Client-side hybrid**                                                                          | **A3 — Qdrant native** ⭐                                                                            |
-| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| **When active**                                                                   | Standard backend default; or Qdrant + hidden`hybrid_native_prefer=false` + `keyword_scoring_method=bm25` | Standard backend +`keyword_scoring_method=hybrid`; or Qdrant + hidden `hybrid_native_prefer=false` + `hybrid` | Qdrant backend default — the**only** hybrid path on Qdrant                                           |
-| **Where it runs**                                                                 | Browser JS                                                                                           | Browser JS                                                                                           | Qdrant server                                                                                        |
-| **Candidate set (what BM25 actually scores)**                                     | ANN top-K (`topK × 2`, capped 100)                                                                   | ANN top-K × 3 (capped 100)                                                                           | **Union of dense top-K + sparse top-K** — sparse can surface rare-term docs the dense layer missed   |
-| **Retrieval recall ceiling**                                                      | Vector ANN only                                                                                      | Vector ANN only (slightly wider candidate window)                                                    | **Wider** — sparse retrieval finds docs the dense layer missed                                       |
-| **BM25 IDF source**                                                               | Toggle:`bm25_use_corpus_idf` — `true` (default) uses **full-corpus df values** cached in browser; `false` uses local df over candidate set only | Same toggle as A1                                                                                    | **Always full-corpus** via Qdrant's `modifier: "idf"` (server-side)                                  |
-| **Sparse-vector index**                                                           | None — pure vector ANN                                                                               | None — pure vector ANN                                                                               | Yes —`text_sparse` named vector on every point, built at upsert via FNV-1a-hashed CJK tokens         |
-| **Fusion algorithm**                                                              | Weighted linear:`α·vectorScore + β·BM25_norm` (after `BM25/maxBM25`)                                 | RRF (default,`hybrid_rrf_k`=60) **or** weighted; min-max normalization; +0–8% dual-signal bonus; single-signal penalty (×0.55 / ×0.60) | Qdrant-native RRF via`prefetch: [dense, sparse]`, `fusion: "rrf"`. No bonuses, no penalties, no JS post-processing. |
-| **Network round-trips per query**                                                 | 1 (vector ANN); +1 one-time per session for cold corpus-stats build when toggle ON                   | Same as A1                                                                                           | **1** (single `/points/query`)                                                                       |
-| **Tokenizer**                                                                     | Client-side (Intl.Segmenter / Jieba / Jieba TW / TinySegmenter)                                      | Same                                                                                                 | Client-side at query; locked**per collection** at upsert via sentinel point. Mismatch shows modal and refuses query. |
-| **Knobs that apply**                                                              | `bm25_k1`, `bm25_b`, `bm25_use_corpus_idf`, `hybrid_keyword_level`                                   | Above +`hybrid_fusion_method`, `hybrid_vector_weight`, `hybrid_text_weight`, `hybrid_rrf_k`          | None of the above — Qdrant uses its internal defaults                                                |
-| **Native EventBase rerank (cosine + importance + persist + recency in one call)** | n/a                                                                                                  | n/a                                                                                                  | Available when`eventbase_native_rerank=true` (default) + Qdrant ≥ 1.13                               |
-
-### ⚠️ Standard backend: vectorScore depends on whether Similharity is installed
-
-What `vectorScore` looks like on standard backend depends on whether the **Similharity plugin** is available — see §15 for the plugin-dependency policy. Two paths, two behaviours:
-
-| Path                     | When                                                                                                 | What `vectorScore` looks like                                                                        |
-| ------------------------ | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| **Plugin-enhanced**      | `StandardBackend.pluginAvailable === true` (the common case once the plugin is installed)            | Real cosine values come back via `/api/plugins/similharity/chunks/query`. Scores are usable for A2's fusion math. |
-| **Degraded (no plugin)** | Fresh ST install without the optional plugin, or `pluginAvailable` forced `false` (TEST 009 scenario) | ST's native `/api/vector/query` computes cosine internally but **strips the scores from the response before returning**. VectFox receives only hashes and text — every `vectorScore` is `0.0000`. Hard ST-upstream limitation. |
-
-The path is picked inside `StandardBackend.queryCollection` based on the runtime `pluginAvailable` flag; A1/A2 path selection itself is unchanged.
-
-#### Plugin-enhanced path (the default)
-
-- **A1 (BM25 re-rank)**: re-ranks the plugin-returned candidates via weighted-sum `0.5·vectorScore + 0.5·normalizedBM25` ([applyBM25Scoring](../../src/features/keyword-search/bm25-scorer.js)). The plugin's real cosine values *are* used — this is genuine hybrid scoring, not BM25-only.
-- **A2 (client-side hybrid RRF)**: takes the same real `vectorScore` and BM25 inputs as A1, but fuses them via RRF (default) plus a dual-signal bonus (+0–8%) and single-signal penalty (×0.55 vector-only / ×0.60 text-only) ([reciprocalRankFusion](../../src/features/vector-backend/hybrid-search.js)). A2 outperforms A1 on the plugin-enhanced path because of the RRF + bonus/penalty math — not because the vector signal becomes "real" (it was real under A1 too).
-
-> **What really differs between A1 and A2 on the plugin path:** both use the *same* real `vectorScore` and the *same* BM25 scoring over the *same* candidate set. The only difference is the **fusion algorithm** — A1 = flat weighted-sum 0.5/0.5, A2 = RRF with dual-signal bonus / single-signal penalty.
-
-#### Degraded path (no plugin)
-
-Every `vectorScore` is 0 here. Both A1 and A2 still work, but they degrade differently:
-
-- **Effect on A1 (BM25 re-rank):** On the degraded path `vectorScore` is 0 (ST strips it), so A1's `0.5·vectorScore + 0.5·normalizedBM25` collapses to `0.5·normalizedBM25` — effectively BM25-only by *arithmetic accident*, not by design. ST's internal similarity still controls *which* candidates come back; A1 just can't use the scores ST stripped, and re-orders the candidate set by BM25.
-- **Effect on A2 (client-side hybrid RRF):** A2 cannot use `vectorScore` for fusion (it's always 0), so it falls back to using ST's **rank ordering** as the vector signal instead — via the RRF formula `1 / (k + vectorRank)`. This means:
-    - A result that ST placed at rank 1 gets a small RRF boost even with no BM25 match.
-    - A result with a BM25 match but weak vector rank gets a small RRF penalty compared to A1.
-    - Results with no BM25 match AND weak vector rank score only `rrfRankFactor × 0.25` (very low).
-    - Text-only matches (BM25 > 0, vectorScore = 0) are penalized by a ×0.60 multiplier in hybrid-search.js.
-
-**Practical difference between A1 and A2 — degraded path only:**
-
-|                               | A1 (BM25 re-rank)   | A2 (client-side RRF)                                      |
-| ----------------------------- | ------------------- | --------------------------------------------------------- |
-| Uses ST's similarity ordering | ❌ — discarded      | ✅ — used as`vectorRank` in RRF                           |
-| Uses BM25 scores              | ✅ — primary signal | ✅ — secondary signal, penalized ×0.60 if no vector match |
-| Penalty on BM25 matches       | None                | ×0.60 (text-only path)                                    |
-| Results with zero BM25 match  | Score = 0, dropped  | Score =`0.25 × rrfRankFactor` — may still appear          |
-| Predictability                | High                | Lower — rank-based fusion is noisy without real scores    |
-
-**When does the A1/A2 difference matter on the degraded path?**
-
-- **Semantic queries (no keyword overlap):** A1 scores everything 0 — results fall back to arbitrary ordering. A2 uses ST's `vectorRank` as a fallback signal via RRF, preserving ST's internal semantic ordering even without scores. A2 degrades more gracefully here.
-- **Keyword queries (BM25 matches exist):** Both paths rank primarily by BM25. A2 adds `vectorRank` as a secondary tie-breaker for results with equal BM25 scores. The ×0.60 penalty is applied uniformly to all results and does not change their relative order — it only affects absolute score values.
-- **Score threshold sensitivity:** The ×0.60 penalty lowers all A2 absolute scores, and the Database Browser's search applies its threshold to them (`queryMultipleCollections`), so A2 may filter out results that A1 would keep. The events a reply retrieves are not affected: `eventbase_score_threshold` reads similarity only, never these fused scores.
-
-#### Recommendation (consolidated)
-
-| User's setup                             | Best path                            | Why                                                                                                  |
-| ---------------------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| **Standard + plugin installed** (common) | A2 (Hybrid)                          | Same real `vectorScore` + BM25 inputs as A1, but RRF with dual-signal bonus / single-signal penalty handles imbalanced signals better than A1's flat 0.5/0.5 weighted-sum. |
-| **Standard + no plugin** (degraded)      | A2 (Hybrid) is still slightly better | A2 uses ST's rank ordering as a fallback signal; A1 ignores it entirely. The plugin-vs-no-plugin gap is much larger than the A1-vs-A2 gap here. |
-| **Qdrant**                               | A3 (native sparse + server-side RRF) | The only hybrid path on Qdrant; full corpus IDF, sparse vector retrieval, no rank-based fallbacks.   |
-
-A1 still has one use case on either standard path: simpler, more predictable scoring for debugging threshold behaviour or isolating the BM25 signal.
-
-### ⚠️ "Corpus-wide IDF" is NOT "Corpus-wide search"
-
-The `bm25_use_corpus_idf` toggle is the source of the most common misconception. It is worth being explicit:
-
-| Question                                                                   | Answer                                                                                               |
-| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Does ON make BM25 score all chunks in the collection?                      | **No.** BM25 still only scores the ANN top-K candidates the vector layer surfaced.                   |
-| What does ON actually change?                                              | The**IDF weights** used for the per-query terms. With ON, IDF is computed from corpus-wide df values (e.g. `df(還債)=5 / N=1394`). With OFF, df is recomputed per query against just the local candidate set (e.g. `df(還債)=3 / N=40`) — which biases IDF toward zero whenever the candidates already share the term. |
-| How can a doc that doesn't appear in the ANN top-K still affect the score? | It can't be a result. It can only contribute to global df values, which feed into the per-term IDF weights of docs that*are* in the candidate set. |
-| What if I want true full-corpus retrieval (find docs that vector missed)?  | Use**A3 (Qdrant)**. Only that path stores a sparse-vector index over every chunk and can match by term across the full collection. The standard backend has no inverted/sparse index. |
-
-So `bm25_use_corpus_idf` should be read as: *"Use corpus df values when computing IDF weights for the candidates BM25 is already scoring."* The toggle improves **scoring quality** within the existing recall window; it does **not** widen the recall window.
-
-#### Cost and lifecycle of the corpus-stats cache
-
-Implemented in [src/features/vector-backend/corpus-stats.js](../../src/features/vector-backend/corpus-stats.js). When the toggle is ON:
-
-| Aspect                                                                   | Detail                                                                                               |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| Build trigger                                                            | Lazy — first call to`getCorpusStats(collectionId)` per session per collection. Subsequent calls hit a hot Map. |
-| Build cost (measured, 1394 chunks Traditional Chinese on Intl.Segmenter) | 674 ms total: fetch=407 ms, parse=57 ms, tokenize+df=210 ms. Logged as`[CorpusStats] Built for ...` with full breakdown. |
-| Sustained memory                                                         | ~400 KB per collection:`{ totalDocs, documentFrequencies: Map<term, df>, avgDocLength, builtAt }`. Chunk texts are **not** retained — only the derived statistics. |
-| Auto-invalidation                                                        | Fires on`insertVectorItems` / `deleteVectorItems` / `purgeVectorIndex` (vector-api.js) and `insertChunksWithVectors` (collection-export.js import path). Lazy rebuild on next query. |
-| Manual clear (force-rebuild for testing)                                 | `(await import('/scripts/extensions/third-party/VectFox/src/features/vector-backend/corpus-stats.js')).clearCorpusStatsCache()` |
-| Failure mode                                                             | Best-effort. Module-load or fetch failure logs a warning and falls back to local-IDF BM25 for that query — never discards the underlying vector results. |
-
-#### Why default ON
-
-For typical 1-2k-chunk collections, cold build is sub-second and main-thread freeze is under 300 ms — imperceptible. Steady-state cost is one Map lookup per query token. The ranking benefit is small when EventBase's importance/persist post-rank dominates the score, but the cost is small enough that "default ON" is the right call. Users with very large collections (>10k chunks) where the build starts to bite can flip it off; the scaling threshold and mitigation options (yield-in-loop / Web Worker / server-side df) are noted in the corpus-stats.js header.
-
-### Path selection (decision tree)
+| File | What it does |
+| --- | --- |
+| [prompts-i18n.js](../../src/features/eventbase/prompts-i18n.js) | The planner's system prompt per language mode (`_PLANNER_PROMPTS`, read through `getAgenticPlannerPrompt(mode)`), and its user message (`buildPlannerUserMessage`: the recent chat and the current message) |
+| [agentic-retrieval.js](../../src/features/eventbase/agentic-retrieval.js) | `retrieveEventsForTurn(params)`, the search's 1 entry point, which picks a turn's path: StoryArc mode, Agent Mode or the plain search. Runs the planner beside the normal search and sends out its searches. `_resolveAgenticLLMConfig()` takes what the planner inherits from the `chat_*` fields |
+| [planner-seats-core.js](../../src/features/eventbase/planner-seats-core.js) | `seatPlannerHits`, the pure rule for the seats the planner's searches add |
+| [eventbase-workflow.js](../../src/features/eventbase/eventbase-workflow.js) | Calls `retrieveEventsForTurn` on every turn |
+| [agentmode-page-markup.js](../../src/features/settings-panel/agentmode-page-markup.js) | The AgentMode page's cards: Agent Mode (the switch, searches per reply, chat turns read), Planner model (provider and model inheritance, URL, keys, token cap) and Timeouts. [settings-panel.js](../../src/features/settings-panel/settings-panel.js) wires them |
 
 ```
-backend == 'qdrant' ?
-  ├─ yes → hybrid_native_prefer !== false (default true) ?
-  │         ├─ yes → A3
-  │         └─ no  → keyword_scoring_method == 'hybrid' ? A2 : A1
-  └─ no (standard/vectra) → keyword_scoring_method == 'hybrid' ? A2 : A1
+retrieveEventsForTurn(params)
+ ├─ StoryArc mode on > router, recipe, or the plain search. No planner
+ ├─ Agent Mode off, or not Qdrant > the plain search
+ └─ _retrieveWithPlanner(params)
+      ├─ retrieveEvents(params)                     (the normal search, as it is)
+      ├─ _searchPlannedQueries(params), beside it
+      │    LLM input: the last N turns and the current user message
+      │    LLM output: { queries: string[], rationale: string }
+      │    Promise.all of queryCollection per (collection × planner query)
+      └─ seatPlannerHits(...)                       (up to 5 events from outside the normal search's pool)
 ```
 
-EventBase overrides `keyword_scoring_method` with `eventbase_keyword_scoring_method` (default `'bm25'`) before dispatch, so for EventBase on Standard backend the default is **A1**, not A2.
+The result is the normal search's events, then the added ones, with no second ranking. An added event passes the same minimum importance, context filter and duplicate rule as the normal search's.
 
-### Settings reference (consolidated)
+</details>
 
-| Setting                                                                     | Default                   | Affects                                                        | Notes                                                                                                |
-| --------------------------------------------------------------------------- | ------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `keyword_scoring_method` (`bm25` / `hybrid`)                                | `hybrid`                  | The Database Browser's search: A1/A2 selector on Standard backend | Not read by EventBase, which uses `eventbase_keyword_scoring_method`.                                |
-| `eventbase_keyword_scoring_method`                                          | `bm25`                    | EventBase A1/A2 selector on Standard backend                   | Internal key, not exposed in UI. Override via`extension_settings.vectfox` in console.                |
-| `hybrid_native_prefer`                                                      | `true`                    | A3 vs A1/A2 on Qdrant                                          | Hidden — not in UI. JSON-only. Flip to`false` to force client-side path on Qdrant for A/B testing.   |
-| `bm25_k1`, `bm25_b`                                                         | 1.5 / 0.75                | A1 and A2 (client-side BM25 internals)                         | BM25+ TF saturation and length normalization. A3 uses Qdrant's internal defaults (these knobs don't reach the server). |
-| `bm25_use_corpus_idf`                                                       | **`true`**                | A1 and A2 IDF source                                           | See "Corpus-wide IDF ≠ Corpus-wide search" above. Lazily fetches and caches`{N, df}` map for the entire collection. ~700 ms cold build, ~400 KB sustained. Auto-invalidates on writes. |
-| `hybrid_keyword_level` (`minimal` / `balance` / `maximum`)                  | `balance`                 | A1 **and** A2 query keyword budget (30/50/70 tokens)           | Both A1 and A2 call `extractQueryKeywords(query, maxKeywords)` with the same `RETRIEVAL_KEYWORD_LEVELS[level]` budget. A3 unaffected (Qdrant's sparse encoder tokenizes the full query server-side). |
-| `hybrid_fusion_method` (`rrf` / `weighted`)                                 | `rrf`                     | A2 fusion algorithm                                            | A1 always uses weighted linear. A3 always uses Qdrant-native RRF (this setting doesn't reach the server). |
-| `hybrid_vector_weight`, `hybrid_text_weight`                                | 0.5 / 0.5                 | A2 weighted mode only                                          | Used only when`hybrid_fusion_method = 'weighted'` on Standard backend.                               |
-| `hybrid_rrf_k`                                                              | 60                        | A2 RRF mode only                                               | Qdrant uses its own internal default for A3; this knob doesn't reach the server.                     |
-| `cjk_tokenizer_mode` (`intl` / `jieba` / `jieba_tw` / `tiny_segmenter`)     | `intl`                    | A3 (locked per Qdrant collection at upsert via sentinel point) | Mismatch between current setting and the collection's locked tokenizer triggers a modal and refuses the query. On A1/A2 the tokenizer is also used but not locked — changing it just means inconsistent tokenization until re-vectorize. |
-| `deduplication_depth`                                                       | 0 (disabled)              | All three paths                                                | EventBase context-window dedup: suppress events whose source window falls within the last N messages. Same JS path post-retrieval. |
-| `eventbase_retrieval_top_k`                                                 | 10                        | All three paths                                                | Final number of events injected, plus up to 5 that Agent Mode adds; a StoryArc block keeps its own count. Internal overfetch is`top_k × 2 × 2 = 40` for A1 (`getOverfetchAmount` in bm25-scorer.js). |
-| `eventbase_retrieval_min_importance`                                        | 1                         | All three paths                                                | Drops events below this importance threshold after retrieval.                                        |
-| `eventbase_score_threshold`                                                 | 0                         | All three paths                                                | ChatHistory page → EventBase retrieval → Similarity threshold, used by every event search (`eventSearchSettings` in `eventbase-search.js`). Standard applies it inside its query; on Qdrant VectFox drops the hits below it. The new-event link pass searches with 0. |
-| `eventbase_rerank_w_cosine` / `_w_importance` / `_w_persist` / `_w_recency` | 0.55 / 0.20 / 0.15 / 0.10 | All three paths (formula coefficients)                         | A3 with`eventbase_native_rerank=true` applies them server-side via Qdrant formula; A1/A2 apply them in JS in `eventbase-retrieval.js`. |
-| `eventbase_native_rerank`                                                   | `true`                    | A3 only                                                        | Pushes the 4-weight formula into the same Qdrant`/points/query` call. Requires Qdrant ≥ 1.13. Set `false` to fall back to JS post-processing. |
-| `eventbase_compare_rerank`                                                  | `false`                   | A3 only                                                        | When ON alongside`eventbase_native_rerank`, runs the JS formula path in parallel for every query and logs `overlap@K` + Spearman ρ. Pure observability, doesn't change the injected events. |
-| `eventbase_compare_rerank_verbose`                                          | `false`                   | A3 only                                                        | When both compare settings are ON, emits per-event score rows. Very noisy — development only.        |
+<details>
+<summary>The settings</summary>
 
-### Native Formula Rerank (A3 + Qdrant ≥ 1.13)
+All in `src/index.js`'s defaults:
 
-When `eventbase_native_rerank = true`, `_runOneLiveQuery()` in
-[src/features/eventbase/eventbase-retrieval.js](../../src/features/eventbase/eventbase-retrieval.js) calls
-`backend.hybridQueryWithRerank()` instead of `backend.hybridQuery()`. This
-issues a single Qdrant `/points/query` with the four-weight formula baked in:
+```js
+agentic_retrieval_enabled                false       // the switch
+agent_provider                           ''          // '' is Same as EventBase model: chat_provider and chat_vllm_url, or its profile
+agent_connection_profile_id              ''          // the SillyTavern connection profile, read only while agent_provider is 'connection_profile'
+agent_model                              ''          // '' is chat_model, whichever provider runs the planner
+agent_vllm_url                           ''          // read only while agent_provider is 'vllm' ('' is chat_vllm_url)
+agentic_retrieval_chat_depth             3           // past chat turns sent to the planner (slider 1 to 10)
+agentic_retrieval_max_queries            6           // the most searches the planner writes (slider 1 to 6)
+agentic_retrieval_timeout_ms             30000       // the planner's LLM call
+agentic_retrieval_query_timeout_ms       10000       // each search, a straggler is dropped
+agentic_retrieval_max_tokens             2000        // the planner's output token cap
+```
 
-```json
+- **Keys are SillyTavern's own secrets.** Manual OpenRouter and vLLM send the active key of `SECRET_KEYS.OPENROUTER`, or of `CUSTOM` or `VLLM` for vLLM, and a connection profile sends the key it names, which SillyTavern adds on its server ([connection-profiles.js](../../src/sillytavern/connection-profiles.js)). VectFox has no key settings.
+- Both timeouts run inside the EventBase search's bound and are added to it.
+- **Inheritance is 1 rule,** `resolveInheritedConnection` in [inherited-connection.js](../../src/features/llm-provider/inherited-connection.js), and Agent Mode is the one model that inherits. Same as EventBase model takes the EventBase model's provider and Base URL, or its profile. A blank model takes its model on any provider. The page's own Base URL counts only while the page picks vLLM itself. While the EventBase model runs on a profile, its hidden Model and Base URL are never read, so a blank box fails with a reason. `_resolveAgenticLLMConfig(settings)` is its 1 caller for the planner.
+- Each LLM model's Profile dropdown, Jev's included, opens on **Disabled**, which can be picked and stores an empty profile ID: the state with no profile chosen, which each model's check already refuses (`profileSelectOptions` with `pickableEmptyText` in [connection-rows-core.js](../../src/features/settings-panel/connection-rows-core.js)). Embedding's opens on **Choose a profile**, which can't be picked.
+
+</details>
+
+<details>
+<summary>The log, the failures and the debug fields</summary>
+
+Its lines go through `log.domain('agent', level, ...)` with the `[VectFox-Agentic]` prefix, so they're easy to grep and apart from `[EventBase]` and `[Qdrant]`. Steps 1, 2, 4, 10 and 11 log at `lifecycle`, the rest at `verbose`, and step 3's snippets and step 9's lines per search at `trace`. Each round logs, in order:
+
+1. `mode=ON  trigger=user_message_len=<N>`, with 2 spaces after `ON`
+2. `Chat turns read: <depth>`
+3. `Narrative context preview`: a snippet of about 50 words per turn, what the planner really sees, as many as `agentic_retrieval_chat_depth`
+4. `LLM prompt size: system+user approx <T> tokens (<a>+<b> chars)`: the size only, not the prompt. The fixed system prompt is in `prompts-i18n.js`, and step 3 shows the part that changes
+5. `LLM call complete: <ms>ms`, with the prompt, completion and total tokens when the provider gives them
+6. `Planner output:` and the LLM's whole JSON answer, its searches and rationale
+7. `Qdrant fanout: <N> queries × <M> collection(s) = <X> parallel calls`
+8. `Qdrant fanout complete: <ms>ms`
+9. `Per-query hits:`, 1 line per search and collection, with its top score
+10. `Final: <pre> pre-search seats + <added> added from <hits> planner hits`
+11. `Total wall-clock: <ms>ms (LLM=<ms>ms, fanout=<ms>ms)`
+
+The times: the LLM call around `generationRateLimiter.execute`, so the wait for the generation rate limit counts in it, the searches around their `Promise.all`, and the total from the start of `_retrieveWithPlanner` until its seats are chosen, the normal search included. The embedding inside each `queryCollection` isn't timed on its own.
+
+Every failure falls back to the normal search:
+
+| Failure | What happens |
+| --- | --- |
+| `agentic_retrieval_enabled = false` | No planner, the same as the plain search |
+| `vector_backend !== 'qdrant'` | No planner and no log line. A sticky warning titled `VectFox — Agent Mode not running` says it needs Qdrant, once a page load (`notifySetupIncomplete`), and the plain search runs |
+| No model, OpenRouter key or vLLM URL (a vLLM key is optional), an unknown provider, or a profile it can't use | Skipped, warning `mode=SKIPPED reason=<the problem>`: `missing_model`, `missing_openrouter_api_key`, `missing_vllm_url`, `unknown_provider_<name>`, or the profile's problem in a sentence. The same sticky warning says what to fix |
+| The planner's LLM call throws, times out or answers bad JSON | A warning, and the normal search alone |
+| The planner gives 0 valid searches, after `_validateAndTrimQueries` | Logged, and the normal search alone |
+| 1 of the N searches fails or passes `agentic_retrieval_query_timeout_ms` | That search adds `[]`, with a warning, and the others still seat |
+| Every search fails | No seats added, and the normal search's events stay |
+| `liveCollectionIds` is empty | No searches, and the normal search alone |
+
+**The rule:** Agent Mode must NEVER give a worse result than the plain search. `retrieveEventsForTurn` is built so that on any failure it gives the events `retrieveEvents` would have. Its `debug` object then gains `failedSearchCount` and `searchFailureMessage`, and the turn shows the toast that its memory search failed. An invalid model shows the sticky invalid-model popup instead.
+
+When it runs, the `debug` object it gives back gains these, for benchmarks and diagnostics:
+
+```js
 {
-  "prefetch": [
-    { "query": "<denseVector>", "limit": "<prefetchLimit>" },
-    { "query": "<sparseVector>", "using": "text_sparse", "limit": "<prefetchLimit>" }
-  ],
-  "query": {
-    "formula": {
-      "sum": [
-        { "mult": [0.55, { "mult": [1.0, "$score"] }] },
-        { "mult": [0.20, { "div": { "left": "importance", "right": 10 } }] },
-        { "mult": [0.15, { "key": "should_persist", "match": { "value": true } }] },
-        { "mult": [0.10, { "exp_decay": { "x": "source_window_end", "target": "<chatLength>", "scale": "<halfLife>", "midpoint": 0.5 } }] }
-      ]
-    }
-  },
-  "filter": { "must_not": [{ "key": "type", "match": { "value": "_vectfox_meta" } }] },
-  "limit": "<topK>"
+  agenticMode: true,
+  agenticQueries: string[],     // the planner's searches that ran, after the check
+  agenticRationale: string,     // the planner's 1-sentence rationale
+  agenticLLMMs: number,
+  agenticFanoutMs: number,
+  agenticTotalMs: number,
+  agenticHitCount: number,      // hits across the planner's searches, before the seats
+  agenticAddedSeats: number,    // events added beside the normal search's
 }
 ```
 
-`$score` is Qdrant's RRF fusion score (peaks at 1.0 when k=1 internally).
-The prefetch pool is `prefetchLimit` events (`topK × 4`), giving the
-formula access to a wider candidate set than the plain RRF top-K — this lets
-high-importance/high-recency events that ranked outside the top-K in plain RRF
-still surface in the final result.
+</details>
 
-**What stays client-side even with native rerank:**
+## The Similharity plugin
 
-- **Anchor boost** — multi-token phrase substring match (e.g. `還債的經過`)
-  requires JS; Qdrant tokenizes terms individually and any-of matching would
-  miss phrases.
-- **Pairwise deduplication** — content-hash overlap across events.
-- **Cross-collection merge** — `Promise.all` per collection, concat-dedup-trim.
-- **Similarity threshold** — the formula score holds no similarity, so while
-  `eventbase_score_threshold` is above 0 a plain dense search of the same query,
-  `prefetchLimit` wide, runs beside the re-rank and gives each event its
-  similarity; events below the threshold are dropped
-  (`keepRerankedEventsAtThreshold` in `eventbase-search.js`). An event outside
-  that search matched by keywords alone and is dropped too.
+Similharity is VectFox's server plugin. On Qdrant it's required, as every insert, search and listing goes through it. On Standard it's an upgrade: Standard has to work fully without it, and with it gets the keywords, importance and real scores the plugin stores and gives back.
 
-**Version requirement:** Qdrant ≥ 1.13 for `formula` query support. If the
-request fails with a Qdrant error, check the server version and set
-`eventbase_native_rerank = false` to fall back to the JS path.
+<details>
+<summary>The version check</summary>
 
----
+VectFox warns when the installed plugin is older than it needs. The code is `checkSimilharityVersion()` in `src/app/network-startup.js`, which the network start-up runs:
 
-## 9) Retrieval Tokenization — Language-Neutral
+- The floor is `similharity_minimum_version` in VectFox's `manifest.json`, its 1 place. It's a floor, not an exact match (`isSimilharityVersionBehind` in `src/shared/similharity-plugin.js`), so a newer plugin passes. Raise it only when VectFox needs a newer plugin feature.
+- The installed version comes from the `/health` probe `checkPluginAvailable()` already made (`similharityStanding()`), so every plugin build reports one, at no extra request.
+- Below the floor, or with no version, it logs a `log.warn(...)` and shows a `toastr.warning` telling the user to restart SillyTavern so it updates the plugin, or to install it again with git when it came from a ZIP. It's a soft warning, and start-up carries on. Embedding on a llama.cpp, KoboldCPP or Custom profile is the exception: below the floor it stops before any request, see the rule below.
+- No plugin installed says nothing, since that's a supported setup, except for embedding on those 3 kinds of profile.
 
-VectFox's **retrieval** path (BM25 sparse vectors + query keyword extraction) is language-neutral. Two scripts share one set of primitives so the ingest path and the query path can never drift:
+To find it, grep `similharity_minimum_version`.
 
-| Item              | Value                                                                                                |
-| ----------------- | ---------------------------------------------------------------------------------------------------- |
-| Shared primitives | `src/features/keyword-search/script-segmentation.js` — `CJK_SPAN_RE`, `CJK_CHAR_RE`, `KANA_RE`, `LATIN_TOKEN_RE`, `NON_WORD_RE`, `localeForSpan()`, `getSegmenter()` |
-| Ingest path       | `src/features/keyword-search/bm25-scorer.js` → `tokenize()` / `encodeSparseVector()` (imports the shared module)            |
-| Query path        | `src/features/keyword-search/query-keyword-extractor.js` → `extractQueryKeywords()`, `isCJKToken()` (imports the shared module) |
-| Stop-word source  | Per-mode selection via `src/features/keyword-search/language-modes.js` (`LANGUAGE_MODES`) + `isStopWord()` in `./stop-words.js`. Each CJK-tokenizer mode declares its `stopLocales` (e.g. `korean`→`['en','ko']`); only those locale lists are consulted. English is the always-on baseline. |
+</details>
 
-### How language neutrality works
+<details>
+<summary>Built for 1 user on 1 machine</summary>
 
-- **Space-separated scripts** (Latin, Cyrillic, Greek, Arabic, …) tokenize via Unicode-aware matchers: `LATIN_TOKEN_RE` (`\p{L}…`) for query keywords, `NON_WORD_RE` (`[^\p{L}\p{N}_\s]`) for BM25. Accents survive (`café`, `niño`, `résumé` stay whole).
-- **Space-less scripts** (CJK Han, Kana, Hangul, Thai, Lao, Myanmar, Khmer) are matched by `CJK_SPAN_RE`, routed to the right `Intl.Segmenter` locale by `localeForSpan()`, and fall back to bigrams when the API is unavailable.
-- **Adding a language** = one Unicode range in `CJK_SPAN_RE`/`CJK_CHAR_RE` + one `[/range/, 'locale']` entry in `SCRIPT_LOCALE_MAP`. Nothing else changes.
-- **Combining marks** (`\p{M}`) are preserved by `LATIN_TOKEN_RE`/`NON_WORD_RE`, so Indic (matras/virama) and Arabic (harakat) words tokenize as whole units instead of broken fragments.
+VectFox with Similharity is built for 1 person's SillyTavern, on their own machine or private LAN. It's NOT built for the open internet, for several users who don't trust each other sharing 1 SillyTavern, or for hostile input. That's on purpose.
 
-### Per-mode stop-word selection
+1 thing a reviewer might flag, and how I think about it: there's no SSRF guard on the plugin's embedding routes. Routes like `getVectorsForSource` take the URLs the user set (`apiUrl`, `ollama_url`, `vllm_url`) and fetch them on the server, with no list of allowed hosts. Those URLs are meant to be `127.0.0.1` or LAN addresses, for a self-hosted embedding server. A list of allowed hosts would either break that, or only look like security at the plugin, as anyone on the same LAN who can reach Qdrant's port already has the same read and write access whatever the plugin does.
 
-Stop-word filtering is **driven by the CJK tokenizer dropdown**, not a single global union. `src/features/keyword-search/language-modes.js` holds one record per mode with a `stopLocales` array; `tokenize()` (ingest) and `extractQueryKeywords()` (query) both filter via `isStopWord(token, stopLocalesForMode(mode))`. A Korean collection consults `['en','ko']` only, never the Chinese list. Traditional vs Simplified is disambiguated purely by the `jieba_tw`/`jieba` mode split.
+The bigger picture is that this whole project is for personal use, not for many users. Even Qdrant's open-source build ships without users and passwords by default, and doing several users properly takes role-based access control, which is way overkill for someone who just wants a SillyTavern memory on their PC or closed LAN. Requiring it would defeat the whole "runs out of the box for personal use" point. A setup that can't trust everyone on its network needs that access control AND a list of allowed hosts in the plugin, neither alone is enough, and I'm aiming at the simpler case on purpose.
 
-- **Adding a language's stop list** = add `ITS_STOP_WORDS` array + one `xx: ITS_STOP_WORDS` line in `STOP_WORDS_BY_LOCALE` (`stop-words.js`) + one record in `LANGUAGE_MODES`. The dropdown, enum, and selection all derive from that array — no other edits.
-- **A stop list is additive, never required** — a mode whose `stopLocales` reference no installed list just skips the filter; text still tokenizes/indexes/searches.
-- **Qdrant collections vectorized under one union stop list (A3 only):** their sparse vectors may still hold other languages' stop words, while queries filter per mode (always a subset). The only tokens that can drift are another language's stop words inside this collection's text — a coincidence given character-set separation. Not a crash, not data loss, dense search unaffected; re-vectorizing aligns it, and nothing forces it. A1/A2 (standard) recompute BM25 at query time, so they are unaffected.
+If you do run SillyTavern for several people, know VectFox's limits. SillyTavern itself keeps each user's data apart with `enableUserAccounts = true` (a folder per user, `vectors/` included, passwords, SSO). But Qdrant has no users by default, so a shared Qdrant has no idea who owns which collection, and 2 SillyTavern users on 1 Qdrant can read and write each other's VectFox collections. Give each user their own Qdrant, or a container each, if that matters to you.
 
-### Officially supported vs. works-but-unofficial
+The full reasoning is in `InternalProject/Vectfox/plans/executed/review-fix.md` §H-4, and the plugin's header (`index.js` in Similharity) says the same.
 
-- **Officially supported: CJK + English.**
-- **Works but unofficial:** accented Latin (Spanish, French, Vietnamese…), Cyrillic, Greek, Arabic, Thai, etc. tokenize correctly for BM25, but have **no language-specific stemmer** (Porter is English-only and skipped for CJK) and **no stop-word lists** beyond English + CJK. Quality is "functional, not tuned."
+</details>
 
-### Scope boundary ⚠️
+<details>
+<summary>When the plugin is needed</summary>
 
-This applies to **retrieval/tokenization only**. Dense/vector search has always been language-neutral (embeddings are external).
+| Backend | The plugin |
+| --- | --- |
+| Qdrant | Required. Every insert, search, chunk listing and management goes through it |
+| Standard (Vectra), embedding on Transformers, Ollama (by hand or on a profile), OpenRouter or vLLM | Optional, an upgrade only. Standard has to work fully without it |
+| Standard (Vectra), embedding on a llama.cpp, KoboldCPP or Custom profile | Required, at the floor or later. SillyTavern's own `/api/vector/*` routes take no key ID and would send the slot's active key, so insert, search and the search over several collections stop before any request without the plugin (`refuseSillyTavernEmbeddingRoute`), and below the floor (`resolveProviderApiUrl`) |
 
-**Note:** `src/features/keyword-search/query-keyword-extractor.js` is the only query keyword extractor: sparse query vectors are computed client-side and sent to the server as `sparseQueryVector`.
+What it adds on Standard, when it's installed:
 
----
+| | Without the plugin | With it |
+| --- | --- | --- |
+| Insert | SillyTavern's `/api/vector/insert` | The plugin's `/chunks/insert`, which adds keywords and importance |
+| Search | SillyTavern's `/api/vector/query` | The plugin's `/chunks/query`, which gives the metadata with the results |
+| Chunk listing (View Chunks) | Not possible | The plugin's `/chunks/list`, with the whole text and metadata |
+| Chunk editing, text and metadata | Not possible | The plugin's `/chunks/{hash}/text` and `/metadata` |
+| Stats | The count of hashes only | The plugin's `/chunks/stats`, with more |
+| Finding collections | The registry only | The plugin's `/collections`, which scans the folders |
 
-## 10) JavaScript to read these values in the Chrome console
+The search over several collections uses SillyTavern's `/api/vector/query-multi` with or without the plugin. On a llama.cpp, KoboldCPP or Custom profile the "without" column doesn't apply: those refuse there, and the search over several collections embeds the text once and searches each collection through the plugin's `/chunks/query`.
+
+The rules for new code:
+
+- **The Standard backend** (`src/features/vector-backend/standard.js`): every plugin call MUST check `this.pluginAvailable`, and every such call MUST have a fallback to SillyTavern's own API, except on a llama.cpp, KoboldCPP or Custom profile, where the fallback is `refuseSillyTavernEmbeddingRoute`, never SillyTavern's own route. No plugin call without the check.
+- **The UI and other modules**, outside `src/features/vector-backend/`: check `browserState.pluginAvailable` in the UI, or make a health check, before calling the plugin, and show a plain message when it's not there, never an unhandled error.
+- **Import and export** (`src/features/collections/collection-export.js`): `insertChunksWithVectors` uses SillyTavern's `/api/vector/insert` on the Standard backend, never the plugin, installed or not, so a Standard import works without the plugin. A llama.cpp, KoboldCPP or Custom profile is refused first (`refuseSillyTavernEmbeddingRoute`), with the advice to import into Qdrant.
+
+Why imports skip the plugin: routing them through it would make an import depend on it, and users without the plugin couldn't import a collection. SillyTavern's own route takes vectors already made, through its `embeddings` map, so an import needs no plugin. Live inserts and searches do go through the plugin when it's installed, for the keywords and importance it stores and gives back.
+
+</details>
+
+## The e2e tests in 3 setups
+
+`tests/Eventbase-test.spec.js` runs against a live SillyTavern, and VectFox runs in 3 setups: no plugin, the plugin without Qdrant, and the plugin with Qdrant. Each setup can run some tests and not others.
+
+A test that can't run in your setup skips softly instead of failing. That matters because the suite runs in serial mode, where 1 hard failure stops every test after it. Without the soft skip, a user with no plugin would stop at the first Qdrant test, TEST 002, and never reach the Standard tests that do work for them. So in every setup, `npm run test:e2e` runs clean.
+
+<details>
+<summary>The setups and the tests</summary>
+
+| # | Setup | The plugin's probe | Qdrant settings | Backend | Who runs it |
+| --- | --- | --- | --- | --- | --- |
+| 1 | No plugin | `/api/plugins/similharity/health` gives no JSON | | Standard, SillyTavern's own API only | A fresh SillyTavern, the least that works |
+| 2 | Plugin, no Qdrant | `/health` gives `{status: 'ok'}` | `qdrant_url` and `qdrant_host` empty | Standard, with the plugin | Someone with the plugin for its metadata and scores, without Qdrant |
+| 3 | Plugin and Qdrant | `/health` gives `{status: 'ok'}` | `qdrant_url` or `qdrant_host` set, and Qdrant reachable | Qdrant, the whole A3 path | The full setup, with everything |
+
+| Test | What it checks | Setup 1 | Setup 2 | Setup 3 |
+| --- | --- | --- | --- | --- |
+| 000 | Every VectFox file loads from the deployed copy | Runs | Runs | Runs |
+| 002 | Qdrant EventBase | Skips, no plugin | Skips, no Qdrant | Runs |
+| 003 | Qdrant end to end: a locked EventBase collection gives results | Skips, no plugin | Skips, no Qdrant | Runs |
+| 004 | The Database Browser on Qdrant, an EventBase collection | Skips, no plugin | Skips, no Qdrant | Runs |
+| 006 | Standard EventBase and `parseEmbedText` | Runs | Runs, the plugin helps | Runs, the plugin helps |
+| 007 | Standard end to end: a locked EventBase collection gives results | Runs | Runs, the plugin helps | Runs, the plugin helps |
+| 008 | The Database Browser on Standard with the plugin | Skips, no plugin | Runs | Runs |
+| 009 | The Database Browser on Standard, the path without the plugin | Runs | Runs, forcing `pluginAvailable=false` | Runs, forcing `pluginAvailable=false` |
+| 012 | Import across backends, Qdrant and Standard | Skips, no plugin | Skips, no Qdrant | Runs |
+| 013 | A made-up Qdrant round trip of EventBase | Skips, no plugin | Skips, no Qdrant | Runs |
+| 014 | Auto-sync catching up: the window record keeps windows from being read twice | Runs | Runs | Runs |
+| 015 | Auto-sync after a window size change: the start marker drops the old windows | Runs | Runs | Runs |
+| 016 | `stampAutoSyncMarker`'s placement (branch A's early exit, B with no candidate, C with an empty one, and a new stamp writing over) | Runs | Runs | Runs |
+| 017 | Pause (`enabled=false`) keeps a locked EventBase collection out of the search, and Resume brings it back with its lock | Runs | Runs | Runs |
+| 019 | The AutoSync refresh only mirrors: locks, auto-sync and the pause are the same after 3 calls | Runs | Runs | Runs |
+| 023 | Waiting for the latest turn: a swipe on the open turn is never read | Runs | Runs | Runs |
+| 024 | EventBase's LLM read, a real provider round trip, skipping softly without a chat model | Runs | Runs | Runs |
+| In all | | 11 pass, 6 skip | 12 pass, 5 skip | 17 pass, 0 skip |
+
+"The plugin helps" means the test runs the same either way, but the plugin upgrades the path underneath: a real `vectorScore` and metadata, instead of SillyTavern's own route ([Standard, with and without Similharity](hybrid-backend-comparison.md#standard-with-and-without-similharity)).
+
+</details>
+
+<details>
+<summary>What skips them, and why a Qdrant that's down only skips</summary>
+
+| Helper | Used by | Skips when |
+| --- | --- | --- |
+| `skipIfQdrantUnavailable()` | TEST 002 to 004, 012 and 013 | The plugin's probe fails, OR `qdrant_url` and `qdrant_host` aren't set in `extension_settings.vectfox`, OR Qdrant is set but can't be reached, which puts a WARNING in the skip reason |
+| `skipIfNoPlugin()` | TEST 008 | The plugin's probe fails |
+| none | TEST 000, 006, 007, 009, 014 to 017, 019, 023 and 024 | They run in every setup |
+
+What the ones with no helper check:
+
+- **000**: every VectFox file loads from the deployed copy.
+- **006 and 007**: real backend round trips, Standard's embedding and a search through a chat lock, on SillyTavern's own path too, so they aren't "skip without the plugin".
+- **009**: forces `pluginAvailable = false` on the shared backend, whatever is installed, to run the path without the plugin even on a machine that has everything.
+- **014 to 016**: pure functions of auto-sync, the window record, the start marker and `stampAutoSyncMarker`. See [Auto-sync](auto-sync.md#the-3-layers-together).
+- **017**: a Standard round trip. A paused collection's event stays out of EventBase's memory though it's locked, and Resume keeps the lock.
+- **019**: a contract in memory. The refresh leaves the locks, auto-sync and the pause as they were. See [Manual and automatic paths](auto-sync.md#manual-and-automatic-paths).
+- **023**: the wait for the latest turn.
+- **024**: a real LLM round trip, which logs `[SKIP]` when no model is set.
+- 014 to 016 and 019 need no plugin and no backend, as they work on `extension_settings.vectfox` and the registry directly.
+
+**A Qdrant that's set but down** is a soft skip with a WARNING in its reason, NOT a failure:
+
+- A common setup-2 user installed Qdrant once, took it down, and kept VectFox's settings. They're a Standard user now.
+- Failing the Qdrant tests on them would confuse them, as nothing is wrong with their setup. They just don't use Qdrant.
+- In serial mode, 1 failure stops the rest, the exact thing we don't want for a user whose TEST 006 to 009 would all pass.
+
+If Qdrant IS broken, for the wrong reason, and you care, the WARNING in the skip is the sign. The plugin's probe (`/health`) and Qdrant's (`/backend/init/qdrant`) are separate, so the test says which one failed.
+
+**How the skip works:**
+
+- A spec-level `test.skip(condition, reason)` in [tests/Eventbase-test.spec.js](../../tests/Eventbase-test.spec.js), through `skipIfQdrantUnavailable()` and `skipIfNoPlugin()`, marks the test skipped in the Playwright report.
+- Checks inside the page log `[SKIP]` lines, which `assertPassed()` takes as a soft pass, with no `[FAIL]` and no `[PASS]` needed. That's a second net for any case the spec-level check misses.
+- The plugin's probe, `/api/plugins/similharity/health`, is cached in the spec's `_pluginAvailableCache`, so the suite asks it at most once.
+
+</details>
+
+## Reading the values in the console
+
+A few lines to paste in Chrome's console to see what EventBase names a chat by: the chat's UUID, the persona's handle and the character's name.
 
 ```js
 const ctx = SillyTavern.getContext();
@@ -513,352 +601,16 @@ const handleId = (ctx.name1 || 'user').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,
 const charName = (ctx.name2 || 'chat').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_|_$/g, '').substring(0, 30) || 'chat';
 console.log({ chatUUID, handleId, charName });
 
-// Check current chat's integrity and which EventBase collection it WOULD map to
+// The chat's integrity, and the chat file it falls back to without one
 (() => {
 const md = SillyTavern.getContext().chatMetadata;
 return {
-integrity: md?.integrity || '(missing — using chatId fallback)',
+integrity: md?.integrity || '(missing, using the chatId instead)',
 chatFile: SillyTavern.getContext().chatId,
 };
 })()
 ```
 
----
+Basically, VectFox reads a chat into events once, searches them before every reply, and every safety net on this page is there so a slow provider or a missing plugin costs a turn, never the run.
 
-## 11) Keyword scoring — GUI Placement Matrix
-
-Backend determines path; on Qdrant there is only one hybrid path (A3). On Standard, a setting picks A1 or A2 for each caller.
-
-- **EventBase** searches chat content: the current chat and uploaded archive chats. It uses `eventbase_keyword_scoring_method` (internal, not in UI, defaults `'bm25'`).
-- **The Database Browser's search** uses `keyword_scoring_method`, the Method on Core → Keyword scoring. It passes the settings as they are (`queryMultipleCollections` in `database-browser.js`).
-
-Every event search builds its settings with `eventSearchSettings()` ([src/features/eventbase/eventbase-search.js](../../src/features/eventbase/eventbase-search.js)), which `eventbase-retrieval.js`, `agentic-retrieval.js`, `story-arc-retrieval.js` and `story-arc-links.js` reach directly or through `searchEventCollection()`:
-
-```js
-export function eventSearchSettings(settings, threshold = settings.eventbase_score_threshold ?? 0) {
-    return { ...settings, keyword_scoring_method: settings.eventbase_keyword_scoring_method || 'bm25', score_threshold: threshold };
-}
-```
-
-So the Method never reaches an EventBase query.
-
-### Settings × routing case
-
-| Setting                        | Storage key                        | Applies to                   | **A1** — Standard + BM25                               | **A2** — Standard + Hybrid                             | **A3** — Qdrant native sparse + RRF                                                          |
-| ------------------------------ | ---------------------------------- | ---------------------------- | ------------------------------------------------------ | ------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| Method (Keyword scoring)       | `keyword_scoring_method`           | **Database Browser search**  | ✅ selects A1 path                                     | ✅ selects A2 path                                     | ❌ ignored — A3 is the only Qdrant path                                                      |
-| EventBase Scoring Method       | `eventbase_keyword_scoring_method` | **EventBase only**           | ✅ selects A1 path (Standard)                          | ✅ selects A2 path (Standard)                          | ❌ ignored on Qdrant                                                                         |
-| BM25 k1                        | `bm25_k1`                          | Standard only                | ✅ used                                                | ✅ used                                                | ❌ Qdrant`modifier: idf` internal                                                            |
-| BM25 b                         | `bm25_b`                           | Standard only                | ✅ used                                                | ✅ used                                                | ❌ Qdrant`modifier: idf` internal                                                            |
-| Query keyword budget           | `hybrid_keyword_level`             | A1 and A2                    | ✅ used                                                | ✅ used                                                | ❌ sparse encoder tokenizes everything                                                       |
-| Fusion (RRF / Weighted)        | `hybrid_fusion_method`             | A2 only                      | ❌ not used (A1 always weighted)                       | ✅ used                                                | ❌ Qdrant always RRF (server-side)                                                           |
-| RRF K                          | `hybrid_rrf_k`                     | A2 RRF mode only             | ❌ not used                                            | ✅ used                                                | ❌ Qdrant uses its own default                                                               |
-| CJK tokenizer                  | `cjk_tokenizer_mode`               | All paths                    | ✅ used for client-side BM25 tokenization (no locking) | ✅ used for client-side BM25 tokenization (no locking) | ✅ locked into collection at upsert via sentinel point; mismatch modal on query if changed   |
-| Prefer Native Backend Hybrid   | `hybrid_native_prefer`             | Hidden settings escape hatch | n/a                                                    | n/a                                                    | Default`true`. Flip to `false` via settings.json to force Qdrant onto A2 for testing. No UI. |
-
-### Key observations
-
-1. **Qdrant has exactly one hybrid path — A3**, with no UI to pick another. A3 runs entirely server-side via Qdrant's `/points/query` endpoint with `prefetch: [dense, sparse]` and `fusion: "rrf"`.
-2. **A3 uses globally-accurate IDF.** Qdrant's `modifier: "idf"` computes IDF over the true full corpus (every indexed document), not the ANN-bounded subset. This eliminates the BM25 IDF bias that A1 and A2 carry.
-3. **Path routing is caller-scoped.** `keyword_scoring_method` does not affect EventBase. Changing Method to "Hybrid" on the Core page switches only the Database Browser's search; EventBase on Standard stays on A1.
-4. **Sparse vectors are tokenizer-locked.** The CJK tokenizer mode at upsert is baked into a sentinel metadata point on each Qdrant collection. Querying after a mode change shows a modal asking the user to revert or re-vectorize.
-5. **A1/A2 quality on Standard depends on the Similharity plugin.** With the plugin installed (the common case), Standard backend gets real `vectorScore` values back, so A2 fuses dense + BM25 like a "lite A3". Without the plugin, ST's native `/api/vector/query` strips scores → A2 falls back to rank-based fusion. The path selection doesn't change, but the fusion quality does. See §15 (plugin dependency policy) and §8 ("vectorScore depends on whether Similharity is installed") for the full split.
-
-### GUI hide/show rules
-
-| Backend                       | Visible on Core → Keyword scoring                                                                                                   |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| **Qdrant** (A3 — only option) | The native-active notice. Method, BM25 k1/b, Collection-wide word rarity, Query keyword budget, Fusion and RRF K are hidden: Qdrant ignores them. |
-| **Standard + BM25** (A1)      | Method, BM25 k1, BM25 b, Collection-wide word rarity, Query keyword budget                                                          |
-| **Standard + Hybrid** (A2)    | The same, plus Fusion and RRF K (Vector and Text weight in place of RRF K when Fusion is Weighted)                                  |
-
-Notes:
-
-- `hybrid_native_prefer` (default `true`) has no UI; it is an escape hatch for testing A2 against Qdrant.
-- Fusion and RRF K are hidden on Qdrant because Qdrant runs `fusion: "rrf"` server-side with its own internal k constant; exposing the controls would be misleading. They reappear when the user switches `vector_backend` to Standard (where A2 actually uses them).
-- The CJK tokenizer dropdown lives in the Keywords card (always visible). It's the **only** keyword control that affects A3 — it drives the sparse-vector encoder.
-- Visibility is driven by [`updateNativeHybridUI()`](../../src/features/settings-panel/settings-panel.js) which fires on changes to `vector_backend` and `keyword_scoring_method`. On Qdrant it always shows the Native-active notice (no toggle).
-
-### Server-side hybrid fusion — yes, fully supported
-
-A3 leverages **all four** of Qdrant's relevant server-side features:
-
-| Qdrant feature                                      | A3 uses it?    | How                                                                                                  |
-| --------------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------- |
-| Dense vector ANN                                    | ✅             | Default unnamed vector slot                                                                          |
-| **Sparse vectors** (`modifier: "idf"`)              | ✅             | Named slot`text_sparse`, FNV-1a-hashed token indices, raw TF values; Qdrant computes IDF globally    |
-| **Hybrid fusion** (`/points/query` with `prefetch`) | ✅             | Single call with`prefetch: [dense, sparse]`                                                          |
-| **Native RRF** (`fusion: "rrf"`)                    | ✅             | Server-side fusion; alternative`"dbsf"` available but unused                                         |
-| Reranking pipelines                                 | ✅ (EventBase) | EventBase formula rerank (cosine × RRF + importance + persist + recency) runs**server-side** via `query: { formula: { sum: [...] } }` wrapping the prefetch when `eventbase_native_rerank = true` (Qdrant ≥ 1.13). |
-
-### Cross-reference
-
-- Architecture plan: `InternalProject/Vectfox/plans/executed/qdrant-native-sparse-hybrid-rrf.md`.
-- GUI layout plan: `InternalProject/Vectfox/plans/executed/GUI_reorganize.md` §13–§22.
-- Routing code: `queryCollection()` at [src/features/vector-backend/vector-api.js](../../src/features/vector-backend/vector-api.js).
-- A3 client entrypoint: `hybridQuery()` at [src/features/vector-backend/qdrant.js](../../src/features/vector-backend/qdrant.js).
-- A3 server entrypoint: `hybridQueryNative()` at [similharity/qdrant-backend.js](../../../similharity/qdrant-backend.js).
-- Sparse encoder: [src/features/vector-backend/sparse-vector-encoder.js](../../src/features/vector-backend/sparse-vector-encoder.js).
-- Tokenizer lock + mismatch modal: [src/features/vector-backend/tokenizer-lock.js](../../src/features/vector-backend/tokenizer-lock.js).
-- EventBase invocation: `eventSearchSettings()` and `searchEventCollection()` in [src/features/eventbase/eventbase-search.js](../../src/features/eventbase/eventbase-search.js), and the per-collection `backend.queryCollection` calls in [src/features/eventbase/eventbase-retrieval.js](../../src/features/eventbase/eventbase-retrieval.js).
-
----
-
-## 13) AgentMode — Agentic Retrieval
-
-Optional LLM planner that runs alongside the EventBase pre-search. It sees recent chat context, not the pre-search's hits, and fans out 1-6 follow-up queries in parallel against Qdrant. **Purely additive — the pre-search keeps every seat it won, and the queries add up to 5 from outside its results.** A3 (Qdrant) only. It does not run under StoryArc mode, whose router, thread pick and block cut use the link model.
-
-### Files
-
-| File                                                        | Role                                                                                                 |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| [prompts-i18n.js](../../src/features/eventbase/prompts-i18n.js) | Planner system prompt per language mode (`_PLANNER_PROMPTS`, read through `getAgenticPlannerPrompt(mode)`) and the user message (`buildPlannerUserMessage`: recent chat + current message). |
-| [src/features/eventbase/agentic-retrieval.js](../../src/features/eventbase/agentic-retrieval.js)   | Public`retrieveEventsForTurn(params)`, retrieval's one entry point, which decides a turn's path: StoryArc mode, Agent Mode or the plain search. Runs the planner alongside the pre-search and fans out its queries. Includes `_resolveAgenticLLMConfig()` for inheritance from the `chat_*` fields. |
-| [src/features/eventbase/planner-seats-core.js](../../src/features/eventbase/planner-seats-core.js) | `seatPlannerHits`, the pure rule for the seats the planner's queries add. |
-| [src/features/eventbase/eventbase-workflow.js](../../src/features/eventbase/eventbase-workflow.js) | Calls `retrieveEventsForTurn` on every turn. |
-| [src/features/settings-panel/agentmode-page-markup.js](../../src/features/settings-panel/agentmode-page-markup.js) | The AgentMode page's cards: Agent Mode (switch, searches per reply, chat turns read), Planner model (provider and model inheritance, URL, keys, token cap) and Timeouts. [settings-panel.js](../../src/features/settings-panel/settings-panel.js) wires them. |
-
-### Flow
-
-```
-retrieveEventsForTurn(params)
- ├─ StoryArc mode on → router, recipe, or the plain search. No planner
- ├─ Agent Mode off or non-Qdrant → the plain search
- └─ _retrieveWithPlanner(params)
-      ├─ retrieveEvents(params)                     (the pre-search, unchanged)
-      ├─ _searchPlannedQueries(params), alongside it
-      │    LLM input: recent N turns + current user message
-      │    LLM output: { queries: string[], rationale: string }
-      │    Promise.all of queryCollection per (collection × planner-query)
-      └─ seatPlannerHits(...)                       (up to 5 events from outside the pre-search's pool)
-```
-
-The result is the pre-search's events, then the added ones. There is no second rerank. An added event passes the same minimum importance, context filter and duplicate rule as the pre-search's.
-
-### Settings (all in `src/index.js` defaults)
-
-```js
-agentic_retrieval_enabled                false       // master toggle
-agent_provider                           ''          // '' → Same as EventBase model: chat_provider and chat_vllm_url, or its profile
-agent_connection_profile_id              ''          // the SillyTavern connection profile, read only while agent_provider is 'connection_profile'
-agent_model                              ''          // '' → chat_model, whichever provider runs the planner
-agent_vllm_url                           ''          // read only while agent_provider is 'vllm' ('' → chat_vllm_url)
-agentic_retrieval_chat_depth             3           // past chat turns sent to the planner (slider 1-10)
-agentic_retrieval_max_queries            6           // ceiling on planner queries (slider 1-6)
-agentic_retrieval_timeout_ms             30000       // planner LLM call timeout
-agentic_retrieval_query_timeout_ms       10000       // per-query fan-out timeout; a straggler is dropped
-agentic_retrieval_max_tokens             2000        // planner output-token cap
-```
-
-API keys are SillyTavern's own secrets: manual OpenRouter and vLLM send the active key of `SECRET_KEYS.OPENROUTER`, or of `CUSTOM` / `VLLM` for vLLM, and a connection profile sends the key it names, which SillyTavern adds on its server ([connection-profiles.js](../../src/sillytavern/connection-profiles.js)); VectFox has no key settings. Both timeouts run inside the EventBase retrieval bound and are added to it. Inheritance is one rule, `resolveInheritedConnection` in [inherited-connection.js](../../src/features/llm-provider/inherited-connection.js), which Auto-Reformat follows too: Same as EventBase model takes the EventBase model's provider and Base URL, or its profile, a blank model takes its model on any provider, and the page's own Base URL counts only while the page picks vLLM itself. While the EventBase model runs on a profile, its hidden Model and Base URL are never read, so a blank box fails with a reason. `_resolveAgenticLLMConfig(settings)` is its one caller for the planner. Each LLM model's Profile dropdown, Jev's included, opens on Disabled, which can be picked and stores an empty profile ID: the state with no profile chosen, which each model's check already refuses (`profileSelectOptions` with `pickableEmptyText` in [connection-rows-core.js](../../src/features/settings-panel/connection-rows-core.js)). Embedding's opens on Choose a profile, which cannot be picked.
-
-### Debug log shape
-
-Lines go through `log.domain('agent', level, …)` with the `[VectFox-Agentic]` prefix, so they're greppable and distinct from `[EventBase]` / `[Qdrant]`. Steps 1, 2, 4, 10 and 11 log at `lifecycle`, the rest at `verbose`; the per-turn snippets of step 3 and the per-query lines of step 9 log at `trace`.
-
-Per retrieval round emits, in order:
-
-1. `mode=ON trigger=user_message_len=<N>`
-2. `Chat turns read: <depth>`
-3. `Narrative context preview` — one ~50-word snippet per turn (matches what the planner actually sees, and the count equals `agentic_retrieval_chat_depth`)
-4. `LLM prompt size: system+user approx <T> tokens (<a>+<b> chars)` — size only, not the prompt text (the static system prompt is in `prompts-i18n.js`; the narrative-context preview at step 3 shows the dynamic part)
-5. `LLM call complete: <ms>ms` — with prompt / completion / total tokens when the provider returns usage
-6. `Planner output:` followed by the full JSON response from the LLM (queries, rationale)
-7. `Qdrant fanout: <N> queries × <M> collection(s) = <X> parallel calls`
-8. `Qdrant fanout complete: <ms>ms`
-9. `Per-query hits:` — one line per query with top score
-10. `Final: <pre> pre-search seats + <added> added from <hits> planner hits`
-11. `Total wall-clock: <ms>ms (LLM=<ms>ms, fanout=<ms>ms)`
-
-Timing buckets:
-
-- LLM call ms (measured around `callLlmForJson`)
-- Qdrant fanout ms (measured around the `Promise.all` of `queryCollection` calls)
-- Total ms (measured from the start of `_retrieveWithPlanner` until its seats are chosen, so it holds the pre-search too)
-- Embedding batch ms — implicit inside each `queryCollection` call; not separately timed
-
-### Failure modes — all fall back to pre-search
-
-| Failure                                                          | Outcome                                                                     |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `agentic_retrieval_enabled = false`                              | No planner; identical to the plain flow                                     |
-| `vector_backend !== 'qdrant'`                                    | Skip; log`mode=SKIPPED reason=requires_qdrant_backend`                      |
-| Missing model, OpenRouter key or vLLM URL (a vLLM key is optional) | Skip; warn `mode=SKIPPED reason=missing_model` / `missing_openrouter_api_key` / `missing_vllm_url` |
-| Planner LLM throws / times out / returns invalid JSON            | Log warn; return pre-search only                                            |
-| Planner returns 0 valid queries (after`_validateAndTrimQueries`) | Log; return pre-search only                                                 |
-| One of N Qdrant queries fails or exceeds `agentic_retrieval_query_timeout_ms` | That query contributes `[]` (warned); other queries still seat |
-| All Qdrant queries fail                                          | No seats added; the pre-search's events stay                                |
-| `liveCollectionIds` empty                                        | Skip the fanout; return pre-search                                          |
-
-**Invariant:** AgentMode MUST NEVER produce a worse result than the plain flow. The drop-in shape of `retrieveEventsForTurn` is designed so that on any failure the return value is exactly what `retrieveEvents` would have returned.
-
-### Debug return shape
-
-When AgentMode runs successfully, the returned `debug` object gains:
-
-```js
-{
-  agenticMode: true,
-  agenticQueries: string[],     // validated planner queries that actually ran
-  agenticRationale: string,     // planner's one-sentence rationale (for diagnostics)
-  agenticLLMMs: number,
-  agenticFanoutMs: number,
-  agenticTotalMs: number,
-  agenticHitCount: number,      // hits across the planner's queries, before seats were chosen
-  agenticAddedSeats: number,    // events added beside the pre-search's
-}
-```
-
-Benchmark and diagnostic tooling can read these fields.
-
----
-
-## 14) Collections, Locks & Backend Routing
-
-**See [Doc/technical/collection_helper.md](collection_helper.md).**
-
-Everything related to collection listing, lock state, registry-key construction, backend routing for queries, and the UI checkboxes that mirror lock state is in that file.
-
-If you are about to write code that:
-
-- registers or looks up a collection
-- reads or mutates a lock (chat or character)
-- queries or deletes vectors for a specific collection
-- decides which backend to route a query through
-- builds the `backend:collectionId` storage key
-
-…open `collection_helper.md` first. Reimplementing these helpers inline gets them subtly wrong; the doc lists which functions to import instead.
-
----
-
-## 15) Similharity Plugin — Dependency Policy
-
-The Similharity plugin (`/api/plugins/similharity/*`) is built for Qdrant. Its relationship with the standard backend follows strict rules.
-
-### Cross-repo version check (where to hunt)
-
-VectFox warns when the installed similharity server plugin is older than the version it needs. Code: `checkSimilharityVersion()` in **`src/app/network-startup.js`**, run by the network startup:
-
-- The floor is `similharity_minimum_version` in VectFox's `manifest.json`, its one place. It is a **floor**, not an exact match (`isSimilharityVersionBehind` in `src/shared/similharity-plugin.js`): a newer plugin build passes. Raise it only when VectFox needs a newer plugin feature.
-- The installed version comes from the `/health` probe that `checkPluginAvailable()` already made (`similharityStanding()`), so every plugin build reports one at no extra request.
-- Below the floor, or no version reported: `log.warn(...)` + a `toastr.warning` telling the user to **restart SillyTavern so it auto-updates the server plugin**, or to reinstall it with git when it came from a ZIP. Soft warning only — init continues. Embedding on a llama.cpp, KoboldCPP or Custom profile is the exception: below the floor it stops before any request (see the rule below).
-- No plugin installed → silent; that is a supported setup, except for embedding on those three profile types.
-
-Search hint: grep `similharity_minimum_version`.
-
-### Deployment scope — local / LAN only
-
-**VectFox + Similharity is designed for a single-user SillyTavern install on the user's own machine (or private LAN).** It is NOT designed for:
-
-- Public-internet exposure
-- Multi-tenant deployments (untrusted users sharing one ST instance)
-- Hostile-input environments
-
-This is a deliberate scope, not an oversight. One consequence a reviewer might flag, and how we think about it:
-
-**No SSRF defense on plugin embedding-relay routes.** Routes like `getVectorsForSource` accept user-configured URLs (`apiUrl`, `ollama_url`, `vllm_url`) and `fetch()` them server-side without host allowlisting. This is intentional — those URLs are legitimately set to `127.0.0.1` / RFC1918 addresses for self-hosted embedding servers. Adding allowlisting would either break legitimate localhost use OR be cosmetic-only at the plugin layer: anyone on the same LAN who can reach the qdrant port directly already has the same write/query access regardless of what the plugin does. The bigger picture is that **this whole project is designed for personal use, not multi-user**. Even Qdrant's open-source build ships without per-user authentication by default — the multi-user story requires Role-Based Access Control, which is way overkill for someone just trying to get a SillyTavern RAG running on their PC or closed LAN. Requiring it would defeat the "personal use, runs out of the box" point of this project. If your deployment context can't trust everyone on the network boundary, you need RBAC AND plugin-level allowlisting; neither alone is enough, and we're targeting the simpler scope on purpose.
-
-If you deploy ST in a context where untrusted users share the same instance — be aware of VectFox's limits. ST itself **does** support per-user data isolation via `enableUserAccounts = true` (per-user directories including `vectors/`, password auth, SSO). However, Qdrant ships without per-user authentication — a shared Qdrant instance has no concept of per-user collection ownership, so two ST users on the same Qdrant server can read and write each other's VectFox collections. Use a separate Qdrant instance per user, or container-per-user, if that matters for your deployment.
-
-Full threat-model reasoning: `InternalProject/Vectfox/plans/executed/review-fix.md` §H-4. The plugin's own header (`similharity/index.js`) carries the same scope statement.
-
-### Rule: plugin required on Qdrant, optional on Standard except for profiles that send a key ID
-
-| Backend | Plugin role |
-| --- | --- |
-| **Qdrant** | Required. All inserts, queries, chunk listing, and management go through the plugin. |
-| **Standard (Vectra)**, embedding on Transformers, Ollama (manual or on a profile), OpenRouter or vLLM | Optional enhancement only. The Standard backend must be fully functional without it. |
-| **Standard (Vectra)**, embedding on a llama.cpp, KoboldCPP or Custom profile | Required, at the floor or later. SillyTavern's own `/api/vector/*` routes take no key ID and would send the slot's active key, so insert, query and multi-collection search stop before any request without the plugin (`refuseSillyTavernEmbeddingRoute`), and below the floor (`resolveProviderApiUrl`). |
-
-### Standard backend — what the plugin enhances (when installed)
-
-| Feature                       | Without plugin             | With plugin                                                               |
-| ----------------------------- | -------------------------- | ------------------------------------------------------------------------- |
-| Insert / write                | Native`/api/vector/insert` | Plugin`/chunks/insert` — adds metadata (keywords, importance)             |
-| Query / read                  | Native`/api/vector/query`  | Plugin`/chunks/query` — returns metadata alongside results                |
-| Chunk listing (View Chunks)   | Not possible               | Plugin`/chunks/list` — full text + metadata                               |
-| Chunk editing (text/metadata) | Not possible               | Plugin`/chunks/{hash}/text` + `/metadata`                                 |
-| Stats                         | Hash count only            | Plugin`/chunks/stats` — rich stats                                        |
-| Collection discovery          | Registry only              | Plugin`/collections` — filesystem scan                                    |
-
-Multi-collection search uses SillyTavern's `/api/vector/query-multi` with or without the plugin. On a llama.cpp, KoboldCPP or Custom profile the table's "Without plugin" column does not apply: those three refuse there, and multi-collection search embeds the text once and queries each collection through the plugin's `/chunks/query`.
-
-### The rule for new code
-
-- **Standard backend (`src/features/vector-backend/standard.js`):** Every plugin call MUST be gated by `this.pluginAvailable`. Every gated call MUST have a native-API fallback, except on a llama.cpp, KoboldCPP or Custom profile, where the fallback is `refuseSillyTavernEmbeddingRoute`, never SillyTavern's own route. No unconditional plugin calls.
-- **UI and other modules (outside `src/features/vector-backend/`):** Check `browserState.pluginAvailable` (UI) or make an explicit health check before calling plugin endpoints. Show a graceful message if unavailable — never throw an unhandled error.
-- **Import/export (`src/features/collections/collection-export.js`):** `insertChunksWithVectors` uses native `/api/vector/insert` for the Standard backend, never the plugin, whether or not it is installed, so a Standard import works without the plugin. A llama.cpp, KoboldCPP or Custom profile is refused first (`refuseSillyTavernEmbeddingRoute`), with the advice to import into Qdrant.
-
-### Why the separation matters
-
-Routing Standard imports through the plugin would make import depend on it: users without the plugin could not import collections. SillyTavern's own route takes pre-computed vectors through its `embeddings` map, so an import needs no plugin. Live inserts and queries do go through the plugin when it is installed, for the keywords and importance it stores and returns.
-
-### Test-suite coverage matrix — which tests run in which configuration?
-
-The `tests/Eventbase-test.spec.js` suite runs against a live ST instance. Each test has a different relationship with the plugin and the qdrant backend. Tests that can't run on the current environment **soft-skip** (marked ⏭️ in the Playwright report via `test.skip(...)`) rather than failing — this is critical because the suite runs in **serial mode**, and a hard FAIL would halt every subsequent test. A no-plugin user running the full suite would otherwise be stuck at the first Qdrant test (TEST 002) and never reach the standard-backend tests that DO work on their machine.
-
-VectFox runs in **three distinct deployment environments**. Each unlocks a different subset of features and exercises a different code path. The test suite soft-skips tests that aren't applicable to the current environment so users on any of the three setups get a clean `npm run test:e2e` run.
-
-### The 3 environments
-
-| #     | Environment           | Plugin probe                                                  | Qdrant config                                       | Backend in use                                   | Who runs this                                                                            |
-| ----- | --------------------- | ------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| **1** | **No plugin**         | `/api/plugins/similharity/health` returns no-plugin (no JSON) | —                                                   | Standard (vectra), degraded — native ST API only | Fresh ST install. The "minimum viable" deployment.                                       |
-| **2** | **Plugin, no qdrant** | `/health` returns `{status: 'ok'}`                            | `qdrant_url`/`qdrant_host` empty                    | Standard (vectra), plugin-enhanced               | User installed the Similharity plugin for richer metadata/scores but doesn't run Qdrant. |
-| **3** | **Plugin + qdrant**   | `/health` returns `{status: 'ok'}`                            | `qdrant_url` or `qdrant_host` set, qdrant reachable | Qdrant (full A3 hybrid path)                     | Full production deployment with the entire feature set.                                  |
-
-### Test coverage matrix per environment
-
-Marker key: ✅ runs, ⏭️ soft-skips, — n/a.
-
-| Test       | Description                                                                                          | Case 1 (no plugin)       | Case 2 (plugin, no qdrant)        | Case 3 (plugin + qdrant)          |
-| ---------- | ---------------------------------------------------------------------------------------------------- | ------------------------ | --------------------------------- | --------------------------------- |
-| **000**    | Every VectFox file loads from the deployed copy                                                      | ✅                       | ✅                                | ✅                                |
-| **002**    | Qdrant EventBase                                                                                     | ⏭️ no plugin            | ⏭️ no qdrant config              | ✅                                |
-| **003**    | E2E qdrant: a locked EventBase collection returns results                                            | ⏭️ no plugin            | ⏭️ no qdrant config              | ✅                                |
-| **004**    | DB Browser qdrant (an EventBase collection)                                                          | ⏭️ no plugin            | ⏭️ no qdrant config              | ✅                                |
-| **006**    | Standard EventBase + parseEmbedText                                                                  | ✅                       | ✅ (plugin enhances)              | ✅ (plugin enhances)              |
-| **007**    | E2E standard: a locked EventBase collection returns results                                          | ✅                       | ✅ (plugin enhances)              | ✅ (plugin enhances)              |
-| **008**    | DB Browser standard + **plugin**                                                                     | ⏭️ no plugin            | ✅                                | ✅                                |
-| **009**    | DB Browser standard, **no plugin** path                                                              | ✅                       | ✅ (forces pluginAvailable=false) | ✅ (forces pluginAvailable=false) |
-| **012**    | Cross-backend import (qdrant ↔ standard)                                                            | ⏭️ no plugin            | ⏭️ no qdrant config              | ✅                                |
-| **013**    | Synthetic E2E qdrant: EventBase round-trip                                                           | ⏭️ no plugin            | ⏭️ no qdrant config              | ✅                                |
-| **014**    | Auto-sync backfill: fingerprint cache prevents duplicate windows                                     | ✅                       | ✅                                | ✅                                |
-| **015**    | Auto-sync window-size change: start marker filters obsolete windows                                  | ✅                       | ✅                                | ✅                                |
-| **016**    | `stampAutoSyncMarker` smart placement (Branch A early-exit, B no-candidate, C empty-candidate, re-stamp overwrites) | ✅                       | ✅                                | ✅                                |
-| **017**    | Pause button (`enabled=false`) keeps a locked EventBase collection out of retrieval, and Resume brings it back with its lock | ✅                       | ✅                                | ✅                                |
-| **019**    | AutoSync refresh smoke: the refresh path is a pure UI mirror (locks/autoSync/enabled unchanged after 3× idempotent calls) | ✅                       | ✅                                | ✅                                |
-| **023**    | Auto-sync settle/commit lag: swipes on the active turn never extract                                 | ✅                       | ✅                                | ✅                                |
-| **024**    | EventBase LLM extraction: real provider round-trip (soft-skips without a chat model)                 | ✅                       | ✅                                | ✅                                |
-| **Totals** |                                                                                                      | **11 passed, 6 skipped**  | **12 passed, 5 skipped**         | **17 passed, 0 skipped**          |
-
-### Skip logic that drives the matrix
-
-| Helper                      | Used by                    | Skip condition                                                                                       |
-| --------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `skipIfQdrantUnavailable()` | TEST 002-004, 012-013      | (a) Plugin probe fails, **or** (b) `qdrant_url`/`qdrant_host` not set in `extension_settings.vectfox`, **or** (c) qdrant config is set but qdrant is unreachable (emits a **WARNING** in the skip reason). |
-| `skipIfNoPlugin()`          | TEST 008                   | Plugin probe fails.                                                                                  |
-| (none)                      | TEST 000, 006-007, 009, 014-017, 019, 023-024 | These run in every environment. Split by what they exercise: **000** = every VectFox file loads from the deployed copy; **023** = settle/commit lag; **024** = a real LLM round trip, which logs `[SKIP]` when no model is configured; **006-007** = real backend round-trips (standard backend embedding + chat retrieval); **009** = forces `pluginAvailable=false` to exercise no-plugin native path; **014-016** = pure-function auto-sync contracts (fingerprint cache, start marker, `stampAutoSyncMarker`); **017** = a Standard-backend round trip: a paused collection's event stays out of EventBase's injection though it is locked, and Resume keeps the lock; **019** = an in-memory contract: the refresh path leaves locks, auto-sync and the pause switch as they were. 014-016 and 019 don't need the plugin nor any backend — they operate directly on `extension_settings.vectfox` state and the registry. See [collection_helper.md → Auto-sync](collection_helper.md) for the 014/015/016 contract, and the same doc's "Pause/Resume" + "Manual vs auto-sync paths" sections for the 017/019 contract. |
-
-**The unreachable-qdrant case** (config present but server down) is a soft skip with a WARNING-flavored reason, NOT a hard failure. The reasoning:
-
-- A common case-2 user installed qdrant once, took it down, kept the VectFox settings. They're now a pure standard-backend user.
-- Hard-failing qdrant tests for these users would be confusing — nothing is "wrong" with their environment, they just don't use qdrant.
-- Serial mode means one hard failure halts the rest of the suite — exactly what we don't want for a user who'd benefit from TEST 006/007/008/009 all passing.
-
-If qdrant **is** actually broken (down for the wrong reason) and the user **does** care, the WARNING in the skip log is the signal. The plugin probe (`/health`) and qdrant probe (`/backend/init/qdrant`) are independent — the test framework lets the user know which gate they failed.
-
-### Reading the matrix
-
-- **✅** = the test exercises real code and asserts behavior.
-- **"plugin enhances"** = test runs identically whether plugin is present or not, but the plugin upgrades the underlying code path (real `vectorScore` and metadata round-trip instead of degraded native fallback — see §8).
-- **TEST 008's "no plugin → skip"** is by design: this test specifically validates the plugin-enhanced standard backend path. The no-plugin counterpart is TEST 009.
-- **TEST 009 runs everywhere** because it forces `pluginAvailable = false` on the shared backend instance regardless of whether the plugin is actually installed. This guarantees no-plugin code-path coverage even on a fully-equipped dev machine.
-
-**TEST 006/007 run end-to-end on case 1 (no plugin) too** — they are not "skip when the plugin is missing". They exercise the standard backend's native path on a no-plugin install: the insert and `parseEmbedText` recovery (006), and retrieval through a chat lock (007).
-
-**Skip mechanism:**
-
-- Spec-level `test.skip(condition, reason)` in [tests/Eventbase-test.spec.js](../../tests/Eventbase-test.spec.js) — uses helpers `skipIfQdrantUnavailable()` and `skipIfNoPlugin()`. Marks the test ⏭️ in the Playwright report.
-- In-eval defensive checks emit `[SKIP]` log lines that `assertPassed()` treats as soft-pass (no `[FAIL]`, no `[PASS]` required). Belt-and-suspenders for any case where the spec-level check doesn't fire.
-- Plugin probe is cached per-page so the suite doesn't hit `/api/plugins/similharity/probe` more than once.
+[Collections, locks and routing](collection_helper.md) · [Auto-sync](auto-sync.md) · [Hybrid search](hybrid-backend-comparison.md) · [Back to the README](../../README.md)

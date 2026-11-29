@@ -372,7 +372,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // TEST 015 (this marker filter, window-size-change protection) in
     // tests/Eventbase-test.spec.js, with tests/eventbase-autosync-marker.test.js
     // for the windows built from the marker, cover the two-layer auto-sync
-    // safety story. Doc/technical/collection_helper.md → "Auto-sync" explains the
+    // safety story. Doc/technical/auto-sync.md, "Where auto-sync starts", explains the
     // contract. Any change here — guard, operator (>= vs >), or filter shape
     // — must be reviewed against those tests and the doc. The boundary `>=`
     // is load-bearing: a window starts exactly AT the marker, so `>` would

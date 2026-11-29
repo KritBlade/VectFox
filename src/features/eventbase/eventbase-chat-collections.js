@@ -68,7 +68,7 @@ function isPaused(registryKey) {
 
 /**
  * Every EventBase collection of the chat in the registry (findEventBaseCollectionsForChat), on every backend, each with
- * its name, whether it is locked to the chat, paused, has auto-sync on, and belongs to this account.
+ * its name, whether it is locked to the chat, paused, has auto-sync on, and is this persona's (getCollectionListing's isOwn).
  * @param {object} settings - VectFox settings
  * @param {string} chatUUID
  * @param {string|null} chatId
@@ -87,7 +87,7 @@ function describeChatCollections(settings, chatUUID, chatId) {
     }));
 }
 
-/** The chat's own collections on the backend given: those this account made, and any locked to the chat. */
+/** The chat's own collections on the backend given: this persona's, and any locked to the chat. */
 function ownOnBackend(members, backend) {
     return members
         .filter(collection => collection.backend === backend && (collection.isOwn || collection.isLockedHere))

@@ -773,9 +773,8 @@ export class QdrantBackend extends VectorBackend {
     /**
      * Check if this backend supports the Similharity server-side hybrid path.
      *
-     * Current implementation uses backend-side dense vector search plus plugin-
-     * side keyword/text matching and fusion. It is native/server-side within this
-     * architecture, but not necessarily Qdrant named sparse-vector hybrid.
+     * It does: hybridQuery sends Qdrant its own dense and sparse (BM25) search, fused by RRF
+     * on the Qdrant server (A3 in Doc/technical/hybrid-backend-comparison.md).
      *
      * @returns {boolean}
      */

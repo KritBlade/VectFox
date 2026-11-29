@@ -10,9 +10,6 @@
  *
  * To add a new language: add its Unicode range to CJK_SPAN_RE / CJK_CHAR_RE
  * and a [/range/, 'locale'] entry to SCRIPT_LOCALE_MAP. Nothing else changes.
- *
- * NOTE: similharity/index.js keeps its own mirror copy on purpose — it is a
- * separate server-side repo/package and cannot import from here.
  * ============================================================================
  */
 

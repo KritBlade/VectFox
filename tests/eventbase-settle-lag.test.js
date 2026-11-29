@@ -4,7 +4,7 @@
  * Covers the PURE boundary math (getCommitBoundary / getAutoSyncWindowSize) that
  * is the single source of truth shared by the window-builder, the quick-exit, and
  * the LED/counter. The end-to-end "swipe N times → 0 events, then supersede → 1
- * event" behavior lives in the Playwright suite (Eventbase-test.spec.js, TEST 016)
+ * event" behavior lives in the Playwright suite (Eventbase-test.spec.js, TEST 023)
  * because it needs a live ST session.
  *
  * Isolation: eventbase-workflow.js transitively imports ST modules (script.js,
