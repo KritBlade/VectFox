@@ -1210,7 +1210,7 @@ async function getVectorsForSource(source, texts, model, directories, req) {
                 return res.status(400).json({ error: `Backend ${backend} does not support native hybrid query` });
             }
             if (!sparseQueryVector) {
-                return res.status(400).json({ error: 'sparseQueryVector is required (collection must be sparse-enabled; run the migration tool first)' });
+                return res.status(400).json({ error: 'sparseQueryVector is required (collection must be sparse-enabled)' });
             }
 
             const mergedOptions = { ...hybridOptions, ...options };

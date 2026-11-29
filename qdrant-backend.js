@@ -31,11 +31,6 @@ import { assertSendableHeaders, fetchOnSameHost } from './request-safety.js';
 const SENTINEL_POINT_TYPE = '_vectfox_meta';
 const SENTINEL_FLAG_KEY = '_vectfox_sentinel';
 
-// D1: One-shot legacy-data warning. Fires once per process when a query result
-// still contains the old _vecthare_meta sentinel, meaning the user hasn't run
-// the upgrade button yet.
-let _legacyDataWarningFired = false;
-
 // The Qdrant collection every VectFox collection shares while VectFox's "One shared collection" is on, where LoreBase
 // keeps each account's book tenants then (lorebase-books.js).
 export const MULTITENANCY_COLLECTION = 'vectfox_main';
@@ -1090,12 +1085,6 @@ class QdrantBackend {
         }
         const points = resp.result?.points || [];
 
-        // D1: Loud one-shot warning if legacy sentinel still present on-disk.
-        if (!_legacyDataWarningFired && points.some(p => p.payload?.type === '_vecthare_meta')) {
-            _legacyDataWarningFired = true;
-            console.warn('[VectFox] LEGACY DATA DETECTED — run the "Upgrade to VectFox v2" button in the Action tab before querying.');
-        }
-
         console.log(`[Qdrant] Native hybrid (fusion=${fusion}) returned ${points.length} results from ${collectionName}`);
 
         if (debug) {
@@ -1266,12 +1255,6 @@ class QdrantBackend {
             }
         }
         const points = resp.result?.points || [];
-
-        // D1: Loud one-shot warning if legacy sentinel still present on-disk.
-        if (!_legacyDataWarningFired && points.some(p => p.payload?.type === '_vecthare_meta')) {
-            _legacyDataWarningFired = true;
-            console.warn('[VectFox] LEGACY DATA DETECTED — run the "Upgrade to VectFox v2" button in the Action tab before querying.');
-        }
 
         console.log(`[Qdrant] Native hybrid + rerank returned ${points.length} results from ${collectionName}`);
 
