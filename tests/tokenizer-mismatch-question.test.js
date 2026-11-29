@@ -51,7 +51,7 @@ const { saveSettingsDebounced } = await import('../src/sillytavern/settings.js')
 const { stopGeneration } = await import('../src/sillytavern/generation.js');
 const { setCjkTokenizerMode, ensureJiebaTwLoaded } = await import('../src/features/keyword-search/index.js');
 
-const COLLECTION_ID = 'vf_eventbase_qdrant_rabbit_harbor_67d28099-167f-4c07-a7cb-1b62e44f43d0';
+const COLLECTION_ID = 'vf_eventbase_qdrant_heron_harbor_67d28099-167f-4c07-a7cb-1b62e44f43d0';
 const REVERT = 'revert';
 const CANCEL = null;
 const SAVED_SETTINGS = { cjk_tokenizer_mode: 'intl', score_threshold: 0.25, keyword_scoring_method: 'keyword_boost', eventbase_score_threshold: 0 };

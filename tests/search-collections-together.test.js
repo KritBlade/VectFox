@@ -22,8 +22,8 @@ vi.mock('../src/sillytavern/log.js', () => ({ log: new Proxy({}, { get: () => ()
 const { getBackendForCollection, recordError } = await import('../src/features/vector-backend/backend-registry.js');
 const { QUERY_EMBEDDING_RETRY_PAUSE_MS, searchCollectionsTogether } = await import('../src/features/vector-backend/vector-api.js');
 
-const BOOKS = ['vf_lorebase_qdrant_rabbit_harbor_atlas_1x', 'vf_lorebase_qdrant_rabbit_wren_journal_2y'];
-const SETTINGS = { embedding_provider: 'custom', qdrant_multitenancy: true, qdrant_shared_collection: 'vf_lorebase_rabbit' };
+const BOOKS = ['vf_lorebase_qdrant_heron_harbor_atlas_1x', 'vf_lorebase_qdrant_heron_wren_journal_2y'];
+const SETTINGS = { embedding_provider: 'custom', qdrant_multitenancy: true, qdrant_shared_collection: 'vf_lorebase_heron' };
 const TEXTS = ['Who keeps the lamp tonight?', 'The lamp is lit.'];
 
 function fakeBackend(overrides = {}) {

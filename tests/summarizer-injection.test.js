@@ -252,7 +252,7 @@ describe('buildSummarizerInjection (the Summarizer preview path)', () => {
         mocks.listChunks.mockResolvedValue({ items: [
             ev(8, '[TALK] Pact sealed', {
                 cause: 'tension rose', result: 'alliance formed',
-                characters: ['Rabbit', 'Engni'], locations: ['Hollow Aqueduct'],
+                characters: ['Heron', 'Engni'], locations: ['Hollow Aqueduct'],
                 items: ['tideglass', 'lantern'], DateTime: '2026-01-02T03:04:00.000Z',
                 concepts: ['accord'], keywords: ['pact', 'accord'],
                 open_threads: ['who funds it?'],
@@ -265,7 +265,7 @@ describe('buildSummarizerInjection (the Summarizer preview path)', () => {
             '(latest turn) Pact sealed',
             '  Cause: tension rose',
             '  Result: alliance formed',
-            '  Characters: Rabbit, Engni',
+            '  Characters: Heron, Engni',
             '  Locations: Hollow Aqueduct',
             '  Items: tideglass, lantern',
             '  When: 2026-01-02T03:04:00.000Z',

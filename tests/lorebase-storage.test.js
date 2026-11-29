@@ -76,9 +76,9 @@ vi.mock('../src/features/lorebase/lorebase-vectors.js', async () => {
     return {
         currentEmbeddingModelKey: settings => core.embeddingModelKey(settings.embedding_provider || 'transformers', settings.embedding_model ?? 'baai/bge-m3'),
         entriesWithPoints: (bookName, entries) => entries.map(entry => ({
-            entry, uid: String(entry.uid), points: core.entryPoints(entry, core.loreBaseBookCollectionId(bookName, 'rabbit')),
+            entry, uid: String(entry.uid), points: core.entryPoints(entry, core.loreBaseBookCollectionId(bookName, 'heron')),
         })),
-        loreBaseVectorsCollection: settings => (settings.qdrant_multitenancy ? 'vectfox_main' : 'vf_lorebase_rabbit'),
+        loreBaseVectorsCollection: settings => (settings.qdrant_multitenancy ? 'vectfox_main' : 'vf_lorebase_heron'),
         readTenantPoints: vi.fn(async () => host.tenantPoints),
         importBookPoints: vi.fn(async (bookName, writes) => {
             for (const { point } of writes) host.vectorized.add(`${bookName}/${point.uid}`);
@@ -547,9 +547,9 @@ describe('writing on the progress panel', () => {
 describe('deleting', () => {
     // What Similharity lists: Harbor Atlas's tenants in both collections, and one of a book with no record.
     const LISTED_TENANTS = [
-        { book: BOOK, collection: 'vf_lorebase_rabbit', tenant: 'harbor-own', pointCount: 4 },
+        { book: BOOK, collection: 'vf_lorebase_heron', tenant: 'harbor-own', pointCount: 4 },
         { book: BOOK, collection: 'vectfox_main', tenant: 'harbor-shared', pointCount: 2 },
-        { book: 'Imported Atlas', collection: 'vf_lorebase_rabbit', tenant: 'imported-own', pointCount: 3 },
+        { book: 'Imported Atlas', collection: 'vf_lorebase_heron', tenant: 'imported-own', pointCount: 3 },
     ];
 
     it('Delete all deletes every tenant Similharity lists, a book with no record and the other collection included, then every key, and forgets them', async () => {
@@ -587,7 +587,7 @@ describe('deleting', () => {
     it('stops before the keys when a tenant will not go, and is refused off Qdrant, as Remove is', async () => {
         const { deleteTenantPoints } = await import('../src/features/lorebase/lorebase-vectors.js');
         host.listing = { keys: [], vectors: LISTED_TENANTS };
-        deleteTenantPoints.mockRejectedValueOnce(new Error('Similharity could not delete the vectors of harbor-own in vf_lorebase_rabbit. The console says why.'));
+        deleteTenantPoints.mockRejectedValueOnce(new Error('Similharity could not delete the vectors of harbor-own in vf_lorebase_heron. The console says why.'));
         await expect(storage.deleteStored(kinds.BOTH_KINDS, QDRANT)).rejects.toThrow('could not delete the vectors of harbor-own');
         expect(routeCalls.some(call => call.url.endsWith('/keys/delete'))).toBe(false);
 
@@ -623,8 +623,8 @@ describe('deleting', () => {
 describe("the Database Browser's rows", () => {
     const keysRowOf = (fields = {}) => ({ key: `keys|${BOOK}`, kind: kinds.KEYS, book: BOOK, hasRecord: true, isInSillyTavern: true, entryCount: 1, ...fields });
     const vectorsRowOf = (fields = {}) => ({
-        key: 'vectors|vf_lorebase_rabbit|harbor', kind: kinds.VECTORS, book: BOOK, hasRecord: true, isInSillyTavern: true,
-        collection: 'vf_lorebase_rabbit', tenant: 'vf_lorebase_qdrant_rabbit_harbor_atlas_19qag9zxydm', isHere: true, pointCount: 2,
+        key: 'vectors|vf_lorebase_heron|harbor', kind: kinds.VECTORS, book: BOOK, hasRecord: true, isInSillyTavern: true,
+        collection: 'vf_lorebase_heron', tenant: 'vf_lorebase_qdrant_heron_harbor_atlas_19qag9zxydm', isHere: true, pointCount: 2,
         embeddingSource: 'openrouter', embeddingModel: 'baai/bge-m3', ...fields,
     });
     const OPENROUTER = { ...QDRANT, embedding_provider: 'openrouter' };
@@ -638,7 +638,7 @@ describe("the Database Browser's rows", () => {
         host.worldNames.push(BOOK, 'Desert Atlas');
         host.listing = {
             keys: [{ book: BOOK, entryCount: 1 }],
-            vectors: [{ collection: 'vf_lorebase_rabbit', tenant: 'vf_lorebase_qdrant_rabbit_harbor', book: BOOK, pointCount: 4, embeddingSource: 'openrouter', embeddingModel: 'baai/bge-m3' }],
+            vectors: [{ collection: 'vf_lorebase_heron', tenant: 'vf_lorebase_qdrant_heron_harbor', book: BOOK, pointCount: 4, embeddingSource: 'openrouter', embeddingModel: 'baai/bge-m3' }],
         };
         const rows = await storage.loreBaseStorageRows(QDRANT);
         // Lost Atlas and Unused Atlas have records, but neither a book in SillyTavern nor anything stored. Harbor Atlas
@@ -662,7 +662,7 @@ describe("the Database Browser's rows", () => {
             keys: [{ book: 'Imported Atlas', entryCount: 3 }],
             vectors: [
                 { collection: 'vectfox_main', tenant: 'elsewhere', book: 'Shared Atlas', pointCount: 2 },
-                { collection: 'vf_lorebase_rabbit', tenant: 'here', book: 'Vector Atlas', pointCount: 2 },
+                { collection: 'vf_lorebase_heron', tenant: 'here', book: 'Vector Atlas', pointCount: 2 },
             ],
         };
         const names = [BOOK, 'Imported Atlas', 'Shared Atlas', 'Vector Atlas', 'Plain Atlas'];
@@ -812,7 +812,7 @@ describe("the Database Browser's rows", () => {
 });
 
 describe('removing a book from LoreBase', () => {
-    const HARBOR_TENANT = 'vf_lorebase_qdrant_rabbit_harbor_atlas_19qag9zxydm';
+    const HARBOR_TENANT = 'vf_lorebase_qdrant_heron_harbor_atlas_19qag9zxydm';
     const OFF_QDRANT = "LoreBase keeps each entry's keys and vectors in Qdrant. Choose Qdrant as the vector backend on the Core page.";
     const tenantOf = (book, tenant, collection, pointCount) => ({ collection, tenant, book, pointCount, embeddingSource: 'openrouter', embeddingModel: 'baai/bge-m3' });
 
@@ -831,9 +831,9 @@ describe('removing a book from LoreBase', () => {
         host.listing = {
             keys: [{ book: BOOK, entryCount: 2 }, { book: 'Wren Journal', entryCount: 1 }],
             vectors: [
-                tenantOf(BOOK, HARBOR_TENANT, 'vf_lorebase_rabbit', 5),
+                tenantOf(BOOK, HARBOR_TENANT, 'vf_lorebase_heron', 5),
                 tenantOf(BOOK, HARBOR_TENANT, 'vectfox_main', 2),
-                tenantOf('Wren Journal', 'vf_lorebase_qdrant_rabbit_wren_journal_3k', 'vf_lorebase_rabbit', 4),
+                tenantOf('Wren Journal', 'vf_lorebase_qdrant_heron_wren_journal_3k', 'vf_lorebase_heron', 4),
             ],
         };
         stored = { [BOOK]: { 0: ['beacon'], 1: ['tide'] }, 'Wren Journal': { 9: ['quill'] } };
@@ -845,7 +845,7 @@ describe('removing a book from LoreBase', () => {
         expect(await storage.loreBookHoldings(BOOK, QDRANT)).toEqual({
             bookName: BOOK, selectionCount: 1, selectedCount: 3, chatLockCount: 1, characterLockCount: 1, keyCount: 2,
             tenants: [
-                { collection: 'vf_lorebase_rabbit', tenant: HARBOR_TENANT, pointCount: 5 },
+                { collection: 'vf_lorebase_heron', tenant: HARBOR_TENANT, pointCount: 5 },
                 { collection: 'vectfox_main', tenant: HARBOR_TENANT, pointCount: 2 },
             ],
         });
@@ -862,7 +862,7 @@ describe('removing a book from LoreBase', () => {
         saveSettingsDebounced.mockClear();
 
         expect(await storage.removeLoreBook(BOOK, QDRANT)).toEqual({ bookName: BOOK, keysDeleted: 2, partsDeleted: 7 });
-        expect(deleteTenantPoints.mock.calls).toEqual([[HARBOR_TENANT, 'vf_lorebase_rabbit', QDRANT], [HARBOR_TENANT, 'vectfox_main', QDRANT]]);
+        expect(deleteTenantPoints.mock.calls).toEqual([[HARBOR_TENANT, 'vf_lorebase_heron', QDRANT], [HARBOR_TENANT, 'vectfox_main', QDRANT]]);
         expect(routeCalls.at(-1)).toEqual({ url: '/api/plugins/similharity/lorebase/keys/delete', request: { books: [BOOK] } });
         expect(deleteTenantPoints.mock.invocationCallOrder.at(-1)).toBeLessThan(vi.mocked(globalThis.fetch).mock.invocationCallOrder.at(-1));
         expect(stored).toEqual({ 'Wren Journal': { 9: ['quill'] } });
@@ -910,7 +910,7 @@ describe('removing a book from LoreBase', () => {
     it('keeps its keys and its record when its vectors cannot be deleted, and its record when its keys cannot', async () => {
         const { deleteTenantPoints } = await import('../src/features/lorebase/lorebase-vectors.js');
         const records = await recordBooks();
-        deleteTenantPoints.mockRejectedValueOnce(new Error(`Similharity could not delete the vectors of ${HARBOR_TENANT} in vf_lorebase_rabbit. The console says why.`));
+        deleteTenantPoints.mockRejectedValueOnce(new Error(`Similharity could not delete the vectors of ${HARBOR_TENANT} in vf_lorebase_heron. The console says why.`));
         await expect(storage.removeLoreBook(BOOK, QDRANT)).rejects.toThrow('Similharity could not delete the vectors');
         expect(stored[BOOK]).toEqual({ 0: ['beacon'], 1: ['tide'] });
         expect(records[BOOK]).toBeDefined();

@@ -13,7 +13,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../../../../extensions.js', () => ({
     extension_settings: { vectfox: {} },
-    getContext: vi.fn(() => ({ name1: 'Rabbit', name2: 'Kagami', chat: [] })),
+    getContext: vi.fn(() => ({ name1: 'Heron', name2: 'Tamsin', chat: [] })),
 }));
 vi.mock('../../../../../script.js', () => ({
     characters: [],
@@ -58,7 +58,7 @@ const OLD_WINDOW = [11, 22];
 let collectionCount = 0;
 
 /** The registry key of a collection no test used yet: the check runs once per collection per page load. */
-const freshCollectionKey = () => `qdrant:vf_eventbase_qdrant_rabbit_kagami_chat-${++collectionCount}`;
+const freshCollectionKey = () => `qdrant:vf_eventbase_qdrant_heron_tamsin_chat-${++collectionCount}`;
 const collectionIdOf = registryKey => registryKey.slice('qdrant:'.length);
 
 /** A collection whose pointer stops at this tip. */

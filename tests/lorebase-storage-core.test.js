@@ -103,7 +103,7 @@ describe("a book's selected entries, by what they have", () => {
 });
 
 describe("the Database Browser's rows", () => {
-    const tenant = (book, collection, pointCount, id = `vf_lorebase_qdrant_rabbit_${String(book).toLowerCase().replace(/\W+/g, '_')}_${collection}`) => ({
+    const tenant = (book, collection, pointCount, id = `vf_lorebase_qdrant_heron_${String(book).toLowerCase().replace(/\W+/g, '_')}_${collection}`) => ({
         collection, tenant: id, book, pointCount, embeddingSource: 'openrouter', embeddingModel: 'baai/bge-m3',
     });
     // Harbor Atlas's 2 selections hold 12 entries; Wren Journal has a record selecting none; Ghost Atlas's book is gone from
@@ -114,7 +114,7 @@ describe("the Database Browser's rows", () => {
             'Harbor Atlas': { selectedCount: 12, selectionCount: 2 }, 'Wren Journal': { selectedCount: 0, selectionCount: 1 },
             'Ghost Atlas': { selectedCount: 3, selectionCount: 1 },
         },
-        hereCollection: 'vf_lorebase_rabbit',
+        hereCollection: 'vf_lorebase_heron',
         sillyTavernBookNames: ['Harbor Atlas', 'Desert Atlas', 'Wren Journal'],
     });
     const shapeOf = rows => rows.map(row => [row.kind, row.book, row.kind === KEYS ? row.entryCount : `${row.collection}:${row.pointCount}`, row.isLeftover]);
@@ -123,17 +123,17 @@ describe("the Database Browser's rows", () => {
         const rows = rowsOf({
             keys: [{ book: 'Harbor Atlas', entryCount: 313 }, { book: 'Old Pier', entryCount: 2 }, { book: 'Desert Atlas', entryCount: 21 }],
             vectors: [
-                tenant('Old Pier', 'vectfox_main', 50), tenant('Harbor Atlas', 'vf_lorebase_rabbit', 504), tenant('Desert Atlas', 'vectfox_main', 9),
-                tenant('Harbor Atlas', 'vectfox_main', 7), tenant('Old Pier', 'vf_lorebase_rabbit', 4),
+                tenant('Old Pier', 'vectfox_main', 50), tenant('Harbor Atlas', 'vf_lorebase_heron', 504), tenant('Desert Atlas', 'vectfox_main', 9),
+                tenant('Harbor Atlas', 'vectfox_main', 7), tenant('Old Pier', 'vf_lorebase_heron', 4),
             ],
         });
         expect(shapeOf(rows)).toEqual([
-            ['keys', 'Desert Atlas', 21, false], ['vectors', 'Desert Atlas', 'vf_lorebase_rabbit:0', false],
-            ['keys', 'Harbor Atlas', 313, false], ['vectors', 'Harbor Atlas', 'vf_lorebase_rabbit:504', false],
-            ['keys', 'Wren Journal', 0, false], ['vectors', 'Wren Journal', 'vf_lorebase_rabbit:0', false],
+            ['keys', 'Desert Atlas', 21, false], ['vectors', 'Desert Atlas', 'vf_lorebase_heron:0', false],
+            ['keys', 'Harbor Atlas', 313, false], ['vectors', 'Harbor Atlas', 'vf_lorebase_heron:504', false],
+            ['keys', 'Wren Journal', 0, false], ['vectors', 'Wren Journal', 'vf_lorebase_heron:0', false],
             ['vectors', 'Desert Atlas', 'vectfox_main:9', true],
             ['vectors', 'Harbor Atlas', 'vectfox_main:7', true],
-            ['keys', 'Old Pier', 2, true], ['vectors', 'Old Pier', 'vf_lorebase_rabbit:4', true], ['vectors', 'Old Pier', 'vectfox_main:50', true],
+            ['keys', 'Old Pier', 2, true], ['vectors', 'Old Pier', 'vf_lorebase_heron:4', true], ['vectors', 'Old Pier', 'vectfox_main:50', true],
         ]);
         expect(rows.filter(row => row.kind === KEYS).map(row => [row.book, row.hasRecord, row.selectedCount, row.selectionCount, row.isInSillyTavern])).toEqual([
             ['Desert Atlas', false, 0, 0, true], ['Harbor Atlas', true, 12, 2, true], ['Wren Journal', true, 0, 1, true], ['Old Pier', false, 0, 0, false],
@@ -143,20 +143,20 @@ describe("the Database Browser's rows", () => {
     });
 
     it('keeps the tenant ID and embedding of a vectors row, and leaves the tenant of a row at 0 empty', () => {
-        const [, here] = rowsOf({ keys: [], vectors: [tenant('Harbor Atlas', 'vf_lorebase_rabbit', 504, 'vf_lorebase_qdrant_rabbit_harbor_atlas_19qag9zxydm')] });
+        const [, here] = rowsOf({ keys: [], vectors: [tenant('Harbor Atlas', 'vf_lorebase_heron', 504, 'vf_lorebase_qdrant_heron_harbor_atlas_19qag9zxydm')] });
         expect(here).toEqual({
-            key: 'vectors|vf_lorebase_rabbit|vf_lorebase_qdrant_rabbit_harbor_atlas_19qag9zxydm', kind: VECTORS, book: 'Harbor Atlas', hasRecord: true,
-            selectedCount: 12, selectionCount: 2, isInSillyTavern: true, isLeftover: false, collection: 'vf_lorebase_rabbit',
-            tenant: 'vf_lorebase_qdrant_rabbit_harbor_atlas_19qag9zxydm', isHere: true, pointCount: 504, embeddingSource: 'openrouter', embeddingModel: 'baai/bge-m3',
+            key: 'vectors|vf_lorebase_heron|vf_lorebase_qdrant_heron_harbor_atlas_19qag9zxydm', kind: VECTORS, book: 'Harbor Atlas', hasRecord: true,
+            selectedCount: 12, selectionCount: 2, isInSillyTavern: true, isLeftover: false, collection: 'vf_lorebase_heron',
+            tenant: 'vf_lorebase_qdrant_heron_harbor_atlas_19qag9zxydm', isHere: true, pointCount: 504, embeddingSource: 'openrouter', embeddingModel: 'baai/bge-m3',
         });
         const wren = rowsOf({ keys: [], vectors: [] }).find(row => row.kind === VECTORS && row.book === 'Wren Journal');
         expect([wren.tenant, wren.pointCount]).toEqual([null, 0]);
     });
 
     it('gives a tenant whose points name no book a leftover vectors row of its own, after the books', () => {
-        const rows = rowsOf({ keys: [], vectors: [tenant(null, 'vf_lorebase_rabbit', 3, 'vf_lorebase_qdrant_rabbit_unnamed_1a')] });
+        const rows = rowsOf({ keys: [], vectors: [tenant(null, 'vf_lorebase_heron', 3, 'vf_lorebase_qdrant_heron_unnamed_1a')] });
         expect(rows.at(-1)).toMatchObject({
-            kind: VECTORS, book: null, tenant: 'vf_lorebase_qdrant_rabbit_unnamed_1a', hasRecord: false, selectedCount: 0, selectionCount: 0, isInSillyTavern: false,
+            kind: VECTORS, book: null, tenant: 'vf_lorebase_qdrant_heron_unnamed_1a', hasRecord: false, selectedCount: 0, selectionCount: 0, isInSillyTavern: false,
             isLeftover: true, pointCount: 3,
         });
     });

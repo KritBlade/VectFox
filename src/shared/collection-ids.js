@@ -130,7 +130,7 @@ export function remapCollectionIdToBackend(collectionId, targetBackend) {
 
     for (const prefix of Object.values(COLLECTION_PREFIXES)) {
         if (!collectionId.startsWith(prefix)) continue;
-        const rest = collectionId.slice(prefix.length); // e.g. 'standard_rabbit_chat_uuid'
+        const rest = collectionId.slice(prefix.length); // e.g. 'standard_heron_chat_uuid'
         for (const srcBackend of KNOWN_BACKEND_LABELS) {
             if (rest.startsWith(srcBackend + '_')) {
                 const normalizedSrc = normalizeBackendForId(srcBackend);

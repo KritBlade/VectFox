@@ -31,7 +31,7 @@ describe('sanitizeIdSegment (primitive)', () => {
         expect(sanitizeIdSegment('!!!', { maxLen: 50, trim: true, fallback: 'x' })).toBe('x');
     });
     it('sanitizeHandleId === sanitizeIdSegment(name, {maxLen:30, trim, fallback:user})', () => {
-        for (const n of ['Wanderer Kai', '  Rabbit!  ', '', '旅人', 'a'.repeat(40)]) {
+        for (const n of ['Wanderer Kai', '  Heron!  ', '', '旅人', 'a'.repeat(40)]) {
             expect(sanitizeHandleId(n)).toBe(sanitizeIdSegment(n, { maxLen: 30, trim: true, fallback: 'user' }));
         }
     });
@@ -51,7 +51,7 @@ describe('sanitizeNameSegment', () => {
 describe('sanitizeHandleId', () => {
     it('lowercases, joins non-alphanumerics with underscore, trims edges', () => {
         expect(sanitizeHandleId('Wanderer Kai')).toBe('wanderer_kai');
-        expect(sanitizeHandleId('  Rabbit!  ')).toBe('rabbit');
+        expect(sanitizeHandleId('  Heron!  ')).toBe('heron');
     });
     it('falls back to "user" for empty/nullish input', () => {
         expect(sanitizeHandleId('')).toBe('user');
@@ -67,36 +67,36 @@ describe('sanitizeHandleId', () => {
 describe('remapCollectionIdToHandle', () => {
     it('rewrites the handle segment after a backend segment', () => {
         expect(
-            remapCollectionIdToHandle('vf_eventbase_qdrant_wanderer_mychat_uuid123', 'rabbit'),
-        ).toBe('vf_eventbase_qdrant_rabbit_mychat_uuid123');
+            remapCollectionIdToHandle('vf_eventbase_qdrant_wanderer_mychat_uuid123', 'heron'),
+        ).toBe('vf_eventbase_qdrant_heron_mychat_uuid123');
     });
 
     it('rewrites the handle segment in a legacy (no-backend) ID', () => {
         expect(
-            remapCollectionIdToHandle('vf_eventbase_wanderer_mychat_uuid123', 'rabbit'),
-        ).toBe('vf_eventbase_rabbit_mychat_uuid123');
+            remapCollectionIdToHandle('vf_eventbase_wanderer_mychat_uuid123', 'heron'),
+        ).toBe('vf_eventbase_heron_mychat_uuid123');
     });
 
     it('sanitizes the target handle before substituting', () => {
         expect(
-            remapCollectionIdToHandle('vf_lorebook_standard_wanderer_world_123', 'Rabbit King!'),
-        ).toBe('vf_lorebook_standard_rabbit_king_world_123');
+            remapCollectionIdToHandle('vf_lorebook_standard_wanderer_world_123', 'Heron King!'),
+        ).toBe('vf_lorebook_standard_heron_king_world_123');
     });
 
     it('is a no-op when the handle already matches', () => {
-        const id = 'vf_eventbase_qdrant_rabbit_mychat_uuid123';
-        expect(remapCollectionIdToHandle(id, 'rabbit')).toBe(id);
+        const id = 'vf_eventbase_qdrant_heron_mychat_uuid123';
+        expect(remapCollectionIdToHandle(id, 'heron')).toBe(id);
     });
 
     it('leaves unknown-format IDs untouched', () => {
-        expect(remapCollectionIdToHandle('legacy_collection_42', 'rabbit')).toBe('legacy_collection_42');
-        expect(remapCollectionIdToHandle('', 'rabbit')).toBe('');
+        expect(remapCollectionIdToHandle('legacy_collection_42', 'heron')).toBe('legacy_collection_42');
+        expect(remapCollectionIdToHandle('', 'heron')).toBe('');
     });
 
     it('does not corrupt the char/uuid tail when remapping', () => {
         // char name itself contains underscores — only the handle segment must change
-        const out = remapCollectionIdToHandle('vf_eventbase_qdrant_wanderer_my_long_char_name_999', 'rabbit');
-        expect(out).toBe('vf_eventbase_qdrant_rabbit_my_long_char_name_999');
+        const out = remapCollectionIdToHandle('vf_eventbase_qdrant_wanderer_my_long_char_name_999', 'heron');
+        expect(out).toBe('vf_eventbase_qdrant_heron_my_long_char_name_999');
     });
 });
 

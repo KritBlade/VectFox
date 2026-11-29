@@ -94,10 +94,10 @@ const LOG = '[VectFox-EntityLore]';
 const CONTEXT_LABEL = 'Entity-Lore';
 // Entries whose calls run at once (§4.1).
 const ENTRIES_AT_ONCE = 3;
-// How long one call may take: on rabbit, GPT-6 Luna took up to 26 s for an entry or a slice's notes (C2's live check).
+// How long one call may take: in C2's live check, GPT-6 Luna took up to 26 s for an entry or a slice's notes.
 const CALL_TIMEOUT_MS = 180000;
 // Room for each answer, and for a thinking model to reason before it: the check answers each name in a line, an entry
-// is at most 600 words, and a slice's notes ran to 3,943 tokens on rabbit.
+// is at most 600 words, and a slice's notes ran to 3,943 tokens in C2's live check.
 const NAME_CHECK_REQUEST = { maxTokens: 2000 + THINKING_TOKEN_ALLOWANCE, reasoningEffort: 'low' };
 const ENTRY_REQUEST = { maxTokens: 6000 + THINKING_TOKEN_ALLOWANCE, reasoningEffort: null };
 

@@ -330,7 +330,7 @@ describe('Fast and Cheap [Jev] (D16)', () => {
         });
 
         it('leaves every selected entry out when the search fails, with the toast that asks to regenerate', async () => {
-            host.searchError = new Error('[Qdrant] Hybrid query of 1 collections in vf_lorebase_rabbit failed: 500');
+            host.searchError = new Error('[Qdrant] Hybrid query of 1 collections in vf_lorebase_heron failed: 500');
             const lore = await prepareLoreForReply('normal', { ...settings, lorebase_accuracy: 'fast' });
             expect(askJev).not.toHaveBeenCalled();
             expect(lore.picks).toEqual([]);

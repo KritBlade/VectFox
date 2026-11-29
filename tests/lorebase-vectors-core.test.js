@@ -17,7 +17,7 @@ const {
 } = await import('../src/features/lorebase/lorebase-vectors-core.js');
 const { tenantPointId } = await import('../src/shared/point-ids.js');
 
-const BOOK_ID = loreBaseBookCollectionId('Harbor Atlas', 'rabbit');
+const BOOK_ID = loreBaseBookCollectionId('Harbor Atlas', 'heron');
 const MODEL = embeddingModelKey('openrouter', 'baai/bge-m3');
 const lighthouse = {
     uid: 3,
@@ -32,21 +32,21 @@ const decidedOf = entries => entries.map(entry => ({ uid: String(entry.uid), poi
 
 describe("an account's collection and a book's ID (Q6)", () => {
     it("names the account's own collection by its handle, an odd character a hyphen", () => {
-        expect(loreBaseAccountCollection('rabbit')).toBe('vf_lorebase_rabbit');
+        expect(loreBaseAccountCollection('heron')).toBe('vf_lorebase_heron');
         expect(loreBaseAccountCollection('default-user')).toBe('vf_lorebase_default-user');
         expect(loreBaseAccountCollection('Wren_Keeper')).toBe('vf_lorebase_wren-keeper');
     });
 
     it("names a book by its account, its cleaned name and a hash of the exact name, the same every time", () => {
-        expect(BOOK_ID).toMatch(/^vf_lorebase_qdrant_rabbit_harbor_atlas_[0-9a-z]+$/);
-        expect(loreBaseBookCollectionId('Harbor Atlas', 'rabbit')).toBe(BOOK_ID);
+        expect(BOOK_ID).toMatch(/^vf_lorebase_qdrant_heron_harbor_atlas_[0-9a-z]+$/);
+        expect(loreBaseBookCollectionId('Harbor Atlas', 'heron')).toBe(BOOK_ID);
         expect(loreBaseBookCollectionId('Harbor Atlas', 'wren')).not.toBe(BOOK_ID);
     });
 
     it('tells apart names that clean to the same text, keeps CJK names, and names an all-symbol book "book"', () => {
-        expect(loreBaseBookCollectionId('harbor-atlas', 'rabbit')).not.toBe(BOOK_ID);
-        expect(loreBaseBookCollectionId('命定之诗', 'rabbit')).toMatch(/^vf_lorebase_qdrant_rabbit_命定之诗_[0-9a-z]+$/);
-        expect(loreBaseBookCollectionId('★★★', 'rabbit')).toMatch(/^vf_lorebase_qdrant_rabbit_book_[0-9a-z]+$/);
+        expect(loreBaseBookCollectionId('harbor-atlas', 'heron')).not.toBe(BOOK_ID);
+        expect(loreBaseBookCollectionId('灯塔日记', 'heron')).toMatch(/^vf_lorebase_qdrant_heron_灯塔日记_[0-9a-z]+$/);
+        expect(loreBaseBookCollectionId('★★★', 'heron')).toMatch(/^vf_lorebase_qdrant_heron_book_[0-9a-z]+$/);
     });
 });
 
@@ -71,7 +71,7 @@ describe('points (§4.1)', () => {
         const hash = pointHash(3, 'Buoy\nA single red buoy marks the reef.');
         expect(tenantPointId(BOOK_ID, hash)).toMatch(UUID);
         expect(tenantPointId(BOOK_ID, hash)).toBe(tenantPointId(BOOK_ID, hash));
-        expect(tenantPointId(loreBaseBookCollectionId('Desert Atlas', 'rabbit'), hash)).not.toBe(tenantPointId(BOOK_ID, hash));
+        expect(tenantPointId(loreBaseBookCollectionId('Desert Atlas', 'heron'), hash)).not.toBe(tenantPointId(BOOK_ID, hash));
     });
 
     it('reads what Qdrant holds by hash, with each entry and model, leaving out a point with no hash', () => {

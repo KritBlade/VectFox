@@ -8,11 +8,11 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const COLLECTION_ID = 'vf_eventbase_qdrant_rabbit_kagami_aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+const COLLECTION_ID = 'vf_eventbase_qdrant_heron_tamsin_aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
 
 vi.mock('../../../../extensions.js', () => ({
     extension_settings: { vectfox: {} },
-    getContext: vi.fn(() => ({ name1: 'Rabbit', name2: 'Kagami', chat: [] })),
+    getContext: vi.fn(() => ({ name1: 'Heron', name2: 'Tamsin', chat: [] })),
 }));
 vi.mock('../../../../../script.js', () => ({
     characters: [],
@@ -154,7 +154,7 @@ describe('a Database Browser export and import of a linked collection', () => {
 
     it("keeps Entity-Lore's record of the entries written from its events, and imports a collection without one with none", async () => {
         const registryKey = buildRegistryKey(COLLECTION_ID, SETTINGS);
-        const entityLore = { bookName: 'VectFox NPCs - Kagami', entries: { Rose: { state: 'written', uid: '0', writtenAtEvents: 12, contentHash: '42' }, Waitress: { state: 'not_named' } } };
+        const entityLore = { bookName: 'VectFox NPCs - Tamsin', entries: { Rose: { state: 'written', uid: '0', writtenAtEvents: 12, contentHash: '42' }, Waitress: { state: 'not_named' } } };
         setCollectionMeta(registryKey, { entityLore });
         const fileWithRecord = await exportCollection(COLLECTION_ID, SETTINGS, { backend: 'qdrant', source: 'openrouter', model: '' });
         expect(fileWithRecord.settings.entityLore).toEqual(entityLore);

@@ -796,19 +796,19 @@ describe('QdrantBackend', () => {
         });
 
         it("routes a request whose settings name their own shared collection there, the collection as the tenant (LoreBase's, Q6)", async () => {
-            const ownShared = { ...defaultSettings, qdrant_multitenancy: true, qdrant_shared_collection: 'vf_lorebase_rabbit' };
-            const book = { content_type: 'vf_lorebase_qdrant_rabbit_harbor_atlas_1x' };
-            expect(qdrantTarget('vf_lorebase_qdrant_rabbit_harbor_atlas_1x', ownShared)).toEqual({ collectionId: 'vf_lorebase_rabbit', filters: book });
-            expect(qdrantTarget('vf_lorebase_qdrant_rabbit_harbor_atlas_1x', { ...ownShared, qdrant_shared_collection: null }))
+            const ownShared = { ...defaultSettings, qdrant_multitenancy: true, qdrant_shared_collection: 'vf_lorebase_heron' };
+            const book = { content_type: 'vf_lorebase_qdrant_heron_harbor_atlas_1x' };
+            expect(qdrantTarget('vf_lorebase_qdrant_heron_harbor_atlas_1x', ownShared)).toEqual({ collectionId: 'vf_lorebase_heron', filters: book });
+            expect(qdrantTarget('vf_lorebase_qdrant_heron_harbor_atlas_1x', { ...ownShared, qdrant_shared_collection: null }))
                 .toEqual({ collectionId: 'vectfox_main', filters: book });
 
             fetchMock.mockImplementation(async () => mockFetchResponse({ success: true, items: [] }));
-            await backend.purgeVectorIndex('vf_lorebase_qdrant_rabbit_harbor_atlas_1x', ownShared);
-            await backend.deleteVectorItems('vf_lorebase_qdrant_rabbit_harbor_atlas_1x', [5], ownShared);
-            await backend.insertVectorItems('vf_lorebase_qdrant_rabbit_harbor_atlas_1x', sampleItems, ownShared);
-            expect(bodyOf(0)).toMatchObject({ collectionId: 'vf_lorebase_rabbit', filters: book });
-            expect(bodyOf(1)).toMatchObject({ collectionId: 'vf_lorebase_rabbit', filters: book });
-            expect(bodyOf(2).collectionId).toBe('vf_lorebase_rabbit');
+            await backend.purgeVectorIndex('vf_lorebase_qdrant_heron_harbor_atlas_1x', ownShared);
+            await backend.deleteVectorItems('vf_lorebase_qdrant_heron_harbor_atlas_1x', [5], ownShared);
+            await backend.insertVectorItems('vf_lorebase_qdrant_heron_harbor_atlas_1x', sampleItems, ownShared);
+            expect(bodyOf(0)).toMatchObject({ collectionId: 'vf_lorebase_heron', filters: book });
+            expect(bodyOf(1)).toMatchObject({ collectionId: 'vf_lorebase_heron', filters: book });
+            expect(bodyOf(2).collectionId).toBe('vf_lorebase_heron');
             expect(bodyOf(2).items[0].metadata.content_type).toBe(book.content_type);
         });
 
@@ -1001,12 +1001,12 @@ describe('QdrantBackend', () => {
     });
 
     describe('hybridQueryCollections', () => {
-        const books = ['vf_lorebase_qdrant_rabbit_harbor_atlas_1x', 'vf_lorebase_qdrant_rabbit_wren_journal_2y'];
-        const inAccountCollection = { ...defaultSettings, qdrant_multitenancy: true, qdrant_shared_collection: 'vf_lorebase_rabbit' };
+        const books = ['vf_lorebase_qdrant_heron_harbor_atlas_1x', 'vf_lorebase_qdrant_heron_wren_journal_2y'];
+        const inAccountCollection = { ...defaultSettings, qdrant_multitenancy: true, qdrant_shared_collection: 'vf_lorebase_heron' };
 
         it('searches every collection listed in one fused request, four times the points per leg, and keeps the RRF scores', async () => {
             const { invalidateCollectionMetadata } = await import('../src/features/vector-backend/tokenizer-lock.js');
-            invalidateCollectionMetadata('vf_lorebase_rabbit');
+            invalidateCollectionMetadata('vf_lorebase_heron');
             fetchMock
                 .mockResolvedValueOnce(mockFetchResponse({ payload: null, supported: true }))      // sentinel: no lock
                 .mockResolvedValueOnce(mockFetchResponse({
@@ -1021,7 +1021,7 @@ describe('QdrantBackend', () => {
             expect(route).toBe('/api/plugins/similharity/chunks/hybrid-query');
             const body = JSON.parse(init.body);
             expect(body).toMatchObject({
-                backend: 'qdrant', collectionId: 'vf_lorebase_rabbit', queryVector: [0.1, 0.2], topK: 400,
+                backend: 'qdrant', collectionId: 'vf_lorebase_heron', queryVector: [0.1, 0.2], topK: 400,
                 hybridOptions: { fusionMethod: 'rrf', prefetchLimit: 1600 }, filters: { content_type_any: books },
             });
             expect(body.sparseQueryVector).toEqual(expect.objectContaining({ indices: expect.any(Array), values: expect.any(Array) }));
@@ -1029,12 +1029,12 @@ describe('QdrantBackend', () => {
 
         it('throws when the search fails, with no other request after it', async () => {
             const { invalidateCollectionMetadata } = await import('../src/features/vector-backend/tokenizer-lock.js');
-            invalidateCollectionMetadata('vf_lorebase_rabbit');
+            invalidateCollectionMetadata('vf_lorebase_heron');
             fetchMock
                 .mockResolvedValueOnce(mockFetchResponse({ payload: null, supported: true }))
                 .mockResolvedValueOnce(mockFetchError(500, 'content_type_any needs a list of at least one collection ID'));
             await expect(backend.hybridQueryCollections(books, 'Who keeps the lamp?', 400, inAccountCollection, [0.1, 0.2]))
-                .rejects.toThrow('Hybrid query of 2 collections in vf_lorebase_rabbit failed');
+                .rejects.toThrow('Hybrid query of 2 collections in vf_lorebase_heron failed');
             expect(fetchMock).toHaveBeenCalledTimes(2);
         });
     });

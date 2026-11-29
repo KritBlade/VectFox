@@ -489,8 +489,8 @@ function getCollectionDisplayName(collectionId, registryKey, metadata) {
                 return `💬 Chat: ${character.name}`;
             }
 
-            // Fallback: the ID before the chat's UUID, "qdrant_rabbit_assistant" of
-            // "qdrant_rabbit_assistant_503c1099-b769-41e7-8e15-0d652cd6d1b4", the same for the chat's later collections,
+            // Fallback: the ID before the chat's UUID, "qdrant_heron_assistant" of
+            // "qdrant_heron_assistant_503c1099-b769-41e7-8e15-0d652cd6d1b4", the same for the chat's later collections,
             // which end in the time each was made; with no chat UUID in the ID, the ID before its last underscore.
             const nameEnd = metadata.chatUUID ? chatId.lastIndexOf(`_${metadata.chatUUID}`) : chatId.lastIndexOf('_');
             if (nameEnd > 0) {

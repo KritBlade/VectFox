@@ -14,15 +14,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const CHAT_UUID = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
 const OTHER_CHAT_UUID = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
-const EXPORTED_COLLECTION_ID = `vf_eventbase_qdrant_wanderer_kagami_${CHAT_UUID}`;
-const IMPORTED_COLLECTION_ID = `vf_eventbase_qdrant_rabbit_kagami_${CHAT_UUID}`;
+const EXPORTED_COLLECTION_ID = `vf_eventbase_qdrant_wanderer_tamsin_${CHAT_UUID}`;
+const IMPORTED_COLLECTION_ID = `vf_eventbase_qdrant_heron_tamsin_${CHAT_UUID}`;
 const IMPORTED_KEY = `qdrant:${IMPORTED_COLLECTION_ID}`;
-const OTHER_CHAT_KEY = `qdrant:vf_eventbase_qdrant_rabbit_kagami_${OTHER_CHAT_UUID}`;
-const SAME_CHAT_OTHER_BACKEND_KEY = `vectra:vf_eventbase_standard_rabbit_kagami_${CHAT_UUID}`;
+const OTHER_CHAT_KEY = `qdrant:vf_eventbase_qdrant_heron_tamsin_${OTHER_CHAT_UUID}`;
+const SAME_CHAT_OTHER_BACKEND_KEY = `vectra:vf_eventbase_standard_heron_tamsin_${CHAT_UUID}`;
 
 vi.mock('../../../../extensions.js', () => ({
     extension_settings: { vectfox: {} },
-    getContext: vi.fn(() => ({ name1: 'Rabbit', name2: 'Kagami', chat: [] })),
+    getContext: vi.fn(() => ({ name1: 'Heron', name2: 'Tamsin', chat: [] })),
 }));
 vi.mock('../../../../../script.js', () => ({
     characters: [],
@@ -297,8 +297,8 @@ describe('importing a collection keeps its name', () => {
     });
 
     it('keeps a name the user typed', async () => {
-        const named = { ...exportFile(SAME_PERSONA_ID), collection: { id: SAME_PERSONA_ID, name: 'Kagami at the shrine' } };
-        expect(await displayNameAfterImport(named)).toBe('Kagami at the shrine');
+        const named = { ...exportFile(SAME_PERSONA_ID), collection: { id: SAME_PERSONA_ID, name: 'Tamsin at the shrine' } };
+        expect(await displayNameAfterImport(named)).toBe('Tamsin at the shrine');
     });
 });
 

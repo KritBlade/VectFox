@@ -95,7 +95,7 @@ describe('a vectors file', () => {
         expect([exported.count, exported.leftOutCount]).toEqual([2, 2]);
     });
 
-    const BOOK_ID = core.loreBaseBookCollectionId(BOOK, 'rabbit');
+    const BOOK_ID = core.loreBaseBookCollectionId(BOOK, 'heron');
     // Both entries LoreBase would decide; only the lighthouse is selected.
     const candidates = [lighthouse, pier].map(entry => ({ uid: String(entry.uid), points: core.entryPoints(entry, BOOK_ID) }));
     const selectedUids = new Set(['0']);
