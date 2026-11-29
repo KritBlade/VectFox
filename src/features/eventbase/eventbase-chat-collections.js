@@ -51,9 +51,8 @@ export const NOT_IN_USE_REASON = Object.freeze({
 const CHOOSE_ONE = 'Choose one in Collection in use here, on the AutoSync page.';
 
 /**
- * Whether a collection is locked to the chat: the Database Browser's Active here (isCollectionActiveHere), which reads
- * its locks under the registry key and the bare ID an older version locked it by. The one lock check every reader and
- * writer of a chat's collection makes.
+ * Whether a collection is locked to the chat: the Database Browser's Active here (isCollectionActiveHere), by the locks
+ * saved under its registry key. The one lock check every reader and writer of a chat's collection makes.
  * @param {string} registryKey
  * @param {string|null} chatId
  * @returns {boolean}

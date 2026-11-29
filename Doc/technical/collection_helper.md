@@ -50,7 +50,7 @@ Everything about a collection is stored under its registry key: its locks, its p
 
 That's why every function that reads or writes a record takes the registry key, and none of them works out the registry key of a bare ID for you. A guess would only hide the caller that passed the wrong one. On an object from `findCollectionByKey` or `getCollectionListing`, pass `collection.registryKey || collection.id`.
 
-Locks are the one thing read under both forms, because an older VectFox saved them under the bare ID. Given the registry key, every lock function reads the locks of both records, and taking a lock off clears it from both. So a lock saved the old way still counts, shows in Manage locks and comes off with the lock switch. A new lock is only ever written under the registry key. The pause is read under both forms only where EventBase chooses a chat's collection and what a reply searches.
+Locks follow the same rule: every lock function reads and writes the record of the key it's given, and a lock an older VectFox saved under the bare ID doesn't count. Opening the Database Browser deletes such a record anyway, as it belongs to no registered key (`cleanupOrphanedMeta`). Only the pause is read under both forms, where EventBase runs, chooses a chat's collection and picks what a reply searches.
 
 ## Picking the backend
 
@@ -98,7 +98,7 @@ const entries = getCollectionListing(settings);
 
 - It reads the registry and parses each `backend:id` key.
 - `isOwn` is true for the superadmin, or when `meta.creatorHandle` is the current persona's handle, or, for an entry with no `creatorHandle`, when the bare ID holds `_<handle>_`.
-- `isActive` comes from `isCollectionActiveHere(registryKey, ...)`, which reads the locks under both key forms.
+- `isActive` comes from `isCollectionActiveHere(registryKey, ...)`.
 - Call it once per render and reuse the array. Don't call `isCollectionActiveHere` for each card in a loop.
 
 </details>
@@ -122,12 +122,12 @@ isCollectionActiveHere(key, { chatId: getCurrentChatId(), characterId: getContex
 
 setCollectionLock(key, chatId);         // add a chat lock
 removeCollectionLock(key, chatId);      // drop 1 chat lock, the other chats keep theirs
-clearCollectionLock(key);               // drop every lock, the chats' and the characters'
+clearCollectionLock(key);               // drop every chat lock
 setCollectionCharacterLock(key, String(characterId));
 removeCollectionCharacterLock(key, String(characterId));
 ```
 
-- **The key.** Pass the registry key. From it, they read the locks under both key forms, and a removal or a clear takes a lock off both, as [The 2 forms of a collection's ID](#the-2-forms-of-a-collections-id) explains. A new lock goes under the key given alone. Given a bare ID, they read only the bare record and miss every lock under the registry key: a wrong reading, not an error.
+- **The key.** Pass the registry key. They read and write the record of the key given and no other, as [The 2 forms of a collection's ID](#the-2-forms-of-a-collections-id) explains. Given a bare ID, they read only the bare record and miss every lock under the registry key: a wrong reading, not an error.
 - **Scope.** `getCollectionMeta` turns every collection's scope into `'chat'` or `'character'` (`getEffectiveScope`: the stored value, else the one its ID gives), and `isCollectionActiveHere` reads the matching list.
 - **Whose it is.** The lock functions don't check it. It's checked where collections are listed, by `getCollectionListing`'s `isOwn` and the Database Browser's persona filter, so lock controls show only on the persona's own collections, and on every collection for the superadmin.
 - **The account's collections**, of any of its personas: `isCollectionOfAccount(settings, registryKey, accountHandlesOf(accountPersonaNames()))` in [collection-ownership-core.js](../../src/features/collections/collection-ownership-core.js), with the names from `src/sillytavern/user.js`. It's true when the ID names one of the account's persona handles as its maker (`isCollectionIdOfHandle` in `src/shared/collection-ids.js`), or when the record, under either key form, has a `creatorHandle` or a chat lock. Collection discovery registers other accounts' collections too, and a chat imported from another account keeps its chat UUID, so neither the registry nor the UUID says whose a collection is. EventBase's start-up clean-ups of its progress records read it.
@@ -181,7 +181,7 @@ Only a chat lock counts here. A character lock never makes an event collection r
 <details>
 <summary>Technical detail</summary>
 
-The reply step's EventBase search (`runEventBaseRetrieval` in [eventbase-workflow.js](../../src/features/eventbase/eventbase-workflow.js)) searches the collection in use (`collectionInUse`, which the reply step asks once and hands to the search, Summarizer Injection and ghosting), and `sharedCollectionsLockedHere`'s: other chats' live collections (`vf_eventbase_*`) and chat files' archive collections (`vf_archiveevent_*`) locked to the chat. Both check each one under both key forms, since a pause or a lock from before registry keys can sit under the bare ID:
+The reply step's EventBase search (`runEventBaseRetrieval` in [eventbase-workflow.js](../../src/features/eventbase/eventbase-workflow.js)) searches the collection in use (`collectionInUse`, which the reply step asks once and hands to the search, Summarizer Injection and ghosting), and `sharedCollectionsLockedHere`'s: other chats' live collections (`vf_eventbase_*`) and chat files' archive collections (`vf_archiveevent_*`) locked to the chat. Both check each one, the pause under both key forms, as one from before registry keys can sit under the bare ID, and the lock under the registry key:
 
 ```
 1. Paused under either form    > skipped    isCollectionEnabled(key) is false
@@ -244,13 +244,13 @@ Call the widest one that covers what you need. A list of collections asks once f
 | Covers | Function | Use it for |
 | --- | --- | --- |
 | Every collection | `getCollectionListing(settings)` | A list or a total. Read `entry.isActive` and `entry.isOwn`, with no call per card |
-| 1 collection | `isCollectionActiveHere(registryKey, { chatId, characterId })` | 1 collection, like the lock switch in Collection Settings (`collection-dialogs.js`) and EventBase choosing a chat's collection (`isLockedHere`). It reads the locks under both key forms. `getCollectionListing` calls it for each entry. Don't call it per card in a loop, and use it instead of spreading `isCollectionLockedToChat` around |
-| The lock lists | `getCollectionLocks(registryKey)`, `getCollectionCharacterLocks(registryKey)` | The chats or characters 1 collection is locked to, under both key forms, each once, as Manage locks shows them (`collection-dialogs.js`) |
+| 1 collection | `isCollectionActiveHere(registryKey, { chatId, characterId })` | 1 collection, like the lock switch in Collection Settings (`collection-dialogs.js`) and EventBase choosing a chat's collection (`isLockedHere`). `getCollectionListing` calls it for each entry. Don't call it per card in a loop, and use it instead of spreading `isCollectionLockedToChat` around |
+| The lock lists | `getCollectionLocks(registryKey)`, `getCollectionCharacterLocks(registryKey)` | The chats or characters 1 collection is locked to, as Manage locks shows them (`collection-dialogs.js`) |
 
 `isCollectionActiveHere` goes by the scope of the key it's given:
 
-- `'chat'`: the chat's ID is in `lockedToChatIds`, under either key form.
-- `'character'`: the character's ID is in `lockedToCharacterIds`, under either key form.
+- `'chat'`: the chat's ID is in `lockedToChatIds`.
+- `'character'`: the character's ID is in `lockedToCharacterIds`.
 - Anything else: `false`. There's no global scope, and a stored `'global'` reads as the scope its ID gives, as below.
 
 ## Scope: chat or character
@@ -304,7 +304,7 @@ The Database Browser shows, for each collection, whether it's active here, lets 
 
 ### The Active here pill
 
-`renderCollections` in `src/features/database-browser/database-browser.js` calls `getCollectionListing(settings)` once and keys each entry's `isActive` by its registry key. The **Active here only** filter and every row read that, and no row calls `isCollectionActiveHere` itself. The check reads the locks under both key forms, so a lock an older version saved under the bare ID shows the pill too.
+`renderCollections` in `src/features/database-browser/database-browser.js` calls `getCollectionListing(settings)` once and keys each entry's `isActive` by its registry key. The **Active here only** filter and every row read that, and no row calls `isCollectionActiveHere` itself.
 
 An active row shows the **Active here** pill and a line from `activeHereLine` (`activeLockLine` in `collection-settings-core.js`), naming the lock its scope reads, this chat or this character, and how many other chats a chat collection is locked to. Collection Settings' summary and Manage locks read locks the same way: they count and offer the kind the scope reads, and Manage locks lists a lock of the other kind, saved before, as not read, with its Remove.
 
@@ -377,7 +377,7 @@ The verbs say what a function gives: `resolve...` gives the 1 answer or `null`, 
 A chat holds 1 to N collections, so no reader or writer may guess which one it means. Every one of them asks `collectionInUse`, and reads and writes take the same answer:
 
 1. **The chat's own collections:** `vf_eventbase_` collections whose chat UUID, read by `parseCollectionId`, is the chat's (never a substring of the ID), on the backend in use, that are this persona's or are locked here. An imported collection of the chat, or another persona's, counts once it's locked.
-2. **The one in use:** the one of them locked to the chat, under either key form (`isLockedHere`, which asks `isCollectionActiveHere(registryKey, { chatId })`). So a chat lock on a collection scoped to characters counts for nothing.
+2. **The one in use:** the one of them locked to the chat (`isLockedHere`, which asks `isCollectionActiveHere(registryKey, { chatId })`). So a chat lock on a collection scoped to characters counts for nothing.
 3. **Otherwise none,** with why: none locked, several locked, or the one locked made on the other backend. Nothing reads or writes the chat's events then, and whatever is switched on says so in red (`showNoCollectionInUse`).
 
 **Another chat's collection locked here** is read by the search beside the chat's own (`sharedCollectionsLockedHere`). That's the supported way to bring an older chat's events into this one. It's never written, never StoryArc's and never the Summarizer's. A chat whose only EventBase collection is a foreign one locked in gets its events searched and reports `no-collection`, as it has nowhere of its own to write yet. Vectorizing then makes it.
@@ -428,7 +428,7 @@ With **Read windows already read again** on, Vectorize asks none of these. After
 ## Things not to do
 
 - Don't write your own copy of `isCollectionActiveHere`, or read 1 record's lock list yourself. If you need it somewhere new, import it.
-- Don't write to `lockedToChatIds` or `lockedToCharacterIds` directly. Use `setCollectionLock`, `removeCollectionLock`, `setCollectionCharacterLock` and `removeCollectionCharacterLock`, or `cleanUpCollectionLocks` for every record at once. The chat-lock functions keep the `chat_lock_index` reverse map in step, and `cleanUpCollectionLocks` builds it again. The 1 exception is an import, which takes every lock off both key forms with `clearCollectionLock`, then writes a fresh record, `lockedToCharacterIds: []` and auto-sync off included, through `setCollectionMeta`.
+- Don't write to `lockedToChatIds` or `lockedToCharacterIds` directly. Use `setCollectionLock`, `removeCollectionLock`, `setCollectionCharacterLock` and `removeCollectionCharacterLock`, or `cleanUpCollectionLocks` for every record at once. The chat-lock functions keep the `chat_lock_index` reverse map in step, and `cleanUpCollectionLocks` builds it again. The 1 exception is an import, which takes the chat locks off with `clearCollectionLock`, then writes a fresh record, `lockedToCharacterIds: []` and auto-sync off included, through `setCollectionMeta`.
 - Don't add `scope === 'global'` checks. A stored `'global'` already reads as the scope its ID gives, see [Scope](#scope-chat-or-character).
 - Don't pass bare IDs to `queryCollection` (`src/features/vector-backend/vector-api.js`). It routes by the backend prefix through `resolveBackendForCollection`, and a bare ID works only when its shape shows the backend. The registry key is the input it expects.
 - Don't detect the backend by hand, like `id.includes('_qdrant_') ? 'qdrant' : 'standard'`. Use `resolveBackendForCollection(id)`, which gives the bare ID you need for the backend call anyway.

@@ -1,9 +1,10 @@
 /**
- * A collection's locks under both key forms (src/features/collections/collection-metadata.js). Every lock is written
- * under the registry key ("backend:id"); an older version wrote them under the bare ID. isCollectionActiveHere, the one
+ * A collection's locks are the record of the key given (src/features/collections/collection-metadata.js). Every lock is
+ * written under the registry key ("backend:id"), and a lock an older version saved under the bare ID does not count for
+ * it: the Database Browser deletes that record anyway, as one of no registered key. isCollectionActiveHere, the one
  * "active here" check (the Database Browser's Active here pill and filter, the Collection Settings lock switch,
- * EventBase's collection in use), counts a lock under either form; the lock lists name each lock once; and a removal or
- * a clear takes a lock off both forms, without making a record for a bare ID that has none.
+ * EventBase's collection in use), and the lock lists read the key given, and a removal or a clear changes that record
+ * alone.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -25,13 +26,12 @@ import {
     isCollectionActiveHere,
     removeCollectionCharacterLock,
     removeCollectionLock,
+    setCollectionCharacterLock,
     setCollectionLock,
 } from '../src/features/collections/collection-metadata.js';
 
 const EVENTS_ID = 'vf_eventbase_qdrant_wren_harbor_keeper_1f0c2d9e';
 const EVENTS_KEY = `qdrant:${EVENTS_ID}`;
-const BOOK_ID = 'vf_lorebook_harbor_atlas';
-const BOOK_KEY = `qdrant:${BOOK_ID}`;
 const HARBOR_NIGHT = 'Harbor Night - 2026-11-29@10h00m00s';
 const ORRIN_MORNING = 'Orrin Morning - 2026-11-29@11h00m00s';
 const KEEPER_ORRIN = '3';
@@ -42,67 +42,70 @@ beforeEach(() => {
     extension_settings.vectfox = { collections: {} };
 });
 
-describe('a collection\'s locks under both key forms', () => {
-    it('counts a chat lock saved under the bare ID, so the collection is active here', () => {
-        records()[EVENTS_ID] = { lockedToChatIds: [HARBOR_NIGHT] };
+describe('a collection\'s locks, by the key given', () => {
+    it('counts a chat lock saved under the registry key, so the collection is active here', () => {
+        setCollectionLock(EVENTS_KEY, HARBOR_NIGHT);
 
         expect(isCollectionActiveHere(EVENTS_KEY, { chatId: HARBOR_NIGHT })).toBe(true);
         expect(isCollectionActiveHere(EVENTS_KEY, { chatId: ORRIN_MORNING })).toBe(false);
     });
 
-    it('lists the chats of both forms, each once', () => {
-        setCollectionLock(EVENTS_KEY, HARBOR_NIGHT);
-        records()[EVENTS_ID] = { lockedToChatIds: [HARBOR_NIGHT, ORRIN_MORNING] };
+    it('does not count a lock an older version saved under the bare ID', () => {
+        records()[EVENTS_ID] = { lockedToChatIds: [HARBOR_NIGHT] };
 
-        expect(getCollectionLocks(EVENTS_KEY)).toEqual([HARBOR_NIGHT, ORRIN_MORNING]);
-        expect(getCollectionLockCount(EVENTS_KEY)).toBe(2);
+        expect(isCollectionActiveHere(EVENTS_KEY, { chatId: HARBOR_NIGHT })).toBe(false);
+        expect(getCollectionLocks(EVENTS_KEY)).toEqual([]);
     });
 
-    it('takes a chat lock off both forms, so the collection is no longer active here', () => {
+    it('reads a collection registered under its bare ID from that record', () => {
+        records()[EVENTS_ID] = { lockedToChatIds: [HARBOR_NIGHT] };
+
+        expect(isCollectionActiveHere(EVENTS_ID, { chatId: HARBOR_NIGHT })).toBe(true);
+    });
+
+    it('takes a chat lock off the key given, and out of the chat lock index', () => {
         setCollectionLock(EVENTS_KEY, HARBOR_NIGHT);
-        records()[EVENTS_ID] = { lockedToChatIds: [HARBOR_NIGHT, ORRIN_MORNING] };
+        setCollectionLock(EVENTS_KEY, ORRIN_MORNING);
 
         removeCollectionLock(EVENTS_KEY, HARBOR_NIGHT);
 
-        expect(isCollectionActiveHere(EVENTS_KEY, { chatId: HARBOR_NIGHT })).toBe(false);
         expect(getCollectionLocks(EVENTS_KEY)).toEqual([ORRIN_MORNING]);
+        expect(getCollectionLockCount(EVENTS_KEY)).toBe(1);
         expect(extension_settings.vectfox.chat_lock_index[HARBOR_NIGHT]).toBeUndefined();
     });
 
-    it('makes no record for the bare ID when a lock is taken off a collection without one', () => {
+    it('leaves the bare ID\'s record alone when a lock comes off the registry key', () => {
+        records()[EVENTS_ID] = { lockedToChatIds: [HARBOR_NIGHT] };
         setCollectionLock(EVENTS_KEY, HARBOR_NIGHT);
 
         removeCollectionLock(EVENTS_KEY, HARBOR_NIGHT);
 
-        expect(Object.keys(records())).toEqual([EVENTS_KEY]);
+        expect(records()[EVENTS_ID]).toEqual({ lockedToChatIds: [HARBOR_NIGHT] });
     });
 
-    it('counts and takes off a character lock saved under the bare ID', () => {
-        records()[BOOK_ID] = { lockedToCharacterIds: [KEEPER_ORRIN] };
+    it('counts and takes off a character lock under the key given', () => {
+        records()[EVENTS_KEY] = { scope: 'character' };
+        setCollectionCharacterLock(EVENTS_KEY, KEEPER_ORRIN);
 
-        expect(isCollectionActiveHere(BOOK_KEY, { characterId: KEEPER_ORRIN })).toBe(true);
-        expect(getCollectionCharacterLocks(BOOK_KEY)).toEqual([KEEPER_ORRIN]);
+        expect(isCollectionActiveHere(EVENTS_KEY, { characterId: KEEPER_ORRIN })).toBe(true);
+        expect(getCollectionCharacterLocks(EVENTS_KEY)).toEqual([KEEPER_ORRIN]);
 
-        removeCollectionCharacterLock(BOOK_KEY, KEEPER_ORRIN);
+        removeCollectionCharacterLock(EVENTS_KEY, KEEPER_ORRIN);
 
-        expect(isCollectionActiveHere(BOOK_KEY, { characterId: KEEPER_ORRIN })).toBe(false);
-        expect(records()[BOOK_ID].lockedToCharacterIds).toEqual([]);
+        expect(isCollectionActiveHere(EVENTS_KEY, { characterId: KEEPER_ORRIN })).toBe(false);
     });
 
-    it('clears the chat and character locks of both forms', () => {
+    it('clears the chat locks of the key given, and the chat lock index', () => {
         setCollectionLock(EVENTS_KEY, ORRIN_MORNING);
-        records()[EVENTS_ID] = { lockedToChatIds: [HARBOR_NIGHT], lockedToCharacterIds: [KEEPER_ORRIN] };
 
         clearCollectionLock(EVENTS_KEY);
 
         expect(getCollectionLocks(EVENTS_KEY)).toEqual([]);
-        expect(getCollectionCharacterLocks(EVENTS_KEY)).toEqual([]);
         expect(extension_settings.vectfox.chat_lock_index[ORRIN_MORNING]).toBeUndefined();
     });
 
     it('goes by the scope of the key given: a chat lock never makes a collection scoped to characters active', () => {
-        records()[EVENTS_KEY] = { scope: 'character' };
-        records()[EVENTS_ID] = { lockedToChatIds: [HARBOR_NIGHT] };
+        records()[EVENTS_KEY] = { scope: 'character', lockedToChatIds: [HARBOR_NIGHT] };
 
         expect(isCollectionActiveHere(EVENTS_KEY, { chatId: HARBOR_NIGHT, characterId: KEEPER_ORRIN })).toBe(false);
     });

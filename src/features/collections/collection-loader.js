@@ -209,7 +209,7 @@ export function getCollectionListing(settings) {
             isOwn = collectionId.toLowerCase().includes(`_${ownHandle}_`);
         }
 
-        // Active here, its locks read under both key forms.
+        // Active here, by the locks saved under the registry key.
         const isActive = isCollectionActiveHere(registryKey, { chatId, characterId });
 
         return { registryKey, collectionId, backend, meta, isOwn, isActive };

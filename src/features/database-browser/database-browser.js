@@ -636,7 +636,7 @@ const TYPE_FILTER_TYPES = Object.freeze({
  */
 function passesFilters(collection, isActiveByKey) {
   const { scope, collectionType, status, searchQuery, onlyActiveForChat } = browserState.filters;
-  // The lock counts read both key forms from the registry key, as Active here does.
+  // The lock counts read the registry key's record, as Active here does.
   const lookupKey = collectionKey(collection);
   if (scope === "chat" && getCollectionLockCount(lookupKey) <= 0) return false;
   if (scope === "character" && getCollectionCharacterLockCount(lookupKey) <= 0) return false;
@@ -885,7 +885,7 @@ function embeddingOfCollection(collection) {
  */
 function activeHereLine(collection, isActiveByKey) {
   if (isActiveByKey.get(collectionKey(collection)) !== true) return "";
-  // The chats it is locked to, under both key forms, as Active here reads them.
+  // The chats it is locked to, as Active here reads them.
   return activeLockLine({ isCharacterScope: collection.scope !== "chat", chatLockCount: getCollectionLockCount(collectionKey(collection)) });
 }
 
