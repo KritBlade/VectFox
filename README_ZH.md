@@ -407,6 +407,10 @@ Auto-Sync 卡片會顯示目前聊天是否已向量化，以及有多少事件�
 
 每個視窗的事件會換成新讀到的結果，什麼都沒讀到的視窗會失去舊事件。讀取失敗的視窗保留原有事件。StoryArc 開著時，連結會在同一個進度面板接著處理：新事件會被連結，凡是連結指向那一段的事件都會重新判斷。按 Stop 或出錯停下時，已完成的部分會保留，剩下的事件由 StoryArc 頁的按鈕接手。
 
+### ⌨️ 給 Quick Reply 和腳本用的斜線指令
+
+`/vf-search` 會用你給的任何文字，取出 EventBase 會給 AI 的記憶，放進一個變數，讓你放在任何地方，例如作者備註（Author's Note）。在 Core 頁面關掉 **Search memory on each reply**，記憶就只會出現在你放的地方。`/vf-status`、`/vf-enable`、`/vf-sync`、`/vf-vectorize` 和 `/vf-browser` 則讓 Quick Reply 或腳本做到 VectFox 按鈕能做的事。每個指令與範例見 [Doc/slash-commands.md](Doc/slash-commands.md)（英文）。
+
 ### 🧹 多語言關鍵字品質
 CJK 的單字元過濾更完善，並針對高訊號的單字 RPG/日常生活/校園詞彙，提供依模式區分的例外規則。
 

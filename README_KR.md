@@ -406,6 +406,10 @@ Auto-Sync 카드는 현재 채팅이 벡터화되었는지와 얼마나 많은 �
 
 각 윈도우의 이벤트는 새로 읽은 결과로 바뀌고, 아무것도 찾지 못한 윈도우는 예전 이벤트를 잃습니다. 읽기에 실패한 윈도우는 이벤트를 그대로 둡니다. StoryArc가 켜져 있으면 같은 진행 패널에서 링크가 이어집니다. 새 이벤트가 링크되고, 그 구간을 가리키던 링크를 가진 이벤트는 모두 다시 판단됩니다. Stop하거나 오류로 멈춰도 끝난 일은 남고, 남은 이벤트는 StoryArc 탭의 버튼이 이어 받습니다.
 
+### ⌨️ Quick Reply와 스크립트용 슬래시 명령어
+
+`/vf-search`는 원하는 텍스트로 EventBase가 AI에게 줄 기억을 찾아 변수에 넣어 줍니다. 그 변수는 작가 노트(Author's Note) 등 어디에나 둘 수 있습니다. Core 페이지에서 **Search memory on each reply**를 끄면 기억은 여러분이 둔 곳에만 들어갑니다. `/vf-status`, `/vf-enable`, `/vf-sync`, `/vf-vectorize`, `/vf-browser`는 VectFox 버튼이 하는 일을 Quick Reply나 스크립트에서 합니다. 모든 명령어와 예시는 [Doc/slash-commands.md](Doc/slash-commands.md)(영어)에 있습니다.
+
 ### 🧹 다국어 키워드 품질
 CJK를 위한 더 나은 단일 문자 필터링, 고신호 1자 RPG/일상생활/학교 용어를 위한 모드별 예외.
 

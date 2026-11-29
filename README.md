@@ -416,6 +416,10 @@ Before anything runs, a confirm, which opens on Cancel, shows the messages it re
 
 Each window's events are replaced by what the new read finds, and a window that now finds nothing loses its old events. A window whose read fails keeps its events. With StoryArc on, its links follow on the same progress panel: the new events get linked, and every event whose links pointed into that stretch is decided again. Stop, or an error, keeps what's done, and the StoryArc tab's button picks up any event left.
 
+### ⌨️ Slash commands for Quick Replies and scripts
+
+`/vf-search` gets the memories EventBase would give the AI, for any text you choose, into a variable you can put anywhere, like your Author's Note. Turn off **Search memory on each reply** on the Core page, and the memories go only where you put them. `/vf-status`, `/vf-enable`, `/vf-sync`, `/vf-vectorize` and `/vf-browser` do what VectFox's buttons do, from a Quick Reply or a script. [Doc/slash-commands.md](Doc/slash-commands.md) has every command, with examples.
+
 ### 🧹 Multilingual keyword quality
 
 Better single-character filtering for CJK, mode-specific exceptions for high-signal 1-character RPG/Slice of Life/school terms.
