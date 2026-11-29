@@ -61,9 +61,9 @@ function isLockedHere(registryKey, chatId) {
     return Boolean(chatId) && isCollectionActiveHere(registryKey, { chatId });
 }
 
-/** Whether a collection is paused in the Database Browser, under either key form: no reply reads it. */
+/** Whether a collection is paused in the Database Browser: no reply reads it. */
 function isPaused(registryKey) {
-    return [registryKey, parseRegistryKey(registryKey).collectionId].some(key => !isCollectionEnabled(key));
+    return !isCollectionEnabled(registryKey);
 }
 
 /**

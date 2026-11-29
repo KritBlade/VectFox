@@ -284,6 +284,14 @@ describe('the collections locked in beside the chat\'s own', () => {
         });
     });
 
+    it('read the pause under the registry key alone: one an older version saved under the bare ID does not count', () => {
+        host.locks.set(OTHER_CHAT, [CHAT_ID]);
+        host.paused.add(OTHER_CHAT.slice(7));
+        expect(chatCollections.sharedCollectionsLockedHere().otherChats).toEqual([
+            { registryKey: OTHER_CHAT, collectionId: OTHER_CHAT.slice(7), isPaused: false },
+        ]);
+    });
+
     it('are none with no chat open', () => {
         host.locks.set(OTHER_CHAT, [CHAT_ID]);
         host.chatId = null;

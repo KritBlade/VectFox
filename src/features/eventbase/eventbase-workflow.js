@@ -221,13 +221,8 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
         useChatCollection(registryKey, { chatId: _startChatId });
     }
 
-    const candidateKeys = [
-        registryKey,
-        collectionId,  // fallback for bare-ID entries written by older versions
-    ].filter(Boolean);
-    const disabledKey = candidateKeys.find(key => key && !isCollectionEnabled(key));
-    if (disabledKey) {
-        log.lifecycle(`[EventBase] Collection paused (key="${disabledKey}") — skipping ingestion`);
+    if (!isCollectionEnabled(registryKey)) {
+        log.lifecycle(`[EventBase] Collection paused (key="${registryKey}") — skipping ingestion`);
         return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
     }
 

@@ -50,7 +50,7 @@ Everything about a collection is stored under its registry key: its locks, its p
 
 That's why every function that reads or writes a record takes the registry key, and none of them works out the registry key of a bare ID for you. A guess would only hide the caller that passed the wrong one. On an object from `findCollectionByKey` or `getCollectionListing`, pass `collection.registryKey || collection.id`.
 
-Locks follow the same rule: every lock function reads and writes the record of the key it's given, and a lock an older VectFox saved under the bare ID doesn't count. Opening the Database Browser deletes such a record anyway, as it belongs to no registered key (`cleanupOrphanedMeta`). Only the pause is read under both forms, where EventBase runs, chooses a chat's collection and picks what a reply searches.
+Locks and the pause follow the same rule: every function reads and writes the record of the key it's given, and a lock or a pause an older VectFox saved under the bare ID doesn't count. Opening the Database Browser deletes such a record anyway, as it belongs to no registered key (`cleanupOrphanedMeta`).
 
 ## Picking the backend
 
@@ -181,10 +181,10 @@ Only a chat lock counts here. A character lock never makes an event collection r
 <details>
 <summary>Technical detail</summary>
 
-The reply step's EventBase search (`runEventBaseRetrieval` in [eventbase-workflow.js](../../src/features/eventbase/eventbase-workflow.js)) searches the collection in use (`collectionInUse`, which the reply step asks once and hands to the search, Summarizer Injection and ghosting), and `sharedCollectionsLockedHere`'s: other chats' live collections (`vf_eventbase_*`) and chat files' archive collections (`vf_archiveevent_*`) locked to the chat. Both check each one, the pause under both key forms, as one from before registry keys can sit under the bare ID, and the lock under the registry key:
+The reply step's EventBase search (`runEventBaseRetrieval` in [eventbase-workflow.js](../../src/features/eventbase/eventbase-workflow.js)) searches the collection in use (`collectionInUse`, which the reply step asks once and hands to the search, Summarizer Injection and ghosting), and `sharedCollectionsLockedHere`'s: other chats' live collections (`vf_eventbase_*`) and chat files' archive collections (`vf_archiveevent_*`) locked to the chat. Both check each one under its registry key:
 
 ```
-1. Paused under either form    > skipped    isCollectionEnabled(key) is false
+1. Paused                      > skipped    isCollectionEnabled(registryKey) is false
 2. Not locked to this chat     > skipped    isCollectionActiveHere(registryKey, { chatId }) is false
 3. Both passed                 > searched
 ```
