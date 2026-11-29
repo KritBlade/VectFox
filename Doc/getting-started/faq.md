@@ -91,7 +91,7 @@ It's a safety net for stuck embedding calls, and it's on by default. Sometimes a
 
 With hedging, a call that's silent for 15 seconds is sent again on a fresh connection, without cancelling the first one. Whichever answers first wins. The fresh one usually lands on a healthy worker, so you're back in seconds, not minutes. Sending the same text twice is harmless, since the second copy just writes the exact same thing.
 
-Leave it on. It only does anything when something is already going wrong. It works on every provider that isn't on your own computer, OpenRouter, vLLM and a Custom profile, and it's skipped for local models, where a second connection lands on the same server anyway.
+Leave it on. It only does anything when something is already going wrong. It works on OpenRouter, vLLM and a Custom profile, and it's skipped for Transformers, Ollama, llama.cpp and KoboldCpp, where a second connection lands on the same server anyway.
 
 ### Replies got slow
 

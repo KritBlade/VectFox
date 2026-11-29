@@ -136,7 +136,7 @@ function embeddingCard() {
                 hint({ text: 'Texts per embedding request. Local servers always send one.' }),
                 detail({ text: 'It counts only while Group embedding calls is on or a rate limit is set. Events come in small batches, so it barely touches them.' }),
             ])}
-            ${switchRow({ id: 'VectFox_vector_hedge_enabled', title: 'Hedge slow calls', description: 'A call silent for 15 s is sent again, and the first answer wins. OpenRouter and vLLM only.' })}
+            ${switchRow({ id: 'VectFox_vector_hedge_enabled', title: 'Hedge slow calls', description: 'Resends a call silent for 15 s, first answer wins. Only OpenRouter, vLLM, Custom profiles.' })}
         </div>
     </section>`;
 }

@@ -215,7 +215,7 @@ They sit in `insertVectorItems` ([vector-api.js](../../src/features/vector-backe
 
 **Hedge slow calls,** on at 15,000 ms: when an embedding POST hasn't answered in 15 s, the same request goes out again on a fresh HTTP connection, and the first answer wins. A late loser does no harm, as it writes the same Qdrant point with the same data, the ID coming from the event's hash. It helps gateways with many upstreams, OpenRouter, or SiliconFlow behind the `vllm` slot, get past a stalled route in seconds instead of SillyTavern's 120 s timeout. Off is 0 ms, and the insert goes out with no hedge around it.
 
-- It skips the local GPU sources (`localGpuSources`: Ollama, Transformers, llama.cpp, KoboldCpp) whatever the setting, as a new connection to a single local server routes nowhere new, and hedges every other source. The UI's label says "OpenRouter and vLLM only", but a Custom profile's server is hedged too. The code is what decides.
+- It skips the local GPU sources (`localGpuSources`: Ollama, Transformers, llama.cpp, KoboldCpp) whatever the setting, as a new connection to a single local server routes nowhere new, and hedges every other source: OpenRouter, vLLM and a Custom profile's server, as the switch's text says.
 
 **Wait for each batch,** off by default, overlaps the reads and stores, about 35% less time when reads take longer than stores, the usual case. On, each batch is embedded before the next is read, which gets slightly more events on a very bursty cloud API, where overlapping can make 1 key fight itself. It reads `settings?.eventbase_disable_pipeline === true` in `runEventBaseIngestion`, so only an explicit `true` turns it serial.
 
