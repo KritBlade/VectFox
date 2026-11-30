@@ -42,7 +42,7 @@ Stories move on. So every 30 more events that name a character, their entry catc
 
 Why not rewrite it from the whole story every time? Because a rewrite reads every event of that character, every single time, and that adds up fast. On my longest test story, the main character is in 1,600+ events. Rewriting every entry every 30 events, from the start of that story, would read about 9 million tokens, and almost all of it is that one character read over and over again. Catching up reads about 0.6 million tokens. Same entries, about 15 times less.
 
-A full rewrite still happens when a character's names change. You merge 2 names on StoryArc's **Entity** tab, you split a name off and choose **Write again**, or the name check finds out a new name is someone who already has an entry. Then the entry needs the events of every name, so it reads the whole story. And you can always press **Rewrite now** yourself.
+A full rewrite still happens when a character's names change. You merge 2 names on StoryArc's [Entity](story-arc.md#entity) tab, you split a name off and choose **Write again**, or the name check finds out a new name is someone who already has an entry. Then the entry needs the events of every name, so it reads the whole story. And you can always press **Rewrite now** yourself.
 
 ## The Entity-Lore tab
 

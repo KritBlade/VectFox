@@ -24,6 +24,7 @@ VectFox는 SillyTavern용 메모리 익스텐션으로, 긴 스토리를 위해 
   - [진짜 다국어 지원](#진짜-다국어-지원)
   - [SillyTavern 연결 프로필](#sillytavern-연결-프로필)
   - [슬래시 명령어](#슬래시-명령어)
+  - [Action 페이지의 도구](#action-페이지의-도구)
   - [공개 API](#공개-api)
   - [GUI](#gui)
 - [설치](#설치)
@@ -184,6 +185,10 @@ VectFox는 SillyTavern 자체의 연결 프로필(connection profile)로 모든 
 
 6개의 `/vf-` 명령어로 VectFox의 버튼이 하는 일을 Quick Reply나 스크립트에서 할 수 있습니다. 가장 많이 찾는 것은 `/vf-search`입니다. 원하는 아무 텍스트에 대해 EventBase가 AI에게 줄 기억을 가져와 변수에 담아 주므로, Author's Note 같은 원하는 곳에 둘 수 있습니다. 모든 명령어와 예시는 [Slash commands](Doc/features/slash-commands.md)에 있습니다.
 
+### Action 페이지의 도구
+
+**Action** 페이지에는 VectFox 속을 들여다보는 도구가 4개 있습니다. **Database Browser**는 무엇을 저장했는지 보여 주고, **Text Cleaning**은 메시지에서 무엇을 걷어 낼지 정하고, **Query Tester**와 **Summarizer preview**는 프롬프트에 무엇을 넣을지 보여 줍니다. 각각은 [Tools on the Action page](Doc/features/action-page-tools.md)에서 설명합니다.
+
 ### 공개 API
 
 세상에는 VectFox의 브랜치가 꽤 많습니다. 그 작성자들이 VectFox 코드를 고치는 수고를 덜 수 있도록, mvu-helper처럼 VectFox에도 공개 API가 있습니다. 다른 익스텐션은 포크하지 않고도 EventBase와 LoreBase를 읽고, 검색하고, VectFox와 함께 동작할 수 있습니다. 예를 들어 InlineSummary 같은 요약 도구라면, 자기 쪽에 짧은 코드만 더해서 자신의 요약이 어떤 메시지를 대신하는지 VectFox에 알려 줄 수 있습니다.
@@ -224,7 +229,7 @@ GUI는 mvu-helper에 맞춰, 같은 디자인 프로토콜로 완전히 새로 �
 
 그다음 원하는 것을 켜면 됩니다: StoryArc, LoreBase, Entity-Lore, Summarizer Injection. [First setup](Doc/getting-started/first-setup.md)에서 제가 추천하는 모델과 함께 한 단계씩 설명합니다.
 
-3단계의 **Vectorize content**는 **Action** 페이지의 **Memory** 카드에 있습니다. 같은 카드에는 EventBase가 아직 읽지 않은 메시지를 읽는 **Sync chat**, 저장된 모든 것을 보여 주는 **Database Browser**, VectFox가 읽기 전에 메시지에서 쓸데없는 것을 걷어 내는 패턴인 **Text Cleaning**도 있습니다.
+3단계의 **Vectorize content**는 **Action** 페이지의 **Memory** 카드에 있습니다. 같은 카드에는 EventBase가 아직 읽지 않은 메시지를 읽는 **Sync chat**, 그리고 [Tools on the Action page](Doc/features/action-page-tools.md)에서 설명하는 **Database Browser**와 **Text Cleaning**도 있습니다.
 
 ![Action 페이지의 Memory 카드](image/action-page.webp)
 
@@ -257,6 +262,7 @@ GUI는 mvu-helper에 맞춰, 같은 디자인 프로토콜로 완전히 새로 �
 | [Entity-Lore](Doc/features/entity-lore.md) | Entity-Lore가 쓰고 최신으로 유지하는 NPC 항목 |
 | [Multi-language support](Doc/features/multi-language.md) | 언어별 토크나이저와 불용어 |
 | [Slash commands](Doc/features/slash-commands.md) | 6개의 `/vf-` 명령어와 예시 |
+| [Tools on the Action page](Doc/features/action-page-tools.md) | Database Browser, Text Cleaning, Query Tester, Summarizer preview |
 | [VectFox for extension developers](Doc/developers/public-api.md) | 공개 API, 그 이벤트, 호출하는 방법 |
 
 [Doc/technical](Doc/technical)의 페이지는 VectFox 코드를 다루는 사람을 위한 메모입니다.

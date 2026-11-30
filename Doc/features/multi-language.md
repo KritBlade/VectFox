@@ -11,7 +11,7 @@ VectFox works in any language, and that's the reason I made it in the first plac
 
 ## Why that's harder than it sounds
 
-A lot of languages are built completely differently from English. Chinese and Japanese don't put spaces between words. Korean glues small words onto the end of the word before them. So a search that splits text at spaces, with English in mind, has a very high chance to break in them.
+A lot of languages are built completely differently from English. Chinese, Japanese and Thai don't put spaces between words. Korean glues small words onto the end of the word before them. German glues whole words together into one long word, like `Drachenschwert`, "dragon sword". Spanish has letters English doesn't, like the ñ in `niño`, and a search made for English letters cuts the word there, into `ni` and `o`. Hindi and other Indian languages write most of their vowels as marks on the letters, so the same kind of search breaks `युद्ध`, "war", into pieces. So a search that splits text into words with English in mind has a very high chance to break in them.
 
 And even code that works with any language doesn't promise the results make sense. During development I found that AI has no clue whether the results of a search make sense or not. So I read the results of searches in non-English stories myself, by hand, a LOT of them, to make sure the logic holds in English and in languages with a completely different structure.
 
@@ -28,7 +28,7 @@ The meaning half of the search works in any language as it is. The words half ha
 | **Traditional Chinese (Jieba WASM)** | Traditional Chinese. It downloads a dictionary of 2 to 5 MB once |
 | **Japanese (TinySegmenter)** | Japanese |
 | **Korean (Intl.Segmenter)** | Korean |
-| **Others (Intl.Segmenter)** | Every other language: Spanish, German, Arabic, Hindi, and so on |
+| **Others (Intl.Segmenter)** | Every other language: Spanish, German, Thai, Arabic, Hindi, and so on |
 
 Pick it before you vectorize a chat, and stick with it. Each Qdrant collection locks the tokenizer it was written with. Switch later, and a warning tells you the 2 don't match, since the old keywords were split one way and the new search splits them another. The [FAQ](../getting-started/faq.md#can-i-change-the-cjk-tokenizer-in-the-middle-of-a-chat) has what to do then.
 

@@ -100,7 +100,7 @@ A collection reads in a reply only when every one of these is true:
 
 So the switch that turns a collection on is **Active for this chat**, in its settings in the **Database Browser**. A collection made from a chat file is locked to no chat at first. Switch it on in each chat that should read it.
 
-The **Database Browser**, on the **Action** page, lists every collection, with what it holds, where it's stored and when it's used. From there you can pause, rename, lock, export, import and delete a collection, look at its events, and export or import its StoryArc links. **Size Inspector** finds entries big enough to bloat the prompt.
+The **Database Browser**, on the **Action** page, lists every collection, with what it holds, where it's stored and when it's used. [Tools on the Action page](action-page-tools.md#database-browser) has everything else it does.
 
 Delete collections only in the Database Browser. The [FAQ](../getting-started/faq.md#how-do-i-delete-a-collection-safely) explains why.
 

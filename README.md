@@ -22,6 +22,7 @@ VectFox is a memory extension for SillyTavern, made for long stories. It pulls t
   - [True multi-language support](#true-multi-language-support)
   - [SillyTavern connection profiles](#sillytavern-connection-profiles)
   - [Slash commands](#slash-commands)
+  - [Tools on the Action page](#tools-on-the-action-page)
   - [Public API](#public-api)
   - [The GUI](#the-gui)
 - [Install](#install)
@@ -39,6 +40,11 @@ It still works on a short chat. But for those, there are a lot of awesome altern
 VectFox started as a branch of VectHare, an awesome extension. Back then I needed a vector extension that works in non-English stories. Today it's close to half a rewrite.
 
 So why vectors? SillyTavern's context is limited. Any memory extension that tries to stuff a 2000+ message story into it has to compress its summary one way or another, and you lose the details you wanted to keep. With vectors, every single message goes into storage, and the memory comes back on demand, based on your reply and where the story is. The catch: when that storage is full of chit-chat, it may not find what you are looking for.
+
+## Too long didn't read
+
+If you dont' care what vectfox does and just want to run it., head to [Install](Doc/getting-started/install.md)  and then [First setup](Doc/getting-started/first-setup.md).
+
 
 ## Less is more: EventBase
 
@@ -90,6 +96,8 @@ The tracking is done by my other project, [mvu-helper](https://github.com/KritBl
 ## Features
 
 ### StoryArc
+
+![The LinkGraph tab, showing every event of a chat as a dot and every link as a line](image/story-arc-linkgraph.webp)
 
 A normal memory search finds the 10 events that look the closest to your message. StoryArc follows the story's threads instead.
 
@@ -151,6 +159,8 @@ It's on the **Entity-Lore** tab of VectFox's **WorldInfo** page. **Use Entity-Lo
 
 ### Recent memory and ghosting
 
+**For almost ALL installation, you should turn on auto sync, summarizer and ghosting in default setting.  It will save a lot of token.**
+
 The search answers "which old event matters for this message?". But a reply also needs to know what just happened over the last few turns, and that shouldn't have to win a search to get in.
 
 So **Summarizer Injection** puts the newest events, 15 by default, into every prompt, in story order. And once those are there, the raw text of the older messages is just paid for twice. **Ghosting** takes the older messages EventBase already read out of the prompt, and their events stand in for them. Your chat file is never touched.
@@ -165,17 +175,16 @@ Both are on the **AutoSync** page, and both are off by default. **Inject recent 
 
 Plain search can only look for what you literally typed. Agent Mode adds a small planner model that reads your recent chat and writes a few more searches from other angles, like what led up to it, or who else was there. Those add up to 5 events the normal search missed.
 
-It needs Qdrant, and it doesn't run while StoryArc mode is on, since StoryArc does that job better. [The search](Doc/features/search.md#agent-mode) has the details.  Please note that you do not need Agent mode enable if you are using Story-Arc.  Story-Arc is a step up of Agent mode.
-
+It needs Qdrant, and it doesn't run while StoryArc mode is on, since StoryArc does that job better. [The search](Doc/features/search.md#agent-mode) has the details.  Please note that you **do not** need Agent mode enable if you are using Story-Arc.  Story-Arc is a step up of Agent mode.
 
 
 ### True multi-language support
 
-Pretty much every other vector extension hardcodes English somewhere, a trigger word here, a regex there. VectFox does NOT. A lot of languages work completely differently from English, so a search built with English in mind has a very high chance to break in them. That's why I made VectFox in the first place.
+Pretty much every other vector extension and even Sillytavern like app hardcodes English somewhere, a trigger word here, a regex there. VectFox does NOT. A lot of languages work completely differently from English, so a search built with English in mind has a very high chance to break in them. That's why I made VectFox in the first place.
 
 Even code that works with any language doesn't promise the results make sense. During development I found that AI has no clue whether the results of a search make sense or not. So I read query results in non-English stories myself, by hand, a LOT of them. That's how EventBase's search and LoreBase's picks work the same in English and in languages with a completely different structure.
 
-You can play in English with a Chinese lorebook, or the other way around. Keys miss across languages. LoreBase doesn't. [Multi-language support](Doc/features/multi-language.md) has the tokenizers and stop words.
+**I bring something completely new to the table.**  You can play in English with a Chinese lorebook, or the other way around. Stock Sillytavern keys trigger miss across languages. LoreBase doesn't. [Multi-language support](Doc/features/multi-language.md) has the tokenizers and stop words.
 
 ### SillyTavern connection profiles
 
@@ -185,7 +194,11 @@ The old manual OpenRouter and vLLM connections retire 3 months after the release
 
 ### Slash commands
 
-6 `/vf-` commands do what VectFox's buttons do, from a Quick Reply or a script. The one most people want is `/vf-search`: it gets the memories EventBase would give the AI, for any text you choose, into a variable you can put anywhere, like your Author's Note. [Slash commands](Doc/features/slash-commands.md) has every command, with examples.
+A couple of `/vf-` commands do what VectFox's buttons do, from a Quick Reply or a script. The one most people want is `/vf-search`: it gets the memories EventBase would give the AI, for any text you choose, into a variable you can put anywhere, like your Author's Note. [Slash commands](Doc/features/slash-commands.md) has every command, with examples.
+
+### Tools on the Action page
+
+4 tools on the **Action** page let you look inside VectFox. The **Database Browser** shows what it stored, **Text Cleaning** sets what it cleans out of your messages, and the **Query Tester** and **Summarizer preview** show what it would put in the prompt. [Tools on the Action page](Doc/features/action-page-tools.md) explains each one.
 
 ### Public API
 
@@ -227,7 +240,7 @@ You need 3 things:
 
 Then turn on what you want: StoryArc, LoreBase, Entity-Lore, Summarizer Injection. [First setup](Doc/getting-started/first-setup.md) walks through each step, with the models I recommend.
 
-Step 3's **Vectorize content** is on the **Memory** card of the **Action** page. The same card has **Sync chat**, which reads the messages EventBase hasn't read yet, the **Database Browser**, which shows everything stored, and **Text Cleaning**, the patterns that strip junk from messages before VectFox reads them.
+Step 3's **Vectorize content** is on the **Memory** card of the **Action** page. The same card has **Sync chat**, which reads the messages EventBase hasn't read yet, and the **Database Browser** and **Text Cleaning**, which [Tools on the Action page](Doc/features/action-page-tools.md) explains.
 
 ![The Memory card on the Action page](image/action-page.webp)
 
@@ -258,6 +271,7 @@ The 3 that come up the most:
 | [Entity-Lore](Doc/features/entity-lore.md) | The NPC entries Entity-Lore writes and keeps up to date |
 | [Multi-language support](Doc/features/multi-language.md) | Tokenizers and stop words for each language |
 | [Slash commands](Doc/features/slash-commands.md) | The 6 `/vf-` commands, with examples |
+| [Tools on the Action page](Doc/features/action-page-tools.md) | The Database Browser, Text Cleaning, the Query Tester and Summarizer preview |
 | [VectFox for extension developers](Doc/developers/public-api.md) | The public API, its events, and how to call it |
 
 The pages in [Doc/technical](Doc/technical) are notes for whoever works on VectFox's code.

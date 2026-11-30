@@ -24,6 +24,7 @@ VectFox 是給 SillyTavern 用的記憶擴充功能，專門為長篇故事打�
   - [真正的多語言支援](#真正的多語言支援)
   - [SillyTavern 連線設定檔](#sillytavern-連線設定檔)
   - [斜線指令](#斜線指令)
+  - [Action 頁面上的工具](#action-頁面上的工具)
   - [公開 API](#公開-api)
   - [介面](#介面)
 - [安裝](#安裝)
@@ -184,6 +185,10 @@ VectFox 用 SillyTavern 自己的連線設定檔（connection profile）連到�
 
 6 個 `/vf-` 指令，可以從 Quick Reply 或腳本做到 VectFox 按鈕做的事。大部分人最想要的是 `/vf-search`：它會針對你指定的任何文字，取得 EventBase 會給 AI 的記憶，放進一個變數，讓你放在任何地方，像是你的 Author's Note。每個指令和範例都在 [Slash commands](Doc/features/slash-commands.md)。
 
+### Action 頁面上的工具
+
+**Action** 頁面上有 4 個工具，讓你看看 VectFox 裡面。**Database Browser** 顯示它存了什麼，**Text Cleaning** 設定它從你的訊息裡清掉什麼，**Query Tester** 和 **Summarizer preview** 則顯示它會放進 prompt 的是什麼。每一個都在 [Tools on the Action page](Doc/features/action-page-tools.md) 裡有說明。
+
 ### 公開 API
 
 外面有不少 VectFox 的分支。為了省去它們的作者改 VectFox 程式碼的痛苦，VectFox 有一個公開 API，就跟 mvu-helper 一樣。其他擴充功能可以讀取 EventBase 和 LoreBase、做搜尋，不用 fork 就能跟 VectFox 合作。例如，像 InlineSummary 這種摘要工具，只要在它那邊加一小段程式碼，就能告訴 VectFox 它的摘要代表哪些訊息。
@@ -224,7 +229,7 @@ VectFox 用 SillyTavern 自己的連線設定檔（connection profile）連到�
 
 然後打開你想要的功能：StoryArc、LoreBase、Entity-Lore、Summarizer Injection。[First setup](Doc/getting-started/first-setup.md) 會一步一步帶你做，還有我推薦的模型。
 
-第 3 步的 **Vectorize content** 在 **Action** 頁面的 **Memory** 卡片上。同一張卡片還有 **Sync chat**，讀 EventBase 還沒讀過的訊息；**Database Browser**，顯示存起來的所有東西；還有 **Text Cleaning**，在 VectFox 讀訊息之前把垃圾去掉的規則。
+第 3 步的 **Vectorize content** 在 **Action** 頁面的 **Memory** 卡片上。同一張卡片還有 **Sync chat**，讀 EventBase 還沒讀過的訊息；還有 **Database Browser** 和 **Text Cleaning**，在 [Tools on the Action page](Doc/features/action-page-tools.md) 裡有說明。
 
 ![Action 頁面上的 Memory 卡片](image/action-page.webp)
 
@@ -257,6 +262,7 @@ VectFox 用 SillyTavern 自己的連線設定檔（connection profile）連到�
 | [Entity-Lore](Doc/features/entity-lore.md) | Entity-Lore 寫的 NPC 條目，以及它們怎麼保持最新 |
 | [Multi-language support](Doc/features/multi-language.md) | 每種語言的斷詞器和停用詞 |
 | [Slash commands](Doc/features/slash-commands.md) | 6 個 `/vf-` 指令，附範例 |
+| [Tools on the Action page](Doc/features/action-page-tools.md) | Database Browser、Text Cleaning、Query Tester 和 Summarizer preview |
 | [VectFox for extension developers](Doc/developers/public-api.md) | 公開 API、它的事件，以及怎麼呼叫 |
 
 [Doc/technical](Doc/technical) 裡的說明頁，是給改 VectFox 程式碼的人看的筆記。

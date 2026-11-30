@@ -24,6 +24,7 @@ VectFox は SillyTavern 用のメモリ拡張で、長編ストーリーのた�
   - [本当の多言語対応](#本当の多言語対応)
   - [SillyTavern の接続プロファイル](#sillytavern-の接続プロファイル)
   - [スラッシュコマンド](#スラッシュコマンド)
+  - [Action ページのツール](#action-ページのツール)
   - [公開 API](#公開-api)
   - [GUI](#gui)
 - [インストール](#インストール)
@@ -184,6 +185,10 @@ VectFox は SillyTavern 自身の接続プロファイル（connection profile�
 
 6 つの `/vf-` コマンドで、VectFox のボタンがすることを Quick Reply やスクリプトからできます。一番人気なのは `/vf-search` でしょう。好きなテキストに対して、EventBase が AI に渡す記憶を取り出して変数に入れるので、Author's Note など好きな場所に置けます。すべてのコマンドと例は [Slash commands](Doc/features/slash-commands.md) にあります。
 
+### Action ページのツール
+
+**Action** ページには、VectFox の中身を見るためのツールが 4 つあります。**Database Browser** は何を保存したかを見せ、**Text Cleaning** はメッセージから何を取り除くかを決め、**Query Tester** と **Summarizer preview** はプロンプトに何を入れるかを見せます。それぞれ [Tools on the Action page](Doc/features/action-page-tools.md) で説明しています。
+
 ### 公開 API
 
 VectFox のブランチは、世の中にけっこうあります。その作者たちが VectFox のコードをいじる苦労をしなくて済むように、mvu-helper と同じく、VectFox には公開 API があります。ほかの拡張は、フォークせずに EventBase や LoreBase を読み、検索し、VectFox と連携できます。たとえば InlineSummary のような要約ツールなら、自分の側に短いコードを足すだけで、自分の要約がどのメッセージの代わりなのかを VectFox に伝えられます。
@@ -224,7 +229,7 @@ GUI は mvu-helper に合わせて、同じデザインプロトコルで完全�
 
 あとは使いたいものをオンにします：StoryArc、LoreBase、Entity-Lore、Summarizer Injection。[First setup](Doc/getting-started/first-setup.md) で、私のおすすめのモデルと一緒に一歩ずつ説明しています。
 
-ステップ 3 の **Vectorize content** は、**Action** ページの **Memory** カードにあります。同じカードには、EventBase がまだ読んでいないメッセージを読む **Sync chat**、保存されたものを全部見られる **Database Browser**、VectFox が読む前にメッセージからゴミを取り除くパターンの **Text Cleaning** もあります。
+ステップ 3 の **Vectorize content** は、**Action** ページの **Memory** カードにあります。同じカードには、EventBase がまだ読んでいないメッセージを読む **Sync chat** と、[Tools on the Action page](Doc/features/action-page-tools.md) で説明している **Database Browser** と **Text Cleaning** もあります。
 
 ![Action ページの Memory カード](image/action-page.webp)
 
@@ -257,6 +262,7 @@ GUI は mvu-helper に合わせて、同じデザインプロトコルで完全�
 | [Entity-Lore](Doc/features/entity-lore.md) | Entity-Lore が書いて最新に保つ NPC のエントリー |
 | [Multi-language support](Doc/features/multi-language.md) | 言語ごとのトークナイザーとストップワード |
 | [Slash commands](Doc/features/slash-commands.md) | 6 つの `/vf-` コマンドと例 |
+| [Tools on the Action page](Doc/features/action-page-tools.md) | Database Browser、Text Cleaning、Query Tester、Summarizer preview |
 | [VectFox for extension developers](Doc/developers/public-api.md) | 公開 API、そのイベント、呼び出し方 |
 
 [Doc/technical](Doc/technical) のページは、VectFox のコードを触る人向けのメモです。

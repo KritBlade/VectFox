@@ -44,8 +44,8 @@ In SillyTavern's extensions panel, press **Open VectFox**, and go to the **Core*
 ![The Core page](../../image/settings-panel.webp)
 
 1. **Vector backend.** Pick **Qdrant** or **Standard**. For Qdrant Cloud, turn on **Use Qdrant Cloud**, and paste your **Cluster URL** and **API key**. For Qdrant on your own computer, see [Qdrant on your own computer](qdrant-local.md#point-vectfox-at-it).
-2. **Embedding.** Set **Provider** to **SillyTavern profile**, pick your embedding profile in **Profile**, and press **Test connection**. **Transformers (local)** also works with no profile, inside SillyTavern itself, and so does plain **Ollama**.
-3. **EventBase model.** Set **Provider** to **SillyTavern profile**, pick your chat profile, and press **Test connection**. This model writes the events when you vectorize.
+2. **Embedding.** Set **Provider** to **SillyTavern profile**, pick your embedding profile in **Profile** you created in step 1, and press **Test connection**. **Transformers (local)** also works with no profile, inside SillyTavern itself, and so does plain **Ollama**.
+3. **EventBase model.** Set **Provider** to **SillyTavern profile**, pick your chat profile you created in step 1, and press **Test connection**. This model writes the events when you vectorize.
 4. **Keywords.** Pick your story's language in **CJK tokenizer**. Pick it before you vectorize, and stick with it, since a change means vectorizing the chat again. Whatever you pick, the events are written in the chat's own language. The tokenizer only changes how keywords are split. [Multi-language support](../features/multi-language.md) explains each choice.
 
 Most other settings work fine on their defaults. Feel free to tweak them later.
@@ -60,19 +60,21 @@ You HAVE to do this once, to build the chat's first database. A progress panel s
 
 ## 4. Keep it in sync
 
-On the **AutoSync** page, turn on **Auto-sync this chat**, and VectFox reads each new turn as you play. **Turns** sets how many turns go into each read.
+On the **AutoSync** page, turn on **Auto-sync this chat**, and VectFox reads each new turn as you play. **Turns** sets how many turns go into each read.  Turn on Summarizer and then turn on Ghosting.  The default setting should serve you well.
 
-Or keep it off, and press **Sync chat** on the **Action** page whenever you want to catch up by hand.
+![Summarizer Injection and Ghosting on the AutoSync page](../../image/recent-memory.webp)
+
+If you want to keep it off, and press **Sync chat** on the **Action** page whenever you want to catch up by hand.  However, I highly recommend you keep auto sync , summarizer and ghosting on.
 
 ## Then turn on what you want
 
 Each of these is optional, and each one has its own page:
 
-- **StoryArc**, on the **StoryArc** page: turn on **Enable StoryArc mode**, pick a link model, and press **Regenerate links** once for a chat you already have. [StoryArc](../features/story-arc.md).
-- **LoreBase**, on the **WorldInfo** page: set up the **LoreBase model** card, press **Choose entries**, and turn on **Use LoreBase**. [LoreBase](../features/lorebase.md).
-- **Entity-Lore**, on the **WorldInfo** page's **Entity-Lore** tab, once StoryArc and LoreBase both run. [Entity-Lore](../features/entity-lore.md).
-- **Summarizer Injection** and **Ghosting**, on the **AutoSync** page. [Recent memory and ghosting](../features/recent-memory.md).
-- **Agent Mode**, on the **AgentMode** page, once everything else works. Leave its **Provider** on **Same as EventBase model**, and the planner runs on the same cheap, fast model as your events. [The search](../features/search.md#agent-mode).
+- **StoryArc**, on the **StoryArc** page: turn on **Enable StoryArc mode**, pick a link model, and press **Regenerate links** once for a chat you already have. [StoryArc](../features/story-arc.md).   (It allows Vectfox to hand you back a complete event chain on memory recall)
+- **LoreBase**, on the **WorldInfo** page: set up the **LoreBase model** card, press **Choose entries**, and turn on **Use LoreBase**. [LoreBase](../features/lorebase.md).   (It allows Vectfox to inject your lorebook entry based on current story status)
+- **Entity-Lore**, on the **WorldInfo** page's **Entity-Lore** tab, once StoryArc and LoreBase both run. [Entity-Lore](../features/entity-lore.md).  (It allows Vectfox to automatically create lorebook entry for new NPC)
+- **Summarizer Injection** and **Ghosting**, on the **AutoSync** page. [Recent memory and ghosting](../features/recent-memory.md).  (Unless you have a reason, always enable this)
+- **Agent Mode**, on the **AgentMode** page, once everything else works. Leave its **Provider** on **Same as EventBase model**, and the planner runs on the same cheap, fast model as your events. [The search](../features/search.md#agent-mode).  (If you have StoryArc turned on, you don't need to enable this one, StoryArc is a step up version.)
 
 ## NanoGPT
 
@@ -92,7 +94,7 @@ To make each one, open **API Connections**, pick **Chat Completion** and **Custo
 
 ## The old manual connections
 
-The **OpenRouter** and **vLLM** choices in the **Provider** dropdowns still work like before, with their own key boxes. But they retire 3 months after the VectFox release that brought SillyTavern profiles. If you still use one, VectFox tells you once, and lists every dropdown to move to a profile.
+The **OpenRouter** and **vLLM** choices in the **Provider** dropdowns still work like before, with their own key boxes. But they retire 3 months after the VectFox v4 release that brought SillyTavern profiles. If you still use one, VectFox tells you once, and lists every dropdown to move to a profile.
 
 If you set NanoGPT up on the vLLM slot before, it keeps working until manual vLLM goes away. Move it to the 2 profiles above before then.
 
