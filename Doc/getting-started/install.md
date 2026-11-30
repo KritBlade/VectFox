@@ -9,7 +9,7 @@ Why a plugin? Your browser can't talk to Qdrant by itself, and some embedding se
 - [1. Pick where Qdrant runs](#1-pick-where-qdrant-runs)
 - [2. Install the extension](#2-install-the-extension)
 - [3. Install the Similharity plugin](#3-install-the-similharity-plugin)
-- [What you get without Qdrant or the plugin](#what-you-get-without-qdrant-or-the-plugin)
+- [What you get without Qdrant](#what-you-get-without-qdrant)
 - [Updates](#updates)
 
 ## 1. Pick where Qdrant runs
@@ -37,7 +37,7 @@ That's it. SillyTavern downloads VectFox and turns it on.
 
 ## 3. Install the Similharity plugin
 
-You need the plugin if you use Qdrant, or embed on a llama.cpp, KoboldCPP or Custom profile. That includes OpenRouter's embedding models, since they come in through a Custom profile. On the Standard backend with any other embedding, it's optional, but it still unlocks more (see the table below).
+VectFox needs the plugin, whatever backend and embedding profile you pick. So don't skip this step.
 
 ### First time on Windows? Install Git and Node.js first
 
@@ -68,11 +68,16 @@ cd similharity
 npm install
 ```
 
-Then open SillyTavern's `config.yaml`, find this line, and set it to `true`:
+Then open SillyTavern's `config.yaml`, find these 2 lines, and make sure both are `true`:
 
 ```yaml
 enableServerPlugins: true
+enableServerPluginsAutoUpdate: true
 ```
+
+The first one loads the plugin. It's `false` out of the box, so you have to turn it on. With it off, the second one does nothing either.
+
+The second one updates the plugin every time SillyTavern starts. It's already `true`, unless you turned it off. There's no button to update a plugin anywhere, so that restart is the only way a fix reaches you. And an out-of-date plugin can stop VectFox from working.
 
 On Windows the file is at `SillyTavern\config.yaml`. On Linux and macOS it's at `SillyTavern/config/config.yaml`.
 
@@ -80,21 +85,16 @@ Restart SillyTavern, and the plugin is in.
 
 Install it with `git clone`, like above, and NOT from a ZIP. A ZIP can't update itself, and a plugin that is silently out of date is the most common cause of bugs that are really hard to trace. [Updates](#updates) explains why.
 
-## What you get without Qdrant or the plugin
+## What you get without Qdrant
 
-On the Standard backend without the plugin, the search and the injection still work. Here's what changes:
+On the Standard backend, the search, the injection, Summarizer Injection and the Database Browser all work. Here's what changes:
 
-| Feature | Standard, no plugin | Standard, with the plugin | Qdrant, cloud or local |
-| --- | --- | --- | --- |
-| Event search and injection | Yes | Yes | Yes |
-| Summarizer Injection | No, it needs each event's details | Yes | Yes |
-| Embedding on a llama.cpp, KoboldCPP or Custom profile | No | Yes | Yes |
-| Keywords | Kept in each event's text | Stored in the database | Stored in the database |
-| Event importance | Lost | Stored, not used to rank | Stored and used to rank |
-| View and edit events in the Database Browser | No | Yes | Yes |
-| StoryArc, LoreBase, Entity-Lore, Agent Mode | No | No | Yes |
-| Search path | A1 or A2 | A1 or A2 | A3, the best one |
-| A long story | Gets worse as it grows | Gets worse as it grows | Stays fast at 10,000+ messages |
+| Feature | Standard | Qdrant, cloud or local |
+| --- | --- | --- |
+| Event importance | Stored, not used to rank | Stored and used to rank |
+| StoryArc, LoreBase, Entity-Lore, Agent Mode | No | Yes |
+| Search path | A1 or A2 | A3, the best one |
+| A long story | Gets worse as it grows | Stays fast at 10,000+ messages |
 
 So if you want the good stuff, Qdrant it is.
 
@@ -113,7 +113,7 @@ If you installed the plugin from a ZIP, it never updates, because there's no `.g
 
 Your settings and your memories live elsewhere, so nothing is lost.
 
-Leave both server plugin settings in `config.yaml` on. `enableServerPlugins: true` is what lets the plugin run at all. `enableServerPluginsAutoUpdate` defaults to `true`, and turning it off freezes the plugin at the version you installed, while the extension keeps updating. Nothing tells you it went stale. You only find out much later, when a fix you never got causes a failure that's really hard to trace back.
+Leave both server plugin settings in `config.yaml` on, as in [step 3](#the-plugin-itself). Turning `enableServerPluginsAutoUpdate` off freezes the plugin at the version you installed, while the extension keeps updating. Nothing tells you it went stale. You only find out much later, when a fix you never got causes a failure that's really hard to trace back.
 
 Next: [First setup](first-setup.md).
 

@@ -27,7 +27,7 @@ You need 2: one for embedding, and one for the model that writes the events. Emb
 
 Open **API Connections** in SillyTavern and set up the connection the same way you do for chat. Then press **Create a new connection profile**, under **Connection Profile**, and give it a name. Do it once for each.
 
-**The embedding profile** has to be Ollama, llama.cpp or KoboldCPP (Text Completion), or Custom (Chat Completion). All of them but Ollama need the Similharity plugin.
+**The embedding profile** has to be Ollama, llama.cpp or KoboldCPP (Text Completion), or Custom (Chat Completion).
 
 I recommend `baai/bge-m3` or `qwen/qwen3-embedding-8b`, through OpenRouter. Make a Custom profile with the URL `https://openrouter.ai/api/v1/embeddings` and your OpenRouter key. With that URL, SillyTavern lists OpenRouter's embedding models, so you can pick one. It's extremely cheap and multilingual, great on CJK and Latin alike.
 
@@ -35,7 +35,7 @@ The better the embedding model, the better your memory. This is the one model yo
 
 **The EventBase model profile** can be any profile SillyTavern chats on. VectFox sends its own prompts, so the profile's preset isn't used.
 
-For cheap and fast events, I like `openai/gpt-4o-mini` or `google/gemini-3.1-flash-lite`. If you want better events and don't mind paying more, `x-ai/grok-4.3` is stronger. Model IDs change over time, so check the exact ID on OpenRouter before a long run. An old ID like `x-ai/grok-4.1-fast` can come back as a 404.
+I recommend `openai/gpt-6-luna`. It's cheap, fast and smart, so your events come out better for less. Model IDs change over time, so check the exact ID on OpenRouter before a long run. An old ID like `x-ai/grok-4.1-fast` can come back as a 404.
 
 ## 2. The Core page
 
@@ -83,7 +83,7 @@ NanoGPT needs a different URL for embedding and for chat, so you make 2 Custom p
 | Embedding | `https://nano-gpt.com/api/v1/embeddings`, the full path, since the base URL alone fails | `Qwen/Qwen3-Embedding-8B` |
 | EventBase model | `https://nano-gpt.com/api/v1`, the base, since SillyTavern adds `/chat/completions` itself | `nvidia/nemotron-3-ultra-550b-a55b`, or any chat model you like |
 
-To make each one, open **API Connections**, pick **Chat Completion** and **Custom (OpenAI-compatible)**, paste the URL and your NanoGPT key, and type the model ID. Then save it under **Connection Profile**. The embedding one needs the Similharity plugin.
+To make each one, open **API Connections**, pick **Chat Completion** and **Custom (OpenAI-compatible)**, paste the URL and your NanoGPT key, and type the model ID. Then save it under **Connection Profile**.
 
 2 things trip people up:
 

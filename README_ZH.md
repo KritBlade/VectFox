@@ -105,6 +105,8 @@ VectFox 不是追蹤器。它不會追蹤一直在變的東西，像是數值、
 
 StoryArc 需要 Qdrant，它的連結模型每則訊息會多 1 次小的 LLM 呼叫。詳細內容在 [StoryArc](Doc/features/story-arc.md)。
 
+要開啟它，到 **StoryArc** 頁面打開 **Enable StoryArc mode**。之前就有的聊天，要按一次 **Regenerate links**，讓舊的事件也連結起來。開始前它會先告訴你費用。**Events at once** 是同時送給 AI 模型的 LLM 呼叫數量。如果你用的是 OpenRouter，可以一路拉到 8，加快產生連結的速度。如果你用的是本機模型，就應該調低到 1。
+
 ![StoryArc 頁面](image/story-arc.webp)
 
 ### LoreBase
@@ -126,6 +128,8 @@ LoreBase 會挑出每則回覆需要的世界書條目，而不是讓它們的�
 
 LoreBase 需要 Qdrant。[LoreBase](Doc/features/lorebase.md) 說明它怎麼挑、要花多少錢，還有每一個按鈕。
 
+設定方式：打開 VectFox 的 **WorldInfo** 頁面。在 **LoreBase model** 卡片的 **Accuracy** 選它怎麼挑：Fast and Cheap [Jev]（還需要一個 Jev 連線設定檔），或 High Accuracy。然後按 **Choose entries** 選出由 LoreBase 決定的條目，再打開 **Use LoreBase**。
+
 ![WorldInfo 頁面上的 LoreBase model 卡片](image/lorebase.webp)
 
 ### Entity-Lore，幫你寫好的 NPC 條目
@@ -140,6 +144,8 @@ StoryArc 清楚知道每個角色出現在多少個事件裡。這讓我們可�
 
 Entity-Lore 在 StoryArc mode 和 LoreBase 都開啟時運作。詳細內容在 [Entity-Lore](Doc/features/entity-lore.md)。
 
+它在 VectFox **WorldInfo** 頁面的 **Entity-Lore** 分頁。**Use Entity-Lore** 會開啟它，而且是對你所有的聊天。**Write at** 是一個角色要出現在多少個事件裡，才會寫第一篇條目，預設 10；**Catch up every** 是再多幾個事件後，條目會補上新內容，預設 30。**Run now** 會馬上寫出所有該寫的條目，寫之前會先問你。
+
 ![Entity-Lore 分頁](image/entity-lore.webp)
 
 ### 近期記憶與 Ghosting
@@ -149,6 +155,8 @@ Entity-Lore 在 StoryArc mode 和 LoreBase 都開啟時運作。詳細內容在 
 所以 **Summarizer Injection** 會把最新的事件（預設 15 個）照故事順序放進每一次的 prompt。而它們一旦在裡面，舊訊息的原文就等於付了兩次錢。**Ghosting** 會把 EventBase 已經讀過的舊訊息從 prompt 裡拿掉，用它們的事件代替。你的聊天檔案完全不會被動到。
 
 簡單說，一個 2,000 則訊息的故事，送出的原文訊息數量跟 200 則訊息的故事差不多。兩個都在 [Recent memory and ghosting](Doc/features/recent-memory.md) 裡說明。
+
+兩個都在 **AutoSync** 頁面上，預設都是關的。**Inject recent events** 開啟 Summarizer Injection，**Events to inject** 設定要放幾個事件，預設 15。**Ghost vectorized messages** 開啟 Ghosting（要先開 Summarizer Injection），**Messages kept verbatim** 設定最新的幾則訊息保留原文，預設 1。
 
 ![AutoSync 頁面上的 Summarizer Injection 和 Ghosting](image/recent-memory.webp)
 
@@ -194,7 +202,7 @@ VectFox 用 SillyTavern 自己的連線設定檔（connection profile）連到�
 
 1. **Qdrant。** 最簡單的是 [qdrant.tech](https://qdrant.tech/) 的免費雲端版本：註冊之後，把它的 URL 和金鑰貼進 VectFox。或是在你自己的電腦上跑，速度更快：[Qdrant on your own computer](Doc/getting-started/qdrant-local.md)。
 2. **擴充功能。** 在 SillyTavern 的 **Extensions** 面板按 **Install Extension**，貼上 `https://github.com/KritBlade/VectFox`。
-3. **Similharity 外掛。** Qdrant 需要它，大部分的嵌入設定檔也需要：
+3. **Similharity 外掛。** 不管你選哪個後端和嵌入設定檔，VectFox 都需要它：
 
    ```bash
    cd SillyTavern/plugins
@@ -215,6 +223,8 @@ VectFox 用 SillyTavern 自己的連線設定檔（connection profile）連到�
 4. 在 **AutoSync** 頁面打開 **Auto-sync this chat**，之後 VectFox 就會自己跟上聊天。
 
 然後打開你想要的功能：StoryArc、LoreBase、Entity-Lore、Summarizer Injection。[First setup](Doc/getting-started/first-setup.md) 會一步一步帶你做，還有我推薦的模型。
+
+第 3 步的 **Vectorize content** 在 **Action** 頁面的 **Memory** 卡片上。同一張卡片還有 **Sync chat**，讀 EventBase 還沒讀過的訊息；**Database Browser**，顯示存起來的所有東西；還有 **Text Cleaning**，在 VectFox 讀訊息之前把垃圾去掉的規則。
 
 ![Action 頁面上的 Memory 卡片](image/action-page.webp)
 

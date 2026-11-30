@@ -97,14 +97,14 @@ The browser only boosts exact phrases, removes near-duplicates, and merges the r
 
 | Backend | Best for | What it needs |
 | --- | --- | --- |
-| **Standard**, SillyTavern's own vector storage | A short story, or trying VectFox out | Nothing. A1 or A2 only |
+| **Standard**, SillyTavern's own vector storage | A short story, or trying VectFox out | The Similharity plugin. A1 or A2 only |
 | **Qdrant** | A long story, in any language | Qdrant, cloud or local, and the Similharity plugin |
 
 On a long story, Qdrant is materially better, most of all for CJK and mixed languages. 2000+ events come back in under 3 seconds a search. And StoryArc, LoreBase, Entity-Lore and Agent Mode only run on it.
 
 Here's what that looks like on 1 question. On a 1,500-event chat, I asked about a debt 2 ways. The well-worded question put the debt events at #1 and #2 on A3. On A1 and A2, they came back at about #3 and #5, often outside the few that actually go into the prompt. The word you pick matters on every backend. A3 is just more forgiving when you guess wrong.
 
-[Install](../getting-started/install.md#what-you-get-without-qdrant-or-the-plugin) lists what each backend can do, with and without the plugin.
+[Install](../getting-started/install.md#what-you-get-without-qdrant) lists what each backend can do.
 
 ## Agent Mode
 

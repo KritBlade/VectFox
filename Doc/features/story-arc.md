@@ -4,7 +4,7 @@ StoryArc answers questions about your story's past by following the story's thre
 
 Think about asking a friend "how did you two end up together?". They don't hand you 10 random photos from their phone. They start from the day they met and walk you through it, step by step. The normal search is the photos. StoryArc is your friend telling the story.
 
-This matters MOST on a long chat. On a 2,000+ message story, "how did Elena become queen?" has its answer spread over 20 or 30 scenes across the whole chat. A normal search finds the few scenes that sound the most like your question, and the AI model fills the rest with guesses. StoryArc finds the whole thread, from where it started to where it is now.
+This matters MOST on a long chat. On a 2,000+ message story, "how did Elena become queen?" has its answer spread over 20 or 30 scenes across the whole chat. A normal search finds the few scenes that sound the most like your question, and the AI model fills the rest with guesses. StoryArc finds the whole thread, from where it started to where it is now.  So, there is no need to have open and close thread because the whole chain is given to the AI.  AI can read the whole chain and see if it is still open or closed.
 
 StoryArc needs Qdrant, and it's on its own **StoryArc** page.
 
@@ -65,6 +65,10 @@ Use a link model that thinks. A cheap one links too loosely to help.
 ## How big the block is
 
 **Block size** sets how much of the story a block reads and keeps, from 0.4 to 1.0, 0.5 by default. Both grow with the square root of your story's events, so a bigger story reads more, but not twice as much for twice the events.
+
+![The Block size slider on the StoryArc page](../../image/story-arc-block-size.webp)
+
+**Rule of thumb:** when your story has just started, under 500 messages, just keep the default 0.5. As you slowly get more messages, you can raise it. I use 0.7 at 2,500 replies. Please note that the higher the value, the more events will be sent to the AI, so the cost will be higher. You can always keep it at 0.5 if you want. It just means that when a thread has hundreds of steps from step 1 to now, it will only find the more relevant steps, not all of them.
 
 At 1,800 events, 0.5 keeps 28 lines from 53 windows, 0.7 keeps 40 lines from 75, and 1.0 keeps 40 lines from 100.
 

@@ -105,6 +105,8 @@ VectFox는 트래커가 아닙니다. 스탯, 위치, 복장처럼 계속 바뀌
 
 StoryArc에는 Qdrant가 필요하고, 링크 모델이 메시지마다 작은 LLM 호출을 1번 더 합니다. 자세한 내용은 [StoryArc](Doc/features/story-arc.md)에 있습니다.
 
+켜려면 **StoryArc** 페이지에서 **Enable StoryArc mode**를 켭니다. 전부터 있던 채팅은 **Regenerate links**를 1번 눌러서 예전 이벤트도 연결해 줍니다. 시작하기 전에 비용을 먼저 보여 줍니다. **Events at once**는 AI 모델에 동시에 보내는 LLM 호출 수입니다. OpenRouter를 쓴다면 8까지 쭉 올려서 링크 생성을 빠르게 할 수 있습니다. 로컬 모델이라면 1로 낮추세요.
+
 ![StoryArc 페이지](image/story-arc.webp)
 
 ### LoreBase
@@ -126,6 +128,8 @@ LoreBase는 키로 발동시키는 대신, 각 응답에 필요한 로어북 항
 
 LoreBase에는 Qdrant가 필요합니다. [LoreBase](Doc/features/lorebase.md)에서 고르는 방식, 드는 비용, 모든 버튼을 설명합니다.
 
+설정하려면 VectFox의 **WorldInfo** 페이지를 엽니다. **LoreBase model** 카드의 **Accuracy**에서 고르는 방식을 정합니다: Fast and Cheap [Jev](Jev 프로필도 필요합니다) 또는 High Accuracy. 그다음 **Choose entries**를 눌러 LoreBase가 정할 항목을 고르고, **Use LoreBase**를 켭니다.
+
 ![WorldInfo 페이지의 LoreBase model 카드](image/lorebase.webp)
 
 ### Entity-Lore, 대신 써 주는 NPC 항목
@@ -140,6 +144,8 @@ StoryArc는 각 캐릭터가 몇 개의 이벤트에 나오는지 정확히 알�
 
 Entity-Lore는 StoryArc mode와 LoreBase가 둘 다 켜져 있을 때 동작합니다. 자세한 내용은 [Entity-Lore](Doc/features/entity-lore.md)에 있습니다.
 
+VectFox **WorldInfo** 페이지의 **Entity-Lore** 탭에 있습니다. **Use Entity-Lore**로 켜고, 모든 채팅에 적용됩니다. **Write at**은 캐릭터가 첫 항목을 받기까지 필요한 이벤트 수로, 기본값은 10입니다. **Catch up every**는 항목이 따라잡기까지 더 필요한 이벤트 수로, 기본값은 30입니다. **Run now**는 쓸 때가 된 항목을 바로 전부 쓰고, 쓰기 전에 먼저 물어봅니다.
+
 ![Entity-Lore 탭](image/entity-lore.webp)
 
 ### 최근 기억과 고스팅
@@ -149,6 +155,8 @@ Entity-Lore는 StoryArc mode와 LoreBase가 둘 다 켜져 있을 때 동작합�
 그래서 **Summarizer Injection**은 최신 이벤트(기본 15개)를 스토리 순서대로 모든 프롬프트에 넣습니다. 그리고 그것들이 들어가 있다면, 옛 메시지의 원문은 두 번 돈을 내는 셈입니다. **Ghosting**은 EventBase가 이미 읽은 옛 메시지를 프롬프트에서 빼고, 그 이벤트들이 대신하게 합니다. 채팅 파일은 전혀 건드리지 않습니다.
 
 한마디로, 2,000개 메시지의 스토리도 200개 메시지의 스토리와 거의 같은 수의 원문 메시지를 보냅니다. 둘 다 [Recent memory and ghosting](Doc/features/recent-memory.md)에서 설명합니다.
+
+둘 다 **AutoSync** 페이지에 있고, 기본값은 둘 다 꺼짐입니다. **Inject recent events**로 Summarizer Injection을 켜고, **Events to inject**로 넣을 이벤트 수를 정합니다. 기본값은 15입니다. **Ghost vectorized messages**로 Ghosting을 켜고(Summarizer Injection이 켜져 있어야 합니다), **Messages kept verbatim**으로 원문 그대로 남길 최신 메시지 수를 정합니다. 기본값은 1입니다.
 
 ![AutoSync 페이지의 Summarizer Injection과 Ghosting](image/recent-memory.webp)
 
@@ -194,7 +202,7 @@ GUI는 mvu-helper에 맞춰, 같은 디자인 프로토콜로 완전히 새로 �
 
 1. **Qdrant.** 가장 쉬운 것은 [qdrant.tech](https://qdrant.tech/)의 무료 클라우드 버전입니다. 가입한 뒤 그 URL과 키를 VectFox에 붙여 넣습니다. 내 컴퓨터에서 돌릴 수도 있고, 그쪽이 더 빠릅니다: [Qdrant on your own computer](Doc/getting-started/qdrant-local.md).
 2. **익스텐션.** SillyTavern의 **Extensions** 패널에서 **Install Extension**을 누르고 `https://github.com/KritBlade/VectFox`를 붙여 넣습니다.
-3. **Similharity 플러그인.** Qdrant에 필요하고, 대부분의 임베딩 프로필에도 필요합니다:
+3. **Similharity 플러그인.** 어떤 백엔드와 임베딩 프로필을 고르든, VectFox에는 꼭 필요합니다:
 
    ```bash
    cd SillyTavern/plugins
@@ -215,6 +223,8 @@ GUI는 mvu-helper에 맞춰, 같은 디자인 프로토콜로 완전히 새로 �
 4. **AutoSync** 페이지에서 **Auto-sync this chat**을 켜면, 그 뒤로는 VectFox가 채팅을 따라갑니다.
 
 그다음 원하는 것을 켜면 됩니다: StoryArc, LoreBase, Entity-Lore, Summarizer Injection. [First setup](Doc/getting-started/first-setup.md)에서 제가 추천하는 모델과 함께 한 단계씩 설명합니다.
+
+3단계의 **Vectorize content**는 **Action** 페이지의 **Memory** 카드에 있습니다. 같은 카드에는 EventBase가 아직 읽지 않은 메시지를 읽는 **Sync chat**, 저장된 모든 것을 보여 주는 **Database Browser**, VectFox가 읽기 전에 메시지에서 쓸데없는 것을 걷어 내는 패턴인 **Text Cleaning**도 있습니다.
 
 ![Action 페이지의 Memory 카드](image/action-page.webp)
 

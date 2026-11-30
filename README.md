@@ -106,6 +106,8 @@ The catch? The longer the chain, the more it sends. A chain across 500+ replies 
 
 StoryArc needs Qdrant, and its link model adds 1 small LLM call per message. [StoryArc](Doc/features/story-arc.md) has the details.
 
+To turn it on, open the **StoryArc** page and switch on **Enable StoryArc mode**. For a chat you already had, press **Regenerate links** once, so its old events get linked too. It shows you the cost before it starts. **Events at once** is how many LLM calls are sent to the AI model at the same time. If you are using OpenRouter, you can crank it all the way up to 8 to speed up the link generation. If you are on a local model, you should lower it to 1.
+
 ![The StoryArc page](image/story-arc.webp)
 
 ### LoreBase
@@ -127,6 +129,8 @@ Either way, the picks go in whole, the most needed first, until the **Lore budge
 
 LoreBase needs Qdrant. [LoreBase](Doc/features/lorebase.md) explains how it picks, what it costs, and every button.
 
+To set it up, open VectFox's **WorldInfo** page. On the **LoreBase model** card, pick how it picks under **Accuracy**: Fast and Cheap [Jev], which needs a Jev profile too, or High Accuracy. Then press **Choose entries** to choose the entries LoreBase decides, and turn on **Use LoreBase**.
+
 ![The LoreBase model card on the WorldInfo page](image/lorebase.webp)
 
 ### Entity-Lore, NPC entries written for you
@@ -141,6 +145,8 @@ And it's still not a tracker. An entry keeps what stays true about a character: 
 
 Entity-Lore runs while StoryArc mode and LoreBase are both on. [Entity-Lore](Doc/features/entity-lore.md) has the details.
 
+It's on the **Entity-Lore** tab of VectFox's **WorldInfo** page. **Use Entity-Lore** turns it on, for all your chats. **Write at** is how many events a character needs before their first entry, 10 by default, and **Catch up every** is how many more events before the entry catches up, 30 by default. **Run now** writes every entry that's due right away, and asks you first.
+
 ![The Entity-Lore tab](image/entity-lore.webp)
 
 ### Recent memory and ghosting
@@ -150,6 +156,8 @@ The search answers "which old event matters for this message?". But a reply also
 So **Summarizer Injection** puts the newest events, 15 by default, into every prompt, in story order. And once those are there, the raw text of the older messages is just paid for twice. **Ghosting** takes the older messages EventBase already read out of the prompt, and their events stand in for them. Your chat file is never touched.
 
 Basically, a 2,000-message story sends about the same number of raw messages as a 200-message one. [Recent memory and ghosting](Doc/features/recent-memory.md) explains both.
+
+Both are on the **AutoSync** page, and both are off by default. **Inject recent events** turns on Summarizer Injection, and **Events to inject** sets how many go in, 15 by default. **Ghost vectorized messages** turns on Ghosting, which needs Summarizer Injection on, and **Messages kept verbatim** sets how many of the newest messages stay word for word, 1 by default.
 
 ![Summarizer Injection and Ghosting on the AutoSync page](image/recent-memory.webp)
 
@@ -197,7 +205,7 @@ You need 3 things:
 
 1. **Qdrant.** The free cloud version at [qdrant.tech](https://qdrant.tech/) is the easiest: register, and paste its URL and key into VectFox. Or run it on your own computer, which is faster: [Qdrant on your own computer](Doc/getting-started/qdrant-local.md).
 2. **The extension.** In SillyTavern's **Extensions** panel, press **Install Extension** and paste `https://github.com/KritBlade/VectFox`.
-3. **The Similharity plugin.** Qdrant needs it, and so do most embedding profiles:
+3. **The Similharity plugin.** VectFox needs it, whatever backend and embedding profile you pick:
 
    ```bash
    cd SillyTavern/plugins
@@ -218,6 +226,8 @@ You need 3 things:
 4. Turn on **Auto-sync this chat** on the **AutoSync** page, and VectFox keeps up with the chat from there.
 
 Then turn on what you want: StoryArc, LoreBase, Entity-Lore, Summarizer Injection. [First setup](Doc/getting-started/first-setup.md) walks through each step, with the models I recommend.
+
+Step 3's **Vectorize content** is on the **Memory** card of the **Action** page. The same card has **Sync chat**, which reads the messages EventBase hasn't read yet, the **Database Browser**, which shows everything stored, and **Text Cleaning**, the patterns that strip junk from messages before VectFox reads them.
 
 ![The Memory card on the Action page](image/action-page.webp)
 

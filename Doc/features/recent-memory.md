@@ -32,7 +32,6 @@ A few things to know:
 
 - **It turns auto-sync on, and holds its window at 1 turn.** "The newest events" only means something when the database is current, so the latest reply is always read before the next prompt.
 - **A size cap keeps it in check.** **Max size**, 10,000 characters by default, caps the block. When the events run over, the oldest are left out and the newest stay. 0 means no cap.
-- **It needs the Similharity plugin on Standard**, since it reads each event's details. On Qdrant it just works.
 - **Summarizer preview**, on the **Action** page, shows the exact block it would put in, without putting it in.
 
 ## Ghosting

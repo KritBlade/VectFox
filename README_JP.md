@@ -105,6 +105,8 @@ VectFox はトラッカーではありません。ステータス、居場所、
 
 StoryArc には Qdrant が必要で、リンクモデルがメッセージごとに小さな LLM 呼び出しを 1 回増やします。詳しくは [StoryArc](Doc/features/story-arc.md) にあります。
 
+使うには、**StoryArc** ページで **Enable StoryArc mode** をオンにします。前からあるチャットでは **Regenerate links** を 1 回押して、古いイベントもリンクさせます。始める前に費用を表示します。**Events at once** は、AI モデルに同時に送る LLM 呼び出しの数です。OpenRouter を使っているなら、8 まで一気に上げてリンク作成を速くできます。ローカルモデルなら 1 に下げてください。
+
 ![StoryArc ページ](image/story-arc.webp)
 
 ### LoreBase
@@ -126,6 +128,8 @@ LoreBase は、キーで発動させる代わりに、各返信に必要なロ�
 
 LoreBase には Qdrant が必要です。[LoreBase](Doc/features/lorebase.md) で、選び方、かかる費用、すべてのボタンを説明しています。
 
+設定するには、VectFox の **WorldInfo** ページを開きます。**LoreBase model** カードの **Accuracy** で選び方を決めます：Fast and Cheap [Jev]（Jev のプロファイルも必要）か High Accuracy です。それから **Choose entries** を押して LoreBase が決めるエントリーを選び、**Use LoreBase** をオンにします。
+
 ![WorldInfo ページの LoreBase model カード](image/lorebase.webp)
 
 ### Entity-Lore、NPC のエントリーを自動で書く
@@ -140,6 +144,8 @@ StoryArc は、各キャラクターが何個のイベントに出てくるか�
 
 Entity-Lore は、StoryArc mode と LoreBase の両方がオンのときに動きます。詳しくは [Entity-Lore](Doc/features/entity-lore.md) にあります。
 
+VectFox の **WorldInfo** ページの **Entity-Lore** タブにあります。**Use Entity-Lore** でオンになり、すべてのチャットに効きます。**Write at** は、キャラクターの最初のエントリーが書かれるまでに必要なイベント数で、デフォルトは 10 です。**Catch up every** は、エントリーが追いつくまでに必要な追加のイベント数で、デフォルトは 30 です。**Run now** は、書く時期が来たエントリーをすぐに全部書きます。書く前に確認します。
+
 ![Entity-Lore タブ](image/entity-lore.webp)
 
 ### 直近の記憶とゴースティング
@@ -149,6 +155,8 @@ Entity-Lore は、StoryArc mode と LoreBase の両方がオンのときに動�
 だから **Summarizer Injection** は、最新のイベント（デフォルトで 15 個）を、ストーリー順ですべてのプロンプトに入れます。そしてそれが入っているなら、古いメッセージの原文は二重に払っているだけです。**Ghosting** は、EventBase がもう読んだ古いメッセージをプロンプトから外し、そのイベントに代わりをさせます。チャットのファイルには一切触れません。
 
 つまり、2,000 メッセージのストーリーでも、送る原文のメッセージ数は 200 メッセージのストーリーとほとんど同じです。両方とも [Recent memory and ghosting](Doc/features/recent-memory.md) で説明しています。
+
+どちらも **AutoSync** ページにあり、デフォルトではオフです。**Inject recent events** で Summarizer Injection をオンにし、**Events to inject** で入れるイベントの数を決めます（デフォルトは 15）。**Ghost vectorized messages** で Ghosting をオンにし（Summarizer Injection がオンである必要があります）、**Messages kept verbatim** で原文のまま残す最新メッセージの数を決めます（デフォルトは 1）。
 
 ![AutoSync ページの Summarizer Injection と Ghosting](image/recent-memory.webp)
 
@@ -194,7 +202,7 @@ GUI は mvu-helper に合わせて、同じデザインプロトコルで完全�
 
 1. **Qdrant。** 一番簡単なのは [qdrant.tech](https://qdrant.tech/) の無料クラウド版です。登録して、その URL とキーを VectFox に貼り付けます。自分のパソコンで動かすこともでき、そのほうが速いです：[Qdrant on your own computer](Doc/getting-started/qdrant-local.md)。
 2. **拡張。** SillyTavern の **Extensions** パネルで **Install Extension** を押し、`https://github.com/KritBlade/VectFox` を貼り付けます。
-3. **Similharity プラグイン。** Qdrant に必要で、ほとんどの埋め込みプロファイルにも必要です：
+3. **Similharity プラグイン。** どのバックエンドと埋め込みプロファイルを選んでも、VectFox には必要です：
 
    ```bash
    cd SillyTavern/plugins
@@ -215,6 +223,8 @@ GUI は mvu-helper に合わせて、同じデザインプロトコルで完全�
 4. **AutoSync** ページで **Auto-sync this chat** をオンにすると、そこから先は VectFox がチャットについていきます。
 
 あとは使いたいものをオンにします：StoryArc、LoreBase、Entity-Lore、Summarizer Injection。[First setup](Doc/getting-started/first-setup.md) で、私のおすすめのモデルと一緒に一歩ずつ説明しています。
+
+ステップ 3 の **Vectorize content** は、**Action** ページの **Memory** カードにあります。同じカードには、EventBase がまだ読んでいないメッセージを読む **Sync chat**、保存されたものを全部見られる **Database Browser**、VectFox が読む前にメッセージからゴミを取り除くパターンの **Text Cleaning** もあります。
 
 ![Action ページの Memory カード](image/action-page.webp)
 
