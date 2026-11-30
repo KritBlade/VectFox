@@ -1,10 +1,10 @@
 /**
  * settings-migration-retired-settings.test.js — the settings nothing reads any more leave saved settings
  * (src/app/settings-migration-retired-settings.js):
- *   - Compare re-rank's `eventbase_compare_rerank` and Group embedding calls' `vector_group_embedding_call` are
- *     deleted, whatever their values, and every other key is left: Compare per event's
- *     `eventbase_compare_rerank_verbose`, the `rerank` log domain Compare re-rank's switch saves, and Insert batch
- *     size among them
+ *   - every key of RETIRED_SETTING_KEYS is deleted, at the values released VectFox 3.6.17 saved, and every other key
+ *     is left: Compare per event's `eventbase_compare_rerank_verbose`, the `rerank` log domain Compare re-rank's
+ *     switch saves, Insert batch size, EventBase's window and take-out batch sizes and Agent Mode's settings among
+ *     them, so a key that only ends in a retired name stays
  *   - one saved alone is deleted alone
  *   - a second run is a no-op
  *   - settings without them, empty settings and a non-object are safe no-ops
@@ -17,33 +17,55 @@ import {
     migration_remove_retired_settings,
 } from '../src/app/settings-migration-retired-settings.js';
 
-const savedWithTheKeys = () => ({
-    eventbase_compare_rerank: true,
-    vector_group_embedding_call: false,
-    // Settings that stay: Compare per event's, the log domain Compare re-rank saves, Insert batch size, and others
-    // beside them.
+const settingsThatStay = () => ({
     eventbase_compare_rerank_verbose: true,
     eventbase_native_rerank: true,
     debug_domain: { rerank: true },
     insert_batch_size: 10,
+    eventbase_window_size: 2,
+    eventbase_ghost_batch_size: 1,
+    agentic_retrieval_timeout_ms: 30000,
+    agent_provider: 'openrouter',
     vector_hedge_enabled: true,
     qdrant_host: 'localhost',
 });
 
+const savedWithTheKeys = () => ({
+    // The retired keys, at the values released VectFox 3.6.17 saved with its defaults.
+    eventbase_compare_rerank: true,
+    vector_group_embedding_call: false,
+    agentic_filters_enabled: true,
+    agentic_retrieval_candidates_to_show: 12,
+    chunking_strategy: 'per_message',
+    batch_size: 4,
+    chunk_size: 500,
+    enabled_chats: true,
+    summarize_timeout_ms: 30000,
+    webllm_model: '',
+    ...settingsThatStay(),
+});
+
 describe('migration_remove_retired_settings', () => {
-    it('deletes eventbase_compare_rerank and vector_group_embedding_call and leaves the rest', () => {
+    it('deletes every retired key and leaves the rest', () => {
         const settings = savedWithTheKeys();
         const result = migration_remove_retired_settings(settings);
 
-        expect(result).toEqual({ migrated: 2, keys: ['eventbase_compare_rerank', 'vector_group_embedding_call'] });
-        expect(settings).toEqual({
-            eventbase_compare_rerank_verbose: true,
-            eventbase_native_rerank: true,
-            debug_domain: { rerank: true },
-            insert_batch_size: 10,
-            vector_hedge_enabled: true,
-            qdrant_host: 'localhost',
+        expect(result).toEqual({
+            migrated: 10,
+            keys: [
+                'eventbase_compare_rerank',
+                'vector_group_embedding_call',
+                'agentic_filters_enabled',
+                'agentic_retrieval_candidates_to_show',
+                'chunking_strategy',
+                'batch_size',
+                'chunk_size',
+                'enabled_chats',
+                'summarize_timeout_ms',
+                'webllm_model',
+            ],
         });
+        expect(settings).toEqual(settingsThatStay());
     });
 
     it('deletes one saved alone, as true, false or null', () => {

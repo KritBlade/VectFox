@@ -21,6 +21,22 @@ export const RETIRED_SETTING_KEYS = Object.freeze([
     'eventbase_compare_rerank',
     // Group embedding calls' switch is gone: every batch goes in one request, and Insert batch size is the one control.
     'vector_group_embedding_call',
+    // Agent Mode's planner writes queries only, beside the pre-search: it applies no filters and is shown no
+    // candidates, so "Apply planner filters" and "Candidates to show" have no switch.
+    'agentic_filters_enabled',
+    'agentic_retrieval_candidates_to_show',
+    // A chat has no chunking strategy, message batch or adaptive chunk size to choose: EventBase reads it in windows
+    // of `eventbase_window_size` messages.
+    'chunking_strategy',
+    'batch_size',
+    'chunk_size',
+    // Whether a chat's collection is searched is its own switch in the collection registry (isCollectionEnabled).
+    // SillyTavern's own Vector Storage keeps an `enabled_chats` of its own, which this never touches.
+    'enabled_chats',
+    // Summarize Before Store and its Summarization Timeout box are gone.
+    'summarize_timeout_ms',
+    // The WebLLM embedding provider is gone: no Provider option offers it.
+    'webllm_model',
 ]);
 
 /**

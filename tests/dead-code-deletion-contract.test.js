@@ -418,6 +418,17 @@ describe('Dead code is removed (cleanup contract)', () => {
         });
     });
 
+    describe('Settings released VectFox saved that nothing reads', () => {
+        it('no source reads them, but the migration that deletes them from saved settings', () => {
+            const migration = 'src/app/settings-migration-retired-settings.js';
+            // The word boundaries leave out keys that only end in one of these names, such as insert_batch_size.
+            const retiredKey = /\b(agentic_filters_enabled|agentic_retrieval_candidates_to_show|chunking_strategy|batch_size|chunk_size|enabled_chats|summarize_timeout_ms|webllm_model)\b/;
+            const offenders = grepSourcesWithLines(retiredKey).filter(hit => !hit.startsWith(`${migration}:`));
+            expect(existsRel(migration)).toBe(true);
+            expect(offenders, offenders.join('\n')).toEqual([]);
+        });
+    });
+
     describe('LoreBase B7 — the old vectorized lorebook path', () => {
         it('features/world-info, its vector search and rename check, is gone', () => {
             expect(existsRel('src/features/world-info')).toBe(false);
