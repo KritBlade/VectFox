@@ -6,9 +6,10 @@
  * after the collections, under All types and LoreBase alone, its row shaped as a chat collection's, in their column,
  * with its selected entries, where its vectors are stored and their ID, and its keys and vectors rows in one line each;
  * the ⚠ beside a lorebook with no entries selected, its words opening under the name on a click; what LoreBase cannot
- * use here behind Show leftovers, closed on each open; each row's actions as what it holds allows; View chunks opening
- * a vectors row's chunks read only, in the collection that holds them, with LoreBase's entry editor on a row of the
- * list alone, the rows read again once the visualizer closes after a save; Export downloading
+ * use here behind Show leftovers, closed on each open; each row's actions as what it holds allows; a keys row's eye
+ * opening Choose entries on its lorebook, on a row of the list alone, the rows read again once it closes; View chunks
+ * opening a vectors row's chunks read only, in the collection that holds them, with LoreBase's entry editor on a row of
+ * the list alone, the rows read again once the visualizer closes after a save; Export downloading
  * the row's file and saying what it left out; Import confirming what it writes and skips before writing, and writing
  * nothing on Cancel or when nothing matches; Delete confirming what is lost; Remove from LoreBase on a lorebook of the
  * list, never a leftover, running LoreBase's one confirm and removal, then saying what went and reading the rows
@@ -27,7 +28,7 @@ import $ from 'jquery';
 const host = vi.hoisted(() => ({ answer: true, close: null, collections: [], rows: [], rowsError: null, fileData: null, rowReads: 0 }));
 const storage = vi.hoisted(() => ({
     exportStored: vi.fn(), planImport: vi.fn(), writeImport: vi.fn(), deleteStoredRow: vi.fn(), loreBaseImportRow: vi.fn(), editLoreBookEntry: vi.fn(),
-    removeLoreBookAfterConfirm: vi.fn(),
+    removeLoreBookAfterConfirm: vi.fn(), openLoreBaseSelection: vi.fn(),
 }));
 
 vi.mock('../src/features/collections/index.js', () => ({
@@ -186,8 +187,36 @@ describe('LoreBase rows in the Database Browser', () => {
         ]);
         expect(harbor.querySelector('[data-lorebase-flag]')).toBeNull();
         expect(harbor.textContent).not.toContain('LoreBase lorebook');
-        expect(actionsOf(HARBOR_KEYS)).toEqual(['export', 'import', 'delete']);
+        expect(actionsOf(HARBOR_KEYS)).toEqual(['choose-entries', 'export', 'import', 'delete']);
         expect(actionsOf(HARBOR_VECTORS)).toEqual(['view-chunks', 'export', 'import', 'delete']);
+    });
+
+    it("opens Choose entries on a keys row's lorebook, its eye on every keys row of the list, and reads the rows again once it closes", async () => {
+        let closeSelection;
+        storage.openLoreBaseSelection.mockImplementation(() => new Promise(resolve => { closeSelection = resolve; }));
+        await openBrowser();
+        const eye = document.querySelector(`[data-lorebase-action="choose-entries"][data-lorebase-row="${HARBOR_KEYS.key}"]`);
+        expect(eye.title).toBe('View and edit keys in Choose entries');
+        expect(eye.querySelector('.fa-eye')).not.toBeNull();
+        // A lorebook with no entry selected has it too: Choose entries is where they are selected.
+        expect(actionsOf(WREN_KEYS)).toEqual(['choose-entries', 'export', 'import', 'delete']);
+
+        press(HARBOR_KEYS, 'choose-entries');
+        expect(storage.openLoreBaseSelection).toHaveBeenCalledWith({ bookName: 'Harbor Atlas' });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(host.rowReads).toBe(1);
+        closeSelection({ missingCount: 0, missingKeyCount: 0, missingVectorCount: 0, decidedCount: 12, isWriting: false });
+        await vi.waitFor(() => expect(host.rowReads).toBe(2));
+        storage.openLoreBaseSelection.mockReset();
+    });
+
+    it('says why when Choose entries fails to open, and reads the rows again', async () => {
+        storage.openLoreBaseSelection.mockRejectedValue(new Error('Similharity is not reachable'));
+        await openBrowser();
+        press(WREN_KEYS, 'choose-entries');
+        await vi.waitFor(() => expect(toastr.error).toHaveBeenCalledWith('Choose entries failed: Similharity is not reachable', 'VectFox LoreBase'));
+        await vi.waitFor(() => expect(host.rowReads).toBe(2));
+        storage.openLoreBaseSelection.mockReset();
     });
 
     it("counts a lorebook's selections on its Selected entries line once it has more than one", async () => {
@@ -282,7 +311,8 @@ describe('LoreBase rows in the Database Browser', () => {
         expect(pier.textContent).toContain('Not in SillyTavern');
         expect(pier.textContent).toContain('Not read');
         expect(pier.querySelector('[data-lorebase-flag]')).toBeNull();
-        // SillyTavern has no Old Pier, and LoreBase does not read vectfox_main now, so no file can write there.
+        // SillyTavern has no Old Pier, and LoreBase does not read vectfox_main now, so no file can write there, and Choose
+        // entries has no lorebook to open.
         expect(actionsOf(PIER_KEYS)).toEqual(['export', 'delete']);
         expect(actionsOf(PIER_ELSEWHERE)).toEqual(['view-chunks', 'export', 'delete']);
 

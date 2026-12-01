@@ -395,11 +395,11 @@ After a fresh install, a book isn't in the list at all, since it has nothing sto
 
 See a ⚠ next to a book's name? None of its selections has an entry on, so LoreBase leaves the whole book out of your replies. Its keys stay. Its vectors don't: the next write erases them, like the next time you change its selection, unless you select their entries first. Hover the ⚠ and it tells you the same. On a phone, tap it.
 
-The vectors row also has **View chunks**, the eye button. It opens the book's chunks the way a chat collection's open, one chunk for each part of an entry: the entry's title, then that part's text. They're listed by entry and part, and you can search them.
+Both rows also have an eye button. On the keys row, it opens **Choose entries** on that book, on the selection this chat uses, or the book's first. There you read each entry's keys and description, and edit them with its pencil. Closing it works the same as on the WorldInfo page. On the vectors row, the eye is **View chunks**. It opens the book's chunks the way a chat collection's open, one chunk for each part of an entry: the entry's title, then that part's text. They're listed by entry and part, and you can search them.
 
 You can't edit a chunk itself, since LoreBase writes them from your entries. To change one, open it and press **Edit entry**. That opens the entry it came from, its title and its text. **Save** writes them into the lorebook, then writes that entry's vectors again, so the chunks you see after it are the new ones. That works even while LoreBase is off. The entry's LoreBase keys and description stay as they are, the same as after an edit in World Info.
 
-Some keys and vectors LoreBase can't use here at all: those of a book you deleted from SillyTavern, vectors marked "Not read" that sit in the other collection from before you switched One shared collection, and points that name no book. They wait behind **Show leftovers**, under the list, which only shows up when there are some. Each one has Export, Delete and View chunks, so you can keep a copy and clean up. There's no Import or Edit entry there, since nothing here could take them.
+Some keys and vectors LoreBase can't use here at all: those of a book you deleted from SillyTavern, vectors marked "Not read" that sit in the other collection from before you switched One shared collection, and points that name no book. They wait behind **Show leftovers**, under the list, which only shows up when there are some. Each one has Export, Delete and View chunks, so you can keep a copy and clean up. There's no Import, Choose entries or Edit entry there: those books aren't in SillyTavern, or LoreBase doesn't read those vectors.
 
 ## Taking a book out
 

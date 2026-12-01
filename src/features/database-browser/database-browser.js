@@ -7,9 +7,10 @@
  * ticked ones), Search (a search across collections with a keyword filter) and
  * Size Inspector (size-inspector.js). The Collections list also holds each
  * lorebook's LoreBase rows, its keys and its vectors, each exported, imported and
- * deleted through LoreBase's storage module (features/lorebase), a vectors row's
- * chunks read only in the Chunk Visualizer, each with Edit entry, LoreBase's
- * entry editor, on a row of the list, what LoreBase
+ * deleted through LoreBase's storage module (features/lorebase), a keys row of the
+ * list opening LoreBase's Choose entries on its lorebook, a vectors row's chunks
+ * read only in the Chunk Visualizer, each with Edit entry, LoreBase's entry
+ * editor, on a row of the list, what LoreBase
  * cannot use here behind Show leftovers; Import a collection takes a collection
  * file, and a LoreBase keys or vectors file into the lorebook it names, and names
  * the row whose Import takes a StoryArc links file. The browser opens in a
@@ -17,8 +18,8 @@
  * (sillytavern/popup.js openPanelPopup), drawn fresh on each open from
  * database-browser-markup.js, and its handlers are delegated on its root. Rename,
  * Switch model and Collection Settings, which opens Manage locks, are dialogs of
- * their own over it (collection-dialogs.js), and so is the Chunk Visualizer that
- * View chunks opens (chunk-visualizer.js).
+ * their own over it (collection-dialogs.js), and so are Choose entries and the
+ * Chunk Visualizer that View chunks opens (chunk-visualizer.js).
  *
  * @author Kritblade
  * ============================================================================
@@ -85,6 +86,7 @@ import {
   loreBaseStorageRows,
   modelWords,
   nothingToImportText,
+  openLoreBaseSelection,
   planImport,
   removeLoreBookAfterConfirm,
   tenantChunkSource,
@@ -727,7 +729,7 @@ function noSelectionWords(hasVectors) {
  * none of its entries is selected, and Remove from LoreBase on a lorebook of the list, a leftover's rows being deleted
  * one at a time (D13); then each of its rows in one line. Export and Delete need something stored, and so does a
  * vectors row's View chunks; Import needs a row of the list and, for vectors, the collection LoreBase reads now, which
- * an import writes to.
+ * an import writes to; a keys row of the list opens Choose entries on its lorebook, which SillyTavern has.
  * @param {object[]} rows - One book's rows, from loreBaseStorageRows
  * @returns {object}
  */
@@ -755,6 +757,7 @@ function loreBaseBookView(rows) {
         kind: row.kind,
         line: row.kind === KEYS ? counted(count, "entry with keys", "entries with keys") : vectorsLine(row, shownEmbedding),
         isElsewhere: row.kind === VECTORS && !row.isHere,
+        canChooseEntries: row.kind === KEYS && !row.isLeftover,
         canViewChunks: row.kind === VECTORS && count > 0,
         canExport: count > 0,
         canImport: !row.isLeftover && (row.kind === KEYS || row.isHere),
@@ -1097,12 +1100,30 @@ async function runLoreBaseAction(action, key) {
   const row = browserState.loreBaseRows.find((each) => each.key === key);
   if (!row) return;
   switch (action) {
+    case "choose-entries": return chooseLoreBaseEntries(row);
     case "view-chunks": return viewLoreBaseChunks(row);
     case "export": return exportLoreBaseRow(row);
     case "import": return importLoreBaseFromPicker(row);
     case "delete": return deleteLoreBaseRow(row);
     default: log.warn(`VectFox Database Browser: no LoreBase row button runs "${action}"`);
   }
+}
+
+/**
+ * Opens Choose entries on a keys row's lorebook, over the browser, on the selection in use here, else the book's first:
+ * there each entry's keys and description are read and edited. It closes as it does from the WorldInfo page
+ * (openLoreBaseSelection), and the rows are read again then, as the keys and vectors it holds may have changed.
+ * @param {object} row
+ * @returns {Promise<void>}
+ */
+async function chooseLoreBaseEntries(row) {
+  try {
+    await openLoreBaseSelection({ bookName: row.book });
+  } catch (error) {
+    log.error("VectFox Database Browser: Choose entries failed:", error);
+    toastr.error(`Choose entries failed: ${error.message}`, LOREBASE_TOAST);
+  }
+  await refreshLoreBaseRows();
 }
 
 /**
