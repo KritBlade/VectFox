@@ -22,7 +22,7 @@ This is the full record of how I compared LoreBase's 2 ways of picking lore with
 
 ## The results in one table
 
-Every tool picked lore for the same 14 scenes of one real chat, from the same 320-entry lorebook. One judge graded every entry any tool sent, and one scoring script scored every row. The tests ran on 2026-11-23 (T41), 2026-11-28 (T42 to T47) and 2026-12-01 (T48 to T52). T41 to T52 are my test numbers, and the sections below use them.
+Every tool picked lore for the same 14 scenes of one real chat, from the same 320-entry lorebook. One judge graded every entry any tool sent, and one scoring script scored every row. The tests ran on 2026-11-23 (T41), 2026-11-28 (T42 to T47) and 2026-12-01 (T48 to T53). T41 to T53 are my test numbers, and the sections below use them.
 
 | Lorebook picker | Its setting | Tokens a reply | Entries a reply | Precision | Recall | F2 | Wait a reply | Model calls a reply | Cost of its LLM call, a new reply | Cost of the prompt: the chat model reading what it sends, at $1 a million input tokens |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -53,7 +53,7 @@ What it says, in short:
 
 1. **At the same spend, DeepLore and Fast and Cheap keep the same recall** (0.531 against 0.536, 5 scenes to 6). DeepLore is more precise (+0.176, 12 scenes to 2, p 0.013). It waits 4.6 seconds against 1.0, and its LLM call costs 5.7 times Jev's.
 2. **High Accuracy is level with DeepLore at the same spend** (precision 0.737 against 0.722, recall 0.547 against 0.531), and its LLM call costs about half of DeepLore's. It waits 4.3 to 5.1 seconds against 4.6. It sends 350 more tokens a reply, so a new reply costs less with High Accuracy up to a chat model price of $3.36 a million input tokens, and more above it. No difference between High Accuracy and DeepLore at 6,447 is beyond chance on these 14 scenes ([Scene against scene](#scene-against-scene)).
-3. **High Accuracy keeps Fast and Cheap's recall at far higher precision** (recall 0.547 against 0.536, 5 scenes to 7; precision +0.191, 12 scenes to 1, p 0.003). Fast and Cheap waits less, and it sends 177 fewer tokens a reply, so it costs less at every chat model price.
+3. **High Accuracy keeps Fast and Cheap's recall at far higher precision** (recall 0.547 against 0.536, 5 scenes to 7, and precision +0.191, 12 scenes to 1, p 0.003). Fast and Cheap waits less, and it sends 177 fewer tokens a reply, so it costs less at every chat model price.
 4. **DeepLore at its default budget keeps a fifth of the needed lore** (recall 0.193). Its budget counts the book's 4 always-on entries first, and they take 2,369 of its 3,072 tokens.
 5. **WorldsApart at its default has the highest recall of any picker but SillyTavern's own keywords, by sending about 3 times the tokens.** It makes no LLM call, but your chat model reads those 19,976 tokens every reply. So at any chat model price above $0.08 a million input tokens, a reply costs more with it than with either LoreBase picker. Capped at 6,000 tokens it costs less than either LoreBase picker at every price, and keeps less recall than Fast and Cheap, High Accuracy and DeepLore at 6,447.
 6. **DeepLore makes no LLM call on a swipe, and LoreBase picks again on every swipe.** So DeepLore's LLM call costs less a message than High Accuracy's only where a chat swipes more than 1.06 times for each new reply. The prompt is read again on every swipe, whatever the picker.
@@ -68,8 +68,8 @@ I didn't write the judge, the scoring script or the capture of the other tools. 
 - **The same spend.** A picker that sends more tokens keeps more lore, so I raised DeepLore's budget from its default 3,072 to 6,447, the tokens Fast and Cheap sent at its default, and capped WorldsApart at 6,000 from its default 20,000. Both defaults are in the table too.
 - **The same input.** Every tool saw the same 14 scenes, cut from the same chat file, and the same 320 entries: DeepLore got them through its own import, the same titles, keys and content.
 - **The same counting.** Every tool's tokens were counted by SillyTavern on the same page. The book's always-on entries count in every tool's tokens and in no tool's precision or recall.
-- **Runs to measure chance.** DeepLore at its default ran 3 times, Fast and Cheap at 3,000 twice, and High Accuracy's final call twice, beside its control asked twice. The difference between 2 runs of the same setting shows how much any number moves by chance ([Scene against scene](#scene-against-scene)).
-- **Nothing saved.** Every run used a copy of the settings in the page and saved nothing. Where I checked, the settings file's hash was the same before and after.
+- **Runs to measure chance.** DeepLore at its default ran 3 times, Fast and Cheap at 3,000 twice, and High Accuracy's final call twice, beside its control asked twice, then twice more in another test (T53). The difference between 2 runs of the same setting shows how much any number moves by chance ([Scene against scene](#scene-against-scene)).
+- **No setting saved.** Every run used a copy of the settings in the page and saved no setting. Where I checked, the settings file's hash was the same before and after. The only thing a test wrote was T53's keys and descriptions, by VectFox's own Regenerate keys, which is what it tested.
 - **The losses stay in.** Fast and Cheap is less precise than DeepLore at the same spend. High Accuracy sends more tokens than DeepLore and costs more than Fast and Cheap at every chat model price. WorldsApart at its default keeps more recall. All of it is on this page.
 
 ## The setup
@@ -86,7 +86,7 @@ I didn't write the judge, the scoring script or the capture of the other tools. 
 | Tool | Version | How it picks | Models | Run by |
 |---|---|---|---|---|
 | LoreBase, Fast and Cheap [Jev] | VectFox 3.6.234 and 3.6.235, pre-releases of 4.0.0 | A vector search takes the 100 best of the 313 entries (bge-m3 plus VectFox's sparse vector, on Qdrant). Jev rates each one from 0 to 1. Every entry above 0.25 goes in whole, the best first, until the Lore budget is full | Jev (`typesafe/jev-1.14`) and the bge-m3 embedding, both on OpenRouter | LoreBase's own tester in the page (T41) |
-| LoreBase, High Accuracy | VectFox 4.0.0's pick in T52; VectFox 3.6.234 in T41, VectFox 3.6.280's own functions in a test script in T43 to T45, and VectFox 3.6.287 in T46 | GPT-6 Luna reads the list of all 313 entries, each with its title, its keys and a one-line description of what it is and when a reply needs it, and picks at most 12, the characters in the scene among them, writing a reason for each. Its picks go in whole, the best first, until the Lore budget is full. The keys and descriptions were written once, by GPT-6 Luna, 1 call an entry (313 calls). Before T48 the list held titles and keys alone, and before T45 it also reviewed each pick with more calls | GPT-6 Luna on OpenRouter | In T52, a test script on the prompt VectFox 4.0.0 builds, checked against its own functions to the character; the tester in T41, a test script on VectFox's own pick and budget functions in T43 to T45 and T48 to T50, and VectFox itself in T46 |
+| LoreBase, High Accuracy | VectFox 4.0.0's pick in T52 and T53. Before it, VectFox 3.6.234 in T41, VectFox 3.6.280's own functions in a test script in T43 to T45, and VectFox 3.6.287 in T46 | GPT-6 Luna reads the list of all 313 entries, each with its title, its keys and a one-line description of what it is and when a reply needs it, and picks at most 12, the characters in the scene among them, writing a reason for each. Its picks go in whole, the best first, until the Lore budget is full. The keys and descriptions were written once, by GPT-6 Luna, 1 call an entry (313 calls), and in T53 again by VectFox 4.0.0's own Regenerate keys. Before T48 the list held titles and keys alone, and before T45 it also reviewed each pick with more calls | GPT-6 Luna on OpenRouter | In T52, a test script on the prompt VectFox 4.0.0 builds, checked against its own functions to the character, and in T53 VectFox 4.0.0 itself, from its own keys and descriptions to its own pick. Before them, the tester in T41, a test script on VectFox's own pick and budget functions in T43 to T45 and T48 to T50, and VectFox itself in T46 |
 | DeepLore | 2.6.2, at its defaults | Its AI search, in 2 stages: its keywords pass 80 to 109 entries a scene, then GPT-6 Luna picks among their summaries. At most 10 entries go in, within its budget, which counts the always-on entries first. The summaries were written once, by GPT-6 Luna, through DeepLore's own summary step (320 calls) | GPT-6 Luna on OpenRouter, the same model and route as High Accuracy | Its own `runPipeline`, then its gating, dedup and budget stages, in its generation hook's order, its AI cache emptied before each run (T42). It reads the book from an Obsidian vault through the Local REST API plugin, filled by its own import |
 | WorldsApart | 1.1.0, with its server plugin | Keywords and vectors scored by its fitted formula, its relevance cut (0.1, at most 20 entries by vector), then the World Info budget | bge-m3 on OpenRouter, and no model call | Its own `/wa-versus` capture (T41) |
 | SillyTavern's keywords | SillyTavern's own World Info | Every entry whose keys fire | none | WorldsApart's `/wa-versus` capture (T41) |
@@ -108,6 +108,7 @@ Fast and Cheap's 1.0 seconds is the tester's time. On the live route, through Si
 | T49 | 2026-12-01 | Descriptions, with the instructions asking for the characters in the scene and not the place, beside descriptions alone |
 | T50 | 2026-12-01 | Jev asked about all 313 entries with each entry's description in its question, and with the characters line too, beside Jev as built |
 | T52 | 2026-12-01 | High Accuracy as it ships, its keys and descriptions written together in 1 call an entry, beside T49's pick, its keys and descriptions from 2 calls |
+| T53 | 2026-12-01 | High Accuracy as built in VectFox 4.0.0: its own Regenerate keys wrote the keys and descriptions, and its own pick ran on them, beside T52's 1-call pick |
 
 ## The judge
 
@@ -141,7 +142,7 @@ These are the exact rules of WorldsApart's `eval/versus-score.mjs`, which scored
 
 ## Every arm
 
-Every arm of T41 to T52, on the final grades. T51 ran no arm. The bundles also hold 2 early captures of T41, `lorebase-fast` and `lorebase-high-swiped`, which no comparison uses.
+Every arm of T41 to T53, on the final grades. T51 ran no arm. The bundles also hold 2 early captures of T41, `lorebase-fast` and `lorebase-high-swiped`, which no comparison uses.
 
 | Trial | Arm in the bundles | What it is | Tokens a reply | Entries a reply | Precision | Recall | F2 | Wait, median of 14 |
 |---|---|---|---|---|---|---|---|---|
@@ -201,6 +202,10 @@ Every arm of T41 to T52, on the final grades. T51 ran no arm. The bundles also h
 | T52 | `lorebase-high-t52-two-calls-repeat` | The same, asked again (control) | 6,351 | 9.8 | 0.740 | 0.519 | 0.534 | 4.21 s |
 | T52 | `lorebase-high-t52-one-call` | High Accuracy as it ships: keys and descriptions from 1 call, and the characters line | 6,786 | 10.5 | 0.706 | 0.551 | 0.558 | 5.12 s |
 | T52 | `lorebase-high-t52-one-call-repeat` | The same, asked again | 6,461 | 9.6 | 0.769 | 0.544 | 0.555 | 4.30 s |
+| T53 | `lorebase-high-t53-as-built` | High Accuracy as built in VectFox 4.0.0: its own keys and descriptions, and its own pick | 6,782 | 10.6 | 0.678 | 0.548 | 0.541 | 4.48 s |
+| T53 | `lorebase-high-t53-as-built-repeat` | The same, asked again | 6,705 | 10.2 | 0.726 | 0.582 | 0.575 | 4.72 s |
+| T53 | `lorebase-high-t53-one-call-beside-built` | T52's 1-call pick, run beside it (control) | 6,966 | 10.4 | 0.728 | 0.549 | 0.552 | 4.30 s |
+| T53 | `lorebase-high-t53-one-call-beside-built-repeat` | The same, asked again (control) | 6,674 | 10.3 | 0.712 | 0.572 | 0.565 | 4.82 s |
 
 ### High Accuracy's 2 runs of the same call
 
@@ -212,7 +217,9 @@ High Accuracy as it ships is 1 call: GPT-6 Luna's pick, at most 12 entries, sent
 | `lorebase-high-t52-one-call-repeat` | 6,461 | 9.6 | 0.769 | 0.544 | 0.555 | 4.30 s |
 | Mean of the 2 | 6,624 | 10.1 | 0.737 | 0.547 | 0.557 | 4.3 to 5.1 s |
 
-Both runs asked the same prompt. What differs is what GPT-6 Luna answered: it picked 86 entries in all the first time and 72 the second, and sent 83 and 71 of them within the Lore budget. So the spread between the 2 runs is the model's own variation, and it's as wide as some gaps between tools. In T46, the pick before descriptions sent, as built in VectFox, exactly what the test script's rule sends of the same picks, from the same prompt to the token.
+Both runs asked the same prompt. What differs is what GPT-6 Luna answered: it picked 86 entries in all the first time and 72 the second, and sent 83 and 71 of them within the Lore budget. So the spread between the 2 runs is the model's own variation, and it's as wide as some gaps between tools.
+
+VectFox itself sends the same call. In T53, VectFox 4.0.0's own Regenerate keys wrote every entry's keys and description, the Similharity plugin stored them, and VectFox's own pick read them back. On all 14 scenes, in both of its runs, it sent the prompt `pickMessages` builds from those keys and descriptions, and exactly what the test script's rule sends of the same picks. It scored precision 0.702 and recall 0.565 over its 2 runs, against 0.720 and 0.560 for T52's call run beside it, level scene by scene ([Scene against scene](#scene-against-scene)). In T46, the pick before descriptions did the same, as built in VectFox 3.6.287.
 
 ## Scene against scene
 
@@ -230,9 +237,12 @@ Each cell: the mean difference of the 14 scene values, then the scenes where the
 | Fast and Cheap [Jev] at 4,000 against WorldsApart at its default | +0.255 (14-0, 0 tied, p 0.0001) | -0.148 (4-10, 0 tied, p 0.180) | -0.001 (7-7, 0 tied, p 1.000) |
 | Descriptions and the characters line (T49) against the pick before them (T48's controls), each the mean of its 2 runs | +0.047 (9-4, 1 tied, p 0.267) | +0.111 (7-0, 7 tied, p 0.016) | +0.096 (11-2, 1 tied, p 0.022) |
 | Keys and descriptions from 1 call against from 2 calls, same window (T52), each the mean of its 2 runs | +0.028 (8-6, 0 tied, p 0.791) | +0.029 (4-3, 7 tied, p 1.000) | +0.027 (8-6, 0 tied, p 0.791) |
+| High Accuracy as built in VectFox 4.0.0 against T52's 1-call pick beside it, same window (T53), each the mean of its 2 runs | -0.018 (4-7, 3 tied, p 0.549) | +0.005 (3-2, 9 tied, p 1.000) | -0.000 (5-6, 3 tied, p 1.000) |
 | Noise: DeepLore at its default, run again | +0.015 (4-5, 5 tied, p 1.000) | -0.017 (2-3, 9 tied, p 1.000) | -0.018 (2-5, 7 tied, p 0.453) |
 | Noise: Fast and Cheap [Jev] at 3,000, run again | +0.011 (3-4, 7 tied, p 1.000) | -0.011 (1-2, 11 tied, p 1.000) | -0.006 (4-2, 8 tied, p 0.688) |
 | Noise: High Accuracy, the same call asked twice in one window (T52) | +0.063 (8-2, 4 tied, p 0.109) | -0.007 (2-2, 10 tied, p 1.000) | -0.003 (7-3, 4 tied, p 0.344) |
+| Noise: High Accuracy as built, asked twice in one window (T53) | +0.048 (5-3, 6 tied, p 0.727) | +0.034 (3-1, 10 tied, p 0.625) | +0.034 (7-3, 4 tied, p 0.344) |
+| Noise: T52's 1-call pick in two windows (T53 against T52), each the mean of its 2 runs | -0.018 (5-6, 3 tied, p 1.000) | +0.013 (3-3, 8 tied, p 1.000) | +0.002 (5-6, 3 tied, p 1.000) |
 | Noise: High Accuracy before descriptions, the same call in two windows (T46 against T45) | +0.040 (6-2, 6 tied, p 0.289) | +0.017 (2-3, 9 tied, p 1.000) | +0.011 (6-3, 5 tied, p 0.508) |
 
 ## Model calls and what they cost
@@ -241,6 +251,8 @@ Each cell: the mean difference of the 14 scene values, then the scenes where the
 |---|---|---|---|---|---|---|---|
 | High Accuracy as it ships, run by the test script on the prompt VectFox builds (T52) | 14 | 1.00 | 23,620 | 77% | 524 | $0.00113 | 5.12 s |
 | The same, asked again (T52) | 14 | 1.00 | 23,620 | 95% | 440 | $0.00060 | 4.30 s |
+| High Accuracy as built in VectFox 4.0.0, its own keys and descriptions and its own pick (T53) | 14 | 1.00 | 23,630 | 78% | 510 | $0.00109 | 4.48 s |
+| The same, asked again (T53) | 14 | 1.00 | 23,630 | 94% | 496 | $0.00065 | 4.72 s |
 | High Accuracy before its rebuild, pick plus reviews (T45) | 14 | 3.07 | 29,169 | 32% | 846 | $0.00299 | 7.14 s |
 | High Accuracy rebuilt, before descriptions, run by the test script (T45) | 14 | 1.00 | 15,495 | 65% | 440 | $0.00099 | 4.08 s |
 | The same pick, as built in VectFox 3.6.287 (T46) | 14 | 1.00 | 15,495 | 78% | 450 | $0.00077 | 4.10 s |
@@ -288,6 +300,48 @@ Each cell: the mean difference of the 14 scene values, then the scenes where the
 | 33 | 1 | 23,706 | 18,257 | entry list | 484 | $0.00111 | 4.99 |
 | 35 | 1 | 23,925 | 23,922 | whole prompt | 434 | $0.00046 | 4.20 |
 | 37 | 1 | 23,150 | 23,147 | whole prompt | 243 | $0.00035 | 2.69 |
+
+</details>
+
+<details><summary>High Accuracy as built in VectFox 4.0.0, its own keys and descriptions and its own pick (T53), scene by scene</summary>
+
+| Scene | Calls | Prompt tokens | Read from the cache | What the cache held | Answer tokens | Bill (formula) | Seconds |
+|---|---|---|---|---|---|---|---|
+| 11 | 1 | 22,512 | 0 | cold | 714 | $0.00317 | 5.72 |
+| 13 | 1 | 23,222 | 23,219 | whole prompt | 465 | $0.00047 | 3.79 |
+| 15 | 1 | 24,605 | 18,267 | entry list | 448 | $0.00120 | 4.32 |
+| 17 | 1 | 24,849 | 18,267 | entry list | 490 | $0.00125 | 4.70 |
+| 19 | 1 | 24,457 | 18,267 | entry list | 683 | $0.00130 | 5.52 |
+| 21 | 1 | 23,889 | 23,886 | whole prompt | 332 | $0.00041 | 3.08 |
+| 23 | 1 | 23,422 | 18,267 | entry list | 709 | $0.00118 | 5.61 |
+| 25 | 1 | 23,246 | 18,267 | entry list | 445 | $0.00103 | 4.53 |
+| 27 | 1 | 22,681 | 18,267 | entry list | 471 | $0.00097 | 4.35 |
+| 29 | 1 | 23,205 | 23,202 | whole prompt | 485 | $0.00047 | 4.37 |
+| 31 | 1 | 23,916 | 18,267 | entry list | 609 | $0.00119 | 5.32 |
+| 33 | 1 | 23,716 | 18,267 | entry list | 503 | $0.00112 | 4.70 |
+| 35 | 1 | 23,935 | 18,267 | entry list | 491 | $0.00114 | 4.43 |
+| 37 | 1 | 23,160 | 23,157 | whole prompt | 290 | $0.00038 | 3.78 |
+
+</details>
+
+<details><summary>The same, asked again (T53), scene by scene</summary>
+
+| Scene | Calls | Prompt tokens | Read from the cache | What the cache held | Answer tokens | Bill (formula) | Seconds |
+|---|---|---|---|---|---|---|---|
+| 11 | 1 | 22,512 | 22,509 | whole prompt | 558 | $0.00050 | 4.84 |
+| 13 | 1 | 23,222 | 18,267 | entry list | 444 | $0.00102 | 4.00 |
+| 15 | 1 | 24,605 | 24,602 | whole prompt | 421 | $0.00046 | 4.05 |
+| 17 | 1 | 24,849 | 24,846 | whole prompt | 519 | $0.00051 | 4.61 |
+| 19 | 1 | 24,457 | 24,454 | whole prompt | 617 | $0.00055 | 5.29 |
+| 21 | 1 | 23,889 | 18,267 | entry list | 383 | $0.00108 | 3.75 |
+| 23 | 1 | 23,422 | 23,419 | whole prompt | 548 | $0.00051 | 5.15 |
+| 25 | 1 | 23,246 | 23,243 | whole prompt | 601 | $0.00053 | 5.49 |
+| 27 | 1 | 22,681 | 22,678 | whole prompt | 450 | $0.00045 | 3.90 |
+| 29 | 1 | 23,205 | 18,267 | entry list | 401 | $0.00100 | 3.69 |
+| 31 | 1 | 23,916 | 23,913 | whole prompt | 697 | $0.00059 | 6.22 |
+| 33 | 1 | 23,716 | 23,713 | whole prompt | 535 | $0.00051 | 5.17 |
+| 35 | 1 | 23,935 | 23,932 | whole prompt | 403 | $0.00044 | 5.09 |
+| 37 | 1 | 23,160 | 18,267 | entry list | 360 | $0.00097 | 3.61 |
 
 </details>
 
@@ -448,6 +502,8 @@ A provider's cache changes a bill a lot, so every High Accuracy reply is sorted 
 |---|---|---|---|
 | High Accuracy as it ships, run by the test script on the prompt VectFox builds (T52) | 1 scene, mean $0.00312 | 10 scenes, mean $0.00110 | 3 scenes, mean $0.00053 |
 | The same, asked again (T52) | none | 3 scenes, mean $0.00111 | 11 scenes, mean $0.00046 |
+| High Accuracy as built in VectFox 4.0.0, its own keys and descriptions and its own pick (T53) | 1 scene, mean $0.00317 | 9 scenes, mean $0.00115 | 4 scenes, mean $0.00043 |
+| The same, asked again (T53) | none | 4 scenes, mean $0.00102 | 10 scenes, mean $0.00051 |
 | High Accuracy before its rebuild, pick plus reviews (T45) | 1 scene, mean $0.00372 | 13 scenes, mean $0.00293 | none |
 | High Accuracy rebuilt, before descriptions, run by the test script (T45) | none | 14 scenes, mean $0.00099 | none |
 | The same pick, as built in VectFox 3.6.287 (T46) | 1 scene, mean $0.00206 | 6 scenes, mean $0.00106 | 7 scenes, mean $0.00035 |
@@ -1671,6 +1727,90 @@ Each row is one scene. **Graded** is the entries sent that have a grade, **Credi
 
 </details>
 
+<details><summary>T53: 4 arms, scene by scene</summary>
+
+**`lorebase-high-t53-as-built`**: High Accuracy as built in VectFox 4.0.0: its own keys and descriptions, and its own pick
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 10 | 5 | 5 | 5 / 11 | 1.000 | 0.455 | 0.510 | 7,284 | 5.72 |
+| 13 | 10 | 5 | 3 | 3 / 9 | 0.600 | 0.333 | 0.366 | 6,922 | 3.79 |
+| 15 | 10 | 5 | 3 | 2 / 8 | 0.600 | 0.250 | 0.283 | 6,120 | 4.32 |
+| 17 | 12 | 7 | 6 | 5 / 6 | 0.857 | 0.833 | 0.838 | 7,638 | 4.70 |
+| 19 | 15 | 10 | 5.5 | 5 / 9 | 0.550 | 0.556 | 0.554 | 7,680 | 5.52 |
+| 21 | 10 | 4 | 4 | 4 / 8 | 1.000 | 0.500 | 0.556 | 5,482 | 3.08 |
+| 23 | 15 | 11 | 7.5 | 6 / 6 | 0.682 | 1.000 | 0.915 | 7,566 | 5.61 |
+| 25 | 9 | 5 | 3.5 | 3 / 8 | 0.700 | 0.375 | 0.413 | 6,880 | 4.53 |
+| 27 | 11 | 7 | 4 | 2 / 7 | 0.571 | 0.286 | 0.317 | 7,743 | 4.35 |
+| 29 | 8 | 4 | 2 | 1 / 6 | 0.500 | 0.167 | 0.192 | 5,869 | 4.37 |
+| 31 | 11 | 7 | 3.5 | 3 / 3 | 0.500 | 1.000 | 0.833 | 6,792 | 5.32 |
+| 33 | 10 | 6 | 3 | 2 / 3 | 0.500 | 0.667 | 0.625 | 7,246 | 4.70 |
+| 35 | 9 | 5 | 3 | 2 / 2 | 0.600 | 1.000 | 0.882 | 6,080 | 4.43 |
+| 37 | 8 | 3 | 2.5 | 2 / 8 | 0.833 | 0.250 | 0.291 | 5,652 | 3.78 |
+| Mean | 10.6 | | | | 0.678 | 0.548 | 0.541 | 6,782 | median 4.48 |
+
+**`lorebase-high-t53-as-built-repeat`**: The same, asked again
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 10 | 5 | 5 | 5 / 11 | 1.000 | 0.455 | 0.510 | 7,284 | 4.84 |
+| 13 | 9 | 4 | 3 | 3 / 9 | 0.750 | 0.333 | 0.375 | 6,577 | 4.00 |
+| 15 | 10 | 5 | 2.5 | 2 / 8 | 0.500 | 0.250 | 0.278 | 5,631 | 4.05 |
+| 17 | 13 | 8 | 7 | 6 / 6 | 0.875 | 1.000 | 0.972 | 7,914 | 4.61 |
+| 19 | 11 | 6 | 5.5 | 5 / 9 | 0.917 | 0.556 | 0.603 | 7,070 | 5.29 |
+| 21 | 11 | 5 | 5 | 5 / 8 | 1.000 | 0.625 | 0.676 | 6,127 | 3.75 |
+| 23 | 12 | 8 | 7 | 6 / 6 | 0.875 | 1.000 | 0.972 | 6,881 | 5.15 |
+| 25 | 10 | 6 | 4 | 3 / 8 | 0.667 | 0.375 | 0.411 | 8,347 | 5.49 |
+| 27 | 10 | 6 | 3 | 1 / 7 | 0.500 | 0.143 | 0.167 | 6,261 | 3.90 |
+| 29 | 8 | 4 | 2 | 1 / 6 | 0.500 | 0.167 | 0.192 | 5,869 | 3.69 |
+| 31 | 11 | 7 | 3.5 | 3 / 3 | 0.500 | 1.000 | 0.833 | 6,792 | 6.22 |
+| 33 | 12 | 8 | 4 | 3 / 3 | 0.500 | 1.000 | 0.833 | 7,493 | 5.17 |
+| 35 | 8 | 4 | 3 | 2 / 2 | 0.750 | 1.000 | 0.938 | 5,967 | 5.09 |
+| 37 | 8 | 3 | 2.5 | 2 / 8 | 0.833 | 0.250 | 0.291 | 5,652 | 3.61 |
+| Mean | 10.2 | | | | 0.726 | 0.582 | 0.575 | 6,705 | median 4.72 |
+
+**`lorebase-high-t53-one-call-beside-built`**: T52's 1-call pick, run beside it (control)
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 10 | 5 | 5 | 5 / 11 | 1.000 | 0.455 | 0.510 | 7,284 | 4.52 |
+| 13 | 10 | 5 | 3 | 3 / 9 | 0.600 | 0.333 | 0.366 | 6,922 | 3.63 |
+| 15 | 11 | 6 | 3.5 | 2 / 8 | 0.583 | 0.250 | 0.282 | 6,325 | 5.17 |
+| 17 | 12 | 7 | 6 | 5 / 6 | 0.857 | 0.833 | 0.838 | 7,638 | 4.19 |
+| 19 | 10 | 5 | 4.5 | 4 / 9 | 0.900 | 0.444 | 0.495 | 5,763 | 4.90 |
+| 21 | 13 | 7 | 5.5 | 4 / 8 | 0.786 | 0.500 | 0.539 | 8,501 | 5.47 |
+| 23 | 12 | 8 | 7 | 6 / 6 | 0.875 | 1.000 | 0.972 | 7,040 | 4.22 |
+| 25 | 10 | 6 | 5 | 4 / 8 | 0.833 | 0.500 | 0.543 | 8,278 | 5.92 |
+| 27 | 11 | 7 | 4 | 2 / 7 | 0.571 | 0.286 | 0.317 | 7,743 | 4.25 |
+| 29 | 8 | 4 | 2 | 1 / 6 | 0.500 | 0.167 | 0.192 | 5,869 | 4.01 |
+| 31 | 11 | 7 | 3.5 | 3 / 3 | 0.500 | 1.000 | 0.833 | 7,135 | 4.36 |
+| 33 | 12 | 8 | 3.5 | 2 / 3 | 0.438 | 0.667 | 0.603 | 7,755 | 5.05 |
+| 35 | 8 | 4 | 3 | 2 / 2 | 0.750 | 1.000 | 0.938 | 5,967 | 3.77 |
+| 37 | 7 | 2 | 2 | 2 / 8 | 1.000 | 0.250 | 0.294 | 5,307 | 1.70 |
+| Mean | 10.4 | | | | 0.728 | 0.549 | 0.552 | 6,966 | median 4.30 |
+
+**`lorebase-high-t53-one-call-beside-built-repeat`**: The same, asked again (control)
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 11 | 6 | 5 | 5 / 11 | 0.833 | 0.455 | 0.500 | 7,525 | 4.90 |
+| 13 | 9 | 4 | 3 | 3 / 9 | 0.750 | 0.333 | 0.375 | 5,615 | 4.74 |
+| 15 | 10 | 5 | 3 | 2 / 8 | 0.600 | 0.250 | 0.283 | 6,120 | 4.35 |
+| 17 | 13 | 8 | 7 | 6 / 6 | 0.875 | 1.000 | 0.972 | 7,421 | 6.00 |
+| 19 | 11 | 6 | 5.5 | 5 / 9 | 0.917 | 0.556 | 0.603 | 7,070 | 4.75 |
+| 21 | 10 | 4 | 4 | 4 / 8 | 1.000 | 0.500 | 0.556 | 5,482 | 3.77 |
+| 23 | 13 | 9 | 6 | 5 / 6 | 0.667 | 0.833 | 0.794 | 6,806 | 5.43 |
+| 25 | 10 | 6 | 4 | 3 / 8 | 0.667 | 0.375 | 0.411 | 8,347 | 5.20 |
+| 27 | 10 | 6 | 3.5 | 2 / 7 | 0.583 | 0.286 | 0.318 | 7,175 | 6.44 |
+| 29 | 8 | 4 | 2 | 1 / 6 | 0.500 | 0.167 | 0.192 | 5,869 | 3.26 |
+| 31 | 10 | 6 | 4 | 3 / 3 | 0.667 | 1.000 | 0.909 | 6,464 | 5.21 |
+| 33 | 11 | 7 | 4 | 3 / 3 | 0.571 | 1.000 | 0.870 | 7,463 | 5.15 |
+| 35 | 10 | 6 | 3 | 2 / 2 | 0.500 | 1.000 | 0.833 | 6,425 | 4.41 |
+| 37 | 8 | 3 | 2.5 | 2 / 8 | 0.833 | 0.250 | 0.291 | 5,652 | 3.38 |
+| Mean | 10.3 | | | | 0.712 | 0.572 | 0.565 | 6,674 | median 4.82 |
+
+</details>
+
 ## How to check this page yourself
 
 Everything above can be recomputed from the tables on this page:
@@ -1762,7 +1902,7 @@ It prints every scene's precision, recall and F2 for every arm, then a sign test
 - **One chat, one book, 14 scenes.** It shows how the tools compare on that ground, not on every book. With 14 scenes, only a large gap is beyond chance.
 - **One judge.** It grades topical relevance, not whether an entry makes the reply better. A more lenient judge favours a picker that sends more. In an earlier test of mine on 13 scenes of the same chat (T35), a second judge, Claude Haiku 5.5, put WorldsApart at its default ahead of LoreBase on F2, where the first judge had put it behind.
 - **DeepLore at its defaults and 1 more budget.** Its summaries were written by GPT-6 Luna, and Luna picked from them. A user's own summaries or another model could do better or worse.
-- **One model call varies.** The same High Accuracy call scored precision 0.706 and 0.769 over 2 runs in one window, and the pick before descriptions 0.671 to 0.780 over 3 runs.
+- **One model call varies.** The same High Accuracy call scored precision 0.706 and 0.769 over 2 runs in one window, VectFox itself 0.678 and 0.726 in T53, and the pick before descriptions 0.671 to 0.780 over 3 runs.
 - **Choices were made on these scenes.** T44's cut of 0.45 was chosen on the same 14 scenes it scores, and High Accuracy's line asking for the characters in the scene was worded after T48's results on them.
 - **Prices and waits are a snapshot.** The prices are OpenRouter's for GPT-6 Luna on 2026-11-28, and the waits were measured through OpenRouter from one home connection. A provider with no cache bills High Accuracy as cold every time, $0.00319 a reply.
 - **The recall shown is on the final grades.** A late grade, in T44, made a sixth entry needed in scene 29. So T41's to T43's recalls read 0.002 to 0.012 lower here than on the grades their tests had when they ran.
