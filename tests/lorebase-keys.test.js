@@ -1,5 +1,5 @@
 // Tests LoreBase's key store: a collection with no vectors, a point per entry whose ID comes from the user, the book
-// and the uid, an entry's title stored when the write gives one and read back beside the keys, each user reading,
+// and the uid, an entry's title and description stored when the write gives them and read back beside the keys, each user reading,
 // writing, counting and deleting only their own points, a delete of some entries of one book, of named books or of
 // every book, malformed writes and deletes refused, and the collection left out of VectFox's collection listing. Qdrant is stubbed at the
 // backend's one request function.
@@ -71,10 +71,11 @@ test('a read asks for the requesting user\'s points of the named books only, and
     assert.deepEqual(keys, {
         books: { 'Harbor book': { 3: ['lighthouse'] }, 'Desert book': { 1: ['dunes'] }, 'Empty book': {} },
         titles: { 'Harbor book': {}, 'Desert book': {}, 'Empty book': {} },
+        descriptions: { 'Harbor book': {}, 'Desert book': {}, 'Empty book': {} },
     });
     const scrolls = requests.filter(request => request.endpoint.endsWith('/points/scroll'));
     assert.equal(scrolls.length, 2);
-    assert.deepEqual(scrolls[0].body.with_payload, { include: ['book', 'uid', 'keys', 'title'] });
+    assert.deepEqual(scrolls[0].body.with_payload, { include: ['book', 'uid', 'keys', 'title', 'description'] });
     assert.deepEqual(scrolls[0].body.filter.must, [
         { key: 'user', match: { value: 'tester' } },
         { key: 'book', match: { any: ['Harbor book', 'Desert book', 'Empty book'] } },
@@ -161,6 +162,36 @@ test('a write stores each entry\'s title when it gives one, and a read gives the
     assert.deepEqual(await readLoreKeys(qdrantBackend, 'tester', ['Harbor book']), {
         books: { 'Harbor book': { 3: ['lighthouse'], 4: ['buoy'] } },
         titles: { 'Harbor book': { 3: 'Harbor lighthouse' } },
+        descriptions: { 'Harbor book': {} },
+    });
+});
+
+test("a write stores each entry's description when it gives one, and a read gives the descriptions back beside the keys", async () => {
+    const description = "The harbor's lighthouse and its keeper; use when ships come in at night.";
+    const requests = stubQdrant([LOREBASE_KEYS_COLLECTION], {
+        [`POST /collections/${LOREBASE_KEYS_COLLECTION}/points/scroll`]: () => ({
+            points: [
+                { payload: { book: 'Harbor book', uid: '3', keys: ['lighthouse'], title: 'Harbor lighthouse', description } },
+                { payload: { book: 'Harbor book', uid: '4', keys: ['buoy'], title: 'Buoy' } },
+                { payload: { book: 'Harbor book', uid: '5', keys: [], description: '' } },
+            ],
+            next_page_offset: null,
+        }),
+    });
+    await writeLoreKeys(qdrantBackend, 'tester', 'Harbor book', [
+        { uid: 3, keys: ['lighthouse'], title: 'Harbor lighthouse', description },
+        { uid: 4, keys: ['buoy'], title: 'Buoy' },
+        { uid: 5, keys: [], description: '' },
+    ]);
+    const upsert = requests.find(request => request.endpoint === `/collections/${LOREBASE_KEYS_COLLECTION}/points?wait=true`);
+    assert.deepEqual(Object.keys(upsert.body.points[0].payload).sort(), ['book', 'description', 'keys', 'title', 'uid', 'user', 'written_at']);
+    assert.equal(upsert.body.points[0].payload.description, description);
+    assert.equal(Object.hasOwn(upsert.body.points[1].payload, 'description'), false);
+    assert.equal(upsert.body.points[2].payload.description, '');
+    assert.deepEqual(await readLoreKeys(qdrantBackend, 'tester', ['Harbor book']), {
+        books: { 'Harbor book': { 3: ['lighthouse'], 4: ['buoy'], 5: [] } },
+        titles: { 'Harbor book': { 3: 'Harbor lighthouse', 4: 'Buoy' } },
+        descriptions: { 'Harbor book': { 3: description, 5: '' } },
     });
 });
 
@@ -197,6 +228,8 @@ test('a malformed write is refused before Qdrant is asked', async () => {
     await assert.rejects(writeLoreKeys(qdrantBackend, 'tester', 'Harbor book', [{ uid: 1 }]), RangeError);
     await assert.rejects(writeLoreKeys(qdrantBackend, 'tester', 'Harbor book', [{ uid: 1, keys: ['a'], title: 42 }]), RangeError);
     await assert.rejects(writeLoreKeys(qdrantBackend, 'tester', 'Harbor book', [{ uid: 1, keys: ['a'], title: 'x'.repeat(2001) }]), RangeError);
+    await assert.rejects(writeLoreKeys(qdrantBackend, 'tester', 'Harbor book', [{ uid: 1, keys: ['a'], description: ['a line'] }]), RangeError);
+    await assert.rejects(writeLoreKeys(qdrantBackend, 'tester', 'Harbor book', [{ uid: 1, keys: ['a'], description: 'x'.repeat(2001) }]), RangeError);
     await assert.rejects(readLoreKeys(qdrantBackend, 'tester', 'Harbor book'), RangeError);
     assert.equal(requests.length, 0);
 });

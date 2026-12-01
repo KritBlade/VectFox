@@ -2,9 +2,11 @@
  * LoreBase's keys: the keys VectFox's LoreBase has its model write for each lorebook entry the user turns on, kept in
  * Qdrant (plan D15 and D17 of lorebook-semantic-overhaul-passage-index.md). One collection with no vectors holds a
  * point per entry: the SillyTavern user who owns the book (the indexed tenant), the book's name, the entry's uid, its
- * title when the write gave one (D11 of vectfox-multi-collection-per-chat.md), and its keys, an empty list when the
- * model found nothing in the entry to key. Each user reads, writes, counts and deletes only their own points, as two
- * users may hold books of the same name.
+ * title when the write gave one (D11 of vectfox-multi-collection-per-chat.md), its keys, an empty list when the model
+ * found nothing in the entry to key, and its description when the write gave one: a line saying what the entry is and
+ * when a reply needs it, which High Accuracy's pick reads beside the title and keys (T49 of InternalProject/Vectfox/
+ * plans/lorebase-vector-test.md). Each user reads, writes, counts and deletes only their own points, as two users may
+ * hold books of the same name.
  */
 
 import crypto from 'node:crypto';
@@ -22,6 +24,8 @@ const LONGEST_KEY = 300;
 const LONGEST_NAME = 500;
 // An entry's title is SillyTavern's Title/Memo field, which some books fill with a sentence or two.
 const LONGEST_TITLE = 2000;
+// LoreBase's model writes a description of at most 20 words; the user may edit it longer.
+const LONGEST_DESCRIPTION = 2000;
 const MOST_BOOKS_PER_REQUEST = 2000;
 // The most books one count lists. A facet answer this long may be cut, so the count refuses rather than miss some.
 const MOST_BOOKS_COUNTED = 10000;
@@ -47,9 +51,9 @@ function assertName(value, what) {
 
 /**
  * The entries of a write, checked: each with a uid, a list of up to 200 keys, every key a short string, and its title
- * when the write gives one; an empty list is an entry the model found nothing in to key.
+ * and its description when the write gives them; an empty list is an entry the model found nothing in to key.
  * @param {unknown} entries
- * @returns {Array<{uid: string, keys: string[], title?: string}>}
+ * @returns {Array<{uid: string, keys: string[], title?: string, description?: string}>}
  * @throws {RangeError} When the write holds anything else
  */
 function checkedEntries(entries) {
@@ -64,12 +68,14 @@ function checkedEntries(entries) {
             || keys.some(key => typeof key !== 'string' || !key.trim() || key.length > LONGEST_KEY)) {
             throw new RangeError(`Entry ${uid}'s keys must be 0 to ${MOST_KEYS_PER_ENTRY} strings of up to ${LONGEST_KEY} characters.`);
         }
-        const title = entry?.title;
-        if (title === undefined) return { uid, keys };
-        if (typeof title !== 'string' || title.length > LONGEST_TITLE) {
+        const { title, description } = entry;
+        if (title !== undefined && (typeof title !== 'string' || title.length > LONGEST_TITLE)) {
             throw new RangeError(`Entry ${uid}'s title must be a string of up to ${LONGEST_TITLE} characters.`);
         }
-        return { uid, keys, title };
+        if (description !== undefined && (typeof description !== 'string' || description.length > LONGEST_DESCRIPTION)) {
+            throw new RangeError(`Entry ${uid}'s description must be a string of up to ${LONGEST_DESCRIPTION} characters.`);
+        }
+        return { uid, keys, ...(title === undefined ? {} : { title }), ...(description === undefined ? {} : { description }) };
     });
 }
 
@@ -102,12 +108,12 @@ async function ensureKeysCollection(backend) {
 }
 
 /**
- * Write the keys of some of a book's entries, each with its title when given, replacing any they had: an entry written
- * with no title keeps none.
+ * Write the keys of some of a book's entries, each with its title and its description when given, replacing any they
+ * had: an entry written with no title or no description keeps none.
  * @param {object} backend - The Qdrant backend, initialized
  * @param {string} user - The SillyTavern user's handle
  * @param {string} book - The book's exact name
- * @param {unknown} entries - [{uid, keys: string[], title?: string}]
+ * @param {unknown} entries - [{uid, keys: string[], title?: string, description?: string}]
  * @returns {Promise<number>} How many entries were written
  * @throws {RangeError} When the write is malformed; {Error} when Qdrant refuses it
  */
@@ -118,10 +124,10 @@ export async function writeLoreKeys(backend, user, book, entries) {
     await ensureKeysCollection(backend);
     const writtenAt = new Date().toISOString();
     for (let start = 0; start < checked.length; start += POINTS_PER_WRITE) {
-        const points = checked.slice(start, start + POINTS_PER_WRITE).map(({ uid, keys, title }) => ({
+        const points = checked.slice(start, start + POINTS_PER_WRITE).map(({ uid, ...stored }) => ({
             id: keysPointId(user, book, uid),
             vector: {},
-            payload: { [USER_FIELD]: user, [BOOK_FIELD]: book, uid, keys, ...(title === undefined ? {} : { title }), written_at: writtenAt },
+            payload: { [USER_FIELD]: user, [BOOK_FIELD]: book, uid, ...stored, written_at: writtenAt },
         }));
         await backend._request('PUT', `/collections/${LOREBASE_KEYS_COLLECTION}/points?wait=true`, { points });
     }
@@ -129,34 +135,37 @@ export async function writeLoreKeys(backend, user, book, entries) {
 }
 
 /**
- * The keys of every entry of the named books that has them, and the title stored with each one that has a title, for
- * one user.
+ * The keys of every entry of the named books that has them, and the title and the description stored with each one
+ * that has them, for one user.
  * @param {object} backend - The Qdrant backend, initialized
  * @param {string} user - The SillyTavern user's handle
  * @param {unknown} books - The books' exact names
- * @returns {Promise<{books: Record<string, Record<string, string[]>>, titles: Record<string, Record<string, string>>}>}
- *   {book: {uid: keys}} and {book: {uid: title}}, every named book present in each
+ * @returns {Promise<{books: Record<string, Record<string, string[]>>, titles: Record<string, Record<string, string>>,
+ *   descriptions: Record<string, Record<string, string>>}>} {book: {uid: keys}}, {book: {uid: title}} and
+ *   {book: {uid: description}}, every named book present in each
  * @throws {RangeError} When books is not a list of names; {Error} when Qdrant cannot be read
  */
 export async function readLoreKeys(backend, user, books) {
     assertName(user, 'The user');
     if (!Array.isArray(books) || books.length > MOST_BOOKS_PER_REQUEST) throw new RangeError('books must be a list of book names.');
     books.forEach(book => assertName(book, 'A book'));
-    const found = { books: Object.fromEntries(books.map(book => [book, {}])), titles: Object.fromEntries(books.map(book => [book, {}])) };
+    const byBook = () => Object.fromEntries(books.map(book => [book, {}]));
+    const found = { books: byBook(), titles: byBook(), descriptions: byBook() };
     if (!books.length) return found;
     await ensureKeysCollection(backend);
     const filter = { must: [{ key: USER_FIELD, match: { value: user } }, { key: BOOK_FIELD, match: { any: books } }] };
     let offset = null;
     do {
         const response = await backend._request('POST', `/collections/${LOREBASE_KEYS_COLLECTION}/points/scroll`, {
-            filter, limit: POINTS_PER_READ, with_payload: { include: [BOOK_FIELD, 'uid', 'keys', 'title'] }, with_vector: false,
+            filter, limit: POINTS_PER_READ, with_payload: { include: [BOOK_FIELD, 'uid', 'keys', 'title', 'description'] }, with_vector: false,
             ...(offset === null ? {} : { offset }),
         });
         for (const point of response?.result?.points ?? []) {
-            const { book, uid, keys, title } = point.payload ?? {};
+            const { book, uid, keys, title, description } = point.payload ?? {};
             if (!Object.hasOwn(found.books, book) || !Array.isArray(keys)) continue;
             found.books[book][String(uid)] = keys;
             if (typeof title === 'string') found.titles[book][String(uid)] = title;
+            if (typeof description === 'string') found.descriptions[book][String(uid)] = description;
         }
         offset = response?.result?.next_page_offset ?? null;
     } while (offset !== null);

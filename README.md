@@ -497,13 +497,13 @@ A tenant whose point names no book has `"book": null`. Qdrant not set up answers
 
 #### `POST /lorebase/keys/write`
 
-Writes the keys of some of a book's entries, replacing any they had. An entry holds 0 to 200 keys of up to 300 characters each: an empty list is an entry LoreBase's model found nothing in to key, kept so it is not asked again. An entry's `title`, up to 2,000 characters, is stored with its keys when given; an entry written with none keeps none.
+Writes the keys of some of a book's entries, replacing any they had. An entry holds 0 to 200 keys of up to 300 characters each: an empty list is an entry LoreBase's model found nothing in to key, kept so it is not asked again. An entry's `title` and its `description`, up to 2,000 characters each, are stored with its keys when given; an entry written with none keeps none. The description is the line LoreBase's model writes with the keys, saying what the entry is and when a reply needs it.
 
 **Request Body:**
 ```json
 {
   "book": "Harbor book",
-  "entries": [{ "uid": "3", "title": "Harbor lighthouse", "keys": ["lighthouse", "keeper"] }]
+  "entries": [{ "uid": "3", "title": "Harbor lighthouse", "keys": ["lighthouse", "keeper"], "description": "The harbor's lighthouse and its keeper; use when ships come in at night." }]
 }
 ```
 
@@ -515,7 +515,7 @@ Writes the keys of some of a book's entries, replacing any they had. An entry ho
 
 **Request Body:** `{ "books": ["Harbor book"] }`
 
-**Response:** `{ "books": { "Harbor book": { "3": ["lighthouse", "keeper"], "5": [] } }, "titles": { "Harbor book": { "3": "Harbor lighthouse" } } }`, every named book present in each, `{}` when none of its entries has keys written; an entry written with an empty list reads back as `[]`, and one written with no title is in `books` alone.
+**Response:** `{ "books": { "Harbor book": { "3": ["lighthouse", "keeper"], "5": [] } }, "titles": { "Harbor book": { "3": "Harbor lighthouse" } }, "descriptions": { "Harbor book": { "3": "The harbor's lighthouse and its keeper; use when ships come in at night." } } }`, every named book present in each, `{}` when none of its entries has keys written; an entry written with an empty list reads back as `[]`, and one written with no title or no description is missing from that one.
 
 ### Delete Keys
 

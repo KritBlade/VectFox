@@ -1533,15 +1533,16 @@ async function getVectorsForSource(source, texts, model, directories, req) {
 
     /**
      * POST /api/plugins/similharity/lorebase/keys/read
-     * The keys LoreBase's model wrote for the entries of the named books, and the title stored with each, the requesting
-     * user's own (lorebase-keys.js).
-     * Body: { books: string[] }. Response: { books: { [book]: { [uid]: string[] } }, titles: { [book]: { [uid]: string } } },
-     * every named book present in each; an entry written with no title is in books alone.
+     * The keys LoreBase's model wrote for the entries of the named books, and the title and the description stored with
+     * each, the requesting user's own (lorebase-keys.js).
+     * Body: { books: string[] }. Response: { books: { [book]: { [uid]: string[] } }, titles: { [book]: { [uid]: string } },
+     * descriptions: { [book]: { [uid]: string } } }, every named book present in each; an entry written with no title or
+     * no description is missing from that one.
      */
     router.post('/lorebase/keys/read', async (req, res) => {
         try {
-            const { books, titles } = await readLoreKeys(qdrantBackend, req.user.profile.handle, req.body?.books);
-            res.json({ books, titles });
+            const { books, titles, descriptions } = await readLoreKeys(qdrantBackend, req.user.profile.handle, req.body?.books);
+            res.json({ books, titles, descriptions });
         } catch (error) {
             console.error(`[${pluginName}] lorebase/keys/read error:`, error);
             res.status(error instanceof RangeError ? 400 : 500).json({ error: formatError(error) });
@@ -1550,9 +1551,10 @@ async function getVectorsForSource(source, texts, model, directories, req) {
 
     /**
      * POST /api/plugins/similharity/lorebase/keys/write
-     * Write the keys of some of a book's entries for the requesting user, each with its title when given, replacing any
-     * they had.
-     * Body: { book: string, entries: [{ uid, keys: string[], title?: string }] }. Response: { written: number }.
+     * Write the keys of some of a book's entries for the requesting user, each with its title and its description when
+     * given, replacing any they had.
+     * Body: { book: string, entries: [{ uid, keys: string[], title?: string, description?: string }] }.
+     * Response: { written: number }.
      */
     router.post('/lorebase/keys/write', async (req, res) => {
         try {
