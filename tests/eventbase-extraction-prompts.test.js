@@ -5,6 +5,8 @@
  * Guards that:
  *   - each language's example is valid JSON: one event with every field the schema asks for,
  *   - its cast is made up and written in English, whatever language the example is in,
+ *   - characters lists people by the names the story gives them, an unnamed one going in summary, and the
+ *     player by the name their messages are sent under,
  *   - the BAD list of concepts names a character in English too.
  */
 
@@ -38,6 +40,13 @@ describe.each(STORY_LANGUAGE_MODES)('extraction prompt in %s', (mode) => {
         expect(event.characters).toEqual(expect.arrayContaining(['Aria', 'Leon']));
         expect(event.summary).toContain('Aria');
         expect(event.summary).toContain('Leon');
+    });
+
+    it('lists people by the names the story gives them, an unnamed one in summary, and the player by the name their messages are sent under', () => {
+        const rule = prompt.split(/\r?\n/).find(line => line.startsWith('- characters:'));
+        expect(rule).toContain('each by a name the story gives them');
+        expect(rule).toContain('is not listed: say who they are in summary');
+        expect(rule).toContain('by the name their messages are sent under');
     });
 });
 

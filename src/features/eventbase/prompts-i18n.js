@@ -722,7 +722,7 @@ Each event object MUST have these fields:
 - summary: 2-8 dense sentences capturing WHO did WHAT, the key detail, the emotional/narrative impact, and any important consequences or reactions. SAME LANGUAGE AS EXCERPT (see Rule 1)
 - cause: short explanation of why it happened, SAME LANGUAGE AS EXCERPT (may be "")
 - result: outcome / state change, SAME LANGUAGE AS EXCERPT (may be "")
-- characters: array of proper-noun names, EXACT ORIGINAL SCRIPT
+- characters: the people in the event, each by a name the story gives them, EXACT ORIGINAL SCRIPT. A title that goes with a name stays with it ("Commander Voss"). Someone the story never names, known only by a role, a job or a description (a guard, the innkeeper, an old fisherman), is not listed: say who they are in summary. The player's character is listed by the name their messages are sent under, also where the story calls them "you" or "I".
 - locations: array of strings, EXACT ORIGINAL SCRIPT, taken from the narrative OR a reasoning block (see Rule 4).
 - factions: array of strings, EXACT ORIGINAL SCRIPT
 - DateTime: ISO 8601 string (e.g., "2024-01-01T12:00:00Z") for when the event occurred in the story timeline, derived from the narrative OR a reasoning block (see Rule 4), if it can be determined; otherwise null. In-world calendar dates are fine (a year like 1577 is valid). If the date CANNOT be expressed as a real calendar date (e.g. "Day 3", "Third Age 47", a fictional calendar), leave DateTime null and put the original form in scene_time instead.
