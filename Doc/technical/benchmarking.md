@@ -1,6 +1,6 @@
 # Benchmarking LoreBase against DeepLore and WorldsApart
 
-This is the full record of how I compared LoreBase's 2 ways of picking lore with DeepLore and WorldsApart: the setup, the scoring rules, and every number, scene by scene. I have done a lot more testing on other extensions and other off the shelf product, and these 2 goes to the the final round as they shine at different area that Vectfox doesn't.  It's written so anyone, or any AI, can check that the results are real, recompute every number from the tables on this page, and run the same benchmark on their own extension.
+This is the full record of how I compared LoreBase's 2 ways of picking lore with DeepLore and WorldsApart: the setup, the scoring rules, and every number, scene by scene. I have done a lot more testing on other extensions and other off the shelf product, and these 2 goes to the the final round as they do very good in different areas.   It's written so anyone, or any AI, can check that the results are real, recompute every number from the tables on this page, and run the same benchmark on their own extension.
 
 [LoreBase](../features/lorebase.md) explains the same results in plain words. This page is the technical one.
 
@@ -22,13 +22,13 @@ This is the full record of how I compared LoreBase's 2 ways of picking lore with
 
 ## The results in one table
 
-Every tool picked lore for the same 14 scenes of one real chat, from the same 320-entry lorebook. One judge graded every entry any tool sent, and one scoring script scored every row. The tests ran on 2026-11-23 (T41), 2026-11-28 (T42 to T47) and 2026-12-01 (T48 to T53). T41 to T53 are my test numbers, and the sections below use them.
+Every tool picked lore for the same 14 scenes of one real chat, from the same 320-entry lorebook. One judge graded every entry any tool sent, and one scoring script scored every row. The tests ran on 2026-11-23 (T41), 2026-11-28 (T42 to T47) and 2026-12-01 (T48 to T55). T41 to T55 are my test numbers, and the sections below use them.
 
 | Lorebook picker | Its setting | Tokens a reply | Entries a reply | Precision | Recall | F2 | Wait a reply | Model calls a reply | Cost of its LLM call, a new reply | Cost of the prompt: the chat model reading what it sends, at $1 a million input tokens |
 |---|---|---|---|---|---|---|---|---|---|---|
 | **VectFox LoreBase, High Accuracy** | Lore budget 6,000 tokens, its default | 6,624 | 10.1 | 0.737 | 0.547 | 0.557 | 4.3 to 5.1 s | 1, to GPT-6 Luna | $0.00111, or $0.00319 with nothing cached yet | $0.0066 |
-| **VectFox LoreBase, Fast and Cheap [Jev]** | Lore budget 4,000 tokens, its default | 6,447 | 13.4 | 0.546 | 0.536 | 0.504 | 1.0 s in the test, about 1.8 s live | 1, to Jev, plus 1 embedding request | $0.00042 | $0.0064 |
-| DeepLore 2.6.2 | 6,447 tokens, raised to Fast and Cheap's spend | 6,274 | 9.5 | 0.722 | 0.531 | 0.540 | 4.6 s | 1, to GPT-6 Luna, and none on a swipe | $0.00228 | $0.0063 |
+| **VectFox LoreBase, Fast and Cheap [Jev]** | Lore budget 4,000 tokens, its default | 6,148 | 10.6 | 0.689 | 0.520 | 0.514 | 1.0 s in the test, about 1.8 s after a pause | 1, to Jev, plus 1 embedding request | $0.00050 | $0.0061 |
+| DeepLore 2.6.2 | 6,447 tokens, raised to Fast and Cheap's spend in T41 | 6,274 | 9.5 | 0.722 | 0.531 | 0.540 | 4.6 s | 1, to GPT-6 Luna, and none on a swipe | $0.00228 | $0.0063 |
 | DeepLore 2.6.2 | 3,072 tokens, its default | 3,100 | 6.5 | 0.607 | 0.193 | 0.219 | 4.7 s | 1, to GPT-6 Luna, and none on a swipe | $0.00228 | $0.0031 |
 | WorldsApart 1.1.0 | Capped at 6,000 tokens | 5,973 | 10.4 | 0.492 | 0.329 | 0.336 | not measured | none | $0 | $0.0060 |
 | WorldsApart 1.1.0 | 40% of the prompt, its default (20,000 tokens here) | 19,976 | 27.1 | 0.291 | 0.685 | 0.505 | not measured | none | $0 | $0.0200 |
@@ -42,18 +42,19 @@ How to read it:
 - **Tokens a reply** count everything a picker sent, the book's always-on entries included.
 - **Wait a reply** is the median over the 14 scenes.
 - **High Accuracy's row** is the mean of 2 runs of the same call, as it ships in VectFox 4.0.0 ([High Accuracy's 2 runs](#high-accuracys-2-runs-of-the-same-call)). Its precision was 0.706 and 0.769.
-- **Cost of its LLM call** is what the picker's own model call bills a new reply, at OpenRouter's prices. DeepLore's was measured at its default budget.
+- **Fast and Cheap's row** is the mean of 2 runs too (T55), as it ships in VectFox 4.0.0: its fill stops at the first entry that doesn't fit, and 2 entries Jev rates the same go in the search's order. Its precision was 0.685 and 0.692.
+- **Cost of its LLM call** is what the picker's own model call bills a new reply, at OpenRouter's prices. DeepLore's was measured at its default budget, and Jev's on T55's 28 requests.
 - **Cost of the prompt** is what your chat model bills to read the tokens the picker sends, at $1 a million input tokens. Multiply it by your own chat model's price. A picker with no LLM call still costs this, and at $1 a million it's already the bigger part for every picker here ([What a new reply costs in all](#what-a-new-reply-costs-in-all)).
 
 > **A note on F2: I personally doubt F2 is a correct score for a lorebook picker.** It counts a missed entry as twice as bad as a useless one, a weight WorldsApart's own code calls "asserted, not measured", and it never counts the tokens. **So the more of the lorebook a picker floods the AI with, the better its F2 looks.** SillyTavern's own keywords send 72 entries and 26,230 tokens a reply and still score 0.421, and WorldsApart at its default ties Fast and Cheap on F2 by sending about 3 times the tokens. **Flooding the AI with a heap of lore it doesn't need breaks the whole purpose of an AI-guided pick, and F2 rewards it.** I keep F2 on this page because it's the third party's own score, and changing it would make the test less fair to them. But read precision and recall apart, at the same spend.
 
-> **A note on DeepLore: at its default of 3,072 tokens, it scores low, as expected.** The book's 4 always-on entries take 2,369 of those tokens, which leaves about 700 for the lore it picks, and its recall is 0.193. **Raised to VectFox's spend, 6,447 tokens, it scores level with High Accuracy:** precision 0.722 against 0.737, and recall 0.531 against 0.547. **But it pays for that in its own LLM call.** Raised, it sends about the same lore as VectFox, 6,274 tokens a reply against 6,624 and 6,447. Every new reply, though, it asks GPT-6 Luna with a 16,284-token prompt, none of it read from the provider's cache, where High Accuracy's pick pays the full rate on 5,449 tokens, 3.0 times fewer. **So its LLM call costs 2.1 times High Accuracy's and 5.4 times Fast and Cheap's.** A whole reply, with your chat model at $1 a million input tokens, costs 1.1 times High Accuracy's and 1.25 times Fast and Cheap's, and it waits 4.6 seconds against Fast and Cheap's 1.0.
+> **A note on DeepLore: at its default of 3,072 tokens, it scores low, as expected.** The book's 4 always-on entries take 2,369 of those tokens, which leaves about 700 for the lore it picks, and its recall is 0.193. In order to have a fair comparison, I **Raised to VectFox's spend in T41, 6,447 tokens, it scores level with High Accuracy:** precision 0.722 against 0.737, and recall 0.531 against 0.547. **But it pays for that in its own LLM call.** Raised, it sends about the same lore as VectFox, 6,274 tokens a reply against 6,624 and 6,148. Every new reply, though, it asks GPT-6 Luna with a 16,284-token prompt, none of it read from the provider's cache, where High Accuracy's pick pays the full rate on 5,449 tokens, 3.0 times fewer. **So its LLM call costs 2.1 times High Accuracy's and 4.6 times Fast and Cheap's.** A whole reply, with your chat model at $1 a million input tokens, costs 1.1 times High Accuracy's and 1.29 times Fast and Cheap's, and it waits 4.6 seconds against Fast and Cheap's 1.0.
 
 What it says, in short:
 
-1. **At the same spend, DeepLore and Fast and Cheap keep the same recall** (0.531 against 0.536, 5 scenes to 6). DeepLore is more precise (+0.176, 12 scenes to 2, p 0.013). It waits 4.6 seconds against 1.0, and its LLM call costs 5.7 times Jev's.
+1. **At about the same spend, DeepLore and Fast and Cheap are level** (recall 0.531 against 0.520, 5 scenes to 4, and precision 0.722 against 0.689, 10 scenes to 4, p 0.18, neither beyond chance). DeepLore waits 4.6 seconds against 1.0, and its LLM call costs 4.6 times Fast and Cheap's.
 2. **High Accuracy is level with DeepLore at the same spend** (precision 0.737 against 0.722, recall 0.547 against 0.531), and its LLM call costs about half of DeepLore's. It waits 4.3 to 5.1 seconds against 4.6. It sends 350 more tokens a reply, so a new reply costs less with High Accuracy up to a chat model price of $3.36 a million input tokens, and more above it. No difference between High Accuracy and DeepLore at 6,447 is beyond chance on these 14 scenes ([Scene against scene](#scene-against-scene)).
-3. **High Accuracy keeps Fast and Cheap's recall at far higher precision** (recall 0.547 against 0.536, 5 scenes to 7, and precision +0.191, 12 scenes to 1, p 0.003). Fast and Cheap waits less, and it sends 177 fewer tokens a reply, so it costs less at every chat model price.
+3. **High Accuracy is a little ahead of Fast and Cheap, within chance** (precision 0.737 against 0.689, 9 scenes to 5, and recall 0.547 against 0.520, 5 scenes to 4). Fast and Cheap waits about 4 seconds less, and it sends 476 fewer tokens a reply, so it costs less at every chat model price. Since T41, the keys VectFox 4.0.0 writes and a fill that stops at the first entry that doesn't fit took Fast and Cheap's precision from 0.546 to 0.689 (12 scenes to 2, p 0.013), its recall from 0.536 to 0.520 (1 scene to 5, within chance).
 4. **DeepLore at its default budget keeps a fifth of the needed lore** (recall 0.193). Its budget counts the book's 4 always-on entries first, and they take 2,369 of its 3,072 tokens.
 5. **WorldsApart at its default has the highest recall of any picker but SillyTavern's own keywords, by sending about 3 times the tokens.** It makes no LLM call, but your chat model reads those 19,976 tokens every reply. So at any chat model price above $0.08 a million input tokens, a reply costs more with it than with either LoreBase picker. Capped at 6,000 tokens it costs less than either LoreBase picker at every price, and keeps less recall than Fast and Cheap, High Accuracy and DeepLore at 6,447.
 6. **DeepLore makes no LLM call on a swipe, and LoreBase picks again on every swipe.** So DeepLore's LLM call costs less a message than High Accuracy's only where a chat swipes more than 1.06 times for each new reply. The prompt is read again on every swipe, whatever the picker.
@@ -65,12 +66,12 @@ I didn't write the judge, the scoring script or the capture of the other tools. 
 - **A third party's benchmark.** The capture, the judge prompt and the scoring are WorldsApart's own, from its public repo ([siliconlotus/st-worldsapart](https://github.com/siliconlotus/st-worldsapart)): its `/wa-versus` capture, its `scene-relevance` judge (`.claude/agents/scene-relevance.md`) and its scoring script (`eval/versus-score.mjs`, with `eval/lib/metrics.mjs`). WorldsApart is one of the tools being compared, so its author's own rules are the ones it was built to win on.
 - **A separate judge.** The judge is Claude Sonnet 5.5. LoreBase's High Accuracy and DeepLore both pick with GPT-6 Luna, and Fast and Cheap with Jev, so no picker's own model grades its picks.
 - **A blind judge.** Each grading job holds one scene's text and a batch of entries, each its title and text. It never says which tool sent an entry. An entry two tools sent is graded once, and that grade counts for both.
-- **The same spend.** A picker that sends more tokens keeps more lore, so I raised DeepLore's budget from its default 3,072 to 6,447, the tokens Fast and Cheap sent at its default, and capped WorldsApart at 6,000 from its default 20,000. Both defaults are in the table too.
+- **The same spend.** A picker that sends more tokens keeps more lore, so I raised DeepLore's budget from its default 3,072 to 6,447, the tokens Fast and Cheap sent at its default in T41, and capped WorldsApart at 6,000 from its default 20,000. Both defaults are in the table too.
 - **The same input.** Every tool saw the same 14 scenes, cut from the same chat file, and the same 320 entries: DeepLore got them through its own import, the same titles, keys and content.
 - **The same counting.** Every tool's tokens were counted by SillyTavern on the same page. The book's always-on entries count in every tool's tokens and in no tool's precision or recall.
-- **Runs to measure chance.** DeepLore at its default ran 3 times, Fast and Cheap at 3,000 twice, and High Accuracy's final call twice, beside its control asked twice, then twice more in another test (T53). The difference between 2 runs of the same setting shows how much any number moves by chance ([Scene against scene](#scene-against-scene)).
+- **Runs to measure chance.** DeepLore at its default ran 3 times, Fast and Cheap at 3,000 twice, High Accuracy's final call twice, beside its control asked twice, then twice more in another test (T53), and Fast and Cheap as it ships twice, beside its fill before (T55). The difference between 2 runs of the same setting shows how much any number moves by chance ([Scene against scene](#scene-against-scene)).
 - **No setting saved.** Every run used a copy of the settings in the page and saved no setting. Where I checked, the settings file's hash was the same before and after. The only thing a test wrote was T53's keys and descriptions, by VectFox's own Regenerate keys, which is what it tested.
-- **The losses stay in.** Fast and Cheap is less precise than DeepLore at the same spend. High Accuracy sends more tokens than DeepLore and costs more than Fast and Cheap at every chat model price. WorldsApart at its default keeps more recall. All of it is on this page.
+- **The losses stay in.** Fast and Cheap is a little less precise than DeepLore and High Accuracy, and keeps a little less recall. High Accuracy sends more tokens than DeepLore and costs more than Fast and Cheap at every chat model price. WorldsApart at its default keeps more recall. All of it is on this page.
 
 ## The setup
 
@@ -85,13 +86,13 @@ I didn't write the judge, the scoring script or the capture of the other tools. 
 
 | Tool | Version | How it picks | Models | Run by |
 |---|---|---|---|---|
-| LoreBase, Fast and Cheap [Jev] | VectFox 3.6.234 and 3.6.235, pre-releases of 4.0.0 | A vector search takes the 100 best of the 313 entries (bge-m3 plus VectFox's sparse vector, on Qdrant). Jev rates each one from 0 to 1. Every entry above 0.25 goes in whole, the best first, until the Lore budget is full | Jev (`typesafe/jev-1.14`) and the bge-m3 embedding, both on OpenRouter | LoreBase's own tester in the page (T41) |
+| LoreBase, Fast and Cheap [Jev] | VectFox 4.0.0 in T55. Before it, VectFox 3.6.234 and 3.6.235, pre-releases of 4.0.0, in T41 | A vector search takes the 100 best of the 313 entries (bge-m3 plus VectFox's sparse vector, on Qdrant). Jev rates each one from 0 to 1, in hundredths. Every entry above 0.25 goes in whole, the best first, until the next one doesn't fit in the Lore budget, and 2 entries Jev rates the same go in the search's order. Until T55, an entry that didn't fit was skipped and the next one tried, and a tie went in the book's order | Jev (`typesafe/jev-1.14`) and the bge-m3 embedding, both on OpenRouter | In T55, VectFox 4.0.0's own search and Jev in the page, every rating and the search's ranks kept, and the fill it ships with replayed on them, checked against its own fill function entry by entry. In T41, LoreBase's own tester in the page |
 | LoreBase, High Accuracy | VectFox 4.0.0's pick in T52 and T53. Before it, VectFox 3.6.234 in T41, VectFox 3.6.280's own functions in a test script in T43 to T45, and VectFox 3.6.287 in T46 | GPT-6 Luna reads the list of all 313 entries, each with its title, its keys and a one-line description of what it is and when a reply needs it, and picks at most 12, the characters in the scene among them, writing a reason for each. Its picks go in whole, the best first, until the Lore budget is full. The keys and descriptions were written once, by GPT-6 Luna, 1 call an entry (313 calls), and in T53 again by VectFox 4.0.0's own Regenerate keys. Before T48 the list held titles and keys alone, and before T45 it also reviewed each pick with more calls | GPT-6 Luna on OpenRouter | In T52, a test script on the prompt VectFox 4.0.0 builds, checked against its own functions to the character, and in T53 VectFox 4.0.0 itself, from its own keys and descriptions to its own pick. Before them, the tester in T41, a test script on VectFox's own pick and budget functions in T43 to T45 and T48 to T50, and VectFox itself in T46 |
 | DeepLore | 2.6.2, at its defaults | Its AI search, in 2 stages: its keywords pass 80 to 109 entries a scene, then GPT-6 Luna picks among their summaries. At most 10 entries go in, within its budget, which counts the always-on entries first. The summaries were written once, by GPT-6 Luna, through DeepLore's own summary step (320 calls) | GPT-6 Luna on OpenRouter, the same model and route as High Accuracy | Its own `runPipeline`, then its gating, dedup and budget stages, in its generation hook's order, its AI cache emptied before each run (T42). It reads the book from an Obsidian vault through the Local REST API plugin, filled by its own import |
 | WorldsApart | 1.1.0, with its server plugin | Keywords and vectors scored by its fitted formula, its relevance cut (0.1, at most 20 entries by vector), then the World Info budget | bge-m3 on OpenRouter, and no model call | Its own `/wa-versus` capture (T41) |
 | SillyTavern's keywords | SillyTavern's own World Info | Every entry whose keys fire | none | WorldsApart's `/wa-versus` capture (T41) |
 
-Fast and Cheap's 1.0 seconds is the tester's time. On the live route, through SillyTavern and the Similharity plugin, the search's embedding alone takes a median 1.3 seconds (measured separately over 12 sends, T40), so a reply waits about 1.8 seconds in all.
+Fast and Cheap's 1.0 seconds is T55's median, its search and Jev through SillyTavern and the Similharity plugin, with the searches a few seconds apart. After a pause, the search's embedding alone takes a median 1.3 seconds (measured separately over 12 sends, T40), so a reply waits about 1.8 seconds in all.
 
 ### What each test asked
 
@@ -109,6 +110,8 @@ Fast and Cheap's 1.0 seconds is the tester's time. On the live route, through Si
 | T50 | 2026-12-01 | Jev asked about all 313 entries with each entry's description in its question, and with the characters line too, beside Jev as built |
 | T52 | 2026-12-01 | High Accuracy as it ships, its keys and descriptions written together in 1 call an entry, beside T49's pick, its keys and descriptions from 2 calls |
 | T53 | 2026-12-01 | High Accuracy as built in VectFox 4.0.0: its own Regenerate keys wrote the keys and descriptions, and its own pick ran on them, beside T52's 1-call pick |
+| T54 | 2026-12-01 | Jev asked about all 313 entries on the keys VectFox 4.0.0 writes, and on those with Jev told the reply also needs the characters in the scene, beside the keys before, each asked twice, every rating kept. Then the same ratings replayed with no model call, stopping at the first entry that doesn't fit, within 4,000 and 5,000 |
+| T55 | 2026-12-01 | Fast and Cheap as VectFox 4.0.0 ran it then, the search's 100 then Jev, asked twice, every rating and the search's ranks kept. Then its ratings replayed with no model call, stopping at the first entry that doesn't fit, ties in the book's order and in the search's. The last is the fill VectFox 4.0.0 ships with |
 
 ## The judge
 
@@ -122,7 +125,7 @@ The judge is WorldsApart's `scene-relevance` prompt, `.claude/agents/scene-relev
 | 3 | Fairly relevant; should likely be included | 1 |
 | 4 | Directly relevant; should absolutely be included | 1 |
 
-Every entry any tool sent in a scene was graded against that scene. A grade asked again is appended beside the first, and the last one counts. 1,143 scene and entry pairs were graded in all ([The 14 scenes](#the-14-scenes)).
+Every entry any tool sent in a scene was graded against that scene. A grade asked again is appended beside the first, and the last one counts. 1,152 scene and entry pairs were graded in all ([The 14 scenes](#the-14-scenes)).
 
 ## How every number is computed
 
@@ -134,15 +137,15 @@ These are the exact rules of WorldsApart's `eval/versus-score.mjs`, which scored
 - **F2, in a scene** = 5 × precision × recall ÷ (4 × precision + recall), or 0 when both are 0.
 - **An arm's precision, recall and F2** are the plain means of its 14 scene values. So an arm's F2 is not the F2 of its mean precision and mean recall.
 - **Tokens a reply** is the mean over the 14 scenes of SillyTavern's token count of every entry the tool sent, the always-on ones included. **Entries a reply** counts them the same way.
-- **Wait a reply** is the median over the 14 scenes of the seconds from asking to having the picks. For LoreBase that's its search and its model call. For DeepLore it's its whole pipeline, keywords and AI search. A T44 arm, replayed from recorded picks, takes the seconds of its slowest recorded call, as its calls would run side by side. WorldsApart and SillyTavern's keywords make no model call, and their wait was not measured.
+- **Wait a reply** is the median over the 14 scenes of the seconds from asking to having the picks. For LoreBase that's its search and its model call. For DeepLore it's its whole pipeline, keywords and AI search. A T44 arm, replayed from recorded picks, takes the seconds of its slowest recorded call, as its calls would run side by side. A T54 or T55 replay takes the seconds of the run whose ratings it fills, since a fill reads the same answer. WorldsApart and SillyTavern's keywords make no model call, and their wait was not measured.
 - **Scene against scene** is WorldsApart's `signTest`. For each scene it takes the first arm's value minus the second's, and drops the ties, the scenes with a difference of 0. Then p is the exact two-sided binomial test at one half, capped at 1. With 14 scenes, a p of 0.05 or less needs about 11 scenes to 2.
 - **A model call's bill** = (prompt tokens not read from the provider's cache × $0.125 + prompt tokens read from it × $0.01 + answer tokens × $0.50) ÷ 1,000,000. These are OpenRouter's prices for GPT-6 Luna on 2026-11-28: a prompt token not read from the cache is written to it, at $0.125 a million. DeepLore's 14 calls also carry OpenRouter's own bill, and the formula matches every one of them to within $0.0000001.
 - **The cost of the prompt** = the tokens a reply the picker sends × your chat model's input price ÷ 1,000,000. It's priced as input not read from a cache, since the lore changes from reply to reply. Every picker's tokens include the book's always-on entries, so the gap between 2 pickers doesn't depend on them.
-- **Jev's cost** is Jev's own reported cost, $0.00040 a request of 9,084 tokens, plus $0.00002 for the search's embedding (measured on 13 scenes of the same chat, T30). Jev has no cache. Its cost stays flat as a book grows, since the search always hands it 100 entries: on books of 1,221 and 407 entries it cost $0.00025 a reply.
+- **Jev's cost** is Jev's own reported cost, the mean of T55's 28 requests, $0.00048 a request of a median 11,403 tokens on the keys VectFox 4.0.0 writes, plus $0.00002 for the search's embedding (measured on 13 scenes of the same chat, T30). Jev has no cache. Its cost stays flat as a book grows, since the search always hands it 100 entries: on books of 1,221 and 407 entries, with the shorter keys before 4.0.0, it cost $0.00025 a reply.
 
 ## Every arm
 
-Every arm of T41 to T53, on the final grades. T51 ran no arm. The bundles also hold 2 early captures of T41, `lorebase-fast` and `lorebase-high-swiped`, which no comparison uses.
+Every arm of T41 to T55, on the final grades. T51 ran no arm. The bundles also hold 2 early captures of T41, `lorebase-fast` and `lorebase-high-swiped`, which no comparison uses.
 
 | Trial | Arm in the bundles | What it is | Tokens a reply | Entries a reply | Precision | Recall | F2 | Wait, median of 14 |
 |---|---|---|---|---|---|---|---|---|
@@ -206,6 +209,24 @@ Every arm of T41 to T53, on the final grades. T51 ran no arm. The bundles also h
 | T53 | `lorebase-high-t53-as-built-repeat` | The same, asked again | 6,705 | 10.2 | 0.726 | 0.582 | 0.575 | 4.72 s |
 | T53 | `lorebase-high-t53-one-call-beside-built` | T52's 1-call pick, run beside it (control) | 6,966 | 10.4 | 0.728 | 0.549 | 0.552 | 4.30 s |
 | T53 | `lorebase-high-t53-one-call-beside-built-repeat` | The same, asked again (control) | 6,674 | 10.3 | 0.712 | 0.572 | 0.565 | 4.82 s |
+| T54 | `lorebase-fast-t54-control` | Fast and Cheap [Jev] asked about all 313 entries, on the keys before VectFox 4.0.0 (control) | 6,520 | 14.5 | 0.489 | 0.575 | 0.529 | 0.40 s |
+| T54 | `lorebase-fast-t54-control-repeat` | The same, asked again (control) | 6,619 | 14.6 | 0.478 | 0.558 | 0.510 | 0.39 s |
+| T54 | `lorebase-fast-t54-one-call-keys` | The same, on the keys VectFox 4.0.0 writes | 6,596 | 13.2 | 0.537 | 0.549 | 0.518 | 0.41 s |
+| T54 | `lorebase-fast-t54-one-call-keys-repeat` | The same, asked again | 6,665 | 13.3 | 0.523 | 0.570 | 0.529 | 0.39 s |
+| T54 | `lorebase-fast-t54-characters` | Those keys, and Jev told the reply also needs the characters in the scene | 6,787 | 15.7 | 0.452 | 0.604 | 0.543 | 0.39 s |
+| T54 | `lorebase-fast-t54-characters-repeat` | The same, asked again | 6,785 | 15.4 | 0.477 | 0.620 | 0.561 | 0.40 s |
+| T54 | `lorebase-fast-t54-control-stopping-4000` | Replay: the control's ratings, stopping at the first entry that doesn't fit in 4,000 | 6,127 | 13.0 | 0.556 | 0.541 | 0.510 | 0.40 s |
+| T54 | `lorebase-fast-t54-control-stopping-4000-repeat` | Replay: the same on the control's second ask | 6,252 | 12.8 | 0.568 | 0.550 | 0.524 | 0.39 s |
+| T54 | `lorebase-fast-t54-one-call-keys-stopping-4000` | Replay: the 4.0.0 keys' ratings, stopping at the first entry that doesn't fit in 4,000 | 6,136 | 11.4 | 0.651 | 0.525 | 0.515 | 0.41 s |
+| T54 | `lorebase-fast-t54-one-call-keys-stopping-4000-repeat` | Replay: the same on its second ask | 6,356 | 11.6 | 0.649 | 0.556 | 0.537 | 0.39 s |
+| T54 | `lorebase-fast-t54-one-call-keys-stopping-5000` | Replay: the same, within 5,000 | 7,260 | 13.4 | 0.588 | 0.596 | 0.560 | 0.41 s |
+| T54 | `lorebase-fast-t54-one-call-keys-stopping-5000-repeat` | Replay: the same on its second ask | 7,298 | 13.6 | 0.564 | 0.616 | 0.573 | 0.39 s |
+| T55 | `lorebase-fast-t55-as-built` | Fast and Cheap [Jev] in VectFox 4.0.0 before T55's fill: the search's 100, then Jev, each next entry that fits (control) | 6,587 | 12.1 | 0.592 | 0.531 | 0.511 | 1.01 s |
+| T55 | `lorebase-fast-t55-as-built-repeat` | The same, asked again (control) | 6,529 | 12.1 | 0.573 | 0.501 | 0.477 | 1.03 s |
+| T55 | `lorebase-fast-t55-stopping-book-ties` | Replay: its ratings, stopping at the first entry that doesn't fit, ties in the book's order | 6,248 | 10.8 | 0.682 | 0.523 | 0.517 | 1.01 s |
+| T55 | `lorebase-fast-t55-stopping-book-ties-repeat` | Replay: the same on its second ask | 6,080 | 10.6 | 0.676 | 0.493 | 0.490 | 1.02 s |
+| T55 | `lorebase-fast-t55-stopping-search-ties` | Replay: the same, ties in the search's order. Fast and Cheap [Jev] as it ships in VectFox 4.0.0 | 6,139 | 10.6 | 0.685 | 0.523 | 0.518 | 1.01 s |
+| T55 | `lorebase-fast-t55-stopping-search-ties-repeat` | Replay: the same on its second ask | 6,156 | 10.6 | 0.692 | 0.517 | 0.511 | 1.02 s |
 
 ### High Accuracy's 2 runs of the same call
 
@@ -227,14 +248,17 @@ Each cell: the mean difference of the 14 scene values, then the scenes where the
 
 | Comparison (first arm minus second) | Precision | Recall | F2 |
 |---|---|---|---|
-| DeepLore at 6,447 against Fast and Cheap [Jev] at 4,000 | +0.176 (12-2, 0 tied, p 0.013) | -0.005 (5-6, 3 tied, p 1.000) | +0.036 (8-6, 0 tied, p 0.791) |
-| DeepLore at its default against Fast and Cheap [Jev] at 4,000 | +0.061 (9-5, 0 tied, p 0.424) | -0.343 (0-13, 1 tied, p 0.0002) | -0.285 (1-13, 0 tied, p 0.002) |
+| DeepLore at 6,447 against Fast and Cheap [Jev] (T55, the mean of its 2 runs) | +0.033 (10-4, 0 tied, p 0.180) | +0.011 (5-4, 5 tied, p 1.000) | +0.026 (8-6, 0 tied, p 0.791) |
+| DeepLore at its default against Fast and Cheap [Jev] (T55) | -0.081 (6-5, 3 tied, p 1.000) | -0.327 (0-13, 1 tied, p 0.0002) | -0.296 (0-13, 1 tied, p 0.0002) |
 | High Accuracy (T52, the mean of its 2 runs) against DeepLore at 6,447 | +0.015 (4-9, 1 tied, p 0.267) | +0.016 (3-3, 8 tied, p 1.000) | +0.017 (6-8, 0 tied, p 0.791) |
-| High Accuracy (T52) against Fast and Cheap [Jev] at 4,000 | +0.191 (12-1, 1 tied, p 0.003) | +0.011 (5-7, 2 tied, p 0.774) | +0.053 (8-6, 0 tied, p 0.791) |
+| High Accuracy (T52) against Fast and Cheap [Jev] (T55) | +0.049 (9-5, 0 tied, p 0.424) | +0.027 (5-4, 5 tied, p 1.000) | +0.042 (7-7, 0 tied, p 1.000) |
 | DeepLore at 6,447 against WorldsApart at 6,000 | +0.230 (11-0, 3 tied, p 0.0010) | +0.202 (9-1, 4 tied, p 0.021) | +0.204 (11-1, 2 tied, p 0.006) |
-| Fast and Cheap [Jev] at 4,000 against WorldsApart at 6,000 | +0.054 (9-5, 0 tied, p 0.424) | +0.207 (10-2, 2 tied, p 0.039) | +0.168 (11-3, 0 tied, p 0.057) |
+| Fast and Cheap [Jev] (T55) against WorldsApart at 6,000 | +0.196 (10-3, 1 tied, p 0.092) | +0.191 (9-2, 3 tied, p 0.065) | +0.178 (12-2, 0 tied, p 0.013) |
 | High Accuracy (T52) against WorldsApart at 6,000 | +0.245 (12-2, 0 tied, p 0.013) | +0.218 (10-1, 3 tied, p 0.012) | +0.221 (13-1, 0 tied, p 0.002) |
-| Fast and Cheap [Jev] at 4,000 against WorldsApart at its default | +0.255 (14-0, 0 tied, p 0.0001) | -0.148 (4-10, 0 tied, p 0.180) | -0.001 (7-7, 0 tied, p 1.000) |
+| Fast and Cheap [Jev] (T55) against WorldsApart at its default | +0.398 (14-0, 0 tied, p 0.0001) | -0.164 (3-9, 2 tied, p 0.146) | +0.009 (7-7, 0 tied, p 1.000) |
+| Stopping at the first entry that doesn't fit against VectFox 4.0.0's fill before it, on the same ratings (T55), each the mean of its 2 runs | +0.097 (12-0, 2 tied, p 0.0005) | -0.008 (0-1, 13 tied, p 1.000) | +0.009 (11-1, 2 tied, p 0.006) |
+| Ties in the search's order against ties in the book's, both stopping (T55), each the mean of its 2 runs | +0.010 (3-0, 11 tied, p 0.250) | +0.012 (1-0, 13 tied, p 1.000) | +0.011 (3-0, 11 tied, p 0.250) |
+| Fast and Cheap [Jev] as it ships (T55) against Fast and Cheap at 4,000 in T41 | +0.143 (12-2, 0 tied, p 0.013) | -0.016 (1-5, 8 tied, p 0.219) | +0.010 (8-6, 0 tied, p 0.791) |
 | Descriptions and the characters line (T49) against the pick before them (T48's controls), each the mean of its 2 runs | +0.047 (9-4, 1 tied, p 0.267) | +0.111 (7-0, 7 tied, p 0.016) | +0.096 (11-2, 1 tied, p 0.022) |
 | Keys and descriptions from 1 call against from 2 calls, same window (T52), each the mean of its 2 runs | +0.028 (8-6, 0 tied, p 0.791) | +0.029 (4-3, 7 tied, p 1.000) | +0.027 (8-6, 0 tied, p 0.791) |
 | High Accuracy as built in VectFox 4.0.0 against T52's 1-call pick beside it, same window (T53), each the mean of its 2 runs | -0.018 (4-7, 3 tied, p 0.549) | +0.005 (3-2, 9 tied, p 1.000) | -0.000 (5-6, 3 tied, p 1.000) |
@@ -243,6 +267,8 @@ Each cell: the mean difference of the 14 scene values, then the scenes where the
 | Noise: High Accuracy, the same call asked twice in one window (T52) | +0.063 (8-2, 4 tied, p 0.109) | -0.007 (2-2, 10 tied, p 1.000) | -0.003 (7-3, 4 tied, p 0.344) |
 | Noise: High Accuracy as built, asked twice in one window (T53) | +0.048 (5-3, 6 tied, p 0.727) | +0.034 (3-1, 10 tied, p 0.625) | +0.034 (7-3, 4 tied, p 0.344) |
 | Noise: T52's 1-call pick in two windows (T53 against T52), each the mean of its 2 runs | -0.018 (5-6, 3 tied, p 1.000) | +0.013 (3-3, 8 tied, p 1.000) | +0.002 (5-6, 3 tied, p 1.000) |
+| Noise: Fast and Cheap [Jev] before T55's fill, asked twice in one window (T55) | -0.018 (3-5, 6 tied, p 0.727) | -0.030 (0-2, 12 tied, p 0.500) | -0.034 (2-6, 6 tied, p 0.289) |
+| Noise: Fast and Cheap [Jev] as it ships, its 2 runs (T55) | +0.008 (1-2, 11 tied, p 1.000) | -0.006 (0-1, 13 tied, p 1.000) | -0.007 (1-2, 11 tied, p 1.000) |
 | Noise: High Accuracy before descriptions, the same call in two windows (T46 against T45) | +0.040 (6-2, 6 tied, p 0.289) | +0.017 (2-3, 9 tied, p 1.000) | +0.011 (6-3, 5 tied, p 0.508) |
 
 ## Model calls and what they cost
@@ -520,8 +546,8 @@ A picker's LLM call is only part of what a reply costs. Your chat model reads ev
 | Lorebook picker | Its setting | Tokens a reply | Cost of its LLM call | Cost of the prompt, at $1 a million | In all, at $1 a million | Cost of the prompt, at $3 a million | In all, at $3 a million |
 |---|---|---|---|---|---|---|---|
 | **VectFox LoreBase, High Accuracy** | Lore budget 6,000 tokens, its default | 6,624 | $0.00111 | $0.0066 | $0.0077 | $0.0199 | $0.0210 |
-| **VectFox LoreBase, Fast and Cheap [Jev]** | Lore budget 4,000 tokens, its default | 6,447 | $0.00042 | $0.0064 | $0.0069 | $0.0193 | $0.0198 |
-| DeepLore 2.6.2 | 6,447 tokens, raised to Fast and Cheap's spend | 6,274 | $0.00228 | $0.0063 | $0.0086 | $0.0188 | $0.0211 |
+| **VectFox LoreBase, Fast and Cheap [Jev]** | Lore budget 4,000 tokens, its default | 6,148 | $0.00050 | $0.0061 | $0.0066 | $0.0184 | $0.0189 |
+| DeepLore 2.6.2 | 6,447 tokens, raised to Fast and Cheap's spend in T41 | 6,274 | $0.00228 | $0.0063 | $0.0086 | $0.0188 | $0.0211 |
 | DeepLore 2.6.2 | 3,072 tokens, its default | 3,100 | $0.00228 | $0.0031 | $0.0054 | $0.0093 | $0.0116 |
 | WorldsApart 1.1.0 | Capped at 6,000 tokens | 5,973 | $0 | $0.0060 | $0.0060 | $0.0179 | $0.0179 |
 | WorldsApart 1.1.0 | 40% of the prompt, its default (20,000 tokens here) | 19,976 | $0 | $0.0200 | $0.0200 | $0.0599 | $0.0599 |
@@ -532,11 +558,11 @@ The chat model's input price where 2 pickers cost the same a new reply, their LL
 | Picker | Against | The same cost a new reply at | Above that price |
 |---|---|---|---|
 | High Accuracy | WorldsApart at its default | $0.08 a million input tokens | High Accuracy costs less |
-| Fast and Cheap [Jev] | WorldsApart at its default | $0.03 a million input tokens | Fast and Cheap [Jev] costs less |
+| Fast and Cheap [Jev] | WorldsApart at its default | $0.04 a million input tokens | Fast and Cheap [Jev] costs less |
 | High Accuracy | WorldsApart at 6,000 | never | WorldsApart at 6,000 costs less at every price |
 | Fast and Cheap [Jev] | WorldsApart at 6,000 | never | WorldsApart at 6,000 costs less at every price |
 | High Accuracy | DeepLore at 6,447 | $3.36 a million input tokens | DeepLore at 6,447 costs less |
-| Fast and Cheap [Jev] | DeepLore at 6,447 | $10.76 a million input tokens | DeepLore at 6,447 costs less |
+| Fast and Cheap [Jev] | DeepLore at 6,447 | never | Fast and Cheap [Jev] costs less at every price |
 | High Accuracy | Fast and Cheap [Jev] | never | Fast and Cheap [Jev] costs less at every price |
 
 ## The raw data, scene by scene
@@ -547,21 +573,21 @@ How many entries were graded in each scene, how they were graded, and how many w
 
 | Scene (user message) | Entries graded | Grade 0 | Grade 1 | Grade 2 | Grade 3 | Grade 4 | Needed (graded 3 or 4) |
 |---|---|---|---|---|---|---|---|
-| 11 | 81 | 45 | 12 | 13 | 10 | 1 | 11 |
+| 11 | 83 | 47 | 12 | 13 | 10 | 1 | 11 |
 | 13 | 96 | 58 | 20 | 9 | 5 | 4 | 9 |
-| 15 | 79 | 46 | 15 | 10 | 7 | 1 | 8 |
+| 15 | 80 | 47 | 15 | 10 | 7 | 1 | 8 |
 | 17 | 75 | 51 | 11 | 7 | 5 | 1 | 6 |
 | 19 | 82 | 43 | 20 | 10 | 6 | 3 | 9 |
 | 21 | 88 | 61 | 13 | 6 | 4 | 4 | 8 |
 | 23 | 74 | 46 | 12 | 10 | 2 | 4 | 6 |
 | 25 | 74 | 47 | 13 | 6 | 6 | 2 | 8 |
-| 27 | 89 | 58 | 14 | 10 | 6 | 1 | 7 |
+| 27 | 91 | 60 | 14 | 10 | 6 | 1 | 7 |
 | 29 | 73 | 48 | 12 | 7 | 6 | 0 | 6 |
 | 31 | 90 | 74 | 10 | 3 | 3 | 0 | 3 |
-| 33 | 89 | 72 | 11 | 3 | 3 | 0 | 3 |
-| 35 | 82 | 66 | 10 | 4 | 2 | 0 | 2 |
-| 37 | 71 | 50 | 6 | 7 | 8 | 0 | 8 |
-| All 14 | 1,143 | 765 | 179 | 105 | 73 | 21 | 94 |
+| 33 | 90 | 73 | 11 | 3 | 3 | 0 | 3 |
+| 35 | 84 | 67 | 11 | 4 | 2 | 0 | 2 |
+| 37 | 72 | 51 | 6 | 7 | 8 | 0 | 8 |
+| All 14 | 1,152 | 773 | 180 | 105 | 73 | 21 | 94 |
 
 ### Every arm
 
@@ -1811,13 +1837,381 @@ Each row is one scene. **Graded** is the entries sent that have a grade, **Credi
 
 </details>
 
+<details><summary>T54: 12 arms, scene by scene</summary>
+
+**`lorebase-fast-t54-control`**: Fast and Cheap [Jev] asked about all 313 entries, on the keys before VectFox 4.0.0 (control)
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 14 | 9 | 6 | 5 / 11 | 0.667 | 0.455 | 0.485 | 6,514 | 0.74 |
+| 13 | 10 | 5 | 3 | 3 / 9 | 0.600 | 0.333 | 0.366 | 6,442 | 0.39 |
+| 15 | 11 | 6 | 4 | 4 / 8 | 0.667 | 0.500 | 0.526 | 4,330 | 0.39 |
+| 17 | 15 | 10 | 6 | 5 / 6 | 0.600 | 0.833 | 0.773 | 6,805 | 0.37 |
+| 19 | 17 | 12 | 6 | 5 / 9 | 0.500 | 0.556 | 0.543 | 6,727 | 0.44 |
+| 21 | 20 | 14 | 8 | 7 / 8 | 0.571 | 0.875 | 0.791 | 6,617 | 0.43 |
+| 23 | 20 | 16 | 8.5 | 5 / 6 | 0.531 | 0.833 | 0.748 | 6,973 | 0.38 |
+| 25 | 13 | 9 | 6 | 6 / 8 | 0.667 | 0.750 | 0.732 | 6,554 | 0.45 |
+| 27 | 14 | 10 | 4 | 2 / 7 | 0.400 | 0.286 | 0.303 | 6,878 | 0.40 |
+| 29 | 17 | 13 | 4.5 | 3 / 6 | 0.346 | 0.500 | 0.459 | 6,980 | 0.37 |
+| 31 | 13 | 9 | 2.5 | 2 / 3 | 0.278 | 0.667 | 0.521 | 6,715 | 0.40 |
+| 33 | 18 | 14 | 2 | 1 / 3 | 0.143 | 0.333 | 0.263 | 7,056 | 0.39 |
+| 35 | 12 | 8 | 3 | 2 / 2 | 0.375 | 1.000 | 0.750 | 6,680 | 0.43 |
+| 37 | 9 | 4 | 2 | 1 / 8 | 0.500 | 0.125 | 0.147 | 6,013 | 0.41 |
+| Mean | 14.5 | | | | 0.489 | 0.575 | 0.529 | 6,520 | median 0.40 |
+
+**`lorebase-fast-t54-control-repeat`**: The same, asked again (control)
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 13 | 8 | 5.5 | 5 / 11 | 0.688 | 0.455 | 0.488 | 6,460 | 0.39 |
+| 13 | 12 | 7 | 4 | 4 / 9 | 0.571 | 0.444 | 0.465 | 6,332 | 0.39 |
+| 15 | 12 | 7 | 5 | 5 / 8 | 0.714 | 0.625 | 0.641 | 5,719 | 0.36 |
+| 17 | 16 | 11 | 5 | 4 / 6 | 0.455 | 0.667 | 0.610 | 6,802 | 0.37 |
+| 19 | 17 | 12 | 6 | 5 / 9 | 0.500 | 0.556 | 0.543 | 6,727 | 0.39 |
+| 21 | 20 | 14 | 8 | 7 / 8 | 0.571 | 0.875 | 0.791 | 6,905 | 0.41 |
+| 23 | 20 | 16 | 8.5 | 5 / 6 | 0.531 | 0.833 | 0.748 | 6,973 | 0.39 |
+| 25 | 12 | 8 | 6 | 6 / 8 | 0.750 | 0.750 | 0.750 | 6,624 | 0.39 |
+| 27 | 15 | 11 | 3 | 1 / 7 | 0.273 | 0.143 | 0.158 | 6,828 | 0.43 |
+| 29 | 12 | 8 | 3.5 | 2 / 6 | 0.438 | 0.333 | 0.350 | 6,724 | 0.43 |
+| 31 | 18 | 14 | 2.5 | 2 / 3 | 0.179 | 0.667 | 0.431 | 6,946 | 0.43 |
+| 33 | 17 | 13 | 2 | 1 / 3 | 0.154 | 0.333 | 0.270 | 6,934 | 0.41 |
+| 35 | 12 | 8 | 3 | 2 / 2 | 0.375 | 1.000 | 0.750 | 6,680 | 0.39 |
+| 37 | 9 | 4 | 2 | 1 / 8 | 0.500 | 0.125 | 0.147 | 6,013 | 0.37 |
+| Mean | 14.6 | | | | 0.478 | 0.558 | 0.510 | 6,619 | median 0.39 |
+
+**`lorebase-fast-t54-one-call-keys`**: The same, on the keys VectFox 4.0.0 writes
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 12 | 7 | 4.5 | 4 / 11 | 0.643 | 0.364 | 0.398 | 6,543 | 0.37 |
+| 13 | 12 | 7 | 5 | 5 / 9 | 0.714 | 0.556 | 0.581 | 6,720 | 0.47 |
+| 15 | 13 | 8 | 4.5 | 3 / 8 | 0.563 | 0.375 | 0.402 | 6,469 | 0.41 |
+| 17 | 9 | 4 | 3 | 3 / 6 | 0.750 | 0.500 | 0.536 | 6,489 | 0.36 |
+| 19 | 16 | 11 | 7.5 | 6 / 9 | 0.682 | 0.667 | 0.670 | 6,774 | 0.49 |
+| 21 | 17 | 11 | 7.5 | 7 / 8 | 0.682 | 0.875 | 0.828 | 6,771 | 0.42 |
+| 23 | 17 | 13 | 7 | 4 / 6 | 0.538 | 0.667 | 0.636 | 6,601 | 0.38 |
+| 25 | 11 | 7 | 6 | 6 / 8 | 0.857 | 0.750 | 0.769 | 6,060 | 0.52 |
+| 27 | 12 | 8 | 2.5 | 1 / 7 | 0.313 | 0.143 | 0.160 | 6,653 | 0.38 |
+| 29 | 16 | 12 | 4 | 2 / 6 | 0.333 | 0.333 | 0.333 | 6,757 | 0.37 |
+| 31 | 13 | 9 | 3 | 3 / 3 | 0.333 | 1.000 | 0.714 | 6,762 | 0.40 |
+| 33 | 16 | 12 | 2 | 1 / 3 | 0.167 | 0.333 | 0.278 | 7,051 | 0.43 |
+| 35 | 12 | 8 | 3.5 | 2 / 2 | 0.438 | 1.000 | 0.795 | 6,682 | 0.55 |
+| 37 | 9 | 4 | 2 | 1 / 8 | 0.500 | 0.125 | 0.147 | 6,013 | 0.40 |
+| Mean | 13.2 | | | | 0.537 | 0.549 | 0.518 | 6,596 | median 0.41 |
+
+**`lorebase-fast-t54-one-call-keys-repeat`**: The same, asked again
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 13 | 8 | 6.5 | 6 / 11 | 0.813 | 0.545 | 0.584 | 6,674 | 0.38 |
+| 13 | 9 | 4 | 3 | 3 / 9 | 0.750 | 0.333 | 0.375 | 6,466 | 0.36 |
+| 15 | 14 | 9 | 3.5 | 3 / 8 | 0.389 | 0.375 | 0.378 | 6,558 | 0.36 |
+| 17 | 9 | 4 | 3 | 3 / 6 | 0.750 | 0.500 | 0.536 | 6,489 | 0.43 |
+| 19 | 16 | 11 | 7 | 6 / 9 | 0.636 | 0.667 | 0.660 | 6,787 | 0.39 |
+| 21 | 17 | 11 | 7.5 | 7 / 8 | 0.682 | 0.875 | 0.828 | 6,771 | 0.47 |
+| 23 | 18 | 14 | 7.5 | 5 / 6 | 0.536 | 0.833 | 0.750 | 6,956 | 0.40 |
+| 25 | 12 | 8 | 6 | 6 / 8 | 0.750 | 0.750 | 0.750 | 6,624 | 0.40 |
+| 27 | 12 | 8 | 2.5 | 1 / 7 | 0.313 | 0.143 | 0.160 | 6,653 | 0.44 |
+| 29 | 14 | 10 | 5 | 3 / 6 | 0.500 | 0.500 | 0.500 | 6,650 | 0.38 |
+| 31 | 13 | 9 | 3 | 3 / 3 | 0.333 | 1.000 | 0.714 | 6,762 | 0.38 |
+| 33 | 16 | 12 | 2 | 1 / 3 | 0.167 | 0.333 | 0.278 | 7,051 | 0.42 |
+| 35 | 12 | 8 | 3 | 2 / 2 | 0.375 | 1.000 | 0.750 | 6,606 | 0.39 |
+| 37 | 11 | 6 | 2 | 1 / 8 | 0.333 | 0.125 | 0.143 | 6,260 | 0.37 |
+| Mean | 13.3 | | | | 0.523 | 0.570 | 0.529 | 6,665 | median 0.39 |
+
+**`lorebase-fast-t54-characters`**: Those keys, and Jev told the reply also needs the characters in the scene
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 18 | 13 | 6 | 5 / 11 | 0.462 | 0.455 | 0.456 | 6,802 | 0.38 |
+| 13 | 15 | 10 | 4 | 4 / 9 | 0.400 | 0.444 | 0.435 | 6,757 | 0.59 |
+| 15 | 15 | 10 | 5.5 | 4 / 8 | 0.550 | 0.500 | 0.509 | 6,744 | 0.38 |
+| 17 | 10 | 5 | 3 | 3 / 6 | 0.600 | 0.500 | 0.517 | 6,492 | 0.45 |
+| 19 | 17 | 12 | 7 | 6 / 9 | 0.583 | 0.667 | 0.648 | 6,793 | 0.38 |
+| 21 | 18 | 12 | 7.5 | 7 / 8 | 0.625 | 0.875 | 0.810 | 6,774 | 0.38 |
+| 23 | 15 | 11 | 7 | 6 / 6 | 0.636 | 1.000 | 0.897 | 6,787 | 0.37 |
+| 25 | 13 | 9 | 7.5 | 7 / 8 | 0.833 | 0.875 | 0.866 | 6,732 | 0.50 |
+| 27 | 16 | 12 | 4.5 | 3 / 7 | 0.375 | 0.429 | 0.417 | 6,783 | 0.38 |
+| 29 | 18 | 14 | 4 | 2 / 6 | 0.286 | 0.333 | 0.323 | 6,879 | 0.45 |
+| 31 | 19 | 15 | 2.5 | 2 / 3 | 0.167 | 0.667 | 0.417 | 6,961 | 0.39 |
+| 33 | 17 | 13 | 2 | 1 / 3 | 0.154 | 0.333 | 0.270 | 7,054 | 0.44 |
+| 35 | 15 | 11 | 3 | 2 / 2 | 0.273 | 1.000 | 0.652 | 6,769 | 0.39 |
+| 37 | 14 | 9 | 3.5 | 3 / 8 | 0.389 | 0.375 | 0.378 | 6,685 | 0.42 |
+| Mean | 15.7 | | | | 0.452 | 0.604 | 0.543 | 6,787 | median 0.39 |
+
+**`lorebase-fast-t54-characters-repeat`**: The same, asked again
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 15 | 10 | 6 | 5 / 11 | 0.600 | 0.455 | 0.478 | 6,755 | 0.40 |
+| 13 | 17 | 12 | 6 | 6 / 9 | 0.500 | 0.667 | 0.625 | 6,804 | 0.40 |
+| 15 | 15 | 10 | 5.5 | 4 / 8 | 0.550 | 0.500 | 0.509 | 6,744 | 0.38 |
+| 17 | 10 | 5 | 3 | 3 / 6 | 0.600 | 0.500 | 0.517 | 6,492 | 0.38 |
+| 19 | 18 | 13 | 7 | 6 / 9 | 0.538 | 0.667 | 0.636 | 6,848 | 0.39 |
+| 21 | 18 | 12 | 7.5 | 7 / 8 | 0.625 | 0.875 | 0.810 | 6,774 | 0.46 |
+| 23 | 14 | 10 | 6.5 | 5 / 6 | 0.650 | 0.833 | 0.789 | 6,801 | 0.38 |
+| 25 | 13 | 9 | 7.5 | 7 / 8 | 0.833 | 0.875 | 0.866 | 6,732 | 0.45 |
+| 27 | 16 | 12 | 4.5 | 3 / 7 | 0.375 | 0.429 | 0.417 | 6,783 | 0.38 |
+| 29 | 16 | 12 | 5 | 3 / 6 | 0.417 | 0.500 | 0.481 | 6,719 | 0.46 |
+| 31 | 19 | 15 | 2.5 | 2 / 3 | 0.167 | 0.667 | 0.417 | 7,000 | 0.40 |
+| 33 | 16 | 12 | 2 | 1 / 3 | 0.167 | 0.333 | 0.278 | 7,090 | 0.38 |
+| 35 | 15 | 11 | 3 | 2 / 2 | 0.273 | 1.000 | 0.652 | 6,769 | 0.45 |
+| 37 | 14 | 9 | 3.5 | 3 / 8 | 0.389 | 0.375 | 0.378 | 6,685 | 0.40 |
+| Mean | 15.4 | | | | 0.477 | 0.620 | 0.561 | 6,785 | median 0.40 |
+
+**`lorebase-fast-t54-control-stopping-4000`**: Replay: the control's ratings, stopping at the first entry that doesn't fit in 4,000
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 11 | 6 | 5.5 | 5 / 11 | 0.917 | 0.455 | 0.506 | 6,271 | 0.73 |
+| 13 | 8 | 3 | 3 | 3 / 9 | 1.000 | 0.333 | 0.385 | 5,177 | 0.39 |
+| 15 | 11 | 6 | 4 | 4 / 8 | 0.667 | 0.500 | 0.526 | 4,330 | 0.39 |
+| 17 | 14 | 9 | 5 | 4 / 6 | 0.556 | 0.667 | 0.641 | 6,529 | 0.37 |
+| 19 | 16 | 11 | 6 | 5 / 9 | 0.545 | 0.556 | 0.554 | 6,697 | 0.44 |
+| 21 | 20 | 14 | 8 | 7 / 8 | 0.571 | 0.875 | 0.791 | 6,617 | 0.43 |
+| 23 | 19 | 15 | 8.5 | 5 / 6 | 0.567 | 0.833 | 0.762 | 6,824 | 0.38 |
+| 25 | 12 | 8 | 6 | 6 / 8 | 0.750 | 0.750 | 0.750 | 6,209 | 0.44 |
+| 27 | 10 | 6 | 2.5 | 1 / 7 | 0.417 | 0.143 | 0.164 | 5,816 | 0.40 |
+| 29 | 12 | 8 | 3.5 | 2 / 6 | 0.438 | 0.333 | 0.350 | 5,355 | 0.37 |
+| 31 | 12 | 8 | 2.5 | 2 / 3 | 0.313 | 0.667 | 0.543 | 6,566 | 0.40 |
+| 33 | 16 | 12 | 2 | 1 / 3 | 0.167 | 0.333 | 0.278 | 6,699 | 0.39 |
+| 35 | 12 | 8 | 3 | 2 / 2 | 0.375 | 1.000 | 0.750 | 6,680 | 0.43 |
+| 37 | 9 | 4 | 2 | 1 / 8 | 0.500 | 0.125 | 0.147 | 6,013 | 0.41 |
+| Mean | 13.0 | | | | 0.556 | 0.541 | 0.510 | 6,127 | median 0.40 |
+
+**`lorebase-fast-t54-control-stopping-4000-repeat`**: Replay: the same on the control's second ask
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 12 | 7 | 5.5 | 5 / 11 | 0.786 | 0.455 | 0.496 | 6,430 | 0.38 |
+| 13 | 8 | 3 | 3 | 3 / 9 | 1.000 | 0.333 | 0.385 | 5,177 | 0.39 |
+| 15 | 12 | 7 | 5 | 5 / 8 | 0.714 | 0.625 | 0.641 | 5,719 | 0.36 |
+| 17 | 12 | 7 | 5 | 4 / 6 | 0.714 | 0.667 | 0.676 | 6,291 | 0.36 |
+| 19 | 17 | 12 | 6 | 5 / 9 | 0.500 | 0.556 | 0.543 | 6,727 | 0.39 |
+| 21 | 19 | 13 | 8 | 7 / 8 | 0.615 | 0.875 | 0.807 | 6,341 | 0.40 |
+| 23 | 18 | 14 | 8.5 | 5 / 6 | 0.607 | 0.833 | 0.776 | 6,479 | 0.39 |
+| 25 | 12 | 8 | 6 | 6 / 8 | 0.750 | 0.750 | 0.750 | 6,624 | 0.39 |
+| 27 | 10 | 6 | 2.5 | 1 / 7 | 0.417 | 0.143 | 0.164 | 5,816 | 0.43 |
+| 29 | 12 | 8 | 3.5 | 2 / 6 | 0.438 | 0.333 | 0.350 | 6,724 | 0.43 |
+| 31 | 13 | 9 | 2.5 | 2 / 3 | 0.278 | 0.667 | 0.521 | 6,269 | 0.43 |
+| 33 | 14 | 10 | 2 | 1 / 3 | 0.200 | 0.333 | 0.294 | 6,488 | 0.41 |
+| 35 | 11 | 7 | 3 | 2 / 2 | 0.429 | 1.000 | 0.789 | 6,430 | 0.39 |
+| 37 | 9 | 4 | 2 | 1 / 8 | 0.500 | 0.125 | 0.147 | 6,013 | 0.37 |
+| Mean | 12.8 | | | | 0.568 | 0.550 | 0.524 | 6,252 | median 0.39 |
+
+**`lorebase-fast-t54-one-call-keys-stopping-4000`**: Replay: the 4.0.0 keys' ratings, stopping at the first entry that doesn't fit in 4,000
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 10 | 5 | 4 | 4 / 11 | 0.800 | 0.364 | 0.408 | 6,435 | 0.36 |
+| 13 | 8 | 3 | 3 | 3 / 9 | 1.000 | 0.333 | 0.385 | 5,177 | 0.46 |
+| 15 | 10 | 5 | 3.5 | 3 / 8 | 0.700 | 0.375 | 0.413 | 5,506 | 0.41 |
+| 17 | 8 | 3 | 3 | 3 / 6 | 1.000 | 0.500 | 0.556 | 6,354 | 0.36 |
+| 19 | 13 | 8 | 6 | 5 / 9 | 0.750 | 0.556 | 0.586 | 6,290 | 0.48 |
+| 21 | 17 | 11 | 7.5 | 7 / 8 | 0.682 | 0.875 | 0.828 | 6,771 | 0.42 |
+| 23 | 16 | 12 | 7 | 4 / 6 | 0.583 | 0.667 | 0.648 | 6,256 | 0.37 |
+| 25 | 11 | 7 | 6 | 6 / 8 | 0.857 | 0.750 | 0.769 | 6,060 | 0.52 |
+| 27 | 10 | 6 | 2.5 | 1 / 7 | 0.417 | 0.143 | 0.164 | 5,816 | 0.37 |
+| 29 | 13 | 9 | 3.5 | 2 / 6 | 0.389 | 0.333 | 0.343 | 6,076 | 0.37 |
+| 31 | 10 | 6 | 3 | 3 / 3 | 0.500 | 1.000 | 0.833 | 6,474 | 0.39 |
+| 33 | 15 | 11 | 2 | 1 / 3 | 0.182 | 0.333 | 0.286 | 7,021 | 0.42 |
+| 35 | 11 | 7 | 3.5 | 2 / 2 | 0.500 | 1.000 | 0.833 | 6,569 | 0.55 |
+| 37 | 7 | 2 | 1.5 | 1 / 8 | 0.750 | 0.125 | 0.150 | 5,104 | 0.40 |
+| Mean | 11.4 | | | | 0.651 | 0.525 | 0.515 | 6,136 | median 0.41 |
+
+**`lorebase-fast-t54-one-call-keys-stopping-4000-repeat`**: Replay: the same on its second ask
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 10 | 5 | 5 | 5 / 11 | 1.000 | 0.455 | 0.510 | 6,085 | 0.38 |
+| 13 | 8 | 3 | 3 | 3 / 9 | 1.000 | 0.333 | 0.385 | 6,436 | 0.36 |
+| 15 | 12 | 7 | 3.5 | 3 / 8 | 0.500 | 0.375 | 0.395 | 6,415 | 0.35 |
+| 17 | 8 | 3 | 3 | 3 / 6 | 1.000 | 0.500 | 0.556 | 6,354 | 0.43 |
+| 19 | 13 | 8 | 6 | 5 / 9 | 0.750 | 0.556 | 0.586 | 6,465 | 0.39 |
+| 21 | 17 | 11 | 7.5 | 7 / 8 | 0.682 | 0.875 | 0.828 | 6,771 | 0.46 |
+| 23 | 16 | 12 | 7.5 | 5 / 6 | 0.625 | 0.833 | 0.781 | 6,531 | 0.40 |
+| 25 | 12 | 8 | 6 | 6 / 8 | 0.750 | 0.750 | 0.750 | 6,624 | 0.40 |
+| 27 | 10 | 6 | 2.5 | 1 / 7 | 0.417 | 0.143 | 0.164 | 5,816 | 0.44 |
+| 29 | 13 | 9 | 4.5 | 3 / 6 | 0.500 | 0.500 | 0.500 | 6,537 | 0.37 |
+| 31 | 10 | 6 | 3 | 3 / 3 | 0.500 | 1.000 | 0.833 | 6,474 | 0.38 |
+| 33 | 15 | 11 | 2 | 1 / 3 | 0.182 | 0.333 | 0.286 | 7,021 | 0.41 |
+| 35 | 11 | 7 | 3 | 2 / 2 | 0.429 | 1.000 | 0.789 | 6,356 | 0.39 |
+| 37 | 7 | 2 | 1.5 | 1 / 8 | 0.750 | 0.125 | 0.150 | 5,104 | 0.37 |
+| Mean | 11.6 | | | | 0.649 | 0.556 | 0.537 | 6,356 | median 0.39 |
+
+**`lorebase-fast-t54-one-call-keys-stopping-5000`**: Replay: the same, within 5,000
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 14 | 9 | 6.5 | 6 / 11 | 0.722 | 0.545 | 0.574 | 7,634 | 0.36 |
+| 13 | 9 | 4 | 4 | 4 / 9 | 1.000 | 0.444 | 0.500 | 6,659 | 0.46 |
+| 15 | 11 | 6 | 4.5 | 4 / 8 | 0.750 | 0.500 | 0.536 | 6,895 | 0.41 |
+| 17 | 11 | 6 | 3.5 | 3 / 6 | 0.583 | 0.500 | 0.515 | 7,334 | 0.36 |
+| 19 | 14 | 9 | 7 | 6 / 9 | 0.778 | 0.667 | 0.686 | 7,772 | 0.48 |
+| 21 | 18 | 12 | 8 | 7 / 8 | 0.667 | 0.875 | 0.824 | 7,116 | 0.42 |
+| 23 | 17 | 13 | 8 | 5 / 6 | 0.615 | 0.833 | 0.778 | 7,738 | 0.37 |
+| 25 | 11 | 7 | 6 | 6 / 8 | 0.857 | 0.750 | 0.769 | 6,060 | 0.52 |
+| 27 | 11 | 7 | 2.5 | 1 / 7 | 0.357 | 0.143 | 0.162 | 6,912 | 0.37 |
+| 29 | 14 | 10 | 4.5 | 3 / 6 | 0.450 | 0.500 | 0.489 | 7,182 | 0.37 |
+| 31 | 14 | 10 | 3 | 3 / 3 | 0.300 | 1.000 | 0.682 | 7,829 | 0.39 |
+| 33 | 21 | 17 | 2 | 1 / 3 | 0.118 | 0.333 | 0.244 | 8,200 | 0.42 |
+| 35 | 12 | 8 | 3.5 | 2 / 2 | 0.438 | 1.000 | 0.795 | 6,819 | 0.55 |
+| 37 | 10 | 5 | 3 | 2 / 8 | 0.600 | 0.250 | 0.283 | 7,495 | 0.40 |
+| Mean | 13.4 | | | | 0.588 | 0.596 | 0.560 | 7,260 | median 0.41 |
+
+**`lorebase-fast-t54-one-call-keys-stopping-5000-repeat`**: Replay: the same on its second ask
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 14 | 9 | 6.5 | 6 / 11 | 0.722 | 0.545 | 0.574 | 7,634 | 0.38 |
+| 13 | 10 | 5 | 5 | 5 / 9 | 1.000 | 0.556 | 0.610 | 7,206 | 0.36 |
+| 15 | 16 | 11 | 5 | 4 / 8 | 0.455 | 0.500 | 0.490 | 7,039 | 0.35 |
+| 17 | 10 | 5 | 3.5 | 3 / 6 | 0.700 | 0.500 | 0.530 | 7,199 | 0.43 |
+| 19 | 14 | 9 | 7 | 6 / 9 | 0.778 | 0.667 | 0.686 | 7,772 | 0.39 |
+| 21 | 18 | 12 | 8 | 7 / 8 | 0.667 | 0.875 | 0.824 | 7,116 | 0.46 |
+| 23 | 18 | 14 | 8.5 | 6 / 6 | 0.607 | 1.000 | 0.885 | 7,882 | 0.40 |
+| 25 | 12 | 8 | 6 | 6 / 8 | 0.750 | 0.750 | 0.750 | 6,624 | 0.40 |
+| 27 | 11 | 7 | 2.5 | 1 / 7 | 0.357 | 0.143 | 0.162 | 6,912 | 0.44 |
+| 29 | 13 | 9 | 4.5 | 3 / 6 | 0.500 | 0.500 | 0.500 | 6,537 | 0.37 |
+| 31 | 13 | 9 | 3 | 3 / 3 | 0.333 | 1.000 | 0.714 | 7,308 | 0.38 |
+| 33 | 19 | 15 | 2 | 1 / 3 | 0.133 | 0.333 | 0.256 | 8,083 | 0.41 |
+| 35 | 13 | 9 | 3.5 | 2 / 2 | 0.389 | 1.000 | 0.761 | 7,559 | 0.39 |
+| 37 | 10 | 5 | 2.5 | 2 / 8 | 0.500 | 0.250 | 0.278 | 7,299 | 0.37 |
+| Mean | 13.6 | | | | 0.564 | 0.616 | 0.573 | 7,298 | median 0.39 |
+
+</details>
+
+<details><summary>T55: 6 arms, scene by scene</summary>
+
+**`lorebase-fast-t55-as-built`**: Fast and Cheap [Jev] in VectFox 4.0.0 before T55's fill: the search's 100, then Jev, each next entry that fits (control)
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 13 | 8 | 6.5 | 6 / 11 | 0.813 | 0.545 | 0.584 | 6,647 | 2.34 |
+| 13 | 8 | 3 | 3 | 3 / 9 | 1.000 | 0.333 | 0.385 | 6,436 | 1.05 |
+| 15 | 11 | 6 | 3 | 2 / 8 | 0.500 | 0.250 | 0.278 | 6,592 | 1.21 |
+| 17 | 9 | 4 | 3 | 3 / 6 | 0.750 | 0.500 | 0.536 | 6,503 | 0.99 |
+| 19 | 15 | 10 | 7.5 | 6 / 9 | 0.750 | 0.667 | 0.682 | 6,744 | 0.90 |
+| 21 | 15 | 9 | 7.5 | 7 / 8 | 0.833 | 0.875 | 0.866 | 6,618 | 1.03 |
+| 23 | 17 | 13 | 7.5 | 5 / 6 | 0.577 | 0.833 | 0.765 | 6,876 | 1.87 |
+| 25 | 9 | 5 | 4 | 4 / 8 | 0.800 | 0.500 | 0.541 | 5,802 | 0.84 |
+| 27 | 12 | 8 | 3.5 | 1 / 7 | 0.438 | 0.143 | 0.165 | 6,762 | 0.91 |
+| 29 | 12 | 8 | 3 | 2 / 6 | 0.375 | 0.333 | 0.341 | 6,763 | 0.99 |
+| 31 | 11 | 7 | 3 | 3 / 3 | 0.429 | 1.000 | 0.789 | 6,583 | 1.07 |
+| 33 | 15 | 11 | 2 | 1 / 3 | 0.182 | 0.333 | 0.286 | 7,054 | 0.88 |
+| 35 | 12 | 8 | 3.5 | 2 / 2 | 0.438 | 1.000 | 0.795 | 6,682 | 0.99 |
+| 37 | 10 | 5 | 2 | 1 / 8 | 0.400 | 0.125 | 0.145 | 6,162 | 1.19 |
+| Mean | 12.1 | | | | 0.592 | 0.531 | 0.511 | 6,587 | median 1.01 |
+
+**`lorebase-fast-t55-as-built-repeat`**: The same, asked again (control)
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 11 | 6 | 5.5 | 5 / 11 | 0.917 | 0.455 | 0.506 | 6,535 | 4.52 |
+| 13 | 8 | 3 | 3 | 3 / 9 | 1.000 | 0.333 | 0.385 | 6,436 | 0.87 |
+| 15 | 11 | 6 | 3.5 | 2 / 8 | 0.583 | 0.250 | 0.282 | 6,233 | 1.17 |
+| 17 | 9 | 4 | 3 | 3 / 6 | 0.750 | 0.500 | 0.536 | 6,503 | 1.06 |
+| 19 | 15 | 10 | 7 | 6 / 9 | 0.700 | 0.667 | 0.673 | 6,692 | 0.96 |
+| 21 | 16 | 10 | 7.5 | 7 / 8 | 0.750 | 0.875 | 0.847 | 6,816 | 1.03 |
+| 23 | 17 | 13 | 7.5 | 5 / 6 | 0.577 | 0.833 | 0.765 | 6,665 | 1.01 |
+| 25 | 9 | 5 | 4 | 4 / 8 | 0.800 | 0.500 | 0.541 | 5,802 | 0.89 |
+| 27 | 11 | 7 | 2.5 | 1 / 7 | 0.357 | 0.143 | 0.162 | 6,656 | 0.93 |
+| 29 | 12 | 8 | 3.5 | 2 / 6 | 0.438 | 0.333 | 0.350 | 6,457 | 1.03 |
+| 31 | 14 | 10 | 2 | 2 / 3 | 0.200 | 0.667 | 0.455 | 6,793 | 0.93 |
+| 33 | 15 | 11 | 2 | 1 / 3 | 0.182 | 0.333 | 0.286 | 7,054 | 1.03 |
+| 35 | 12 | 8 | 3 | 2 / 2 | 0.375 | 1.000 | 0.750 | 6,596 | 1.75 |
+| 37 | 10 | 5 | 2 | 1 / 8 | 0.400 | 0.125 | 0.145 | 6,162 | 1.91 |
+| Mean | 12.1 | | | | 0.573 | 0.501 | 0.477 | 6,529 | median 1.03 |
+
+**`lorebase-fast-t55-stopping-book-ties`**: Replay: its ratings, stopping at the first entry that doesn't fit, ties in the book's order
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 11 | 6 | 6 | 6 / 11 | 1.000 | 0.545 | 0.600 | 6,473 | 2.33 |
+| 13 | 8 | 3 | 3 | 3 / 9 | 1.000 | 0.333 | 0.385 | 6,436 | 1.04 |
+| 15 | 10 | 5 | 3 | 2 / 8 | 0.600 | 0.250 | 0.283 | 6,028 | 1.21 |
+| 17 | 8 | 3 | 3 | 3 / 6 | 1.000 | 0.500 | 0.556 | 6,354 | 0.98 |
+| 19 | 13 | 8 | 6 | 5 / 9 | 0.750 | 0.556 | 0.586 | 6,290 | 0.90 |
+| 21 | 15 | 9 | 7.5 | 7 / 8 | 0.833 | 0.875 | 0.866 | 6,618 | 1.02 |
+| 23 | 15 | 11 | 7.5 | 5 / 6 | 0.682 | 0.833 | 0.798 | 6,392 | 1.87 |
+| 25 | 9 | 5 | 4 | 4 / 8 | 0.800 | 0.500 | 0.541 | 5,802 | 0.84 |
+| 27 | 9 | 5 | 2.5 | 1 / 7 | 0.500 | 0.143 | 0.167 | 5,693 | 0.90 |
+| 29 | 11 | 7 | 3 | 2 / 6 | 0.429 | 0.333 | 0.349 | 6,344 | 0.99 |
+| 31 | 10 | 6 | 3 | 3 / 3 | 0.500 | 1.000 | 0.833 | 6,474 | 1.07 |
+| 33 | 14 | 10 | 2 | 1 / 3 | 0.200 | 0.333 | 0.294 | 6,898 | 0.88 |
+| 35 | 11 | 7 | 3.5 | 2 / 2 | 0.500 | 1.000 | 0.833 | 6,569 | 0.99 |
+| 37 | 7 | 2 | 1.5 | 1 / 8 | 0.750 | 0.125 | 0.150 | 5,104 | 1.19 |
+| Mean | 10.8 | | | | 0.682 | 0.523 | 0.517 | 6,248 | median 1.01 |
+
+**`lorebase-fast-t55-stopping-book-ties-repeat`**: Replay: the same on its second ask
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 11 | 6 | 5.5 | 5 / 11 | 0.917 | 0.455 | 0.506 | 6,535 | 4.52 |
+| 13 | 8 | 3 | 3 | 3 / 9 | 1.000 | 0.333 | 0.385 | 6,436 | 0.86 |
+| 15 | 8 | 3 | 2.5 | 2 / 8 | 0.833 | 0.250 | 0.291 | 5,270 | 1.16 |
+| 17 | 8 | 3 | 3 | 3 / 6 | 1.000 | 0.500 | 0.556 | 6,354 | 1.05 |
+| 19 | 13 | 8 | 6 | 5 / 9 | 0.750 | 0.556 | 0.586 | 6,465 | 0.96 |
+| 21 | 15 | 9 | 7.5 | 7 / 8 | 0.833 | 0.875 | 0.866 | 6,618 | 1.03 |
+| 23 | 16 | 12 | 7.5 | 5 / 6 | 0.625 | 0.833 | 0.781 | 6,320 | 1.01 |
+| 25 | 9 | 5 | 4 | 4 / 8 | 0.800 | 0.500 | 0.541 | 5,802 | 0.89 |
+| 27 | 9 | 5 | 2.5 | 1 / 7 | 0.500 | 0.143 | 0.167 | 5,693 | 0.93 |
+| 29 | 11 | 7 | 3 | 2 / 6 | 0.429 | 0.333 | 0.349 | 6,344 | 1.02 |
+| 31 | 10 | 6 | 2 | 2 / 3 | 0.333 | 0.667 | 0.556 | 5,275 | 0.92 |
+| 33 | 14 | 10 | 2 | 1 / 3 | 0.200 | 0.333 | 0.294 | 6,898 | 1.03 |
+| 35 | 10 | 6 | 3 | 2 / 2 | 0.500 | 1.000 | 0.833 | 6,011 | 1.74 |
+| 37 | 7 | 2 | 1.5 | 1 / 8 | 0.750 | 0.125 | 0.150 | 5,104 | 1.90 |
+| Mean | 10.6 | | | | 0.676 | 0.493 | 0.490 | 6,080 | median 1.02 |
+
+**`lorebase-fast-t55-stopping-search-ties`**: Replay: the same, ties in the search's order. Fast and Cheap [Jev] as it ships in VectFox 4.0.0
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 11 | 6 | 6 | 6 / 11 | 1.000 | 0.545 | 0.600 | 6,473 | 2.33 |
+| 13 | 8 | 3 | 3 | 3 / 9 | 1.000 | 0.333 | 0.385 | 6,436 | 1.04 |
+| 15 | 9 | 4 | 2.5 | 2 / 8 | 0.625 | 0.250 | 0.284 | 5,383 | 1.21 |
+| 17 | 8 | 3 | 3 | 3 / 6 | 1.000 | 0.500 | 0.556 | 6,354 | 0.98 |
+| 19 | 13 | 8 | 6 | 5 / 9 | 0.750 | 0.556 | 0.586 | 6,290 | 0.90 |
+| 21 | 15 | 9 | 7.5 | 7 / 8 | 0.833 | 0.875 | 0.866 | 6,618 | 1.02 |
+| 23 | 14 | 10 | 7 | 5 / 6 | 0.700 | 0.833 | 0.803 | 6,071 | 1.87 |
+| 25 | 9 | 5 | 4 | 4 / 8 | 0.800 | 0.500 | 0.541 | 5,802 | 0.84 |
+| 27 | 9 | 5 | 2.5 | 1 / 7 | 0.500 | 0.143 | 0.167 | 5,693 | 0.90 |
+| 29 | 11 | 7 | 3 | 2 / 6 | 0.429 | 0.333 | 0.349 | 6,344 | 0.99 |
+| 31 | 10 | 6 | 3 | 3 / 3 | 0.500 | 1.000 | 0.833 | 6,474 | 1.07 |
+| 33 | 14 | 10 | 2 | 1 / 3 | 0.200 | 0.333 | 0.294 | 6,898 | 0.88 |
+| 35 | 10 | 6 | 3 | 2 / 2 | 0.500 | 1.000 | 0.833 | 6,011 | 0.99 |
+| 37 | 7 | 2 | 1.5 | 1 / 8 | 0.750 | 0.125 | 0.150 | 5,104 | 1.19 |
+| Mean | 10.6 | | | | 0.685 | 0.523 | 0.518 | 6,139 | median 1.01 |
+
+**`lorebase-fast-t55-stopping-search-ties-repeat`**: Replay: the same on its second ask
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 11 | 11 | 6 | 5.5 | 5 / 11 | 0.917 | 0.455 | 0.506 | 6,535 | 4.52 |
+| 13 | 8 | 3 | 3 | 3 / 9 | 1.000 | 0.333 | 0.385 | 6,436 | 0.86 |
+| 15 | 8 | 3 | 2.5 | 2 / 8 | 0.833 | 0.250 | 0.291 | 5,270 | 1.16 |
+| 17 | 8 | 3 | 3 | 3 / 6 | 1.000 | 0.500 | 0.556 | 6,354 | 1.05 |
+| 19 | 13 | 8 | 6 | 5 / 9 | 0.750 | 0.556 | 0.586 | 6,465 | 0.96 |
+| 21 | 15 | 9 | 7.5 | 7 / 8 | 0.833 | 0.875 | 0.866 | 6,618 | 1.03 |
+| 23 | 15 | 11 | 7.5 | 5 / 6 | 0.682 | 0.833 | 0.798 | 6,181 | 1.01 |
+| 25 | 9 | 5 | 4 | 4 / 8 | 0.800 | 0.500 | 0.541 | 5,802 | 0.89 |
+| 27 | 9 | 5 | 2.5 | 1 / 7 | 0.500 | 0.143 | 0.167 | 5,693 | 0.93 |
+| 29 | 11 | 7 | 3 | 2 / 6 | 0.429 | 0.333 | 0.349 | 6,344 | 1.02 |
+| 31 | 10 | 6 | 3 | 3 / 3 | 0.500 | 1.000 | 0.833 | 6,474 | 0.92 |
+| 33 | 14 | 10 | 2 | 1 / 3 | 0.200 | 0.333 | 0.294 | 6,898 | 1.03 |
+| 35 | 10 | 6 | 3 | 2 / 2 | 0.500 | 1.000 | 0.833 | 6,011 | 1.74 |
+| 37 | 7 | 2 | 1.5 | 1 / 8 | 0.750 | 0.125 | 0.150 | 5,104 | 1.90 |
+| Mean | 10.6 | | | | 0.692 | 0.517 | 0.511 | 6,156 | median 1.02 |
+
+</details>
+
 ## How to check this page yourself
 
 Everything above can be recomputed from the tables on this page:
 
 1. In any scene row, check precision = Credit ÷ Graded, recall = Needed sent ÷ needed, and F2 = 5PR ÷ (4P + R).
 2. Check each arm's mean row: precision, recall, F2, tokens and entries are plain means of its 14 rows, and its wait is their median.
-3. Check the top table's High Accuracy row: the mean of its 2 runs. A sign test against an arm run twice uses each scene's mean of the 2 runs.
+3. Check the top table's High Accuracy and Fast and Cheap rows: each the mean of its 2 runs. A sign test against an arm run twice uses each scene's mean of the 2 runs.
 4. Redo a sign test from 2 arms' scene rows: count the scenes each wins, drop the ties, and take the exact two-sided binomial p.
 5. Redo a bill from its tokens and the prices in [How every number is computed](#how-every-number-is-computed).
 6. Add up the needed entries of the 14 scenes: 94.
@@ -1903,8 +2297,8 @@ It prints every scene's precision, recall and F2 for every arm, then a sign test
 - **One judge.** It grades topical relevance, not whether an entry makes the reply better. A more lenient judge favours a picker that sends more. In an earlier test of mine on 13 scenes of the same chat (T35), a second judge, Claude Haiku 5.5, put WorldsApart at its default ahead of LoreBase on F2, where the first judge had put it behind.
 - **DeepLore at its defaults and 1 more budget.** Its summaries were written by GPT-6 Luna, and Luna picked from them. A user's own summaries or another model could do better or worse.
 - **One model call varies.** The same High Accuracy call scored precision 0.706 and 0.769 over 2 runs in one window, VectFox itself 0.678 and 0.726 in T53, and the pick before descriptions 0.671 to 0.780 over 3 runs.
-- **Choices were made on these scenes.** T44's cut of 0.45 was chosen on the same 14 scenes it scores, and High Accuracy's line asking for the characters in the scene was worded after T48's results on them.
-- **Prices and waits are a snapshot.** The prices are OpenRouter's for GPT-6 Luna on 2026-11-28, and the waits were measured through OpenRouter from one home connection. A provider with no cache bills High Accuracy as cold every time, $0.00319 a reply.
+- **Choices were made on these scenes.** T44's cut of 0.45 was chosen on the same 14 scenes it scores, and High Accuracy's line asking for the characters in the scene was worded after T48's results on them. Fast and Cheap's fill, stopping at the first entry that doesn't fit, was found on T54's ratings of these scenes, then checked on T55's with its rule fixed before. Putting ties in the search's order changed 5 of T55's 28 scene runs and sent 1 more needed entry.
+- **Prices and waits are a snapshot.** The prices are OpenRouter's for GPT-6 Luna on 2026-11-28 and Jev's bills on 2026-12-01, and the waits were measured through OpenRouter from one home connection. A provider with no cache bills High Accuracy as cold every time, $0.00319 a reply.
 - **The recall shown is on the final grades.** A late grade, in T44, made a sixth entry needed in scene 29. So T41's to T43's recalls read 0.002 to 0.012 lower here than on the grades their tests had when they ran.
 
 Basically, the data is all here. If a number on this page doesn't add up from its rows, the page is wrong, and I want to know.
