@@ -17,9 +17,9 @@
  * where its keys and vectors stand, redrawn as they are written or fail, and a filter shows the ready entries or those
  * without keys or vectors (§7.3 of lorebook-multi-vector.md). The footer says, on High Accuracy, what the pick reads
  * from the book, and on Fast and Cheap [Jev], how many of the selected entries taking part in the open chat Jev is asked
- * about on every reply. Regenerate keys writes the ticked entries' keys anew under the progress panel, brought in front
- * of the screen with its Stop; a selected row's pencil edits its keys in a dialog, where Regenerate fills the box from
- * the model for the user to read before saving.
+ * about on every reply. Regenerate keys writes the ticked entries' keys and descriptions anew under the progress panel,
+ * brought in front of the screen with its Stop; a selected row's pencil edits its keys and description in a dialog,
+ * where Regenerate fills both boxes from the model for the user to read before saving.
  * Opening a book keeps the uids it holds, so an entry added later shows as new, drops the uids of deleted entries from
  * each of its selections, and reads its vectors from Qdrant again, so edits made while SillyTavern was closed are found.
  * While it is open, it says which book it shows (selectionScreenBookName), whose selections the public API leaves alone.
@@ -36,8 +36,8 @@ import {
 } from './lorebase-books.js';
 import { chatBookLocks, chatBookNames, lockTarget, newLoreSelectionHere, selectionInUseHere, whereFor } from './lorebase-chat-books.js';
 import { deleteLoreSelectionAfterConfirm } from './lorebase-removal.js';
-import { editedKeys } from './lorebase-keys-core.js';
-import { keyStateOf, onKeyStateChange, readBookKeys, regenerateKeys, saveEditedKeys } from './lorebase-keys.js';
+import { editedDescription, editedKeys } from './lorebase-keys-core.js';
+import { keyStateOf, onKeyStateChange, readBookKeys, regenerateKeys, saveEditedKeys, storedDescriptionsOf } from './lorebase-keys.js';
 import { keyWritingProblem } from './lorebase-setup.js';
 import { askToWriteMissingKeysAndVectors, writeMissingKeysAndVectors } from './lorebase-keys-question.js';
 import { FAST_AND_CHEAP, decidedEntries, loreBaseAccuracyOf } from './lorebase-reply-core.js';
@@ -224,8 +224,9 @@ function renderSummaryText(root, session) {
         const state = keyStateOf(session.bookName, uid);
         return state.status === 'ready' ? state.keys : [];
     };
+    const descriptions = storedDescriptionsOf(session.bookName);
     const footer = selectionFooter(session.book, shownSelectionOf(session), {
-        keysOf, isReady: entry => isEntryReady(session.bookName, entry, extension_settings.vectfox),
+        keysOf, descriptionOf: uid => descriptions[uid] ?? '', isReady: entry => isEntryReady(session.bookName, entry, extension_settings.vectfox),
     });
     const choice = {
         isFastAndCheap: loreBaseAccuracyOf(extension_settings.vectfox?.lorebase_accuracy) === FAST_AND_CHEAP,
@@ -375,20 +376,24 @@ async function showEntry(session, uid) {
     await noticePopup(entryDetailLines(row, entry), { body: text, isWide: true });
 }
 
-/** Fill the keys dialog's box with the keys LoreBase's model writes for the entry now, saying how it went. */
+/**
+ * Fill the keys dialog's boxes with the keys and the description LoreBase's model writes for the entry now, saying how
+ * it went. With no keys found, both boxes keep what they held.
+ */
 async function regenerateInto(form, entry) {
     const button = form.querySelector('[data-lorebase-keys-regenerate]');
     const status = form.querySelector(`#${ids.keysEditorStatus}`);
     button.disabled = true;
-    status.textContent = "LoreBase's model is writing keys…";
+    status.textContent = "LoreBase's model is writing keys and a description…";
     try {
-        const keys = await regenerateKeys(entry, extension_settings.vectfox);
+        const { keys, description } = await regenerateKeys(entry, extension_settings.vectfox);
         if (!keys.length) {
             status.textContent = "LoreBase's model found nothing in this entry to key. Type keys to save, or Cancel to keep the old ones.";
             return;
         }
         form.querySelector(`#${ids.keysEditor}`).value = keys.join('\n');
-        status.textContent = `${keys.length} keys from LoreBase's model. Read them, then Save keys, or Cancel to keep the old ones.`;
+        form.querySelector(`#${ids.descriptionEditor}`).value = description;
+        status.textContent = `${keys.length} keys and a description from LoreBase's model. Read them, then Save keys, or Cancel to keep the old ones.`;
     } catch (error) {
         log.warn(`LoreBase: the model could not write keys for "${entryTitle(entry)}":`, error);
         if (error?.kind === 'model_config') notifyInvalidModel(error.message);
@@ -399,9 +404,10 @@ async function regenerateInto(form, entry) {
 }
 
 /**
- * Edit one selected entry's keys in a dialog over the screen (D17): the box holds its keys, one per line, and
- * Regenerate fills it from LoreBase's model. Save keys stores them; keys Similharity would not store, or a save that
- * failed, keep the dialog open with the user's text and the reason.
+ * Edit one selected entry's keys and description in a dialog over the screen (D17): one box holds its keys, one per
+ * line, the other its description, and Regenerate fills both from LoreBase's model. Save keys stores them; keys or a
+ * description Similharity would not store, or a save that failed, keep the dialog open with the user's text and the
+ * reason.
  */
 async function editKeys(session, uid) {
     const row = session.rows.find(candidate => candidate.uid === uid);
@@ -411,7 +417,7 @@ async function editKeys(session, uid) {
         return;
     }
     const holder = document.createElement('div');
-    holder.innerHTML = keysEditorMarkup(keyStateOf(session.bookName, uid).keys ?? []);
+    holder.innerHTML = keysEditorMarkup(keyStateOf(session.bookName, uid).keys ?? [], storedDescriptionsOf(session.bookName)[uid] ?? '');
     const form = holder.firstElementChild;
     const status = form.querySelector(`#${ids.keysEditorStatus}`);
     form.querySelector('[data-lorebase-keys-regenerate]').addEventListener('click', () => { void regenerateInto(form, entry); });
@@ -419,12 +425,14 @@ async function editKeys(session, uid) {
         const isSaved = await formPopup(keysEditorLines(row.title), form, { okButton: 'Save keys', isWide: true, focusSelector: `#${ids.keysEditor}` });
         if (!isSaved) return;
         const edited = editedKeys(form.querySelector(`#${ids.keysEditor}`).value);
-        if (edited.problem) {
-            status.textContent = edited.problem;
+        const described = editedDescription(form.querySelector(`#${ids.descriptionEditor}`).value);
+        const problem = edited.problem ?? described.problem;
+        if (problem) {
+            status.textContent = problem;
             continue;
         }
         try {
-            await saveEditedKeys(session.bookName, entry, edited.keys);
+            await saveEditedKeys(session.bookName, entry, edited.keys, described.description);
             return;
         } catch (error) {
             log.warn(`LoreBase: the keys edited for "${row.title}" in lorebook "${session.bookName}" could not be saved:`, error);

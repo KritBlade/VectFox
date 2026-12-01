@@ -23,6 +23,8 @@ import {
     button,
     controlRow,
     emptyState,
+    field,
+    fieldLabel,
     iconButton,
     input,
     listRow,
@@ -61,6 +63,7 @@ export const SELECTION_IDS = Object.freeze({
     summary: 'vectfox_lorebase_summary',
     entryText: 'vectfox_lorebase_entry_text',
     keysEditor: 'vectfox_lorebase_keys_editor',
+    descriptionEditor: 'vectfox_lorebase_description_editor',
     keysEditorStatus: 'vectfox_lorebase_keys_editor_status',
 });
 
@@ -95,7 +98,7 @@ const BADGE_NOTES = {
     [BADGES.machineKey]: 'Code keys: every key reads as a code, not a word.',
     [BADGES.keyless]: 'No keys: LoreBase needs none, as it reads the title and the keys its own model writes.',
     [BADGES.long]: 'Long: a pick goes in whole, so an entry this size takes a big share of the lore budget.',
-    [BADGES.noTitle]: 'No title: the pick sees it only as "entry" and its UID, with its keys. Give it a title in World Info.',
+    [BADGES.noTitle]: 'No title: the pick sees it only as "entry" and its UID, with its keys and its description. Give it a title in World Info.',
 };
 const UNDECIDABLE_NOTES = {
     constant: 'Constant: SillyTavern sends it on every reply, so LoreBase cannot decide it.',
@@ -461,7 +464,7 @@ export function entryTextMarkup(entry) {
 }
 
 /**
- * The lines of an entry's keys dialog: the entry, then how its keys are read and kept.
+ * The lines of an entry's keys dialog: the entry, then how its keys and its description are read and kept.
  * @param {string} title
  * @returns {object[]}
  */
@@ -469,18 +472,22 @@ export function keysEditorLines(title) {
     return [
         { icon: 'fa-key', text: 'LoreBase keys:', name: title },
         { text: "One key per line. The pick reads them beside the entry's title, and on Fast and Cheap [Jev], Jev's question names them." },
-        { text: "Regenerate asks LoreBase's model for new ones and puts them in the box; nothing is kept until Save keys." },
+        { text: "The description says in one line what the entry is and when a reply needs it. High Accuracy's pick reads it after the keys; Jev never sees it." },
+        { text: "Regenerate asks LoreBase's model for new keys and a new description and puts them in the boxes; nothing is kept until Save keys." },
     ];
 }
 
 /**
- * The form of an entry's keys dialog: its keys, one per line, Regenerate, and the line that says how Regenerate went.
+ * The form of an entry's keys dialog: its keys, one per line, its description, Regenerate, and the line that says how
+ * Regenerate went.
  * @param {string[]} keys - The entry's keys now, or none
+ * @param {string} description - The entry's description now, or empty
  * @returns {string}
  */
-export function keysEditorMarkup(keys) {
+export function keysEditorMarkup(keys, description) {
     return stack([
-        textarea({ id: ids.keysEditor, value: keys.join('\n'), rows: 12, title: 'LoreBase keys, one per line' }),
+        field([fieldLabel({ text: 'Keys', forId: ids.keysEditor }), textarea({ id: ids.keysEditor, value: keys.join('\n'), rows: 12, title: 'LoreBase keys, one per line' })]),
+        field([fieldLabel({ text: 'Description', forId: ids.descriptionEditor }), textarea({ id: ids.descriptionEditor, value: description, rows: 2, title: 'LoreBase description' })]),
         controlRow([button({ text: 'Regenerate', icon: 'fa-rotate', data: { 'lorebase-keys-regenerate': '' } })]),
         `<p id="${ids.keysEditorStatus}" class="vfx-hint" aria-live="polite"></p>`,
     ]);
@@ -493,7 +500,7 @@ export function noMatchingEntriesMarkup() {
 
 /** The note shown while the list holds an entry with no title. */
 export function noTitleNoticeMarkup() {
-    return notice({ status: 'info', text: 'The pick sees an entry with no title only as "entry" and its UID, with its keys. Give it a title in World Info.' });
+    return notice({ status: 'info', text: 'The pick sees an entry with no title only as "entry" and its UID, with its keys and its description. Give it a title in World Info.' });
 }
 
 /**
@@ -525,7 +532,7 @@ export function entriesFooterMarkup({ shownCount, matchCount, hasMore }) {
 export function summaryText({ decidedCount, entryCount, titleTokens }, { isFastAndCheap = false, takingPart = null } = {}) {
     if (!decidedCount) return 'LoreBase decides no entry in this selection: where it is in use, SillyTavern\'s keys decide them all.';
     if (!isFastAndCheap) {
-        return `The pick reads ${counted(entryCount, 'title')} and their keys from this book, about ${formatCount(titleTokens)} tokens on every pick.`;
+        return `The pick reads ${counted(entryCount, 'title')}, their keys and their descriptions from this book, about ${formatCount(titleTokens)} tokens on every pick.`;
     }
     if (!takingPart) {
         return `Jev is asked about every ready entry of the books a chat locks, up to ${formatCount(POOL_SEATS)} in all, `

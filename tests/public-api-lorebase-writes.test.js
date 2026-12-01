@@ -97,13 +97,13 @@ vi.mock('../src/features/lorebase/index.js', async () => {
             host.prunes.push({ bookName, selectedEntries: books.loreSelectionsOf(bookName).map(selection => selection.selectedEntries) });
             return { bookName, selectionName: name };
         },
-        saveEditedKeys: async (bookName, entry, keys) => {
+        saveEditedKeys: async (bookName, entry, keys, description) => {
             if (host.keyWriteError) throw host.keyWriteError;
-            host.keyWrites.push({ bookName, uid: entry.uid, comment: entry.comment, keys });
+            host.keyWrites.push({ bookName, uid: entry.uid, comment: entry.comment, keys, ...(description === undefined ? {} : { description }) });
         },
         regenerateKeys: async () => {
             if (host.modelError) throw host.modelError;
-            return host.modelKeys;
+            return { keys: host.modelKeys, description: `description of ${host.modelKeys.join(', ') || 'nothing'}` };
         },
         writingProblem: () => host.writingProblem,
         selectedEntriesNotReady: async (settings, options) => {
@@ -383,14 +383,16 @@ describe("an entry's keys", () => {
         expect(host.questions.map(question => question.text[0])).toEqual([GROUP_QUESTION]);
     });
 
-    it('has LoreBase\'s model write an entry\'s keys anew and stores them, none when it found nothing to key', async () => {
+    it('has LoreBase\'s model write an entry\'s keys and description anew and stores both, answering the keys, none when it found nothing to key', async () => {
         const { api } = await readyApi();
         const written = await api.loreBase.regenerateKeys(owned(tideClock));
         host.modelKeys = [];
         const nothing = await api.loreBase.regenerateKeys(owned({ uid: 4, title: 'entry 4' }));
 
         expect([written, nothing]).toEqual([{ ok: true, keys: ['lighthouse', 'lamp'] }, { ok: true, keys: [] }]);
-        expect(host.keyWrites.map(write => [write.uid, write.keys])).toEqual([[2, ['lighthouse', 'lamp']], [4, []]]);
+        expect(host.keyWrites.map(write => [write.uid, write.keys, write.description])).toEqual([
+            [2, ['lighthouse', 'lamp'], 'description of lighthouse, lamp'], [4, [], 'description of nothing'],
+        ]);
     });
 
     it('answers entry-changed and no-entry for an entry its uid no longer holds as named, and busy while LoreBase writes, asking nothing', async () => {

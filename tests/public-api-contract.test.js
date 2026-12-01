@@ -249,7 +249,7 @@ vi.mock('../src/features/lorebase/index.js', async () => {
         },
         pruneBookVectors: async () => {},
         saveEditedKeys: async () => {},
-        regenerateKeys: async () => ['wick', 'lantern'],
+        regenerateKeys: async () => ({ keys: ['wick', 'lantern'], description: 'The lantern wick; use when the lamp is lit.' }),
         writingProblem: () => null,
         selectedEntriesNotReady: async () => ({ books: [{ bookName: 'Lantern Atlas', keyEntries: [{ uid: 0 }], vectorEntries: [{ uid: 0 }] }], count: 1, unreadBooks: 0 }),
         writeMissing: async () => ({ keysWritten: 1, vectorsWritten: 1, failed: 0, stopped: 0, unreadBooks: 0, chatLock: null }),

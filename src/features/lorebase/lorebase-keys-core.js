@@ -1,9 +1,12 @@
 /**
- * The keys LoreBase's model writes for each entry the user turns on (plan D17 and §5.6 of InternalProject/Vectfox/
- * plans/executed/lorebook-semantic-overhaul-passage-index.md): T20's prompt word for word (`LUNA_KEYS_SYSTEM` and
- * `LUNA_KEYS_PROMPT` in tools/lorebase-benchmark/segment_trials.py), on the entry's text, and its answer read as T20
- * read it (`read_luna_keys`); and the keys the user types in an entry's edit dialog. tests/lorebase-keys-core.test.js
- * holds the prompt to T20's own rendering. Pure: no SillyTavern, no network.
+ * The keys and the description LoreBase's model writes for each entry the user turns on, in one call (plan D17 and §5.6
+ * of InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md; T49 and T52 of
+ * InternalProject/Vectfox/plans/lorebase-vector-test.md): T20's keys prompt (`LUNA_KEYS_PROMPT` in
+ * tools/lorebase-benchmark/segment_trials.py) with T48's description line after it (write_descriptions_in_tab.js in
+ * tools/lorebase-benchmark/high-accuracy-variants), on the entry's text, its keys read as T20 read them
+ * (`read_luna_keys`); and the keys and description the user types in an entry's edit dialog. The description says what
+ * the entry is and when a reply needs it, and High Accuracy's pick reads it after the entry's title and keys.
+ * tests/lorebase-keys-core.test.js holds the prompt. Pure: no SillyTavern, no network.
  */
 import { THINKING_TOKEN_ALLOWANCE } from './lorebase-reply-core.js';
 import { estimatedTokens, roundHalfEven } from './lorebase-splitter.js';
@@ -55,13 +58,13 @@ export function writingFailuresMessage({ what, bookName, failures, remedy }) {
  */
 export function missingKeysAndVectorsLines(count) {
     return [
-        { icon: 'fa-key', text: "Before a selected entry takes part, it needs keys, one call to LoreBase's model each, and vectors from VectFox's embedding model." },
+        { icon: 'fa-key', text: "Before a selected entry takes part, it needs keys and a description, one call to LoreBase's model each, and vectors from VectFox's embedding model." },
         { text: 'Selected entries without keys or vectors:', name: count.toLocaleString('en-US') },
     ];
 }
 
-const KEYS_SYSTEM_PROMPT = 'You write the keys of lorebook entries for a roleplay app, which picks the entries each reply needs by their '
-    + 'titles and keys. Return JSON only.';
+const KEYS_SYSTEM_PROMPT = 'You write the keys and the descriptions of lorebook entries for a roleplay app, which picks the entries each '
+    + 'reply needs by their titles, keys and descriptions. Return JSON only.';
 
 /**
  * The text keys are written from: the entry's content, its line ends made plain, as T20 read it.
@@ -82,7 +85,7 @@ export function keyCount(entry) {
 }
 
 /**
- * The messages that ask for one entry's keys.
+ * The messages that ask for one entry's keys and its description.
  * @param {{content?: string}} entry
  * @returns {Array<{role: string, content: string}>}
  */
@@ -90,29 +93,55 @@ export function keysMessages(entry) {
     const prompt = `A lorebook entry's text:\n\n${keyText(entry)}\n\n`
         + `List up to ${keyCount(entry)} keys for it, most important first: the names of the people, places, groups, things and events it holds, `
         + 'and the topics it covers. Write each name as the text writes it, and keep each key to a few words. Write them in the entry\'s language.\n'
-        + 'Return {"keys": ["...", ...]}';
+        + 'Describe it in one line of at most 20 words: what it is, and when a reply needs it. Write it in the entry\'s language.\n'
+        + 'Return {"keys": ["...", ...], "description": "..."}';
     return [{ role: 'system', content: KEYS_SYSTEM_PROMPT }, { role: 'user', content: prompt }];
 }
 
-/**
- * The keys in an answer: its `keys` strings, trimmed, each once, cut to the count asked. An empty list, or one of blank
- * strings, is the model saying the entry holds nothing to key, and reads as []; an answer with no `keys` list, or a
- * list of anything but strings, could not be read, and reads as null.
- * @param {unknown[]} items - The answer's records, as parseJsonArrayFromLlm reads them with `keys` marking a record
- * @param {number} count - From keyCount
- * @returns {string[]|null}
- */
-export function readKeys(items, count) {
-    const keys = Array.isArray(items) ? items[0]?.keys : undefined;
-    if (!Array.isArray(keys)) return null;
-    const strings = keys.filter(key => typeof key === 'string');
-    if (keys.length && !strings.length) return null;
-    return [...new Set(strings.map(key => key.trim()).filter(Boolean))].slice(0, count);
-}
-
-// What Similharity stores for one entry (its lorebase-keys.js): at most this many keys, each at most this long.
+// What Similharity stores for one entry (its lorebase-keys.js): at most this many keys, each at most this long, and a
+// description at most this long.
 const MOST_KEYS = 200;
 const LONGEST_KEY = 300;
+const LONGEST_DESCRIPTION = 2000;
+
+/** A description as the table of contents shows it: on one line, its runs of spaces and line breaks made one space. */
+const oneLine = text => text.replace(/\s+/gu, ' ').trim();
+
+/**
+ * The keys and the description in an answer. The keys: its `keys` strings, trimmed, each once, cut to the count asked;
+ * an empty list, or one of blank strings, is the model saying the entry holds nothing to key, and reads as []. The
+ * description: its `description` on one line, empty when the model wrote it blank. An answer with no `keys` list, a
+ * list of anything but strings, no `description` string, or one longer than Similharity stores, could not be read, and
+ * reads as null.
+ * @param {unknown[]} items - The answer's records, as parseJsonArrayFromLlm reads them with `keys` marking a record
+ * @param {number} count - From keyCount
+ * @returns {{keys: string[], description: string}|null}
+ */
+export function readKeysAnswer(items, count) {
+    const record = Array.isArray(items) ? items[0] : undefined;
+    const keys = record?.keys;
+    if (!Array.isArray(keys) || typeof record.description !== 'string') return null;
+    const strings = keys.filter(key => typeof key === 'string');
+    if (keys.length && !strings.length) return null;
+    const description = oneLine(record.description);
+    if (description.length > LONGEST_DESCRIPTION) return null;
+    return { keys: [...new Set(strings.map(key => key.trim()).filter(Boolean))].slice(0, count), description };
+}
+
+/**
+ * The description the user typed for an entry in its edit dialog, on one line; or why Similharity would not store it.
+ * An empty one is stored as empty, and the pick reads the entry's title and keys alone.
+ * @param {string} text - The dialog's description box
+ * @returns {{description: string}|{problem: string}}
+ */
+export function editedDescription(text) {
+    const description = oneLine(String(text ?? ''));
+    if (description.length > LONGEST_DESCRIPTION) {
+        const count = number => number.toLocaleString('en-US');
+        return { problem: `A description holds at most ${count(LONGEST_DESCRIPTION)} characters, and this one holds ${count(description.length)}.` };
+    }
+    return { description };
+}
 // How much of a key too long to keep the problem names.
 const QUOTED_KEY_CHARACTERS = 40;
 

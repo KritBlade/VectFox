@@ -442,8 +442,8 @@ export function createLoreBaseGroup({ isReady, readSettings, writeQuestions }) {
     }
 
     /**
-     * `loreBase.regenerateKeys()`: has LoreBase's model write one entry's keys anew, one call, and stores them,
-     * replacing any it had, after the group's answer. Keys LoreBase cannot write now, as with no model set, answer
+     * `loreBase.regenerateKeys()`: has LoreBase's model write one entry's keys and its description anew, one call, and
+     * stores them, replacing any it had, after the group's answer. Keys LoreBase cannot write now, as with no model set, answer
      * `write-failed` with no question, the console saying why; a model the provider refuses shows VectFox's popup.
      * @param {{owner: string, bookName: string, uid: number, title: string}} request
      * @returns {Promise<Readonly<object>>} `{ ok: true, keys }`, the keys as stored, none when the model found nothing to
@@ -469,14 +469,15 @@ export function createLoreBaseGroup({ isReady, readSettings, writeQuestions }) {
             },
             run: async (settings) => {
                 const entry = await bookEntryOf(bookName, uid);
-                let keys;
+                let written;
                 try {
-                    keys = await regenerateKeys(entry, settings);
+                    written = await regenerateKeys(entry, settings);
                 } catch (error) {
                     if (error?.kind === 'model_config') notifyInvalidModel(error.message);
                     throw error;
                 }
-                await saveEditedKeys(bookName, entry, keys);
+                const { keys, description } = written;
+                await saveEditedKeys(bookName, entry, keys, description);
                 log.lifecycle(`VectFox public API: ${owner} had LoreBase's model write ${counted(keys.length, 'key')} for entry ${uid} in lorebook "${bookName}"`);
                 return storedKeysAnswer(keys);
             },

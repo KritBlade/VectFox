@@ -28,7 +28,7 @@ import { askJev } from './lorebase-jev.js';
 import { loreForReplyByJev } from './lorebase-jev-core.js';
 import { pickLimitOf } from './lorebase-pick-core.js';
 import { holdLoreForNextScan, initializeLoreBaseDelivery } from './lorebase-delivery.js';
-import { readBookKeys } from './lorebase-keys.js';
+import { readBookKeys, storedDescriptionsOf } from './lorebase-keys.js';
 import {
     isReplyGeneration, leftOutLoreMessage, loreBaseAccuracyOf, loreBudgetOf, loreForReply, pickedEntryOf, unreadyEntriesNotice, wholeEntryTokens,
 } from './lorebase-reply-core.js';
@@ -90,11 +90,11 @@ export function initializeLoreBase() {
 /**
  * The books taking part in this reply (D11): those SillyTavern loads with a selection in use here, locked to this chat
  * or character, each with the entries LoreBase decides in that selection that are ready (isEntryReady: their keys,
- * D17, and their vectors from the embedding model set now, §4.4 of lorebook-multi-vector.md), and its keys by uid; and
- * each such book's count of selected entries left out for not being ready.
+ * D17, and their vectors from the embedding model set now, §4.4 of lorebook-multi-vector.md), and its keys and
+ * descriptions by uid; and each such book's count of selected entries left out for not being ready.
  * @param {object} settings - VectFox settings
- * @returns {Promise<{books: Array<{bookName: string, entries: object[], keysByUid: Record<string, string[]>}>,
- *   unreadyBooks: Array<{bookName: string, count: number}>}>}
+ * @returns {Promise<{books: Array<{bookName: string, entries: object[], keysByUid: Record<string, string[]>,
+ *   descriptionsByUid: Record<string, string>}>, unreadyBooks: Array<{bookName: string, count: number}>}>}
  * @throws {Error} When the keys or vectors cannot be read
  */
 async function booksTakingPart(settings) {
@@ -118,7 +118,7 @@ async function booksTakingPart(settings) {
             log.verbose(`LoreBase: ${unready} selected entries of lorebook "${book.bookName}" have no keys or vectors yet, so they send nothing`);
             unreadyBooks.push({ bookName: book.bookName, count: unready });
         }
-        if (entries.length) ready.push({ ...book, entries, keysByUid });
+        if (entries.length) ready.push({ ...book, entries, keysByUid, descriptionsByUid: storedDescriptionsOf(book.bookName) });
     }
     return { books: ready, unreadyBooks };
 }

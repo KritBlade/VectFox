@@ -256,8 +256,9 @@ const secondsSince = startedAt => (performance.now() - startedAt) / 1000;
  * (withinLoreBudget). A failed pick leaves every selected entry out (D14).
  * @param {object} turn
  * @param {string} turn.scene - From sceneText
- * @param {Array<{bookName: string, entries: object[], keysByUid?: Record<string, string[]>}>} turn.books - The books
- *   taking part, in book order, each with the entries LoreBase decides in it (decidedEntries) and their keys
+ * @param {Array<{bookName: string, entries: object[], keysByUid?: Record<string, string[]>,
+ *   descriptionsByUid?: Record<string, string>}>} turn.books - The books taking part, in book order, each with the
+ *   entries LoreBase decides in it (decidedEntries), and their keys and descriptions
  * @param {(messages: Array<{role: string, content: string}>, request: {maxTokens: number, reasoningEffort: string,
  *   identKeys: string[]}) => Promise<unknown[]>} turn.ask - Sends one call and returns its answer's entries, as
  *   parseJsonArrayFromLlm reads them; throws when the call fails

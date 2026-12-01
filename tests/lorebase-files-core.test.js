@@ -1,7 +1,8 @@
 /**
  * LoreBase's files, the pure part (src/features/lorebase/lorebase-files-core.js, §3.3 of InternalProject/Vectfox/plans/
  * executed/vectfox-multi-collection-per-chat.md): a book's keys file, each title from SillyTavern's book or the one stored with
- * its keys, an entry with neither left out; a keys file's import matching by number and title together, selected or not;
+ * its keys, an entry with neither left out, and each description stored; a keys file's import matching by number and
+ * title together, selected or not, its descriptions kept;
  * a tenant's vectors file of one embedding model; a vectors file's import matching each point's hash, made again, to a
  * part of an entry selected or not, counting the unselected entries' parts, and embedding a selected entry's again when
  * the file's model is not the one set now; a damaged or another kind's file; the Database Browser's words for each; and
@@ -65,6 +66,22 @@ describe('a keys file', () => {
             writes: [{ uid: '0', title: 'Lighthouse', keys: ['beacon'] }, { uid: '3', title: 'Pier', keys: [] }],
             replaceCount: 1, unmatchedCount: 2, damagedCount: 4,
         });
+    });
+
+    it('holds each entry\'s description when it has one, and imports it, a file\'s entry with a description Similharity would not store counted damaged', () => {
+        const exported = files.keysFileOf({
+            book: BOOK, header: HEADER, keys: { 0: ['lamp'], 3: ['pier'] }, titles: {}, descriptions: { 0: 'The lighthouse; use at night.' }, entries: [lighthouse, pier],
+        });
+        expect(exported.file.entries).toEqual([
+            { uid: '0', title: 'Lighthouse', keys: ['lamp'], description: 'The lighthouse; use at night.' },
+            { uid: '3', title: 'Pier', keys: ['pier'] },
+        ]);
+
+        const plan = files.planKeysImport({ ...exported.file, entries: [
+            ...exported.file.entries, { uid: '4', title: 'entry 4', keys: ['bell'], description: 'x'.repeat(2001) },
+        ] }, { entries: [lighthouse, pier, bell], storedKeys: {} });
+        expect(plan.writes).toEqual(exported.file.entries);
+        expect(plan.damagedCount).toBe(1);
     });
 
     it('refuses a file that is not a keys file', () => {

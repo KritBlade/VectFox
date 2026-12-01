@@ -139,6 +139,9 @@ vi.mock('../src/features/lorebase/lorebase-keys.js', () => ({
             .filter(entry => !host.unkeyedUids.has(`${bookName}/${entry.uid}`))
             .map(entry => [String(entry.uid), [`keys of ${entry.comment}`]]))]));
     }),
+    storedDescriptionsOf: bookName => Object.fromEntries(Object.values(host.books[bookName]?.entries ?? {})
+        .filter(entry => !host.unkeyedUids.has(`${bookName}/${entry.uid}`))
+        .map(entry => [String(entry.uid), `description of ${entry.comment}`])),
 }));
 
 const { eventSource } = await import('../src/sillytavern/events.js');
@@ -411,7 +414,7 @@ describe('the books taking part (D11)', () => {
         postChatCompletion.mockResolvedValue(pickOf());
         await prepareLoreForReply('normal', settings);
 
-        expect(pickTable(0)).toBe('1. Tidewardens (keys of Tidewardens)\n2. Lamp Rules (keys of Lamp Rules)');
+        expect(pickTable(0)).toBe('1. Tidewardens (keys of Tidewardens) — description of Tidewardens\n2. Lamp Rules (keys of Lamp Rules) — description of Lamp Rules');
         expect(loadWorldInfo.mock.calls.map(([name]) => name)).toEqual(['Harbor Atlas', 'Keeper Notes']);
     });
 
@@ -424,7 +427,7 @@ describe('the books taking part (D11)', () => {
         postChatCompletion.mockResolvedValue(pickOf());
         await prepareLoreForReply('normal', settings);
 
-        expect(pickTable(0)).toBe('1. Tidewardens (keys of Tidewardens)');
+        expect(pickTable(0)).toBe('1. Tidewardens (keys of Tidewardens) — description of Tidewardens');
         expect(loadWorldInfo.mock.calls.map(([name]) => name)).toEqual(['Harbor Atlas']);
     });
 
@@ -433,7 +436,7 @@ describe('the books taking part (D11)', () => {
         postChatCompletion.mockResolvedValue(pickOf());
         await prepareLoreForReply('normal', settings);
 
-        expect(pickTable(0)).toBe('1. Tidewardens (keys of Tidewardens)');
+        expect(pickTable(0)).toBe('1. Tidewardens (keys of Tidewardens) — description of Tidewardens');
     });
 
     it('leaves out a selected entry with keys but no vectors from the embedding model set now (§4.4)', async () => {
@@ -441,7 +444,7 @@ describe('the books taking part (D11)', () => {
         postChatCompletion.mockResolvedValue(pickOf());
         await prepareLoreForReply('normal', settings);
 
-        expect(pickTable(0)).toBe('1. Lighthouse of Vell (keys of Lighthouse of Vell)');
+        expect(pickTable(0)).toBe('1. Lighthouse of Vell (keys of Lighthouse of Vell) — description of Lighthouse of Vell');
     });
 
     it('runs no pick when no selected entry is ready', async () => {
@@ -728,6 +731,7 @@ describe('the tester (§5.10)', () => {
         expect(books).toEqual([{
             bookName: 'Harbor Atlas', entries: [LIGHTHOUSE, TIDEWARDENS],
             keysByUid: { 0: ['keys of Lighthouse of Vell'], 1: ['keys of Tidewardens'] },
+            descriptionsByUid: { 0: 'description of Lighthouse of Vell', 1: 'description of Tidewardens' },
         }]);
         expect([type, accuracy]).toEqual(['swipe', 'high']);
         expect(seconds).toBeGreaterThanOrEqual(0);

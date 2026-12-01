@@ -363,17 +363,20 @@ export function seenEntriesOf(book) {
 /**
  * The footer: how many entries LoreBase decides in the selection; of them, how many a reply sends now, the ready ones,
  * which the pick reads from this book while the selection is in use; and about how many tokens their lines, each a
- * title and its keys, add to the table of contents of every pick.
+ * title, its keys and its description, add to the table of contents of every pick.
  * @param {{entries?: object}|null} book
  * @param {{selectedEntries: string[]}|null} selection
- * @param {{keysOf?: (uid: string) => string[], isReady?: (entry: object) => boolean}} [readers] - keysOf: an entry's keys,
- *   none when not written; isReady: whether it is ready (isEntryReady in lorebase-readiness.js), none by default
+ * @param {{keysOf?: (uid: string) => string[], descriptionOf?: (uid: string) => string, isReady?: (entry: object) => boolean}} [readers] -
+ *   keysOf: an entry's keys, none when not written; descriptionOf: its description, empty when it has none; isReady:
+ *   whether it is ready (isEntryReady in lorebase-readiness.js), none by default
  * @returns {{decidedCount: number, entryCount: number, titleTokens: number}}
  */
-export function selectionFooter(book, selection, { keysOf = () => [], isReady = () => false } = {}) {
+export function selectionFooter(book, selection, { keysOf = () => [], descriptionOf = () => '', isReady = () => false } = {}) {
     const decided = decidedEntries(book, selection);
     const entries = decided.filter(isReady);
-    const titleTokens = entries.reduce((total, entry, index) => total
-        + estimatedTokens(`${index + 1}. ${contentsLine({ title: entryTitle(entry), keys: keysOf(String(entry.uid)) })}`), 0);
+    const titleTokens = entries.reduce((total, entry, index) => {
+        const uid = String(entry.uid);
+        return total + estimatedTokens(`${index + 1}. ${contentsLine({ title: entryTitle(entry), keys: keysOf(uid), description: descriptionOf(uid) })}`);
+    }, 0);
     return { decidedCount: decided.length, entryCount: entries.length, titleTokens };
 }

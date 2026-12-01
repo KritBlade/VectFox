@@ -1,15 +1,17 @@
 /**
  * LoreBase's keys (src/features/lorebase/lorebase-keys.js, plan D15 and D17 of InternalProject/Vectfox/plans/
  * executed/lorebook-semantic-overhaul-passage-index.md): written for entries that have none, or for every one given on
- * Regenerate keys, at most 6 calls at once, an unreadable answer asked again up to 3 asks; each written entry's keys go to
- * Similharity's key route, a failed one is marked and named in a toast; and nothing is written off Qdrant or without
- * LoreBase's model; one entry's keys are regenerated to read, or stored as the user edited them; every write names the
- * entry's title, which a read gives back; a keys file's keys are stored with no LLM call; one book's keys are deleted
- * alone; the keys of the entries a book no longer holds are deleted, so a new entry SillyTavern gives a deleted one's
- * uid gets keys of its own; a change of where a book's keys stand notes the book as changed (§6 of
- * InternalProject/Vectfox/plans/executed/public-api-writes.md); and every call makes Similharity's Qdrant ready first. The progress panel's runs and Delete all are LoreBase's
- * storage module's (tests/lorebase-storage.test.js). Similharity's routes are a fetch stand-in holding the keys and
- * titles in memory.
+ * Regenerate keys, at most 6 calls at once, an unreadable answer asked again up to 3 asks; each written entry's keys and
+ * description go to Similharity's key route, a failed one is marked and named in a toast; and nothing is written off
+ * Qdrant or without LoreBase's model; one entry's keys and description are regenerated to read, or stored as the user
+ * edited them; every write names the entry's title and sends its description, the one stored when none is given, as a
+ * write replaces the whole record, and a read gives both back; a keys file's keys are stored with no LLM call; one
+ * book's keys are deleted alone; the keys of the entries a book no longer holds are deleted, so a new entry SillyTavern
+ * gives a deleted one's uid gets keys of its own; a change of where a book's keys stand notes the book as changed (§6 of
+ * InternalProject/Vectfox/plans/executed/public-api-writes.md); and every call makes Similharity's Qdrant ready first.
+ * The progress panel's runs and Delete all are LoreBase's storage module's (tests/lorebase-storage.test.js).
+ * Similharity's routes are a fetch stand-in holding the keys, titles and descriptions in memory, each write replacing an
+ * entry's whole record as Qdrant's does.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -40,21 +42,25 @@ const QDRANT = { vector_backend: 'qdrant' };
 
 let stored;
 let storedTitles;
+let storedDescriptions;
 let routeCalls;
 let keysModule;
 
-function answerWith(keys) {
-    return [{ keys }];
+function answerWith(keys, description = 'A place by the harbor; use when the scene is there.') {
+    return [{ keys, description }];
 }
 
 // An answer parseJsonArrayFromLlm reads with no list of keys in it.
 const UNREADABLE = [{ names: [] }];
+// What the stand-in model answers for an entry: keys and a description named by the entry's first word.
+const firstWordOf = messages => messages[1].content.split('\n')[2].split(' ')[0];
 
 beforeEach(async () => {
     vi.resetModules();
     globalThis.toastr = { warning: vi.fn() };
     stored = {};
     storedTitles = {};
+    storedDescriptions = {};
     routeCalls = [];
     host.order = [];
     host.books = {};
@@ -66,42 +72,55 @@ beforeEach(async () => {
         host.order.push(url);
         if (url.endsWith('/read')) {
             const of = all => Object.fromEntries(request.books.map(book => [book, { ...(all[book] ?? {}) }]));
-            return { ok: true, json: async () => ({ books: of(stored), titles: of(storedTitles) }) };
+            return { ok: true, json: async () => ({ books: of(stored), titles: of(storedTitles), descriptions: of(storedDescriptions) }) };
         }
         if (url.endsWith('/delete') && request.uids) {
             const book = stored[request.books[0]] ?? {};
             const deleted = request.uids.filter(uid => Object.hasOwn(book, uid)).length;
-            for (const uid of request.uids) delete book[uid];
+            for (const uid of request.uids) {
+                delete book[uid];
+                delete storedDescriptions[request.books[0]]?.[uid];
+            }
             return { ok: true, json: async () => ({ deleted }) };
         }
         if (url.endsWith('/delete')) {
             const books = request.books ?? Object.keys(stored);
             const deleted = books.reduce((count, book) => count + Object.keys(stored[book] ?? {}).length, 0);
-            for (const book of books) delete stored[book];
+            for (const book of books) {
+                delete stored[book];
+                delete storedDescriptions[book];
+            }
             return { ok: true, json: async () => ({ deleted }) };
         }
-        for (const { uid, keys, title } of request.entries) {
+        for (const { uid, keys, title, description } of request.entries) {
             (stored[request.book] ??= {})[uid] = keys;
             if (title !== undefined) (storedTitles[request.book] ??= {})[uid] = title;
+            else delete storedTitles[request.book]?.[uid];
+            if (description !== undefined) (storedDescriptions[request.book] ??= {})[uid] = description;
+            else delete storedDescriptions[request.book]?.[uid];
         }
         return { ok: true, json: async () => ({ written: request.entries.length }) };
     });
     host.connection = { ok: true };
-    host.ask = vi.fn(async messages => answerWith([`keys from ${messages[1].content.split('\n')[2].split(' ')[0]}`]));
+    host.ask = vi.fn(async messages => answerWith([`keys from ${firstWordOf(messages)}`], `description of ${firstWordOf(messages)}`));
     keysModule = await import('../src/features/lorebase/lorebase-keys.js');
 });
 
 describe('writing keys', () => {
-    it('reads what Qdrant holds first, writes only the entries with none, and marks them ready', async () => {
+    it('reads what Qdrant holds first, writes only the entries with none, each with its description, and marks them ready', async () => {
         stored[BOOK] = { 0: ['old keys'] };
+        storedDescriptions[BOOK] = { 0: 'old description' };
         const result = await keysModule.writeKeys(BOOK, [entry(0, 'Lighthouse'), entry(1, 'Tidewardens')], QDRANT);
 
         expect(result).toEqual({ written: 1, failed: 0, stopped: 0 });
         expect(host.ask).toHaveBeenCalledTimes(1);
         expect(routeCalls.map(call => call.url)).toEqual(['/api/plugins/similharity/lorebase/keys/read', '/api/plugins/similharity/lorebase/keys/write']);
-        expect(routeCalls[1].request).toEqual({ book: BOOK, entries: [{ uid: '1', keys: ['keys from Tidewardens'], title: 'Tidewardens' }] });
+        expect(routeCalls[1].request).toEqual({
+            book: BOOK, entries: [{ uid: '1', keys: ['keys from Tidewardens'], title: 'Tidewardens', description: 'description of Tidewardens' }],
+        });
         expect(keysModule.keyStateOf(BOOK, '0')).toEqual({ status: 'ready', keys: ['old keys'] });
         expect(keysModule.keyStateOf(BOOK, '1')).toEqual({ status: 'ready', keys: ['keys from Tidewardens'] });
+        expect(keysModule.storedDescriptionsOf(BOOK)).toEqual({ 0: 'old description', 1: 'description of Tidewardens' });
     });
 
     it('asks with the keys request: room for the answer and thinking, the model\'s own effort, keys marking the record', async () => {
@@ -116,6 +135,7 @@ describe('writing keys', () => {
 
         expect(result).toEqual({ written: 2, failed: 0, stopped: 0 });
         expect(stored[BOOK]).toEqual({ 0: ['keys from Lighthouse'], 1: ['keys from Tidewardens'] });
+        expect(storedDescriptions[BOOK]).toEqual({ 0: 'description of Lighthouse', 1: 'description of Tidewardens' });
     });
 
     it('asks an unreadable answer again, up to 3 asks, then marks the entry failed and names it in a toast', async () => {
@@ -124,9 +144,16 @@ describe('writing keys', () => {
 
         expect(result).toEqual({ written: 0, failed: 1, stopped: 0 });
         expect(host.ask).toHaveBeenCalledTimes(3);
-        expect(keysModule.keyStateOf(BOOK, '4')).toEqual({ status: 'failed', detail: 'its answer held no list of keys' });
+        expect(keysModule.keyStateOf(BOOK, '4')).toEqual({ status: 'failed', detail: 'its answer did not hold a list of keys and a description' });
         expect(globalThis.toastr.warning.mock.calls[0][0]).toContain('could not write the keys of "Drowned Bell" in lorebook "Harbor Atlas"');
         expect(globalThis.toastr.warning.mock.calls[0][0]).toContain('Regenerate keys');
+    });
+
+    it('asks again an answer whose keys come with no description, and writes once an ask gives both', async () => {
+        host.ask = vi.fn().mockResolvedValueOnce([{ keys: ['bell'] }]).mockResolvedValue(answerWith(['bell'], 'The drowned bell; use when it rings.'));
+        expect(await keysModule.writeKeys(BOOK, [entry(4, 'Drowned Bell')], QDRANT)).toEqual({ written: 1, failed: 0, stopped: 0 });
+        expect(host.ask).toHaveBeenCalledTimes(2);
+        expect(storedDescriptions[BOOK]).toEqual({ 4: 'The drowned bell; use when it rings.' });
     });
 
     it('keeps an answer of no keys at once, as an empty list, with no second ask and no toast', async () => {
@@ -198,8 +225,8 @@ describe('writing keys', () => {
 });
 
 describe("editing one entry's keys", () => {
-    it("regenerates an entry's keys from the model and stores nothing", async () => {
-        expect(await keysModule.regenerateKeys(entry(2, 'Tide clock'), QDRANT)).toEqual(['keys from Tide']);
+    it("regenerates an entry's keys and description from the model and stores nothing", async () => {
+        expect(await keysModule.regenerateKeys(entry(2, 'Tide clock'), QDRANT)).toEqual({ keys: ['keys from Tide'], description: 'description of Tide' });
         expect(globalThis.fetch).not.toHaveBeenCalled();
         expect(keysModule.keyStateOf(BOOK, '2')).toEqual({ status: 'missing' });
     });
@@ -220,14 +247,40 @@ describe("editing one entry's keys", () => {
         const { noteLoreBookChanged } = await import('../src/features/lorebase/lorebase-book-changes.js');
         vi.mocked(noteLoreBookChanged).mockClear();
 
-        await keysModule.saveEditedKeys(BOOK, entry(4, 'Drowned Bell'), ['drowned bell', 'bell tower']);
+        await keysModule.saveEditedKeys(BOOK, entry(4, 'Drowned Bell'), ['drowned bell', 'bell tower'], 'The drowned bell; use when it rings.');
         expect(noteLoreBookChanged.mock.calls).toEqual([[BOOK]]);
         expect(routeCalls.at(-1)).toEqual({
             url: '/api/plugins/similharity/lorebase/keys/write',
-            request: { book: BOOK, entries: [{ uid: '4', keys: ['drowned bell', 'bell tower'], title: 'Drowned Bell' }] },
+            request: { book: BOOK, entries: [{ uid: '4', keys: ['drowned bell', 'bell tower'], title: 'Drowned Bell', description: 'The drowned bell; use when it rings.' }] },
         });
         expect(stored[BOOK]['4']).toEqual(['drowned bell', 'bell tower']);
         expect(seen).toEqual([{ status: 'ready', keys: ['drowned bell', 'bell tower'] }]);
+        expect(keysModule.storedDescriptionsOf(BOOK)).toEqual({ 4: 'The drowned bell; use when it rings.' });
+    });
+
+    it('keeps the stored description when edited keys come with none, reading the book first when this session has not', async () => {
+        stored[BOOK] = { 0: ['old keys'] };
+        storedDescriptions[BOOK] = { 0: 'The lighthouse; use at night.' };
+        await keysModule.saveEditedKeys(BOOK, entry(0, 'Lighthouse'), ['lighthouse', 'lamp']);
+        expect(routeCalls.map(call => call.url)).toEqual(['/api/plugins/similharity/lorebase/keys/read', '/api/plugins/similharity/lorebase/keys/write']);
+        expect(routeCalls.at(-1).request.entries).toEqual([{ uid: '0', keys: ['lighthouse', 'lamp'], title: 'Lighthouse', description: 'The lighthouse; use at night.' }]);
+
+        await keysModule.saveEditedKeys(BOOK, entry(0, 'Lighthouse'), ['lighthouse']);
+        expect(routeCalls.map(call => call.url).filter(url => url.endsWith('/read'))).toHaveLength(1);
+        expect(storedDescriptions[BOOK]).toEqual({ 0: 'The lighthouse; use at night.' });
+    });
+
+    it('stores an empty description as the user left it, and sends none for an entry stored with none', async () => {
+        stored[BOOK] = { 0: ['old keys'], 1: ['tide'] };
+        storedDescriptions[BOOK] = { 0: 'The lighthouse; use at night.' };
+        await keysModule.readBookKeys([BOOK]);
+        await keysModule.saveEditedKeys(BOOK, entry(0, 'Lighthouse'), ['lighthouse'], '');
+        await keysModule.saveEditedKeys(BOOK, entry(1, 'Tidewardens'), ['tidewardens']);
+        expect(routeCalls.filter(call => call.url.endsWith('/write')).map(call => call.request.entries[0])).toEqual([
+            { uid: '0', keys: ['lighthouse'], title: 'Lighthouse', description: '' },
+            { uid: '1', keys: ['tidewardens'], title: 'Tidewardens' },
+        ]);
+        expect(keysModule.storedDescriptionsOf(BOOK)).toEqual({ 0: '' });
     });
 
     it('throws what Similharity answered when the edited keys cannot be stored, and keeps the old keys', async () => {
@@ -252,37 +305,49 @@ describe('titles, a keys file, and one book', () => {
         expect(globalThis.fetch).not.toHaveBeenCalled();
     });
 
-    it('reads a book\'s keys with the title stored beside each, and keeps the keys for the selection screen', async () => {
+    it('reads a book\'s keys with the title and the description stored beside each, and keeps them for the selection screen', async () => {
         stored[BOOK] = { 0: ['lighthouse'], 1: ['tidewardens'] };
         storedTitles[BOOK] = { 0: 'Lighthouse' };
-        expect(await keysModule.readBookKeysWithTitles(BOOK)).toEqual({ keys: { 0: ['lighthouse'], 1: ['tidewardens'] }, titles: { 0: 'Lighthouse' } });
+        storedDescriptions[BOOK] = { 1: 'The tide guard; use when they patrol.' };
+        expect(await keysModule.readBookKeyRecords(BOOK)).toEqual({
+            keys: { 0: ['lighthouse'], 1: ['tidewardens'] }, titles: { 0: 'Lighthouse' }, descriptions: { 1: 'The tide guard; use when they patrol.' },
+        });
         expect(keysModule.keyStateOf(BOOK, '1')).toEqual({ status: 'ready', keys: ['tidewardens'] });
+        expect(keysModule.storedDescriptionsOf(BOOK)).toEqual({ 1: 'The tide guard; use when they patrol.' });
     });
 
-    it('stores a keys file\'s keys with their titles, with no LLM call, and tells the listeners once', async () => {
+    it('stores a keys file\'s keys with their titles and descriptions, keeping the stored description of an entry the file gives none, with no LLM call, and tells the listeners once', async () => {
+        stored[BOOK] = { 3: ['clock'] };
+        storedDescriptions[BOOK] = { 3: 'The tide clock; use for the hour of the tide.' };
+        await keysModule.readBookKeys([BOOK]);
         const seen = [];
         keysModule.onKeyStateChange(bookName => seen.push(bookName));
         const written = await keysModule.writeImportedKeys(BOOK, [
-            { uid: '0', title: 'Lighthouse', keys: ['lighthouse'] },
+            { uid: '0', title: 'Lighthouse', keys: ['lighthouse'], description: 'The lighthouse; use at night.' },
             { uid: '3', title: 'Tide clock', keys: [] },
+            { uid: '5', title: 'Buoy', keys: ['buoy'] },
         ]);
-        expect(written).toBe(2);
+        expect(written).toBe(3);
         expect(host.ask).not.toHaveBeenCalled();
         expect(routeCalls.at(-1).request).toEqual({ book: BOOK, entries: [
-            { uid: '0', title: 'Lighthouse', keys: ['lighthouse'] },
-            { uid: '3', title: 'Tide clock', keys: [] },
+            { uid: '0', title: 'Lighthouse', keys: ['lighthouse'], description: 'The lighthouse; use at night.' },
+            { uid: '3', title: 'Tide clock', keys: [], description: 'The tide clock; use for the hour of the tide.' },
+            { uid: '5', title: 'Buoy', keys: ['buoy'] },
         ] });
         expect(keysModule.keyStateOf(BOOK, '3')).toEqual({ status: 'ready', keys: [] });
         expect(seen).toEqual([BOOK]);
     });
 
-    it('deletes one book\'s keys alone, forgets them, and keeps another book\'s', async () => {
+    it('deletes one book\'s keys alone, forgets them and their descriptions, and keeps another book\'s', async () => {
         stored = { [BOOK]: { 0: ['lighthouse'] }, 'Desert Atlas': { 5: ['dunes'] } };
+        storedDescriptions = { [BOOK]: { 0: 'The lighthouse.' }, 'Desert Atlas': { 5: 'The dunes.' } };
         await keysModule.readBookKeys([BOOK, 'Desert Atlas']);
         expect(await keysModule.deleteBookKeys([BOOK])).toBe(1);
         expect(routeCalls.at(-1)).toEqual({ url: '/api/plugins/similharity/lorebase/keys/delete', request: { books: [BOOK] } });
         expect(keysModule.keyStateOf(BOOK, '0')).toEqual({ status: 'missing' });
+        expect(keysModule.storedDescriptionsOf(BOOK)).toEqual({});
         expect(keysModule.keyStateOf('Desert Atlas', '5')).toEqual({ status: 'ready', keys: ['dunes'] });
+        expect(keysModule.storedDescriptionsOf('Desert Atlas')).toEqual({ 5: 'The dunes.' });
         expect(stored).toEqual({ 'Desert Atlas': { 5: ['dunes'] } });
     });
 

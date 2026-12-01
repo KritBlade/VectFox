@@ -1,49 +1,82 @@
 /**
  * LoreBase's pick (plan §5.6 and D6 of InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md)
- * asks GPT-6 Luna the route trials' prompt word for word, and reads its answer as the trials did. The fixture holds
- * made-up inputs and the prompts route_trials.py and segment_trials.py themselves render from them; InternalProject/
- * Vectfox/tools/lorebase-benchmark/export_trial_prompts.py writes it.
+ * asks GPT-6 Luna the route trials' prompt word for word with T49's two changes (InternalProject/Vectfox/plans/
+ * lorebase-vector-test.md): its instructions ask for the characters in the scene too, and each table line ends in its
+ * entry's description as T48's withDescriptions arm wrote it; and it reads the answer as the trials did. The fixture
+ * holds made-up inputs and the prompts route_trials.py and segment_trials.py themselves render from them;
+ * InternalProject/Vectfox/tools/lorebase-benchmark/export_trial_prompts.py writes it.
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-    PICK_LIMIT_DEFAULT, PICK_LIMIT_MAX, PICK_LIMIT_MIN, pickLimitOf, pickMessages, readPicks, tableOfContents,
+    PICK_LIMIT_DEFAULT, PICK_LIMIT_MAX, PICK_LIMIT_MIN, contentsLine, pickLimitOf, pickMessages, readPicks, tableOfContents,
 } from '../src/features/lorebase/lorebase-pick-core.js';
 import { sceneText } from '../src/features/lorebase/lorebase-scene-core.js';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/lorebase-trial-prompts.json', import.meta.url), 'utf8'));
 
-describe("the trials' prompts, word for word", () => {
+// T49's line, put where its runs put it (sceneCastLine in high_accuracy_runs_in_tab.js): before the trials' last sentence.
+const T49_INSTRUCTIONS = prompt => {
+    expect(prompt.split('Pick none when it needs none.')).toHaveLength(2);
+    return prompt.replace('Pick none when it needs none.', 'Also pick the characters in the scene now. Pick none when it needs none.');
+};
+
+describe("the trials' prompts, word for word, with T49's changes", () => {
     const scene = sceneText(fixture.messages);
     const contents = tableOfContents([{ bookName: fixture.bookName, entries: fixture.entries }]);
+    const keysByUid = fixture.madeUpKeys;
 
     it("asks the pick what T28's luna_keys_table_in_system asked: toc_focus with the table of contents at the end of the system prompt", () => {
         expect(pickMessages(scene, contents, PICK_LIMIT_DEFAULT)).toEqual([
             { role: 'system', content: fixture.pick.system },
-            { role: 'user', content: fixture.pick.prompt },
+            { role: 'user', content: T49_INSTRUCTIONS(fixture.pick.prompt) },
         ]);
     });
 
     it("asks the pick with each entry's keys after its title as T20's luna_keys arm asked (segment_trials.py)", () => {
-        const keysByUid = fixture.madeUpKeys;
         const keyed = tableOfContents([{ bookName: fixture.bookName, entries: fixture.entries, keysByUid }]);
         expect(pickMessages(scene, keyed, PICK_LIMIT_DEFAULT)).toEqual([
             { role: 'system', content: fixture.keyedPick.system },
-            { role: 'user', content: fixture.keyedPick.prompt },
+            { role: 'user', content: T49_INSTRUCTIONS(fixture.keyedPick.prompt) },
+        ]);
+    });
+
+    it("ends each table line with its entry's description after a dash, as T48's withDescriptions arm wrote it, and a line with none as T20's", () => {
+        const [first, second] = fixture.entries;
+        const descriptionsByUid = { [first.uid]: 'The keeper of the harbor lighthouse; use when he speaks or the lamp matters.', [second.uid]: '' };
+        const described = tableOfContents([{ bookName: fixture.bookName, entries: fixture.entries, keysByUid, descriptionsByUid }]);
+        const system = fixture.keyedPick.system.split('\n');
+        const firstLine = system.findIndex(line => line.startsWith('1. '));
+        system[firstLine] = `${system[firstLine]} — ${descriptionsByUid[first.uid]}`;
+        expect(pickMessages(scene, described, PICK_LIMIT_DEFAULT)).toEqual([
+            { role: 'system', content: system.join('\n') },
+            { role: 'user', content: T49_INSTRUCTIONS(fixture.keyedPick.prompt) },
         ]);
     });
 });
 
 describe('the table of contents', () => {
-    it('numbers the selected entries across books in book order, each by its title with its keys', () => {
+    it('numbers the selected entries across books in book order, each by its title with its keys and its description', () => {
         expect(tableOfContents([
-            { bookName: 'Harbor Lore', entries: [{ uid: 4, comment: '[Harbor] Keeper Orrin' }, { uid: 9, comment: 'Ferry Tolls' }], keysByUid: { 4: ['Orrin', 'lighthouse'] } },
+            {
+                bookName: 'Harbor Lore',
+                entries: [{ uid: 4, comment: '[Harbor] Keeper Orrin' }, { uid: 9, comment: 'Ferry Tolls' }],
+                keysByUid: { 4: ['Orrin', 'lighthouse'] },
+                descriptionsByUid: { 4: 'The lighthouse keeper; use when he speaks.' },
+            },
             { bookName: 'Hill Lore', entries: [{ uid: 0, comment: 'Places: Windmill Hill' }] },
         ])).toEqual([
-            { number: 1, bookName: 'Harbor Lore', uid: 4, title: 'Keeper Orrin', keys: ['Orrin', 'lighthouse'] },
-            { number: 2, bookName: 'Harbor Lore', uid: 9, title: 'Ferry Tolls', keys: [] },
-            { number: 3, bookName: 'Hill Lore', uid: 0, title: 'Windmill Hill', keys: [] },
+            { number: 1, bookName: 'Harbor Lore', uid: 4, title: 'Keeper Orrin', keys: ['Orrin', 'lighthouse'], description: 'The lighthouse keeper; use when he speaks.' },
+            { number: 2, bookName: 'Harbor Lore', uid: 9, title: 'Ferry Tolls', keys: [], description: '' },
+            { number: 3, bookName: 'Hill Lore', uid: 0, title: 'Windmill Hill', keys: [], description: '' },
         ]);
+    });
+
+    it('writes a line as its title, its keys in brackets when it has any, then its description after a dash when it has one', () => {
+        expect(contentsLine({ title: 'Keeper Orrin', keys: ['Orrin', 'lighthouse'], description: 'The keeper.' })).toBe('Keeper Orrin (Orrin, lighthouse) — The keeper.');
+        expect(contentsLine({ title: 'Keeper Orrin', keys: [], description: 'The keeper.' })).toBe('Keeper Orrin — The keeper.');
+        expect(contentsLine({ title: 'Keeper Orrin', keys: ['Orrin'] })).toBe('Keeper Orrin (Orrin)');
+        expect(contentsLine({ title: 'Keeper Orrin' })).toBe('Keeper Orrin');
     });
 });
 
@@ -55,7 +88,7 @@ describe('reading the pick', () => {
         const { picks, unreadItemCount } = readPicks(items, contents, PICK_LIMIT_DEFAULT);
         expect(picks.map(pick => pick.number)).toEqual([9, 3, 1, 2, 4, 5]);
         expect(picks[0]).toEqual({
-            number: 9, bookName: 'Harbor Lore', uid: 8, title: 'Entry 8', keys: [], basis: 'named in the chat', why: 'The user asks.', needs: 'who', certain: true,
+            number: 9, bookName: 'Harbor Lore', uid: 8, title: 'Entry 8', keys: [], description: '', basis: 'named in the chat', why: 'The user asks.', needs: 'who', certain: true,
         });
         expect(picks[1].certain).toBe(false);
         expect(unreadItemCount).toBe(0);
@@ -63,7 +96,7 @@ describe('reading the pick', () => {
 
     it('counts the items that name no entry of the table, which the trials skipped', () => {
         const { picks, unreadItemCount } = readPicks([{ number: 0 }, { number: 10 }, { number: '2' }, { number: 2.5 }, { why: 'no number' }, null, { number: 2 }], contents, PICK_LIMIT_DEFAULT);
-        expect(picks).toEqual([{ number: 2, bookName: 'Harbor Lore', uid: 1, title: 'Entry 1', keys: [], basis: '', why: '', needs: '', certain: null }]);
+        expect(picks).toEqual([{ number: 2, bookName: 'Harbor Lore', uid: 1, title: 'Entry 1', keys: [], description: '', basis: '', why: '', needs: '', certain: null }]);
         expect(unreadItemCount).toBe(6);
     });
 

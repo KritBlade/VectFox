@@ -34,7 +34,7 @@ import { keyRunLockPlace, lockKeyedBooks } from './lorebase-chat-books.js';
 import { keysFileOf, planKeysImport, planVectorsImport, vectorsFileOf } from './lorebase-files-core.js';
 import { keysWithName } from './lorebase-keys-core.js';
 import {
-    deleteAllKeys, deleteBookKeys, hasStoredKeys, isWritingKeys, keyStateOf, readBookKeys, readBookKeysWithTitles, saveEditedKeys, stopKeyRun,
+    deleteAllKeys, deleteBookKeys, hasStoredKeys, isWritingKeys, keyStateOf, readBookKeyRecords, readBookKeys, saveEditedKeys, stopKeyRun,
     writeImportedKeys, writeKeys,
 } from './lorebase-keys.js';
 import { isEntryReady } from './lorebase-readiness.js';
@@ -535,9 +535,9 @@ export function loreBaseImportRow(kind, bookName, rows, settings) {
 }
 
 /**
- * A row's file (§3.3), with how much it holds and how much it left out: a book's keys, each entry's title from
- * SillyTavern's book or the one stored with its keys, or one tenant's points with their vectors, from whichever
- * collection holds them. Reads only.
+ * A row's file (§3.3), with how much it holds and how much it left out: a book's keys and descriptions, each entry's
+ * title from SillyTavern's book or the one stored with its keys, or one tenant's points with their vectors, from
+ * whichever collection holds them. Reads only.
  * @param {object} row - From loreBaseStorageRows
  * @param {object} settings - VectFox settings
  * @returns {Promise<{file: object, count: number, leftOutCount: number}>}
@@ -545,9 +545,9 @@ export function loreBaseImportRow(kind, bookName, rows, settings) {
  */
 export async function exportStored(row, settings) {
     if (row.kind === KEYS) {
-        const { keys, titles } = await readBookKeysWithTitles(row.book);
+        const { keys, titles, descriptions } = await readBookKeyRecords(row.book);
         const entries = row.isInSillyTavern ? await loadBookEntries(row.book) : [];
-        return keysFileOf({ book: row.book, header: exportFileHeader(), keys, titles, entries });
+        return keysFileOf({ book: row.book, header: exportFileHeader(), keys, titles, descriptions, entries });
     }
     const points = row.tenant ? await readTenantPoints(row.tenant, row.collection, settings) : [];
     return vectorsFileOf({ book: row.book, header: exportFileHeader(), points });

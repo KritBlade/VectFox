@@ -126,7 +126,7 @@ let keysModule;
 let kinds;
 
 function answerWith(keys) {
-    return [{ keys }];
+    return [{ keys, description: 'A place by the harbor; use when the scene is there.' }];
 }
 
 // An answer parseJsonArrayFromLlm reads with no list of keys in it.
@@ -290,7 +290,7 @@ describe("each book's keys and vectors, counted", () => {
         host.ask = vi.fn(async messages => (messages[1].content.includes('Dunes') ? UNREADABLE : answerWith(['tidewardens'])));
         await storage.writeMissing(QDRANT, [kinds.KEYS]);
         expect((await storage.storedCountsOfBooks(shownBooks('Desert Atlas'), QDRANT)).get('Desert Atlas'))
-            .toMatchObject({ keyCount: 0, readyCount: 0, failedCount: 1, firstFailure: 'its answer held no list of keys' });
+            .toMatchObject({ keyCount: 0, readyCount: 0, failedCount: 1, firstFailure: 'its answer did not hold a list of keys and a description' });
     });
 
     it('reads nothing off Qdrant, where LoreBase keeps neither, or while VectFox is off', async () => {
@@ -415,7 +415,7 @@ describe('writing on the progress panel', () => {
         expect(host.panel.show).toHaveBeenCalledWith('LoreBase keys and vectors', 2, 'Entries', { unitLabel: 'Entries' });
         expect(host.panel.updateCurrentItem.mock.calls.map(([bookName]) => bookName)).toEqual([BOOK, 'Desert Atlas']);
         expect(host.panel.updateProgress.mock.calls.map(([done]) => done)).toEqual([1, 2]);
-        expect(host.panel.addError).toHaveBeenCalledWith('Dunes: its answer held no list of keys');
+        expect(host.panel.addError).toHaveBeenCalledWith('Dunes: its answer did not hold a list of keys and a description');
         expect(host.panel.complete).toHaveBeenCalledWith(false, 'Wrote the keys of 1 entry; 1 failed');
     });
 

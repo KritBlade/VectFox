@@ -1,11 +1,13 @@
 /**
  * LoreBase's pick (plan §5.6 and D6 of InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md):
- * GPT-6 Luna reads the scene and the titles of the selected entries, each followed by the keys LoreBase's model wrote
- * for it (D17), and picks the entries the next reply needs, at most the Pick limit. The prompt is the route trials'
- * toc_focus word for word (InternalProject/Vectfox/tools/lorebase-benchmark/route_trials.py), the limit in place of
- * their 6, with the table of contents at the end of the system prompt as T28's luna_keys_table_in_system asked it, its
- * lines T20's luna_keys lines (segment_trials.py); tests/lorebase-pick.test.js holds it, at the default
- * limit, to the trials' own rendering. Pure: no SillyTavern, no network.
+ * GPT-6 Luna reads the scene and the titles of the selected entries, each followed by the keys and the description
+ * LoreBase's model wrote for it (D17; T49 of InternalProject/Vectfox/plans/lorebase-vector-test.md), and picks the
+ * entries the next reply needs, at most the Pick limit. The prompt is the route trials' toc_focus (InternalProject/
+ * Vectfox/tools/lorebase-benchmark/route_trials.py), the limit in place of their 6, with T49's line asking for the
+ * characters in the scene, and the table of contents at the end of the system prompt as T28's luna_keys_table_in_system
+ * asked it, its lines T20's luna_keys lines (segment_trials.py) each ending in its description as T48's
+ * withDescriptions arm wrote it (high_accuracy_runs_in_tab.js in tools/lorebase-benchmark/high-accuracy-variants);
+ * tests/lorebase-pick.test.js holds it. Pure: no SillyTavern, no network.
  */
 import { chatHead } from './lorebase-scene-core.js';
 import { entryTitle } from './lorebase-splitter.js';
@@ -34,7 +36,7 @@ const pickInstructions = pickLimit => [
     `Pick the entries the next reply needs, most needed first, at most ${pickLimit}. `
         + "The reply answers the user's last message: pick what that message names or is about. "
         + "Pick an entry named only in earlier messages when the user's last message is still about it, not because it was mentioned. "
-        + 'Pick none when it needs none.',
+        + 'Also pick the characters in the scene now. Pick none when it needs none.',
     'For each pick, give:',
     '- basis: why you picked it, one of "named in the chat", "in the scene, not named", '
         + '"the character speaking or spoken to", "background for the reply", "other";',
@@ -47,39 +49,45 @@ const pickInstructions = pickLimit => [
 
 /**
  * The table of contents the pick reads: every selected entry of the books taking part this turn, numbered across
- * books in book order, each with its keys.
- * @param {Array<{bookName: string, entries: Array<{uid: number, comment?: string}>, keysByUid?: Record<string, string[]>}>} books -
- *   In book order, each with its selected entries in the book's own order and their keys by uid
- * @returns {Array<{number: number, bookName: string, uid: number, title: string, keys: string[]}>}
+ * books in book order, each with its keys and its description, empty when it has none.
+ * @param {Array<{bookName: string, entries: Array<{uid: number, comment?: string}>, keysByUid?: Record<string, string[]>,
+ *   descriptionsByUid?: Record<string, string>}>} books - In book order, each with its selected entries in the book's own
+ *   order, and their keys and descriptions by uid
+ * @returns {Array<{number: number, bookName: string, uid: number, title: string, keys: string[], description: string}>}
  */
 export function tableOfContents(books) {
     const contents = [];
-    for (const { bookName, entries, keysByUid = {} } of books) {
+    for (const { bookName, entries, keysByUid = {}, descriptionsByUid = {} } of books) {
         for (const entry of entries) {
-            contents.push({ number: contents.length + 1, bookName, uid: entry.uid, title: entryTitle(entry), keys: keysByUid[String(entry.uid)] ?? [] });
+            const uid = String(entry.uid);
+            contents.push({
+                number: contents.length + 1, bookName, uid: entry.uid, title: entryTitle(entry), keys: keysByUid[uid] ?? [], description: descriptionsByUid[uid] ?? '',
+            });
         }
     }
     return contents;
 }
 
 /**
- * One line of the table of contents: its title, then its keys in brackets, as T20's luna_keys arm wrote it.
- * @param {{title: string, keys?: string[]}} item
+ * One line of the table of contents: its title, then its keys in brackets, as T20's luna_keys arm wrote it, then its
+ * description after a dash, as T48's withDescriptions arm wrote it.
+ * @param {{title: string, keys?: string[], description?: string}} item
  * @returns {string}
  */
-export function contentsLine({ title, keys = [] }) {
-    return keys.length ? `${title} (${keys.join(', ')})` : title;
+export function contentsLine({ title, keys = [], description = '' }) {
+    const line = keys.length ? `${title} (${keys.join(', ')})` : title;
+    return description ? `${line} — ${description}` : line;
 }
 
 /**
  * The pick's messages for a turn: the system prompt ending with the table of contents, one line per entry, its number,
- * title and keys; then the scene and the instructions, which ask for at most `pickLimit` entries. The table stays the
- * same from turn to turn while the selection, the titles and the keys do, and a provider reads its cache back only for
- * text at the end of the system message, so every turn after the first reads the table from the cache (T28, T30, plan
- * §3 of InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md); the limit sits in the user message, so a
- * changed limit leaves the cache whole.
+ * title, keys and description; then the scene and the instructions, which ask for at most `pickLimit` entries. The table
+ * stays the same from turn to turn while the selection, the titles, the keys and the descriptions do, and a provider
+ * reads its cache back only for text at the end of the system message, so every turn after the first reads the table
+ * from the cache (T28, T30, plan §3 of InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md); the limit sits
+ * in the user message, so a changed limit leaves the cache whole.
  * @param {string} scene - From sceneText
- * @param {Array<{number: number, title: string, keys?: string[]}>} contents - From tableOfContents
+ * @param {Array<{number: number, title: string, keys?: string[], description?: string}>} contents - From tableOfContents
  * @param {number} pickLimit - From pickLimitOf
  * @returns {Array<{role: string, content: string}>}
  */

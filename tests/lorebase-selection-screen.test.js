@@ -23,7 +23,7 @@ const host = vi.hoisted(() => ({
     formPopup: vi.fn(), confirmPopup: vi.fn(), closeScreen: null,
     // The key store: each entry's state by "book/uid", why keys cannot be written, its listeners, the missing keys it
     // counts once the screen closes, and the writings asked.
-    keyStates: new Map(), storedKeyUids: new Set(), keyProblem: null, keyListeners: new Set(), pending: null,
+    keyStates: new Map(), storedKeyUids: new Set(), keyProblem: null, keyListeners: new Set(), pending: null, descriptions: {},
     regenerateKeys: vi.fn(), saveEditedKeys: vi.fn(), regenerateKeysOfEntries: vi.fn(async () => ({})),
     writeMissing: vi.fn(async () => ({})), selectedEntriesNotReady: vi.fn(async () => host.pending),
     // The ready entries of the chat's other books in use here, by book, as the WorldInfo page counts them.
@@ -73,6 +73,8 @@ vi.mock('../src/features/lorebase/lorebase-keys.js', () => ({
     readBookKeys: async () => ({}),
     regenerateKeys: host.regenerateKeys,
     saveEditedKeys: host.saveEditedKeys,
+    // Each book's stored descriptions by uid.
+    storedDescriptionsOf: bookName => host.descriptions[bookName] ?? {},
 }));
 // What writing needs (lorebase-setup.js), the screen's Regenerate keys and its closing question alike.
 vi.mock('../src/features/lorebase/lorebase-setup.js', () => ({ keyWritingProblem: () => host.keyProblem, writingProblem: () => host.keyProblem }));
@@ -152,6 +154,7 @@ beforeEach(() => {
     vi.mocked(notifyInvalidModel).mockClear();
     host.keyStates = new Map();
     host.storedKeyUids = new Set();
+    host.descriptions = {};
     host.otherReadyCounts = new Map();
     host.storedCountsOfBooks.mockClear();
     host.keyProblem = null;
@@ -239,10 +242,10 @@ describe('keys (D17)', () => {
 
     it("shows a failed entry's reason on its row", async () => {
         host.settings.vectfox.lorebase_books = { 'Harbor Atlas': oneSelectionRecord({ selectedUids: ['1'] }) };
-        host.keyStates.set('Harbor Atlas/1', { status: 'failed', detail: 'its answer held no list of keys' });
+        host.keyStates.set('Harbor Atlas/1', { status: 'failed', detail: 'its answer did not hold a list of keys and a description' });
         await openScreen();
         expect(rowText('1')).toContain('Keys failed');
-        expect(rowText('1')).toContain('its answer held no list of keys');
+        expect(rowText('1')).toContain('its answer did not hold a list of keys and a description');
         expect($id('vectfox_lorebase_summary').textContent).toContain('1 failed');
     });
 
@@ -304,13 +307,16 @@ describe('keys (D17)', () => {
     describe("editing an entry's keys", () => {
         const pencil = uid => document.querySelector(`[data-lorebase-action="edit-keys"][data-lorebase-uid="${uid}"]`);
         const box = form => form.querySelector('#vectfox_lorebase_keys_editor');
+        const descriptionBox = form => form.querySelector('#vectfox_lorebase_description_editor');
         const status = form => form.querySelector('#vectfox_lorebase_keys_editor_status').textContent;
+        const DESCRIPTION = 'The harbor guard; use when they patrol the docks.';
         const selectTidewardens = () => {
             host.settings.vectfox.lorebase_books = { 'Harbor Atlas': oneSelectionRecord({ selectedUids: ['1'] }) };
             host.keyStates.set('Harbor Atlas/1', { status: 'ready', keys: ['tidewardens', 'harbor bells'] });
+            host.descriptions = { 'Harbor Atlas': { 1: DESCRIPTION } };
         };
 
-        it('offers the pencil on selected rows only, not while their keys are written, and saves the keys typed, one per line', async () => {
+        it('offers the pencil on selected rows only, not while their keys are written, and saves the keys typed, one per line, and the description', async () => {
             selectTidewardens();
             await openScreen();
             expect(pencil('0')).toBeNull();
@@ -318,12 +324,15 @@ describe('keys (D17)', () => {
 
             host.formPopup.mockImplementationOnce(async (lines, form) => {
                 expect(box(form).value).toBe('tidewardens\nharbor bells');
+                expect(descriptionBox(form).value).toBe(DESCRIPTION);
                 expect(lines[0].name).toBe('Tidewardens');
                 box(form).value = ' tidewardens \n\nbell ringers\ntidewardens';
+                descriptionBox(form).value = ' The harbor guard;\nuse at night. ';
                 return true;
             });
             pencil('1').click();
-            await vi.waitFor(() => expect(host.saveEditedKeys).toHaveBeenCalledWith('Harbor Atlas', expect.objectContaining({ uid: 1, comment: '[Harbor] Tidewardens' }), ['tidewardens', 'bell ringers']));
+            await vi.waitFor(() => expect(host.saveEditedKeys).toHaveBeenCalledWith(
+                'Harbor Atlas', expect.objectContaining({ uid: 1, comment: '[Harbor] Tidewardens' }), ['tidewardens', 'bell ringers'], 'The harbor guard; use at night.'));
             expect(host.formPopup).toHaveBeenCalledTimes(1);
 
             host.keyStates.set('Harbor Atlas/1', { status: 'writing' });
@@ -350,24 +359,41 @@ describe('keys (D17)', () => {
                 "Not saved: Similharity could not write LoreBase's keys (HTTP 500): Qdrant is down",
             ]);
             expect(host.saveEditedKeys).toHaveBeenCalledTimes(1);
-            expect(host.saveEditedKeys).toHaveBeenCalledWith('Harbor Atlas', expect.objectContaining({ uid: 1 }), ['bells']);
+            expect(host.saveEditedKeys).toHaveBeenCalledWith('Harbor Atlas', expect.objectContaining({ uid: 1 }), ['bells'], DESCRIPTION);
         });
 
-        it("fills the box from LoreBase's model with Regenerate, to read before Save keys, and says when the model fails", async () => {
+        it('keeps the dialog open with the reason when the description is longer than Similharity stores', async () => {
             selectTidewardens();
-            host.regenerateKeys.mockResolvedValueOnce(['tidewardens', 'harbor bells', 'bell code']);
-            host.regenerateKeys.mockResolvedValueOnce([]);
+            const seen = [];
+            host.formPopup.mockImplementation(async (lines, form) => {
+                seen.push(status(form));
+                descriptionBox(form).value = seen.length === 1 ? 'x'.repeat(2001) : 'The harbor guard.';
+                return seen.length < 3;
+            });
+            await openScreen();
+            pencil('1').click();
+            await vi.waitFor(() => expect(host.saveEditedKeys).toHaveBeenCalledTimes(1));
+            expect(seen).toEqual(['', 'A description holds at most 2,000 characters, and this one holds 2,001.']);
+            expect(host.saveEditedKeys).toHaveBeenCalledWith('Harbor Atlas', expect.objectContaining({ uid: 1 }), ['tidewardens', 'harbor bells'], 'The harbor guard.');
+        });
+
+        it("fills the boxes from LoreBase's model with Regenerate, to read before Save keys, and says when the model fails", async () => {
+            selectTidewardens();
+            host.regenerateKeys.mockResolvedValueOnce({ keys: ['tidewardens', 'harbor bells', 'bell code'], description: 'The bell guard; use when bells ring.' });
+            host.regenerateKeys.mockResolvedValueOnce({ keys: [], description: '' });
             const failure = Object.assign(new Error('The model openai/gpt-7 does not exist.'), { kind: 'model_config' });
             host.regenerateKeys.mockRejectedValueOnce(failure);
             host.formPopup.mockImplementationOnce(async (lines, form) => {
                 const regenerate = form.querySelector('[data-lorebase-keys-regenerate]');
                 regenerate.click();
                 await vi.waitFor(() => expect(box(form).value).toBe('tidewardens\nharbor bells\nbell code'));
-                expect(status(form)).toBe("3 keys from LoreBase's model. Read them, then Save keys, or Cancel to keep the old ones.");
+                expect(descriptionBox(form).value).toBe('The bell guard; use when bells ring.');
+                expect(status(form)).toBe("3 keys and a description from LoreBase's model. Read them, then Save keys, or Cancel to keep the old ones.");
                 regenerate.click();
                 await vi.waitFor(() => expect(status(form)).toBe(
                     "LoreBase's model found nothing in this entry to key. Type keys to save, or Cancel to keep the old ones."));
                 expect(box(form).value).toBe('tidewardens\nharbor bells\nbell code');
+                expect(descriptionBox(form).value).toBe('The bell guard; use when bells ring.');
                 regenerate.click();
                 await vi.waitFor(() => expect(status(form)).toBe('No new keys: The model openai/gpt-7 does not exist.'));
                 expect(box(form).value).toBe('tidewardens\nharbor bells\nbell code');
@@ -550,10 +576,10 @@ describe('choosing entries', () => {
         expect(entryToggle('1').getAttribute('aria-pressed')).toBe('true');
         expect(document.querySelector('[data-lorebase-selected-count]').textContent).toBe('1 selected');
         expect($id('vectfox_lorebase_summary').textContent).toMatch(
-            /^The pick reads 0 titles and their keys from this book, about 0 tokens on every pick\. Keys and vectors: 0 ready, 1 not written yet\. 1 selected entry sends nothing until its keys and vectors are written\. Closing this screen asks to write the missing ones\.$/);
+            /^The pick reads 0 titles, their keys and their descriptions from this book, about 0 tokens on every pick\. Keys and vectors: 0 ready, 1 not written yet\. 1 selected entry sends nothing until its keys and vectors are written\. Closing this screen asks to write the missing ones\.$/);
         host.keyStates.set('Harbor Atlas/1', { status: 'ready', keys: ['tidewardens'] });
         host.keyListeners.forEach(listener => listener('Harbor Atlas'));
-        expect($id('vectfox_lorebase_summary').textContent).toMatch(/^The pick reads 1 title and their keys from this book, about \d+ tokens on every pick\. Keys and vectors: 1 ready\.$/);
+        expect($id('vectfox_lorebase_summary').textContent).toMatch(/^The pick reads 1 title, their keys and their descriptions from this book, about \d+ tokens on every pick\. Keys and vectors: 1 ready\.$/);
         expect(entryToggle('3').disabled).toBe(true);
         expect(tickBox('3').disabled).toBe(true);
     });
@@ -653,7 +679,7 @@ describe('showing an entry', () => {
         host.books['Harbor Atlas'].entries[5] = { uid: 5, comment: '', key: [], content: `<% if (tide) { %>${'The harbor tide rises at dusk. '.repeat(400)}<% } %>`, disable: true };
         await openScreen();
         expect($id('vectfox_lorebase_entries_notice').textContent.trim())
-            .toBe('The pick sees an entry with no title only as "entry" and its UID, with its keys. Give it a title in World Info.');
+            .toBe('The pick sees an entry with no title only as "entry" and its UID, with its keys and its description. Give it a title in World Info.');
         actionButton('show-entry', '[data-lorebase-uid="5"]').click();
         await vi.waitFor(() => expect(host.noticePopup).toHaveBeenCalledTimes(1));
         const lines = host.noticePopup.mock.calls[0][0];
@@ -662,7 +688,7 @@ describe('showing an entry', () => {
             { icon: 'fa-code', text: 'Template code: it holds template code, such as <% %> blocks.' },
             { icon: 'fa-key', text: 'No keys: LoreBase needs none, as it reads the title and the keys its own model writes.' },
             { icon: 'fa-ruler-horizontal', text: 'Long: a pick goes in whole, so an entry this size takes a big share of the lore budget.' },
-            { icon: 'fa-heading', text: 'No title: the pick sees it only as "entry" and its UID, with its keys. Give it a title in World Info.' },
+            { icon: 'fa-heading', text: 'No title: the pick sees it only as "entry" and its UID, with its keys and its description. Give it a title in World Info.' },
         ]));
         expect(JSON.stringify(lines)).not.toContain('Luna');
     });
@@ -918,7 +944,7 @@ describe('vectors on each row, the readiness filter, and the footer on Fast and 
         expect(summaryText(footer, { isFastAndCheap: true, takingPart: null }))
             .toBe('Jev is asked about every ready entry of the books a chat locks, up to 100 in all, and above that about the 100 a search finds best, on every reply.');
         expect(summaryText(footer, { isFastAndCheap: false, takingPart: { count: 313, isSelectionTakingPart: true } }))
-            .toBe('The pick reads 40 titles and their keys from this book, about 600 tokens on every pick.');
+            .toBe('The pick reads 40 titles, their keys and their descriptions from this book, about 600 tokens on every pick.');
         expect(summaryText({ decidedCount: 0, entryCount: 0, titleTokens: 0 }, { isFastAndCheap: true }))
             .toBe("LoreBase decides no entry in this selection: where it is in use, SillyTavern's keys decide them all.");
     });

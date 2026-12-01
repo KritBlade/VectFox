@@ -20,6 +20,7 @@ export const LOREBASE_VECTORS_FILE_TYPE = 'vectfox-lorebase-vectors';
 const MOST_KEYS_PER_ENTRY = 200;
 const LONGEST_KEY = 300;
 const LONGEST_TITLE = 2000;
+const LONGEST_DESCRIPTION = 2000;
 
 const NOT_A_FILE = Object.freeze({
     [KEYS]: "This is not a LoreBase keys file. Export on a lorebook's keys row in the Database Browser makes one.",
@@ -37,28 +38,34 @@ export const modelWords = (source, model) => `${source || 'unknown'}/${model || 
 const isKeyList = keys => Array.isArray(keys) && keys.length <= MOST_KEYS_PER_ENTRY
     && keys.every(key => typeof key === 'string' && key.trim() !== '' && key.length <= LONGEST_KEY);
 
+const isStorableDescription = description => description === undefined
+    || (typeof description === 'string' && description.length <= LONGEST_DESCRIPTION);
+
 const isStorableKeysEntry = entry => Boolean(entry) && typeof entry === 'object' && String(entry.uid ?? '') !== ''
-    && typeof entry.title === 'string' && entry.title.length <= LONGEST_TITLE && isKeyList(entry.keys);
+    && typeof entry.title === 'string' && entry.title.length <= LONGEST_TITLE && isKeyList(entry.keys)
+    && isStorableDescription(entry.description);
 
 const isStorablePoint = (point, dimension) => Boolean(point) && typeof point === 'object' && String(point.uid ?? '') !== ''
     && typeof point.text === 'string' && Array.isArray(point.vector) && point.vector.length > 0
     && (!dimension || point.vector.length === dimension) && point.vector.every(Number.isFinite);
 
 /**
- * A book's keys as a file: each entry with keys, by its uid, title and keys. The title is the one SillyTavern's book
- * gives the entry now or, when SillyTavern no longer has the book or the entry, the one stored with its keys (D11); an
- * entry with neither is left out and counted, as keys written before titles were stored have none.
- * @param {{book: string, header: object, keys: Record<string, string[]>, titles: Record<string, string>, entries: object[]}} parts
- *   keys and titles: by uid, as Similharity holds them; entries: the book's entries as SillyTavern loads it now, none
- *   when it has no such book
+ * A book's keys as a file: each entry with keys, by its uid, title and keys, and its description when it has one. The
+ * title is the one SillyTavern's book gives the entry now or, when SillyTavern no longer has the book or the entry, the
+ * one stored with its keys (D11); an entry with neither is left out and counted, as keys written before titles were
+ * stored have none.
+ * @param {{book: string, header: object, keys: Record<string, string[]>, titles: Record<string, string>,
+ *   descriptions?: Record<string, string>, entries: object[]}} parts - keys, titles and descriptions: by uid, as
+ *   Similharity holds them; entries: the book's entries as SillyTavern loads it now, none when it has no such book
  * @returns {{file: object, count: number, leftOutCount: number}}
  */
-export function keysFileOf({ book, header, keys, titles, entries }) {
+export function keysFileOf({ book, header, keys, titles, descriptions = {}, entries }) {
     const titlesNow = new Map(entries.map(entry => [String(entry.uid), entryTitle(entry)]));
     const fileEntries = [];
     for (const [uid, entryKeys] of Object.entries(keys)) {
         const title = titlesNow.get(uid) ?? titles[uid];
-        if (typeof title === 'string') fileEntries.push({ uid, title, keys: entryKeys });
+        const description = descriptions[uid];
+        if (typeof title === 'string') fileEntries.push({ uid, title, keys: entryKeys, ...(typeof description === 'string' ? { description } : {}) });
     }
     return {
         file: { ...header, type: LOREBASE_KEYS_FILE_TYPE, book: { name: book }, entries: fileEntries },
@@ -69,13 +76,14 @@ export function keysFileOf({ book, header, keys, titles, entries }) {
 
 /**
  * What a keys file would write to a book, without writing it: the keys of each of its entries whose uid and title both
- * match an entry of SillyTavern's book now, selected or not, as keys are kept for an unselected entry; how many of those
- * replace keys the entry has; and how many of the file's entries match no entry here, or are damaged or listed twice.
+ * match an entry of SillyTavern's book now, selected or not, as keys are kept for an unselected entry, each with the
+ * description the file gives it; how many of those replace keys the entry has; and how many of the file's entries match
+ * no entry here, or are damaged or listed twice.
  * @param {unknown} file - Parsed JSON
  * @param {{entries: object[], storedKeys: Record<string, string[]>}} book - The book's entries as SillyTavern loads it
  *   now, and the keys Similharity holds for them by uid
- * @returns {{writes: Array<{uid: string, title: string, keys: string[]}>, replaceCount: number, unmatchedCount: number,
- *   damagedCount: number}}
+ * @returns {{writes: Array<{uid: string, title: string, keys: string[], description?: string}>, replaceCount: number,
+ *   unmatchedCount: number, damagedCount: number}}
  * @throws {Error} When it is not a LoreBase keys file
  */
 export function planKeysImport(file, { entries, storedKeys }) {
@@ -93,7 +101,8 @@ export function planKeysImport(file, { entries, storedKeys }) {
             unmatchedCount += 1;
         } else {
             written.add(uid);
-            writes.push({ uid, title: fileEntry.title, keys: fileEntry.keys });
+            const { description } = fileEntry;
+            writes.push({ uid, title: fileEntry.title, keys: fileEntry.keys, ...(description === undefined ? {} : { description }) });
         }
     }
     return { writes, replaceCount: writes.filter(write => storedKeys[write.uid]).length, unmatchedCount, damagedCount };

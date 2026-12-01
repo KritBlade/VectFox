@@ -400,8 +400,8 @@ describe('loreBaseBooksMarkup', () => {
 
         it('says another embedding model made its vectors, and how many failed with the first reason on a line of its own', () => {
             expect(stateOf({ vectorCount: 0, readyCount: 0, missingVectorCount: 40, otherModelCount: 40 }).state).toBe('Vectors from another embedding model (warning)');
-            expect(stateOf({ keyCount: 37, readyCount: 37, missingKeyCount: 3, failedCount: 3, firstFailure: 'its answer held no list of keys' })).toEqual({
-                state: '3 failed (danger)', lines: ['40 selected, 37 with keys, 40 with vectors', 'First failure: its answer held no list of keys'],
+            expect(stateOf({ keyCount: 37, readyCount: 37, missingKeyCount: 3, failedCount: 3, firstFailure: 'its answer did not hold a list of keys and a description' })).toEqual({
+                state: '3 failed (danger)', lines: ['40 selected, 37 with keys, 40 with vectors', 'First failure: its answer did not hold a list of keys and a description'],
             });
         });
 

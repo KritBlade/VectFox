@@ -678,8 +678,8 @@ Every `loreBase` write takes `owner` and the book's `bookName`, as `listBooks` g
 | `newSelection({ owner, bookName, fromSelectionId })` | Makes a copy of a selection, its entries but none of its locks, and answers `{ ok: true, selectionId, name }` |
 | `renameSelection({ owner, bookName, selectionId, name })` | Renames a selection |
 | `deleteSelection({ owner, bookName, selectionId })` | Deletes a selection, with its entries and locks. Asks every time |
-| `setKeys({ owner, bookName, uid, title, keys })` | Stores an entry's keys in place of the ones it had, and answers `{ ok: true, keys }` |
-| `regenerateKeys({ owner, bookName, uid, title })` | Has LoreBase's model write an entry's keys anew, 1 call, stores them, and answers `{ ok: true, keys }` |
+| `setKeys({ owner, bookName, uid, title, keys })` | Stores an entry's keys in place of the ones it had, keeps its description, and answers `{ ok: true, keys }` |
+| `regenerateKeys({ owner, bookName, uid, title })` | Has LoreBase's model write an entry's keys and its description anew, 1 call, stores both, and answers `{ ok: true, keys }` |
 | `writeMissing({ owner, bookNames })` | Writes the keys, then the vectors, the selected entries of those books lack. Asks every time |
 
 ```js
@@ -699,6 +699,8 @@ A selection only selects. The entries you add have no keys or vectors until `wri
 A chat uses the selection locked to it, or else the one locked to its character, and locking a selection to a chat or a character takes that lock off the book's other selections. `chatFileName` is SillyTavern's chat file name, as `SillyTavern.getContext().getCurrentChatId()` gives it, and `characterAvatar` the character's avatar file name, like `'Mira.png'`. `newSelection` locks its copy nowhere, so `setLock` puts it in use. Leave `fromSelectionId` out and it copies the book's first selection, and on a book with no selection yet it makes the first one, named after the book, with nothing in it.
 
 `setKeys` takes 1 to 200 keys of at most 300 characters each, each on one line, and stores them trimmed and each once, as the edit dialog's Save keys does. `regenerateKeys` can answer `keys: []` when the model found nothing in the entry to key, and stores that, so `writeMissing` won't ask the model for it again.
+
+Each entry also has a description, one line its model writes with the keys, saying what the entry is and when a reply needs it. High Accuracy's pick reads it after the entry's title and keys. Neither call answers it, and `setKeys` never changes it: `regenerateKeys` writes it anew, and a user edits it in the entry's keys dialog.
 
 `writeMissing` runs on VectFox's progress panel, with its Stop, as the WorldInfo page's Generate all does, and answers once the run ends: `{ ok: true, keysWritten, vectorsWritten, failed, stopped }`, each entry counted once. With nothing missing, it asks nothing and answers zeros. It locks no book anywhere, as `setLock` does that. A run over 300 entries takes a while, so don't hold your own UI waiting for it.
 
