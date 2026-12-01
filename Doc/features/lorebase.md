@@ -124,7 +124,7 @@ The reply goes on without that lore, and a toast tells you what happened. A fail
 
 ### Which one to choose
 
-I tested both on the same book, with 313 entries turned on, on 14 scenes of one chat. Each one ran at the numbers the dropdown sets.
+I tested both on the same book, with 313 entries turned on, on 14 scenes of one chat. Each one ran at the numbers the dropdown sets. [Benchmarking](../technical/benchmarking.md) has the whole test, every number scene by scene, and how both compare with DeepLore and WorldsApart.
 
 Fast and Cheap cost about $0.0004 a reply, and the whole step took about 1.8 seconds. The search was 1.3 seconds of that. High Accuracy cost about $0.001 a reply, with about 2 in 3 of its prompt read from the cache, and the reply waited about 4 seconds for its pick.
 
