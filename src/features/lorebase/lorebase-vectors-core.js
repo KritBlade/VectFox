@@ -213,14 +213,16 @@ export function newestWithin(text, limit, countTokens) {
 /**
  * The pool Jev is asked about (§4.5): each entry of the table of contents keeps its best part's score of either
  * search, and the `seats` best are kept, a tie going to the earlier search, then to the table's order, the pool coming
- * back in the table's order, as the trials asked it (rank_entries and arm_pool in segment_trials.py). A point counts
- * only for an entry the table holds, by the book and entry its payload names, so the parts of an entry LoreBase does
- * not decide in its book now, which a vectors import can leave until the book's next write, count for nothing.
+ * back in the table's order, as the trials asked it (rank_entries and arm_pool in segment_trials.py), each entry with
+ * its rank (searchRank, 1 the best), by which jevPicks orders the entries Jev rates the same (T55). A point counts only
+ * for an entry the table holds, by the book and entry its payload names, so the parts of an entry LoreBase does not
+ * decide in its book now, which a vectors import can leave until the book's next write, count for nothing.
  * @param {Array<Array<{score: number, metadata?: {lorebookName?: string, entryUid?: string|number}}>>} searches - Each
  *   search's points, best first, as searchCollectionsTogether returns them
  * @param {Array<{number: number, bookName: string, uid: number|string}>} contents - From tableOfContents
  * @param {number} seats
- * @returns {Array<{number: number, bookName: string, uid: number|string}>} Items of `contents`
+ * @returns {Array<{number: number, bookName: string, uid: number|string, searchRank: number}>} Items of `contents`, each
+ *   with its searchRank
  */
 export function searchPool(searches, contents, seats) {
     const itemOf = new Map(contents.map(item => [`${item.bookName}${SEPARATOR}${item.uid}`, item]));
@@ -234,7 +236,7 @@ export function searchPool(searches, contents, seats) {
         }
     });
     const ranked = [...best].sort(([itemA, a], [itemB, b]) => b.score - a.score || a.searchIndex - b.searchIndex || itemA.number - itemB.number);
-    return ranked.slice(0, seats).map(([item]) => item).sort((a, b) => a.number - b.number);
+    return ranked.slice(0, seats).map(([item], index) => ({ ...item, searchRank: index + 1 })).sort((a, b) => a.number - b.number);
 }
 
 /**

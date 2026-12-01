@@ -2,8 +2,9 @@
  * LoreBase's Fast and Cheap [Jev] choice, the pure rules (src/features/lorebase/lorebase-jev-core.js, plan D16 and §5.6 of
  * InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md, §5 of lorebook-multi-vector.md): Jev's
  * state and questions are T22's word for word, as segment_trials.py renders them in the fixture export_trial_prompts.py
- * writes; the entries above 0.25 go whole, best first, within the lore budget, as T37's budgeted_entries sent them; above 100 entries a search's pool is asked about, at 100 or fewer every entry; and a failed search or
- * request is a failed pick.
+ * writes; the entries above 0.25 go whole, best first, a tie in the search's order when it ranked them, until the first
+ * that would pass the lore budget (T55); above 100 entries a search's pool is asked about, at 100 or fewer every entry;
+ * and a failed search or request is a failed pick.
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
@@ -50,13 +51,22 @@ describe("Jev's picks", () => {
         expect(jevPicks(yesOf([0.2, 0.1, 0.25]), contents, tenTokensEach, 3000)).toEqual([]);
     });
 
-    it('keeps the best always, skips one that would pass the budget and tries the next, as T37 sent them', () => {
+    it('keeps the best always, then stops at the first that would pass the budget, the smaller ones rated lower left out (T55)', () => {
         const sizes = tokensOf([1800, 900, 600, 400, 200, 10, 10, 10, 10]);
         const yes = yesOf([0.9, 0.8, 0.7, 0.6, 0.5, 0.1, 0.1, 0.1, 0.1]);
-        // 1,800 + 900 = 2,700; 600 would pass 3,000 and is skipped; 400 would too; 200 fits at 2,900.
-        expect(jevPicks(yes, contents, sizes, 3000).map(pick => pick.number)).toEqual([1, 2, 5]);
+        // 1,800 + 900 = 2,700; 600 would pass 3,000, so the fill stops there, though 200 would still fit.
+        expect(jevPicks(yes, contents, sizes, 3000).map(pick => pick.number)).toEqual([1, 2]);
         expect(jevPicks(yesOf([0.9, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]), contents, tokensOf([5000, 1, 1, 1, 1, 1, 1, 1, 1]), 3000).map(pick => pick.number))
             .toEqual([1]);
+    });
+
+    it("puts entries it rates the same in the search's order when the search ranked them, which decides who fits", () => {
+        const ranked = contents.map(item => ({ ...item, searchRank: 10 - item.number }));
+        const yes = yesOf([0.32, 0.1, 0.32, 0.1, 0.32, 0.1, 0.9]);
+        expect(jevPicks(yes, ranked, tenTokensEach, 3000).map(pick => pick.number)).toEqual([7, 5, 3, 1]);
+        // Room for one more after the best: the search's better of the tied entries goes in, not the table's first.
+        expect(jevPicks(yes, ranked, tenTokensEach, 20).map(pick => pick.number)).toEqual([7, 5]);
+        expect(jevPicks(yes, contents, tenTokensEach, 20).map(pick => pick.number)).toEqual([7, 1]);
     });
 });
 
@@ -104,6 +114,16 @@ describe('a reply on Fast and Cheap [Jev]', () => {
             expect(lore.contentCount).toBe(105);
             expect(lore.search).toEqual({ seats: POOL_SEATS, poolCount: 2, seconds: expect.any(Number) });
             expect(lore.picks.map(pick => pick.title)).toEqual(['Entry 104', 'Entry 2']);
+        });
+
+        it("asks Jev the pool as the search keeps it, in the table's order, and orders the entries Jev rates the same by the search's ranks", async () => {
+            const searchPool = async contents => [{ ...contents[2], searchRank: 2 }, { ...contents[104], searchRank: 1 }];
+            const ask = vi.fn(async () => ({ yes: { e3: 0.4, e105: 0.4 } }));
+            const room = wholeEntryTokens(many[104]);
+            const lore = await loreForReplyByJev({ scene, books: bigBooks, ask, searchPool, loreBudget: room });
+
+            expect(ask.mock.calls[0][1]).toEqual(jevQuestions([tableOfContents(bigBooks)[2], tableOfContents(bigBooks)[104]]));
+            expect(lore.picks.map(pick => pick.title)).toEqual(['Entry 104']);
         });
 
         it('fails as a failed pick when the search fails, Jev not asked, its error kept', async () => {

@@ -230,7 +230,7 @@ describe("a reply's search", () => {
         }]);
         // Cut by characters, as the trials cut it, so it may start inside a word.
         expect(searches[0].texts[1].split(/\s+/).length).toBeLessThanOrEqual(8);
-        expect(pool).toEqual([contents[1]]);
+        expect(pool).toEqual([{ ...contents[1], searchRank: 1 }]);
 
         await vectors.searchReplyPool([{ bookName: BOOK }], contents, messages, { ...SETTINGS, qdrant_multitenancy: true });
         expect(host.calls.filter(call => call.action === 'search')[1].collection).toBe('vectfox_main');

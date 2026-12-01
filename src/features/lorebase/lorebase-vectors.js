@@ -250,13 +250,13 @@ export function hasStoredCurrentVectors(bookName, entry, settings) {
 /**
  * A reply's pool on Fast and Cheap [Jev] (§4.5): the user's last message and the message before it, each cut to its
  * newest tokens within the embedding provider's piece size, embedded in one request, each searched in one request over
- * every book taking part; the entries of the table of contents the searches rank best (searchPool).
+ * every book taking part; the entries of the table of contents the searches rank best, each with its rank (searchPool).
  * @param {Array<{bookName: string}>} books - The books taking part
  * @param {Array<{number: number, bookName: string, uid: number}>} contents - Their table of contents
  * @param {Array<{text: string}>} messages - The scene's messages, oldest first, the user's last
  * @param {object} settings - VectFox settings
- * @returns {Promise<Array<{number: number, bookName: string, uid: number}>>} At most POOL_SEATS items of `contents`, in
- *   its order
+ * @returns {Promise<Array<{number: number, bookName: string, uid: number, searchRank: number}>>} At most POOL_SEATS items
+ *   of `contents`, in its order, each with its searchRank
  * @throws {Error} When the embedding or a search fails
  */
 export async function searchReplyPool(books, contents, messages, settings) {

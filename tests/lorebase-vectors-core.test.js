@@ -190,15 +190,23 @@ describe("a reply's pool", () => {
         expect(searchPool(searches, contents, 3).map(item => item.number)).toEqual([1, 2, 4]);
     });
 
+    it('keeps each pool entry\'s rank among the best, 1 the best, for the entries Jev rates the same (T55)', () => {
+        const searches = [
+            [point('Wren Journal', 9, 0.9), point('Harbor Atlas', 3, 0.5)],
+            [point('Harbor Atlas', 4, 0.7), point('Harbor Atlas', 3, 0.8)],
+        ];
+        expect(searchPool(searches, contents, 3).map(item => [item.number, item.searchRank])).toEqual([[1, 2], [2, 3], [4, 1]]);
+    });
+
     it('gives a tie to the earlier search, then to the table\'s order', () => {
         const searches = [[point('Wren Journal', 9, 0.5)], [point('Harbor Atlas', 4, 0.5), point('Harbor Atlas', 3, 0.5)]];
         expect(searchPool(searches, contents, 1).map(item => item.number)).toEqual([4]);
-        expect(searchPool(searches, contents, 2).map(item => item.number)).toEqual([1, 4]);
+        expect(searchPool(searches, contents, 2).map(item => [item.number, item.searchRank])).toEqual([[1, 2], [4, 1]]);
     });
 
     it("counts no part of an entry the table does not hold: another book's, or one LoreBase does not decide now", () => {
         const searches = [[point('Old Pier', 3, 0.99), point('Harbor Atlas', 77, 0.95), point('Wren Journal', 3, 0.2)]];
-        expect(searchPool(searches, contents, 100)).toEqual([contents[2]]);
+        expect(searchPool(searches, contents, 100)).toEqual([{ ...contents[2], searchRank: 1 }]);
         expect(searchPool([[], []], contents, 100)).toEqual([]);
     });
 });

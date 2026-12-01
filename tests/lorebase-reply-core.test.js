@@ -118,6 +118,16 @@ describe('the lore budget, on both choices', () => {
         expect(keep(5000)).toEqual(['a', 'b', 'c', 'd']);
         expect(keep(1000, [])).toEqual([]);
     });
+
+    it("stops at the first pick that would pass the budget when asked, as Fast and Cheap [Jev]'s fill does (T55)", () => {
+        const sizes = { a: 700, b: 2500, c: 400, d: 300 };
+        const keep = (budget, order = ['a', 'b', 'c', 'd']) => withinLoreBudget(order, pick => sizes[pick], budget, { shouldStopAtFirstMisfit: true });
+        // b would pass 1,500, so c and d, which would still fit, stay out.
+        expect(keep(1500)).toEqual(['a']);
+        expect(keep(600, ['b', 'a', 'c', 'd'])).toEqual(['b']);
+        expect(keep(5000)).toEqual(['a', 'b', 'c', 'd']);
+        expect(keep(1000, [])).toEqual([]);
+    });
 });
 
 describe("a reply's pick and what it sends (D18)", () => {

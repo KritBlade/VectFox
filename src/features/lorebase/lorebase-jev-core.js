@@ -2,10 +2,12 @@
  * LoreBase's Fast and Cheap [Jev] choice (plan D16 and §5.6 of InternalProject/Vectfox/plans/
  * executed/lorebook-semantic-overhaul-passage-index.md, §5 of lorebook-multi-vector.md): Jev, a decisions model, reads the scene
  * and one yes-or-no question per entry, its title and keys, and answers each with its chance of yes; the entries above
- * 0.25 go whole, best first, within the lore budget (withinLoreBudget). Above POOL_SEATS entries, a search first finds the
- * POOL_SEATS that Jev is asked about. The state and questions are T22's word for word (`decision_state` and
- * `decision_pick_questions` in tools/lorebase-benchmark/segment_trials.py), the budget T37's (`budgeted_entries`);
- * tests/lorebase-jev-core.test.js holds them to its own rendering. Pure: no SillyTavern, no network.
+ * 0.25 go whole, best first, until the first that would pass the lore budget (jevPicks). Above POOL_SEATS entries, a
+ * search first finds the POOL_SEATS that Jev is asked about, and its ranks order the entries Jev rates the same. The
+ * state and questions are T22's word for word (`decision_state` and `decision_pick_questions` in
+ * tools/lorebase-benchmark/segment_trials.py), the budget T37's (`budgeted_entries`), and the fill T55's (stopping at the
+ * first pick that does not fit, ties in the search's order); tests/lorebase-jev-core.test.js holds them to its own
+ * rendering. Pure: no SillyTavern, no network.
  */
 import { tableOfContents } from './lorebase-pick-core.js';
 import { callFailureDetail, pickedEntryOf, sentPickOf, wholeEntryTokens, withinLoreBudget } from './lorebase-reply-core.js';
@@ -40,12 +42,18 @@ export function jevQuestions(contents) {
     }]));
 }
 
+// Two entries Jev rates the same, as its chances come in hundredths: the search's better first when it ranked both
+// (searchPool's searchRank), else the table's earlier.
+const tieOrder = (a, b) => (Number.isFinite(a.searchRank) && Number.isFinite(b.searchRank) ? a.searchRank - b.searchRank : a.number - b.number);
+
 /**
- * The entries Jev picks: those it rates above 0.25, best first, a tie in the table's order, within the lore budget
- * (withinLoreBudget).
+ * The entries Jev picks: those it rates above 0.25, best first, a tie in the search's order when the search ranked
+ * them, else in the table's; the best always, then each next while the lore stays within the budget, stopping at the
+ * first that would pass it (withinLoreBudget), as the smaller entries rated lower that would still fit are mostly off
+ * the scene's topic (T54, T55).
  * @param {Record<string, number>} yes - Each question's chance of yes, by question name
- * @param {Array<{number: number, bookName: string, uid: number, title: string, keys: string[]}>} contents - The entries
- *   Jev was asked about
+ * @param {Array<{number: number, bookName: string, uid: number, title: string, keys: string[], searchRank?: number}>}
+ *   contents - The entries Jev was asked about, with their searchRank when a search chose them (searchPool)
  * @param {(item: {bookName: string, uid: number}) => number} tokensOf - An entry's tokens, as it goes whole
  * @param {number} budget - The lore budget, in those tokens
  * @returns {Array<{number: number, bookName: string, uid: number, title: string, keys: string[], yes: number}>}
@@ -54,8 +62,8 @@ export function jevPicks(yes, contents, tokensOf, budget) {
     const rated = contents
         .map(item => ({ ...item, yes: yes[questionName(item.number)] }))
         .filter(item => Number.isFinite(item.yes) && item.yes > JEV_CUT)
-        .sort((a, b) => b.yes - a.yes || a.number - b.number);
-    return withinLoreBudget(rated, tokensOf, budget);
+        .sort((a, b) => b.yes - a.yes || tieOrder(a, b));
+    return withinLoreBudget(rated, tokensOf, budget, { shouldStopAtFirstMisfit: true });
 }
 
 /**
@@ -79,16 +87,16 @@ const secondsSince = startedAt => (performance.now() - startedAt) / 1000;
 /**
  * The lore for one reply on Fast and Cheap [Jev] (§5 of lorebook-multi-vector.md): at POOL_SEATS entries or fewer in
  * the table of contents of the books taking part, Jev is asked about every one; above, the search's POOL_SEATS best,
- * in the table's order. Jev's picks go whole within the lore budget, the books sharing it. A failed search, as a failed
- * request to Jev, is a failed pick, which leaves every selected entry out (D14).
+ * in the table's order, each with its searchRank. Jev's picks go whole within the lore budget (jevPicks), the books
+ * sharing it. A failed search, as a failed request to Jev, is a failed pick, which leaves every selected entry out (D14).
  * @param {object} turn
  * @param {string} turn.scene - From sceneText
  * @param {Array<{bookName: string, entries: object[], keysByUid?: Record<string, string[]>}>} turn.books - The books
  *   taking part, in book order, each with its ready entries and their keys
  * @param {(state: string, questions: object) => Promise<{yes: Record<string, number>}>} turn.ask - Asks Jev; throws
  *   when the request fails
- * @param {(contents: object[]) => Promise<object[]>} turn.searchPool - The search's pool of the table of contents
- *   (searchReplyPool); throws when the search fails
+ * @param {(contents: object[]) => Promise<object[]>} turn.searchPool - The search's pool of the table of contents,
+ *   each item with its searchRank (searchReplyPool); throws when the search fails
  * @param {number} turn.loreBudget - In tokens, from loreBudgetOf
  * @returns {Promise<import('./lorebase-reply-core.js').ReplyLore>}
  */

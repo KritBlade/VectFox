@@ -91,7 +91,9 @@ Jev is a small model that only answers yes or no questions, with how sure it is.
    ```
    It answers every question with its chance of yes, from 0 to 1, all in 1 call.
 3. **The cut.** Every entry Jev rates above 0.25 is a candidate. The rest are out.
-4. **The lore budget.** The candidates go in whole, the best first, until the **Lore budget** on the model card is full. Choosing Fast and Cheap sets it to 4,000 tokens, and you can move it from 1,000 to 12,000 tokens. The best one always goes in, even when it's bigger than the budget. After that, an entry that doesn't fit is skipped, and the next one gets its turn.
+4. **The lore budget.** The candidates go in whole, the best first, until the next one doesn't fit in the **Lore budget** on the model card. Choosing Fast and Cheap sets it to 4,000 tokens, and you can move it from 1,000 to 12,000 tokens. The best one always goes in, even when it's bigger than the budget. After that, the first one that doesn't fit ends it. The smaller ones Jev rated lower stay out, even when they'd still fit: in my test, they were mostly off the scene's topic.
+
+   Jev's ratings come in hundredths, so 2 candidates often tie. Then the one the search ranked higher goes first. With 100 entries or fewer there's no search, so the one higher up in your book goes first.
 
 Say Jev rated these 4 above 0.25, with the budget at 3,000 tokens:
 
@@ -99,8 +101,8 @@ Say Jev rated these 4 above 0.25, with the budget at 3,000 tokens:
 |---|---|---|---|
 | Lighthouse of Vell | 0.9 | 1,200 tokens | Goes in, 1,200 tokens so far |
 | Keeper Orrin | 0.7 | 900 tokens | Goes in, 2,100 tokens so far |
-| Harbor Tides | 0.4 | 1,500 tokens | Skipped, it would make 3,600 tokens |
-| Vell Market | 0.3 | 400 tokens | Goes in, 2,500 tokens in all |
+| Harbor Tides | 0.4 | 1,500 tokens | Doesn't fit, it would make 3,600 tokens, so the fill stops here |
+| Vell Market | 0.3 | 400 tokens | Stays out, though it would fit. 2,100 tokens in all |
 
 ### High Accuracy
 
@@ -114,7 +116,7 @@ On High Accuracy, the LoreBase model picks the entries itself, in 1 call per rep
 
    The description is what tells the pick what an entry is for. Keys only list the names in it, so a character's entry that names a rival and a sword can look like an entry about them. The description says it's that character's sheet, needed whenever they're in the scene.
 2. **The cache.** The list sits at the very end of the pick's system prompt, and it's the exact same text every reply, until your selection, a title, the keys or a description change. So after the first reply, a provider that caches reads it from its cache, which costs way less. The Pick limit isn't in that part, so changing it keeps the cache. The **LoreBase tester** shows how much it saves, like `Pick read from the cache: 18,257 of the pick's 23,212 prompt tokens`.
-3. **The lore budget.** The picks go in whole, the most needed first, until the **Lore budget** is full, the same way as Fast and Cheap's step 4. Choosing High Accuracy sets it to 6,000 tokens. In my test, it left out 3 of 86 picks over the 14 scenes on one run, and 1 of 72 on the other. It's there for a book with long entries, where 12 picks can run past 6,000 tokens. The **LoreBase tester** marks a pick the budget left out as **Over the Lore budget**.
+3. **The lore budget.** The picks go in whole, the most needed first, until the **Lore budget** is full. The first one always goes in, like on Fast and Cheap. But here a pick that doesn't fit is skipped, and the next one gets its turn. Choosing High Accuracy sets it to 6,000 tokens. In my test, it left out 3 of 86 picks over the 14 scenes on one run, and 1 of 72 on the other. It's there for a book with long entries, where 12 picks can run past 6,000 tokens. The **LoreBase tester** marks a pick the budget left out as **Over the Lore budget**.
 
 It's slower than Jev because of how it picks. For every pick, it thinks first, then writes down why the reply needs it and what in it the reply needs. That's what makes it pick well, and you can read every one of those reasons in the **LoreBase tester**. In my test, asking for shorter reasons saved about 1 second, and turning its thinking off saved about 2, but both picked worse.
 
@@ -128,15 +130,15 @@ The reply goes on without that lore, and a toast tells you what happened. A fail
 
 I tested both on the same book, with 313 entries turned on, on 14 scenes of one chat. Each one ran at the numbers the dropdown sets. [Benchmarking](../technical/benchmarking.md) has the whole test, every number scene by scene, and how both compare with DeepLore and WorldsApart.
 
-Fast and Cheap cost about $0.0004 a reply, and the whole step took about 1.8 seconds. The search was 1.3 seconds of that. High Accuracy cost about $0.0011 a reply, with about 3 in 4 of its prompt read from the cache, and the reply waited 4.3 to 5.1 seconds for its pick.
+Fast and Cheap cost about $0.0005 a reply, and the whole step took about 1.8 seconds. The search was 1.3 seconds of that. High Accuracy cost about $0.0011 a reply, with about 3 in 4 of its prompt read from the cache, and the reply waited 4.3 to 5.1 seconds for its pick.
 
-Then I had a judge model grade every entry they sent against its scene. About 6 in 10 of what High Accuracy sent was needed. For Fast and Cheap, it was about 4 in 10.
+Then I had a judge model grade every entry they sent against its scene. About 6 in 10 of what High Accuracy sent was needed. For Fast and Cheap, it was a little over 5 in 10.
 
-Fast and Cheap sends more entries, and that catches about as much. Of the 94 entries those 14 scenes needed, Fast and Cheap sent 48, and High Accuracy 45 or 46.
+Both send about as many entries, and they catch about as much. Of the 94 entries those 14 scenes needed, Fast and Cheap sent 44 or 45, and High Accuracy 45 or 46.
 
-High Accuracy also sent a few more tokens: about 4,300 lore tokens a reply, where Fast and Cheap sent about 4,100. Your chat model reads every one of those tokens, so Fast and Cheap came out the cheaper one in all, at any chat model price.
+High Accuracy also sent a few more tokens: about 4,300 lore tokens a reply, where Fast and Cheap sent about 3,800. Your chat model reads every one of those tokens, so Fast and Cheap came out the cheaper one in all, at any chat model price.
 
-So, Fast and Cheap is the quick, cheap one, and it costs about the same on a small book or a huge one. High Accuracy takes about 3 seconds more and costs a bit more, but far more of what it sends is what the reply needs.
+So, Fast and Cheap is the quick, cheap one, and it costs about the same on a small book or a huge one. High Accuracy takes about 3 seconds more and costs a bit more, and a bit more of what it sends is what the reply needs.
 
 ## How many LLM calls it makes
 
