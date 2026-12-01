@@ -60,6 +60,7 @@ import {
     countUnreadMessages, emptyEventBaseCollection, getCollectionWindowSize, getUnfinishedWindowFingerprints,
     getVectorizationTip, hasReadWindows, loadEventWindows, prepareForFreshExtraction, setCollectionWindowSize,
 } from './eventbase-store.js';
+import { readHiddenEntityNames } from './story-arc-entities.js';
 import { stretchWindowsOf } from './eventbase-window-grid-core.js';
 import { windowFingerprint } from './eventbase-window-record-core.js';
 import {
@@ -480,9 +481,10 @@ async function vectorizeChatFile(run) {
 }
 
 /**
- * Start over (§2.6): after a red confirm, empty the collection in use, its StoryArc links with its events, then read
- * the chat again from the Start from message at the dialog's window size. A delete that fails leaves the collection's
- * progress as it was, and says so.
+ * Start over (§2.6): after a red confirm, empty the collection in use, its StoryArc links with its events, and show
+ * again the names StoryArc's Entity tab hides (emptyEventBaseCollection), then read the chat again from the Start from
+ * message at the dialog's window size. The confirm counts the events and the hidden names. A delete that fails leaves
+ * the collection's progress and hidden names as they were, and says so.
  */
 async function startOver(run) {
     const settings = extension_settings.vectfox || {};
@@ -495,9 +497,11 @@ async function startOver(run) {
     } catch (error) {
         log.warn('[EventBase] Start over could not count the events it would delete:', error);
     }
+    const hiddenNameCount = readHiddenEntityNames(registryKey).length;
     const isConfirmed = await confirmPopup([
         { text: 'Start this collection over?', name: inUse?.name ?? '' },
         ...(eventCount === null ? [] : [{ text: 'Events it deletes, with their StoryArc links:', name: formatCount(eventCount) }]),
+        ...(hiddenNameCount ? [{ text: "Names hidden on StoryArc's Entity tab, shown again:", name: formatCount(hiddenNameCount) }] : []),
         { text: `EventBase then reads the chat again ${stretchWords(run)}, paying for each window.` },
         { text: 'New collection keeps these events, and reads the chat into a new collection instead.' },
     ], { okButton: 'Start over', isDestructive: true });

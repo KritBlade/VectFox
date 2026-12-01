@@ -4,7 +4,8 @@
  * StoryArc's Entity tab hides names, on the page's real code and markup: Hide takes a row off the list and saves it in
  * the collection's metadata, Show hidden lists the hidden names of the kind shown, and Show again puts one back. A
  * hidden name is not offered as the name to keep, and merging into one typed in shows it again. Only the Entity tab
- * reads hidden names, so StoryArc's search, router and block read every name as before.
+ * reads hidden names, and Start over shows them all again, so StoryArc's search, router and block read every name as
+ * before.
  */
 /* global document -- this file runs under the jsdom environment */
 
@@ -145,7 +146,7 @@ describe('StoryArc Entity tab, hidden names read when it shows', () => {
 });
 
 describe('what reads hidden names', () => {
-    it('is only the Entity tab, the metadata defaults, and Export, Import and the chat fork that carry them', () => {
+    it('is only the Entity tab, the metadata defaults, Export, Import and the chat fork that carry them, and Start over, which shows them all again', () => {
         const sourceRoot = join(process.cwd(), 'src');
         const filesOf = folder => readdirSync(folder, { withFileTypes: true })
             .flatMap(entry => (entry.isDirectory() ? filesOf(join(folder, entry.name)) : [join(folder, entry.name)]));
@@ -157,7 +158,9 @@ describe('what reads hidden names', () => {
         expect(readers).toEqual([
             'features/collections/collection-export.js',
             'features/collections/collection-metadata.js',
+            'features/eventbase/content-vectorizer.js',
             'features/eventbase/eventbase-fork.js',
+            'features/eventbase/eventbase-store.js',
             'features/eventbase/story-arc-entities.js',
             'features/eventbase/story-arc-page.js',
         ]);

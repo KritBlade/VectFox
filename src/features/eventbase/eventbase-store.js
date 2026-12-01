@@ -27,6 +27,7 @@ import { log } from '../../sillytavern/log.js';
 import { readErrorBody } from '../../shared/server-error-text.js';
 import { announceEventsRemoved } from './eventbase-announcements.js';
 import { writeStoredFields } from './eventbase-write-turns.js';
+import { saveHiddenEntityNames } from './story-arc-entities.js';
 
 // ---------------------------------------------------------------------------
 // The pointer: how far EventBase has read a chat into one collection
@@ -929,10 +930,12 @@ export function clearExtractionCaches(registryKey) {
 /**
  * Start over's emptying (§2.6 of InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md): delete every event
  * a collection holds, and with them the StoryArc links stored on them; only once none is left, forget the windows it
- * read, the windows that failed and how far it read, and take the window size given. Where auto-sync started stays, as
- * do the collection's ID, name, locks, auto-sync switch and StoryArc merges, and the collection itself, empty, so
- * discovery keeps listing it. Deletes as many events as a listing gives at a time, until none is listed. Once a
- * collection that held events is empty, EventBase's listener hears that it was emptied (announceEventsRemoved).
+ * read, the windows that failed and how far it read, show again every name StoryArc's Entity tab hides, as those were
+ * hidden from the events deleted, and take the window size given. Where auto-sync started stays, as do the collection's
+ * ID, name, locks, auto-sync switch and StoryArc merges, which still say which spellings are one entity, and the
+ * collection itself, empty, so discovery keeps listing it. Deletes as many events as a listing gives at a time, until
+ * none is listed. Once a collection that held events is empty, EventBase's listener hears that it was emptied
+ * (announceEventsRemoved).
  *
  * @param {string} registryKey - The collection's registry key ("backend:id")
  * @param {object} settings - VectFox settings
@@ -954,8 +957,9 @@ export async function emptyEventBaseCollection(registryKey, settings, { windowSi
         listed = next;
     }
     clearExtractionCaches(registryKey);
+    saveHiddenEntityNames(registryKey, []);
     setCollectionWindowSize(registryKey, windowSize);
-    log.lifecycle(`[EventBase] Start over emptied ${registryKey}: ${deletedCount} event(s) deleted, window size ${windowSize}`);
+    log.lifecycle(`[EventBase] Start over emptied ${registryKey}: ${deletedCount} event(s) deleted, hidden entity names shown again, window size ${windowSize}`);
     if (deletedCount > 0) announceEventsRemoved(collectionId, null);
     return deletedCount;
 }

@@ -20,7 +20,7 @@ Open the chat, go to the **Action** page, and press **Vectorize content**. Keep 
 If the chat was vectorized before, VectFox asks what to do first:
 
 - **Catch up** reads only the messages it hasn't read yet.
-- **Start over** deletes the collection's events, with their StoryArc links, and reads the chat again from the start. You pay for every window again.
+- **Start over** deletes the collection's events, with their StoryArc links, and reads the chat again from the start. You pay for every window again. Names you hid on StoryArc's Entity tab come back, as they were hidden from the events it deleted. Your merges stay.
 - **New collection** keeps those events, and reads the chat into a new collection instead.
 
 A progress panel shows each window as it's read. Hide it, and **Show progress** on the **Action** page brings it back. **Stop** keeps what's done, and **Resume** adds only what isn't read yet.

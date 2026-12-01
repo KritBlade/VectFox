@@ -39,6 +39,8 @@ const host = vi.hoisted(() => ({
     keptWindowSize: undefined,
     savedHashes: [11, 12, 13],
     emptyError: null,
+    // The names StoryArc's Entity tab hides in the collection in use.
+    hiddenNames: [],
     readAgainPlan: null,
     readAgainVerdict: null,
     readHashes: new Set(),
@@ -114,6 +116,7 @@ vi.mock('../src/features/eventbase/eventbase-chat-collections.js', () => ({
     startNewChatCollection: vi.fn(() => ({ registryKey: 'qdrant:vf_eventbase_chat-uuid_mh3k2x1a', collectionId: 'vf_eventbase_chat-uuid_mh3k2x1a', name: 'Harbor Keeper 2' })),
 }));
 vi.mock('../src/features/vector-backend/index.js', () => ({ getSavedHashes: vi.fn(async () => host.savedHashes) }));
+vi.mock('../src/features/eventbase/story-arc-entities.js', () => ({ readHiddenEntityNames: () => host.hiddenNames }));
 vi.mock('../src/features/eventbase/eventbase-workflow.js', () => ({
     EVENT_WINDOWS_UNREAD: 'event_windows_unread',
     runEventBaseIngestion: vi.fn(),
@@ -200,6 +203,7 @@ beforeEach(async () => {
     host.keptWindowSize = undefined;
     host.savedHashes = [11, 12, 13];
     host.emptyError = null;
+    host.hiddenNames = [];
     host.readAgainPlan = {
         problem: '',
         collectionId: 'vf_eventbase_chat-uuid',
@@ -469,6 +473,17 @@ describe('a chat\'s Vectorize', () => {
         expect(emptyEventBaseCollection).toHaveBeenCalledWith(IN_USE.registryKey, host.root.vectfox, { windowSize: 4 });
         expect(emptyEventBaseCollection.mock.invocationCallOrder[0]).toBeLessThan(runEventBaseOnOpenChat.mock.invocationCallOrder[0]);
         expect(runOptions(0)).toMatchObject({ startFromMessage: 1, skipTipFallback: true, windowSizeOverride: 4, collectionIdOverride: null });
+        expect(lines.map(line => line.text)).not.toContain("Names hidden on StoryArc's Entity tab, shown again:");
+    });
+
+    it("counts in Start over's confirm the names StoryArc's Entity tab hides, which the emptying shows again", async () => {
+        host.ownCollections = [IN_USE];
+        host.choice = 'start-over';
+        host.hiddenNames = ['the guard', 'an old man'];
+        openContentVectorizer();
+        actionOn('vectorize').click();
+        await vi.waitFor(() => expect(confirmPopup).toHaveBeenCalledTimes(1));
+        expect(confirmPopup.mock.calls[0][0]).toContainEqual({ text: "Names hidden on StoryArc's Entity tab, shown again:", name: '2' });
     });
 
     it('empties and reads nothing on Cancel, and says in red, reading nothing, when the collection could not be emptied', async () => {

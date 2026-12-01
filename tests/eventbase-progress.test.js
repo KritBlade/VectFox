@@ -3,7 +3,8 @@
  * (`collections[<registry key>].eventbaseProgress`, §2.3 of InternalProject/Vectfox/plans/
  * executed/vectfox-multi-collection-per-chat.md): each part read and written through the store, two collections of one chat
  * never sharing one, the window records' in-memory Sets following the record, no message read twice in windows of any
- * size (§2.7), Start over's emptying (§2.6), and a deleted or imported collection forgotten in memory.
+ * size (§2.7), Start over's emptying (§2.6), which shows again the names StoryArc's Entity tab hides and keeps its
+ * merges, and a deleted or imported collection forgotten in memory.
  *
  * Runs the real store and the real records, with only the host and the backend faked.
  */
@@ -60,6 +61,7 @@ import {
     writeEventBaseProgress,
 } from '../src/features/eventbase/eventbase-store.js';
 import { setEventBaseListeners } from '../src/features/eventbase/eventbase-announcements.js';
+import { readEntityMerges, readHiddenEntityNames, saveEntityMerges, saveHiddenEntityNames } from '../src/features/eventbase/story-arc-entities.js';
 
 const CHAT_UUID = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
 let collectionNumber = 0;
@@ -239,6 +241,12 @@ describe("Start over's emptying (§2.6)", () => {
         writeEventBaseProgress(registryKey, { autoSyncStartMarker: 2, windowSize: 2 });
         return readEventBaseProgress(registryKey);
     };
+    const MERGES = { Rowan: ['Ro'] };
+    const HIDDEN_NAMES = ['the guard', 'an old man'];
+    const withStoryArcEntities = (registryKey) => {
+        saveEntityMerges(registryKey, MERGES);
+        saveHiddenEntityNames(registryKey, HIDDEN_NAMES);
+    };
 
     it('deletes every event, listing again after each delete until none is left, then forgets the windows, the failed windows and the tip, keeping where auto-sync started, at the window size given', async () => {
         const registryKey = freshCollectionKey();
@@ -255,6 +263,16 @@ describe("Start over's emptying (§2.6)", () => {
         expect(removals).toEqual([[registryKey.slice('qdrant:'.length), null]]);
     });
 
+    it("shows again every name StoryArc's Entity tab hides, as they were hidden from the events deleted, and keeps the merges", async () => {
+        const registryKey = freshCollectionKey();
+        withStoryArcEntities(registryKey);
+        getSavedHashes.mockResolvedValueOnce([11]).mockResolvedValueOnce([]);
+
+        await emptyEventBaseCollection(registryKey, {}, { windowSize: 6 });
+        expect(readHiddenEntityNames(registryKey)).toEqual([]);
+        expect(readEntityMerges([registryKey])).toEqual(MERGES);
+    });
+
     it('says nothing was removed from a collection that held no event', async () => {
         const registryKey = freshCollectionKey();
         getSavedHashes.mockResolvedValueOnce([]);
@@ -262,9 +280,10 @@ describe("Start over's emptying (§2.6)", () => {
         expect(removals).toEqual([]);
     });
 
-    it('keeps the pointer as it was when a delete fails, or leaves an event it was given', async () => {
+    it('keeps the pointer and the hidden names as they were when a delete fails, or leaves an event it was given', async () => {
         const registryKey = freshCollectionKey();
         const pointer = pointerOf(registryKey);
+        withStoryArcEntities(registryKey);
         getSavedHashes.mockResolvedValue([11, 12]);
         deleteVectorItems.mockRejectedValueOnce(new Error('Qdrant refused the delete'));
         await expect(emptyEventBaseCollection(registryKey, {}, { windowSize: 6 })).rejects.toThrow('Qdrant refused the delete');
@@ -275,6 +294,7 @@ describe("Start over's emptying (§2.6)", () => {
         await expect(emptyEventBaseCollection(registryKey, {}, { windowSize: 6 })).rejects.toThrow('1 of the 2 events it was asked to delete are still stored');
         expect(readEventBaseProgress(registryKey)).toEqual(pointer);
         expect(getVectorizationTip(registryKey)).toBe(2);
+        expect(readHiddenEntityNames(registryKey)).toEqual(HIDDEN_NAMES);
         // Not emptied: the feed carries what each delete removed.
         expect(removals).toEqual([]);
     });
