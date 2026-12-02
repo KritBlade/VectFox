@@ -26,6 +26,7 @@ import { getRequestHeaders } from '../../sillytavern/requests.js';
 import { log } from '../../sillytavern/log.js';
 import { confirmPopup, openPanelPopup } from '../../sillytavern/popup.js';
 import { bindGeneBehaviours } from '../../shared/gui-dna/gene-behaviours.js';
+import { listViewAfterSearchWord } from '../../shared/list-view-on-search.js';
 import {
     CHUNK_SORTS,
     LIST_PAGE_SIZE,
@@ -65,8 +66,12 @@ const listChoices = { sort: 'index', filter: 'all', fetchLimit: 0 };
 
 /** How long the search waits after the last key before it filters. */
 const SEARCH_DELAY_MS = 200;
+/** The list's view as a search starts it, and as a load, an order or a filter shows (list-view-on-search.js). */
+const LIST_START_VIEW = Object.freeze({ shownLimit: LIST_PAGE_SIZE, scrollTop: 0 });
 
 const formatCount = count => Number(count).toLocaleString('en-US');
+/** The list pane's body, which scrolls the list under the controls card's search. */
+const listPaneBody = root => root.querySelector(`#${ids.list}`).closest('.vfx-card-body');
 
 /**
  * Open a collection's chunks over the Database Browser and load them, or a lorebook's LoreBase parts, read only.
@@ -94,6 +99,7 @@ export async function openChunkVisualizer(collection, settings, { isLoreBasePart
         totalCount: null,
         query: '',
         shownLimit: LIST_PAGE_SIZE,
+        listViewBeforeSearch: LIST_START_VIEW,
         matchingKeys: [],
         tickedKeys: new Set(),
         openKey: null,
@@ -190,7 +196,7 @@ async function loadChunks(root, session) {
         session.chunks = items.map(loadedChunk);
         session.totalCount = total;
         session.tickedKeys.clear();
-        session.shownLimit = LIST_PAGE_SIZE;
+        Object.assign(session, { shownLimit: LIST_PAGE_SIZE, listViewBeforeSearch: LIST_START_VIEW });
         session.openKey = reopenedChunk(session.chunks, previouslyOpen)?.key ?? null;
         paintChunkCount(root, session);
         renderList(root, session);
@@ -589,12 +595,20 @@ function bindVisualizer(root, session) {
 
     root.addEventListener('input', (event) => {
         const { target } = event;
+        // A search shows its first rows from the top, and clearing its word shows again as many rows as the list showed
+        // when it was typed, scrolled as far.
         if (target.id === ids.search) {
             clearTimeout(searchTimer);
             searchTimer = setTimeout(() => {
-                session.query = target.value;
-                session.shownLimit = LIST_PAGE_SIZE;
+                const paneBody = listPaneBody(root);
+                const { view, viewBeforeSearch } = listViewAfterSearchWord({
+                    previousWord: session.query, word: target.value,
+                    view: { shownLimit: session.shownLimit, scrollTop: paneBody.scrollTop },
+                    viewBeforeSearch: session.listViewBeforeSearch, startView: LIST_START_VIEW,
+                });
+                Object.assign(session, { query: target.value, shownLimit: view.shownLimit, listViewBeforeSearch: viewBeforeSearch });
                 renderList(root, session);
+                paneBody.scrollTop = view.scrollTop;
             }, SEARCH_DELAY_MS);
             return;
         }
@@ -607,7 +621,7 @@ function bindVisualizer(root, session) {
             const choice = target.id === ids.sort ? 'sort' : 'filter';
             session[choice] = target.value;
             listChoices[choice] = target.value;
-            session.shownLimit = LIST_PAGE_SIZE;
+            Object.assign(session, { shownLimit: LIST_PAGE_SIZE, listViewBeforeSearch: LIST_START_VIEW });
             return renderList(root, session);
         }
         if (target.id === ids.fetchLimit) {

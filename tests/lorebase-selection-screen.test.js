@@ -625,6 +625,33 @@ describe('choosing entries', () => {
         actionButton('show-all-categories').click();
         expect(['0', '1', '2', '3', '4'].filter(uid => tickBox(uid).checked)).toEqual(['4']);
     });
+
+    it('shows a search from its first rows at the top, and once it is cleared as many rows as before, scrolled as far', async () => {
+        host.books['Harbor Atlas'] = {
+            entries: Object.fromEntries(Array.from({ length: 250 }, (_, uid) => [uid, { uid, comment: `Shoal ${uid}`, key: [`shoal${uid}`], content: `Shoal number ${uid}.` }])),
+        };
+        await openScreen();
+        actionButton('show-more').click();
+        expect(rowUids()).toHaveLength(200);
+        const paneBody = $id('vectfox_lorebase_entries').closest('.vfx-card-body');
+        paneBody.scrollTop = 4321;
+        const search = $id('vectfox_lorebase_search');
+        const typeSearch = word => {
+            search.value = word;
+            search.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+
+        typeSearch('shoal');
+        await vi.waitFor(() => expect(paneBody.scrollTop).toBe(0));
+        expect(rowUids()).toHaveLength(100);
+        actionButton('show-more').click();
+        typeSearch('shoal 1');
+        await vi.waitFor(() => expect(rowUids()).toHaveLength(100));
+
+        typeSearch('');
+        await vi.waitFor(() => expect(rowUids()).toHaveLength(200));
+        expect(paneBody.scrollTop).toBe(4321);
+    });
 });
 
 describe('showing an entry', () => {

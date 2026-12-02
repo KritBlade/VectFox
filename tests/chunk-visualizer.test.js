@@ -132,6 +132,31 @@ describe('loading', () => {
     });
 });
 
+describe('the search', () => {
+    it('shows its first rows at the top, and once it is cleared as many rows as before, scrolled as far', async () => {
+        host.items = Array.from({ length: 120 }, (_, index) => ({ hash: 2000 + index, index, text: `Wave ${index} breaks on the rocks.`, metadata: {} }));
+        void openChunkVisualizer(COLLECTION, SETTINGS);
+        change($id('vectfox_chunk_sort'), 'index');
+        change($id('vectfox_chunk_filter'), 'all');
+        await vi.waitFor(() => expect(rowKeys()).toHaveLength(50));
+        actionButton('show-more').click();
+        expect(rowKeys()).toHaveLength(100);
+        const paneBody = $id('vectfox_chunk_list').closest('.vfx-card-body');
+        paneBody.scrollTop = 2500;
+
+        type($id('vectfox_chunk_search'), 'wave');
+        await vi.waitFor(() => expect(paneBody.scrollTop).toBe(0));
+        expect(rowKeys()).toHaveLength(50);
+        actionButton('show-more').click();
+        type($id('vectfox_chunk_search'), 'rocks');
+        await vi.waitFor(() => expect(rowKeys()).toHaveLength(50));
+
+        type($id('vectfox_chunk_search'), '');
+        await vi.waitFor(() => expect(rowKeys()).toHaveLength(100));
+        expect(paneBody.scrollTop).toBe(2500);
+    });
+});
+
 describe('saving a chunk', () => {
     it('writes a changed name alone, without embedding again', async () => {
         await openHarbor();

@@ -204,7 +204,7 @@ describe('the characters', () => {
         expect(elementOf(ENTITY_LORE_ELEMENT_ID.book).textContent).toBe(`Writes into ${BOOK}, added to this chat.`);
     });
 
-    it('are searched by name and paged', async () => {
+    it('are searched by name and paged, a cleared search showing again the page it was typed on', async () => {
         host.characters.states = Array.from({ length: 25 }, (_, index) => character(`Hand ${index + 1}`, 'waiting', { writeAt: 30 }));
         showCard();
         refreshEntityLoreCard();
@@ -212,11 +212,15 @@ describe('the characters', () => {
         expect(rowNames()).toHaveLength(20);
         elementOf(ENTITY_LORE_ELEMENT_ID.pager).querySelector('[data-entity-lore-action="page-next"]').click();
         await settle();
-        expect(rowNames()).toEqual(['Hand 21', 'Hand 22', 'Hand 23', 'Hand 24', 'Hand 25']);
+        const secondPage = ['Hand 21', 'Hand 22', 'Hand 23', 'Hand 24', 'Hand 25'];
+        expect(rowNames()).toEqual(secondPage);
         const search = elementOf(ENTITY_LORE_ELEMENT_ID.search);
         search.value = 'hand 1';
         search.dispatchEvent(new Event('input'));
         expect(rowNames()).toEqual(['Hand 1', ...Array.from({ length: 10 }, (_, index) => `Hand ${index + 10}`)]);
+        search.value = '';
+        search.dispatchEvent(new Event('input'));
+        expect(rowNames()).toEqual(secondPage);
     });
 
     it("say why they could not be read, with no book line", async () => {

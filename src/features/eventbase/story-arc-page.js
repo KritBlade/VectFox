@@ -13,6 +13,7 @@
 
 import { log } from '../../sillytavern/log.js';
 import { notice } from '../../shared/gui-dna/gui-dna-core.js';
+import { listViewAfterSearchWord } from '../../shared/list-view-on-search.js';
 import { announceEntityNameSplit, announceEntityNamesMerged } from './eventbase-announcements.js';
 import { readEntityMerges, readHiddenEntityNames, saveEntityMerges, saveHiddenEntityNames } from './story-arc-entities.js';
 import { buildEntityNameWriter, entityNamesLeftAlone, filterEntities, isHiddenEntityName, listEntities, mergeEntityNames, separateHiddenEntities, showEntityNameAgain, splitEntityName, withKeptEntityNames } from './story-arc-entity-core.js';
@@ -45,7 +46,7 @@ const page = {
     entityKind: 'people',
     entityWord: '',
     entityPageIndex: 0,
-    entityPageIndexBeforeSearch: 0, // the page the list was on when a search word was typed, shown again once it is cleared
+    entityPageIndexBeforeSearch: 0, // the page the list was on when a search word was typed, shown again once it is cleared (list-view-on-search.js)
     mergingName: null,
     splittingName: null,
 };
@@ -356,12 +357,11 @@ export function wireStoryArcPage(settings) {
     });
     // A search shows its first page, and clearing its word shows again the page the list was on when it was typed.
     elementOf(STORY_ARC_ELEMENT_ID.entitySearch).addEventListener('input', (event) => {
-        const wasSearching = Boolean(page.entityWord.trim());
-        page.entityWord = event.target.value;
-        const isSearching = Boolean(page.entityWord.trim());
-        if (isSearching && !wasSearching) page.entityPageIndexBeforeSearch = page.entityPageIndex;
-        if (isSearching) page.entityPageIndex = 0;
-        else if (wasSearching) page.entityPageIndex = page.entityPageIndexBeforeSearch;
+        const { view, viewBeforeSearch } = listViewAfterSearchWord({
+            previousWord: page.entityWord, word: event.target.value,
+            view: page.entityPageIndex, viewBeforeSearch: page.entityPageIndexBeforeSearch, startView: 0,
+        });
+        Object.assign(page, { entityWord: event.target.value, entityPageIndex: view, entityPageIndexBeforeSearch: viewBeforeSearch });
         paintEntityTab();
     });
 }

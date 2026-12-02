@@ -5,7 +5,8 @@
  * fixed; Write at and Catch up every; the line naming the chat's book; Run now; the status line, the last run's outcome
  * in this chat or why a button did nothing, which a row's button says in a toast as well, as the rows sit below the
  * status line, often out of view; and the open chat's characters, each with its state and the buttons that state
- * offers, Lock among them, a toggle that locks and unlocks its character, searched by name and paged. The switch and the
+ * offers, Lock among them, a toggle that locks and unlocks its character, searched by name and paged, a cleared search
+ * showing again the page it was typed on. The switch and the
  * notice are drawn as the page opens, as LoreBase's switch changes and as the chat changes; the characters are read
  * only while the card is shown, again as its tab opens, as the chat changes, as either count is set, and as Entity-Lore
  * changes (onEntityLoreChange): a run's end, or its record changed by a row's button, StoryArc's Entity tab or the
@@ -16,6 +17,7 @@ import { log } from '../../sillytavern/log.js';
 import { confirmPopup } from '../../sillytavern/popup.js';
 import { extension_settings, saveSettingsDebounced } from '../../sillytavern/settings.js';
 import { showSubTab } from '../../shared/gui-dna/gene-behaviours.js';
+import { listViewAfterSearchWord } from '../../shared/list-view-on-search.js';
 import {
     ENTITY_LORE_ACTION, ENTITY_LORE_FIX_AT, ENTITY_LORE_SETTING, allowEntityLoreAgain, anywayQuestionOf, catchUpEntityLoreEntryNow,
     catchUpEveryEventsOf, entityLoreBlocker, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup, entityLoreNoticeMarkup,
@@ -43,6 +45,8 @@ const card = {
     reading: null,
     word: '',
     pageIndex: 0,
+    // The page the list was on when a search word was typed, shown again once it is cleared (list-view-on-search.js).
+    pageIndexBeforeSearch: 0,
     // Why the last button did nothing, in the chat it was pressed in, until the next run ends.
     message: null,
     countTimer: null,
@@ -121,7 +125,7 @@ async function readCharacters() {
         characters = { problem: "Could not read this chat's characters. See the console." };
     }
     if (card.reading !== reading) return;
-    if (card.characters?.chatId !== characters.chatId) card.pageIndex = 0;
+    if (card.characters?.chatId !== characters.chatId) Object.assign(card, { pageIndex: 0, pageIndexBeforeSearch: 0 });
     card.characters = characters;
     paintCharacters();
 }
@@ -203,7 +207,7 @@ function readAfterCountChange() {
  */
 export function bindEntityLoreCard(settings) {
     clearTimeout(card.countTimer);
-    Object.assign(card, { settings, characters: null, reading: null, word: '', pageIndex: 0, message: null, countTimer: null });
+    Object.assign(card, { settings, characters: null, reading: null, word: '', pageIndex: 0, pageIndexBeforeSearch: 0, message: null, countTimer: null });
     const id = ENTITY_LORE_ELEMENT_ID;
     elementOf(id.enabled)?.addEventListener('change', (event) => {
         turnEntityLore(event.currentTarget.checked).catch(error => log.error(`${LOG} Use Entity-Lore could not be switched:`, error));
@@ -216,9 +220,13 @@ export function bindEntityLoreCard(settings) {
     elementOf(id.runNow)?.addEventListener('click', () => {
         runNow().catch(error => log.error(`${LOG} Run now failed:`, error));
     });
+    // A search shows its first page, and clearing its word shows again the page the list was on when it was typed.
     elementOf(id.search)?.addEventListener('input', (event) => {
-        card.word = event.currentTarget.value;
-        card.pageIndex = 0;
+        const word = event.currentTarget.value;
+        const { view, viewBeforeSearch } = listViewAfterSearchWord({
+            previousWord: card.word, word, view: card.pageIndex, viewBeforeSearch: card.pageIndexBeforeSearch, startView: 0,
+        });
+        Object.assign(card, { word, pageIndex: view, pageIndexBeforeSearch: viewBeforeSearch });
         paintCharacters();
     });
     elementOf(id.card)?.addEventListener('click', (event) => {

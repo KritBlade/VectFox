@@ -283,7 +283,7 @@ Hold Shift and click a checkbox, and every row between it and the last one you c
 
 One thing to watch. A tick stays when a filter hides its row. If you tick 10 entries in [Places], then show [People] and press Turn on, the 10 in [Places] are turned on too. The ticked pill always counts them all. When in doubt, press Untick all first.
 
-The list draws 100 entries at a time. **Show more** draws the next 100.
+The list draws 100 entries at a time. **Show more** draws the next 100. A search starts again from its first 100, and once you clear it, the list comes back as far as you had scrolled.
 
 At the bottom, a line says what your entries cost each reply, counting the ready ones, the only ones a reply sends. On High Accuracy, it's how many titles the LoreBase model reads from this book, each with its keys and its description, and about how many tokens that adds to every pick. On Fast and Cheap [Jev], it's how many ready entries Jev is asked about: every one while the books locked to this chat have 100 or fewer ready, and above that the 100 a search finds best. If the selection you see isn't the one this chat uses, the line says it takes no part here. After it, the screen counts where the keys and vectors stand, like `Keys and vectors: 300 ready, 13 not written yet.`
 

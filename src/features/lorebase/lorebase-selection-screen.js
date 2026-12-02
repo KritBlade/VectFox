@@ -30,6 +30,7 @@ import { notifyInvalidModel } from '../../shared/model-config-notifier.js';
 import { extension_settings } from '../../sillytavern/settings.js';
 import { loadWorldInfo, world_names } from '../../sillytavern/world-info.js';
 import { bindGeneBehaviours } from '../../shared/gui-dna/gene-behaviours.js';
+import { listViewAfterSearchWord } from '../../shared/list-view-on-search.js';
 import {
     decidedCountOf, ensureLoreSelection, getLoreBook, getLoreSelection, loreBookRecordCounts, loreSelectionsOf, renameLoreSelection,
     setLoreBookSeenEntries, setLoreBookSelection, setLoreSelectionLock,
@@ -61,11 +62,15 @@ import {
 
 const PAGE_SIZE = 100;
 const SEARCH_DELAY_MS = 200;
+// The entries list's view as a search starts it, and as a book, a category or a filter shows (list-view-on-search.js).
+const ENTRIES_START_VIEW = Object.freeze({ shownLimit: PAGE_SIZE, scrollTop: 0 });
 
 // The screen's session while it is open, for the book it shows (selectionScreenBookName).
 let openSession = null;
 
 const byId = (root, id) => root.querySelector(`#${id}`);
+/** The entries pane's body, which scrolls the list under the controls card's search. */
+const entriesPaneBody = root => byId(root, ids.entries).closest('.vfx-card-body');
 const entryElementOf = (root, uid) => [...root.querySelectorAll('[data-lorebase-entry]')].find(element => element.dataset.lorebaseEntry === uid);
 /** The uids of the rows the screen shows selected. */
 const selectedRowUidsOf = session => session.rows.filter(row => row.isSelected).map(row => row.uid);
@@ -453,7 +458,7 @@ async function editKeys(session, uid) {
 async function showBook(root, session, bookName, selectionId = null) {
     Object.assign(session, {
         bookName, selectionId: null, book: null, rows: [], entryByUid: new Map(), ticked: new Set(), anchorUid: null, shownCategory: null,
-        shownLimit: PAGE_SIZE, keyReadProblem: '', otherTakingPartCount: null,
+        shownLimit: PAGE_SIZE, entriesViewBeforeSearch: ENTRIES_START_VIEW, keyReadProblem: '', otherTakingPartCount: null,
     });
     let book;
     try {
@@ -561,7 +566,7 @@ function onAction(root, session, element, event) {
     const matching = () => matchingRows(root, session);
     if (name === 'show-all-categories' || name === 'show-category') {
         session.shownCategory = name === 'show-category' ? element.dataset.lorebaseCategory : null;
-        session.shownLimit = PAGE_SIZE;
+        Object.assign(session, { shownLimit: PAGE_SIZE, entriesViewBeforeSearch: ENTRIES_START_VIEW });
         renderCategories(root, session);
         renderEntries(root, session);
     } else if (name === 'toggle-category') {
@@ -635,16 +640,26 @@ function bindScreen(root, session) {
             renderSummaryText(root, session);
             renderSelectionList(root, session);
         } else if ([ids.size, ids.readiness, ids.badge, ids.newness].includes(target.id) && session.book) {
-            session.shownLimit = PAGE_SIZE;
+            Object.assign(session, { shownLimit: PAGE_SIZE, entriesViewBeforeSearch: ENTRIES_START_VIEW });
             renderEntries(root, session);
         }
     });
+    // A search shows its first rows from the top, and clearing its word shows again as many rows as the list showed when
+    // it was typed, scrolled as far.
     root.addEventListener('input', event => {
         if (event.target.id !== ids.search || !session.book) return;
         clearTimeout(session.searchTimer);
         session.searchTimer = setTimeout(() => {
-            session.shownLimit = PAGE_SIZE;
+            const word = byId(root, ids.search).value;
+            const paneBody = entriesPaneBody(root);
+            const { view, viewBeforeSearch } = listViewAfterSearchWord({
+                previousWord: session.searchedWord, word,
+                view: { shownLimit: session.shownLimit, scrollTop: paneBody.scrollTop },
+                viewBeforeSearch: session.entriesViewBeforeSearch, startView: ENTRIES_START_VIEW,
+            });
+            Object.assign(session, { searchedWord: word, shownLimit: view.shownLimit, entriesViewBeforeSearch: viewBeforeSearch });
             renderEntries(root, session);
+            paneBody.scrollTop = view.scrollTop;
         }, SEARCH_DELAY_MS);
     });
 }
@@ -680,7 +695,7 @@ export async function openLoreBaseSelection({ bookName = '', selectionId = null 
     const session = {
         decidedCounts,
         bookName: first, selectionId: null, book: null, rows: [], entryByUid: new Map(), ticked: new Set(), anchorUid: null, shownCategory: null,
-        shownLimit: PAGE_SIZE,
+        shownLimit: PAGE_SIZE, entriesViewBeforeSearch: ENTRIES_START_VIEW, searchedWord: '',
         searchTimer: null, shownReadiness: new Map(), keyReadProblem: '', otherTakingPartCount: null,
         booksWithChosenLocks: new Set(), booksWithChangedSelection: new Set(),
     };
