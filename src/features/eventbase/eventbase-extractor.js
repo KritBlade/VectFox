@@ -144,10 +144,11 @@ function _detectScript(text) {
 }
 
 /**
- * The fields an event writes in its prompt's language, which the language check reads. Keywords are left out: they
- * hold names, which keep the script the chat writes them in.
+ * The fields an event writes in its prompt's language, which the language check reads. Keywords and the fields of
+ * named things (characters, locations, factions, items, concepts) are left out: they hold names, which keep the script
+ * the chat writes them in.
  */
-const STORY_LANGUAGE_FIELDS = ['summary', 'cause', 'result', 'concepts', 'open_threads'];
+const STORY_LANGUAGE_FIELDS = ['summary', 'cause', 'result', 'open_threads'];
 
 /**
  * The CJK language an excerpt is written in, for the LLM hint, even for a mixed-script excerpt; null when it is not

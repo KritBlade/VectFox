@@ -79,10 +79,10 @@ DateTime:       1203-04-02T14:00:00
 cause:          Wren은 오래된 물레방앗간으로 떠나기 전에 더 좋은 갑옷이 필요했다
 result:         Wren은 이제 가죽 흉갑을 입고 있고, 파티 지갑에서 80골드가 나갔다
 characters:     [Wren, Mira]
-locations:      [Vell, 항구 시장]
+locations:      [Vell]
 factions:       []
 items:          [가죽 흉갑, 80골드]
-concepts:       [갑옷 쇼핑, 파티의 돈]
+concepts:       []
 keywords:       [갑옷, 가죽, 흉갑, 골드, 쇼핑]
 open_threads:   [오래된 물레방앗간으로 가는 여정]
 should_persist: false

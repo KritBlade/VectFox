@@ -202,10 +202,10 @@ export function validateEvent(raw) {
     const concepts = normalizeStringList((/** @type {any} */ (raw)).concepts);
     const rawKeywords = normalizeStringList((/** @type {any} */ (raw)).keywords);
 
-    // Merge concepts into keywords (case-insensitive dedup) so concept terms are
-    // always searchable via the keyword index even if the LLM forgot to copy them
-    // over. Characters/locations/items are NOT merged — they appear in the embed
-    // text already and would dominate keyword recall with generic name matches.
+    // Concepts join the keywords (case-insensitive dedup): no other line of the embed
+    // text holds them, so this is how the keyword index finds an event by the race,
+    // magic or war it names. Characters/locations/items are NOT merged — they appear
+    // in the embed text already and would dominate keyword recall with generic name matches.
     const seen = new Set(rawKeywords.map(k => k.toLowerCase()));
     const mergedKeywords = [...rawKeywords];
     for (const c of concepts) {

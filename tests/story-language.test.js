@@ -244,11 +244,11 @@ describe('extractEvents in a story\'s language', () => {
         }
     });
 
-    it('keeps an event with fields in another script than the window, and names those fields in a warning', async () => {
-        sent.reply = JSON.stringify([{ event_type: 'discovery', importance: 6, summary: 'Rose finds the harbour map.', cause: '她想找到地圖', result: 'The guild loses the map.', concepts: ['信任', '秘密'] }]);
+    it('keeps an event with fields in another script than the window, and names those fields in a warning, but not its concepts, which are names', async () => {
+        sent.reply = JSON.stringify([{ event_type: 'discovery', importance: 6, summary: 'Rose finds the harbour map.', cause: '她想找到地圖', result: 'The guild loses the map.', concepts: ['魂印'] }]);
         const events = await extract([message(ENGLISH), message(ENGLISH)], storyLanguageOf('intl', ENGLISH));
         expect(events).toHaveLength(1);
-        expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('item 0: cause, concepts not in the excerpt\'s script (latin) — kept'));
+        expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('item 0: cause not in the excerpt\'s script (latin) — kept'));
     });
 
     it('reads a window\'s own language when no story language is given', async () => {

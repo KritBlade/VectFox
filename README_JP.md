@@ -79,10 +79,10 @@ DateTime:       1203-04-02T14:00:00
 cause:          Wren は古い水車小屋へ向かう前に、もっと良い鎧が必要だった
 result:         Wren は革の胸当てを着ている。パーティーの財布から 80 ゴールドが出た
 characters:     [Wren, Mira]
-locations:      [Vell, 港の市場]
+locations:      [Vell]
 factions:       []
 items:          [革の胸当て, 80 ゴールド]
-concepts:       [鎧の買い物, パーティーのお金]
+concepts:       []
 keywords:       [鎧, 革, 胸当て, ゴールド, 買い物]
 open_threads:   [古い水車小屋への旅]
 should_persist: false

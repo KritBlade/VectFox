@@ -33,10 +33,10 @@ DateTime:       1203-04-02T14:00:00
 cause:          Wren needed better armor before the trip to the old mill
 result:         Wren now wears the leather chestpiece, and 80 gold left the party's purse
 characters:     [Wren, Mira]
-locations:      [Vell, harbor market]
+locations:      [Vell]
 factions:       []
 items:          [leather chestpiece, 80 gold]
-concepts:       [armor shopping, party money]
+concepts:       []
 keywords:       [armor, leather, chestpiece, gold, shopping]
 open_threads:   [the trip to the old mill]
 should_persist: false
@@ -44,7 +44,7 @@ should_persist: false
 
 300 replies later, you ask "remember the shopping trip?", and the search finds this event. Not 100 raw sentences, and not a blurry summary that mixed the shopping with the banter around it.
 
-And because the fields are there, a question like "armor for the dungeon" finds it through its concepts and open threads, while "Mira 80 gold" finds it through its characters, items and keywords.
+And because the fields are there, a question like "armor for the dungeon" finds it through its keywords and open threads, while "Mira 80 gold" finds it through its characters, items and keywords.
 
 <details>
 <summary>What each field means</summary>
@@ -56,8 +56,9 @@ And because the fields are there, a question like "armor for the dungeon" finds 
 | `summary` | What happened, in the chat's own language |
 | `DateTime` | When it happened in the story, as far as the story says |
 | `cause`, `result` | What made it happen, and what it changed |
-| `characters`, `locations`, `factions`, `items` | Who, where, which group, and what things |
-| `concepts`, `keywords` | What it's about, and the words to find it by |
+| `characters`, `locations`, `factions`, `items` | Who, where, which group, and what things. Characters, places and groups only when the story names them |
+| `concepts` | The named things of the story's world it mentions, like a race, a kind of magic or a war |
+| `keywords` | The words to find it by |
 | `open_threads` | What it leaves unresolved, for later |
 | `should_persist` | Whether the model thinks it matters for a long time, which gives it a small bonus in the ranking |
 
