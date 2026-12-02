@@ -10,11 +10,13 @@
  * none in use, or the one in use paused, nothing is read (D18). An injection
  * whose read settles past the reply step's bound injects nothing. The depth
  * refresh must not load lorebooks while VectFox is disabled, and must warn
- * instead of failing silently. Ghosting takes the messages read up to the tip of
- * the collection in use out of SillyTavern's prompt copy, finding each by the
- * number SillyTavern gives it, keeps a summary where it is, and at a batch size
- * above 1 moves its boundary only in whole batches, so the prompt's opening stays
- * the same between moves.
+ * instead of failing silently. Ghosting takes each older message the collection
+ * in use has read, by its hash, out of SillyTavern's prompt copy, also after a
+ * message it read left the chat, finding each by the number SillyTavern gives it,
+ * keeps a summary and a message it has not read where they are, and at a batch
+ * size above 1 moves its boundary only in whole batches, so the prompt's opening
+ * stays the same between moves. It lists the windows the collection's events show
+ * only while ghosting is on.
  *
  * summarizer-injection.js's imports are mocked (same pattern as backend-manager.test.js),
  * except feature-gate.js and constants.js, which stay real.
@@ -40,7 +42,7 @@ vi.mock('../../../../world-info.js', () => ({ getWorldInfoSettings: vi.fn(() => 
 vi.mock('../../../../utils.js', () => ({}));
 vi.mock('../src/features/vector-backend/backend-registry.js', () => ({ getBackend: vi.fn(async () => ({ listChunks: mocks.listChunks })) }));
 vi.mock('../src/shared/collection-ids.js', () => ({ getChatUUID: mocks.getChatUUID }));
-vi.mock('../src/features/eventbase/eventbase-store.js', () => ({ getVectorizationTip: vi.fn() }));
+vi.mock('../src/features/eventbase/eventbase-store.js', () => ({ messageReadCheckOf: vi.fn(), loadEventWindows: vi.fn() }));
 vi.mock('../src/features/eventbase/eventbase-chat-collections.js', () => ({
     NOT_IN_USE_REASON: { NO_CHAT: 'no-chat', NO_COLLECTION: 'no-collection', NONE_IN_USE: 'none-in-use' },
     collectionInUse: mocks.collectionInUse,
@@ -54,12 +56,13 @@ vi.mock('../../../../openai.js', () => ({}));
 vi.mock('../../../../secrets.js', () => ({ SECRET_KEYS: {} }));
 vi.mock('../../../../textgen-settings.js', () => ({}));
 
-import { applyGhosting, runSummarizerInjection, buildSummarizerInjection, refreshWorldInfoEntryDepthCache } from '../src/features/eventbase/summarizer-injection.js';
+import { applyGhosting, loadMessagesReadForGhosting, runSummarizerInjection, buildSummarizerInjection, refreshWorldInfoEntryDepthCache } from '../src/features/eventbase/summarizer-injection.js';
 import { runBoundedRetrieval } from '../src/features/vector-backend/index.js';
 import { getSortedEntries, getWorldInfoSettings } from '../../../../world-info.js';
 import { getContext } from '../../../../extensions.js';
-import { getVectorizationTip } from '../src/features/eventbase/eventbase-store.js';
-import { setMessageSource } from '../src/shared/chat-messages.js';
+import { loadEventWindows, messageReadCheckOf } from '../src/features/eventbase/eventbase-store.js';
+import { hashSourceMessage } from '../src/features/eventbase/eventbase-message-hash.js';
+import { openChatStoryOrder, setMessageSource } from '../src/shared/chat-messages.js';
 import { log } from '../src/sillytavern/log.js';
 
 const SETTINGS = (over = {}) => ({
@@ -78,6 +81,13 @@ const lastInjected = () => mocks.setExtensionPrompt.mock.calls.at(-1);
 const promptOf = (chat, isToolCallingOn = false) => chat
     .filter(message => !message.is_system || (isToolCallingOn && Array.isArray(message.extra?.tool_invocations)))
     .map((message, index) => ({ ...message, index }));
+// EventBase read these messages: the store's read check knows each by its hash, as for a message in a window it read.
+const readMessagesAre = (messages) => {
+    const readHashes = new Set(messages.map(message => String(hashSourceMessage(message))));
+    messageReadCheckOf.mockReturnValue(hash => readHashes.has(hash));
+};
+// EventBase read the open chat's first `count` messages in story order.
+const readStoryFirst = count => readMessagesAre(openChatStoryOrder().messages.slice(0, count));
 
 beforeEach(() => {
     mocks.setExtensionPrompt.mockClear();
@@ -325,52 +335,92 @@ describe('applyGhosting and the collection in use', () => {
 
     beforeEach(() => {
         globalThis.window = {};
-        getVectorizationTip.mockReset().mockReturnValue(4);
+        messageReadCheckOf.mockReset();
     });
 
-    it('takes the messages the collection in use has read, up to its tip, out of the prompt, and changes no chat message', () => {
+    it('takes the messages the collection in use has read out of the prompt, and changes no chat message', () => {
         const chat = chatOf();
         getContext.mockReturnValue({ chat });
+        readMessagesAre(chat.slice(0, 4));
         const prompt = promptOf(chat);
         expect(applyGhosting(prompt, GHOSTING, IN_USE)).toEqual({ takenOutCount: 4, charsRemoved: 4 });
         expect(prompt.map(message => message.mes)).toEqual(['e', 'f']);
         expect(chat.map(message => message.mes)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
-        expect(getVectorizationTip).toHaveBeenCalledWith('k');
+        expect(messageReadCheckOf).toHaveBeenCalledWith('k');
     });
 
-    it('takes nothing out while the collection in use is paused, or none is in use, reading no tip', () => {
+    it('takes nothing out while the collection in use is paused, or none is in use, asking what was read of none', () => {
         const paused = { ...IN_USE, collection: { ...IN_USE.collection, isPaused: true } };
         expect(applyGhosting(promptOf(chatOf()), GHOSTING, paused)).toEqual({ takenOutCount: 0, charsRemoved: 0 });
         const none = { collection: null, reason: 'none-in-use', collections: [{ registryKey: 'k' }], lockedElsewhere: [] };
         expect(applyGhosting(promptOf(chatOf()), GHOSTING, none)).toEqual({ takenOutCount: 0, charsRemoved: 0 });
-        expect(getVectorizationTip).not.toHaveBeenCalled();
+        expect(messageReadCheckOf).not.toHaveBeenCalled();
     });
 
-    it('takes nothing out while the tip is past the chat\'s end, as after messages are deleted or a summary replaces some', () => {
-        // Read on a chat of 9 messages; this one has 6, so the tip cannot say which of them are in memory.
-        getVectorizationTip.mockReturnValue(9);
-        getContext.mockReturnValue({ chat: chatOf() });
-        const prompt = promptOf(chatOf());
-        expect(applyGhosting(prompt, GHOSTING, IN_USE)).toEqual({ takenOutCount: 0, charsRemoved: 0 });
-        expect(prompt.map(message => message.mes)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
-        // At the chat's end it still takes out every message below it but the one kept.
-        getVectorizationTip.mockReturnValue(6);
-        expect(applyGhosting(promptOf(chatOf()), GHOSTING, IN_USE)).toEqual({ takenOutCount: 5, charsRemoved: 5 });
+    it('takes out the messages EventBase read after Regenerate took the reply it read last out of the chat', () => {
+        // EventBase read a to f and the reply g, which Regenerate then took out: the chat is shorter than what EventBase
+        // read, and every message still in it was read.
+        const chat = chatOf();
+        readMessagesAre([...chat, { mes: 'g', is_user: false }]);
+        getContext.mockReturnValue({ chat });
+        const prompt = promptOf(chat);
+        expect(applyGhosting(prompt, GHOSTING, IN_USE)).toEqual({ takenOutCount: 5, charsRemoved: 5 });
+        expect(prompt.map(message => message.mes)).toEqual(['f']);
+    });
+
+    it('keeps a message EventBase has not read where it is, as one edited after it was read, and takes out the read ones around it', () => {
+        // EventBase read a to f, then c was edited: c now reads as a message it never read.
+        const chat = chatOf();
+        readMessagesAre(chatOf());
+        chat[2].mes = 'c, edited';
+        getContext.mockReturnValue({ chat });
+        const prompt = promptOf(chat);
+        expect(applyGhosting(prompt, GHOSTING, IN_USE)).toEqual({ takenOutCount: 4, charsRemoved: 4 });
+        expect(prompt.map(message => message.mes)).toEqual(['c, edited', 'f']);
     });
 });
 
-// A summarizer that registered a message source (H4 of InternalProject/Vectfox/plans/executed/vectfox-public-api.md, D6): the tip
-// counts the story, each summary as the messages it stands for, and ghosting keeps every summary where it is while it
-// takes the read messages around it out of the prompt.
+describe('loadMessagesReadForGhosting', () => {
+    const GHOSTING = { eventbase_ghost_enabled: true, summarizer_injection_enabled: true, eventbase_ghost_keep_recent: 1 };
+
+    beforeEach(() => {
+        loadEventWindows.mockReset().mockResolvedValue({ isRead: true });
+    });
+
+    it('lists the windows the events of the collection in use show, while ghosting is on', async () => {
+        await loadMessagesReadForGhosting(GHOSTING, IN_USE);
+        expect(loadEventWindows).toHaveBeenCalledWith('k', GHOSTING);
+    });
+
+    it('lists nothing while ghosting or Summarizer Injection is off, or the collection in use is paused, or none is in use', async () => {
+        await loadMessagesReadForGhosting({ ...GHOSTING, eventbase_ghost_enabled: false }, IN_USE);
+        await loadMessagesReadForGhosting({ ...GHOSTING, summarizer_injection_enabled: false }, IN_USE);
+        await loadMessagesReadForGhosting(GHOSTING, { ...IN_USE, collection: { ...IN_USE.collection, isPaused: true } });
+        await loadMessagesReadForGhosting(GHOSTING, { collection: null, reason: 'none-in-use', collections: [], lockedElsewhere: [] });
+        expect(loadEventWindows).not.toHaveBeenCalled();
+    });
+
+    it('says in the console that the turn goes by the window record alone when the listing fails', async () => {
+        loadEventWindows.mockResolvedValue({ isRead: false, problem: 'the database did not answer' });
+        const domain = vi.spyOn(log, 'domain');
+        await loadMessagesReadForGhosting(GHOSTING, IN_USE);
+        expect(domain).toHaveBeenCalledWith('injection', 'lifecycle', expect.stringContaining('goes by the window record alone'));
+        domain.mockRestore();
+    });
+});
+
+// A summarizer that registered a message source (H4 of InternalProject/Vectfox/plans/executed/vectfox-public-api.md, D6):
+// EventBase reads the story, each summary as the messages it stands for, and ghosting keeps every summary where it is
+// while it takes the read messages around it out of the prompt.
 describe('applyGhosting beside a summarizer that registered a message source', () => {
     const GHOSTING = { eventbase_ghost_enabled: true, summarizer_injection_enabled: true, eventbase_ghost_keep_recent: 1 };
     const say = mes => ({ mes, is_user: false });
     const summaryOf = (mes, originals) => ({ mes, is_user: false, stands: originals });
-    // Ghosts a prompt copy of the chat with this tip, SillyTavern's unless one is given, and returns what was taken out
-    // and the prompt's texts.
-    const ghost = (chat, tip, { isToolCallingOn = false, prompt = promptOf(chat, isToolCallingOn) } = {}) => {
+    // Ghosts a prompt copy of the chat, SillyTavern's unless one is given, EventBase having read the story's first
+    // `readCount` messages, and returns what was taken out and the prompt's texts.
+    const ghost = (chat, readCount, { isToolCallingOn = false, prompt = promptOf(chat, isToolCallingOn) } = {}) => {
         getContext.mockReturnValue({ chat, isToolCallingSupported: () => isToolCallingOn });
-        getVectorizationTip.mockReset().mockReturnValue(tip);
+        readStoryFirst(readCount);
         return { result: applyGhosting(prompt, GHOSTING, IN_USE), texts: prompt.map(message => message.mes) };
     };
 
@@ -383,7 +433,7 @@ describe('applyGhosting beside a summarizer that registered a message source', (
         setMessageSource(null);
     });
 
-    it('maps the tip, counted in story order, back to the chat, and takes out the read messages around a summary, never it', () => {
+    it('maps the messages read, in story order, back to the chat, and takes out the read messages around a summary, never it', () => {
         // The story: a, b, then c, d and e behind the summary, then f and g. All 7 are read; g, the last, is kept.
         const chat = [say('a'), say('b'), summaryOf('S', [say('c'), say('d'), say('e')]), say('f'), say('g')];
         expect(ghost(chat, 7)).toEqual({ result: { takenOutCount: 3, charsRemoved: 3 }, texts: ['S', 'g'] });
@@ -399,14 +449,14 @@ describe('applyGhosting beside a summarizer that registered a message source', (
         expect(ghost(chat, 3)).toEqual({ result: { takenOutCount: 2, charsRemoved: 2 }, texts: ['S', 'c'] });
     });
 
-    it('takes out up to the tip when the summary lies past it, the tip counting in story order', () => {
+    it('takes out the messages read when the summary lies past them, counting in story order', () => {
         // The story: a to d, then e and f behind the summary, then g. The first 3 are read.
         const chat = [say('a'), say('b'), say('c'), say('d'), summaryOf('S', [say('e'), say('f')]), say('g')];
         expect(ghost(chat, 3).texts).toEqual(['d', 'S', 'g']);
     });
 
     it('stops at a summary whose originals are not all read', () => {
-        // The story: a, then b, c and d behind the summary, then e and f. The tip, 3, falls among the summary's.
+        // The story: a, then b, c and d behind the summary, then e and f. EventBase read a, b and c: not d, the summary's last.
         const chat = [say('a'), summaryOf('S', [say('b'), say('c'), say('d')]), say('e'), say('f')];
         expect(ghost(chat, 3).texts).toEqual(['S', 'e', 'f']);
     });
@@ -416,13 +466,6 @@ describe('applyGhosting beside a summarizer that registered a message source', (
         expect(ghost(chat, 2)).toEqual({ result: { takenOutCount: 2, charsRemoved: 2 }, texts: ['', 'c', 'd'] });
         // Below a message read, it goes with the rest, and saves nothing.
         expect(ghost(chat, 3)).toEqual({ result: { takenOutCount: 3, charsRemoved: 3 }, texts: ['d'] });
-    });
-
-    it('takes a tip past the chat\'s length but within the story\'s for no tip past the end', () => {
-        // 5 messages in the chat, 7 in the story: a tip of 7 is not past its end.
-        const chat = [say('a'), say('b'), summaryOf('S', [say('c'), say('d'), say('e')]), say('f'), say('g')];
-        expect(ghost(chat, 7).result.takenOutCount).toBe(3);
-        expect(ghost(chat, 8).result.takenOutCount).toBe(0);
     });
 
     it('finds each message by its number after an interceptor that ran first took some out', () => {
@@ -462,11 +505,11 @@ describe('applyGhosting beside a summarizer that registered a message source', (
 describe('applyGhosting in batches', () => {
     const messagesOf = count => Array.from({ length: count }, (_, i) => ({ mes: `m${i}`, is_user: i % 2 === 0 }));
     const ghosting = batchSize => ({ eventbase_ghost_enabled: true, summarizer_injection_enabled: true, eventbase_ghost_keep_recent: 10, eventbase_ghost_batch_size: batchSize });
-    // Ghosts SillyTavern's prompt copy of a chat of `count` messages whose first `tip` are in memory, and returns its
-    // texts and how many messages were taken out.
-    const ghost = (count, tip, settings) => {
+    // Ghosts SillyTavern's prompt copy of a chat of `count` messages whose first `readCount` EventBase has read, and
+    // returns its texts and how many messages were taken out.
+    const ghost = (count, readCount, settings) => {
         getContext.mockReturnValue({ chat: messagesOf(count) });
-        getVectorizationTip.mockReturnValue(tip);
+        readMessagesAre(messagesOf(readCount));
         const prompt = promptOf(messagesOf(count));
         const result = applyGhosting(prompt, settings, IN_USE);
         return { result, texts: prompt.map(message => message.mes), takenOut: count - prompt.length };
@@ -484,7 +527,7 @@ describe('applyGhosting in batches', () => {
 
     beforeEach(() => {
         globalThis.window = {};
-        getVectorizationTip.mockReset();
+        messageReadCheckOf.mockReset();
     });
 
     it('keeps the whole last prompt at the start of the next one between moves, and moves in whole batches', () => {
@@ -512,8 +555,8 @@ describe('applyGhosting in batches', () => {
         expect(lastGhost()).toMatchObject({ keptVerbatimCount: 19, messagesUntilNextBatch: 1 });
     });
 
-    it('never takes out past the tip', () => {
-        // The tip (27) is below the rolling boundary (30), and snaps down to 20.
+    it('never takes out a message EventBase has not read', () => {
+        // EventBase read 27 messages, fewer than the rolling boundary (30), which snaps down to 20.
         const { result, texts } = ghost(40, 27, ghosting(10));
         expect(result.takenOutCount).toBe(20);
         expect(texts).toEqual(messagesOf(40).slice(20).map(message => message.mes));

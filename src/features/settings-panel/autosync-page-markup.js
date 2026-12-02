@@ -166,7 +166,7 @@ export function autoSyncStatusMarkup({ state, isVectFoxOn, isOnForChat = false, 
         return resultList({ lines: [
             { status: 'warning', text: 'This chat is shorter than what EventBase read.' },
             { name: `Chat: ${chatMessageCount} messages · read: ${vectorizedCount} messages` },
-            { name: `Messages were deleted, a summary replaced some, or the events came from a longer copy of this chat. Auto-sync goes on with the chat's new messages, and ghosting takes nothing out until the chat passes ${vectorizedCount} messages. Sync chat on the Action page reads what EventBase has not read.` },
+            { name: `Messages were deleted, a summary replaced some, or the events came from a longer copy of this chat. Auto-sync goes on with the chat's new messages, and ghosting takes out only messages EventBase has read. Sync chat on the Action page reads what EventBase has not read.` },
         ] });
     }
     const line = stateLine({ state, isVectFoxOn, isOnForChat, unfinishedWindowCount, noneInUseText });

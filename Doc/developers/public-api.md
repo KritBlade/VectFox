@@ -838,7 +838,7 @@ export function inlineSummaryOriginals(message, { chatMetadata }) {
 
 When the originals are gone, like after a fork's Flatten deleted them, it answers `null`, and VectFox reads the summary as it is.
 
-That makes the chat shorter than what EventBase read, and VectFox copes. Auto-sync goes on with the new messages and reads none of the old ones twice. Ghosting takes nothing out until the chat grows past what EventBase read. And the events read before keep the message numbers they had.
+That makes the chat shorter than what EventBase read, and VectFox copes. Auto-sync goes on with the new messages and reads none of the old ones twice. Ghosting keeps the summary where it is, since EventBase never read it, and takes out the messages EventBase read on both sides of it. And the events read before keep the message numbers they had.
 
 `registerInlineSummarySource()` in the same file registers it, right away when VectFox's object is there, or on `vectfox_ready` when VectFox loads after it. Put it in InlineSummary itself, in a fork of it, or in a small extension of your own that runs beside it. As its own extension it keeps working even while InlineSummary is off, so a summarized chat still reads right. InlineSummary loads after VectFox, so inside InlineSummary it registers right away.
 

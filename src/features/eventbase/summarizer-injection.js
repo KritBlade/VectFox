@@ -27,7 +27,8 @@ import { getWorldInfoSettings, getSortedEntries } from '../../sillytavern/world-
 import { chatMessages, openChatStoryOrder } from '../../shared/chat-messages.js';
 import { getBackend, UNBOUNDED_RUN } from '../vector-backend/index.js';
 import { NOT_IN_USE_REASON, collectionInUse, noCollectionInUseText } from './eventbase-chat-collections.js';
-import { getVectorizationTip } from './eventbase-store.js';
+import { loadEventWindows, messageReadCheckOf } from './eventbase-store.js';
+import { hashSourceMessage } from './eventbase-message-hash.js';
 import { SUMMARIZER_PROMPT_TAG } from '../../shared/constants.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import { log } from '../../sillytavern/log.js';
@@ -122,21 +123,55 @@ function worldInfoScanFloor() {
 }
 
 /**
- * How many of the chat's messages, from its first, are in memory for ghosting: each up to the last one whose places in
- * story order all lie below the tip. A message with no text takes no place, so it counts only below one that is in
- * memory. A summary whose originals all lie below the tip is in memory too, and ghosting keeps it (applyGhosting).
- * @param {Array<{isSummary: boolean, start: number, end: number}>} places - Each chat message's places in story order
- *   (openChatStoryOrder)
- * @param {number} tip - The story's messages EventBase has read, from its first
- * @returns {number}
+ * Which of the chat's messages are in memory for ghosting: each whose places in story order the collection has all
+ * read, every story message by its hash (messageReadCheckOf), so a summary is when every message it stands for is. A
+ * message changed after it was read, by an edit or a swipe, reads as a new one. A message with no text takes no place,
+ * and is in memory as it is: taking it out saves nothing.
+ * @param {{messages: object[], places: Array<{isSummary: boolean, start: number, end: number}>}} storyOrder - The open
+ *   chat in story order (openChatStoryOrder)
+ * @param {string} registryKey - The collection's registry key ("backend:id")
+ * @returns {boolean[]} For each of the chat's messages, in order
  */
-function chatMessagesInMemory(places, tip) {
-    let count = 0;
-    for (const [index, place] of places.entries()) {
-        if (place.end > tip) break;
-        if (place.end > place.start) count = index + 1;
+function chatMessagesInMemory(storyOrder, registryKey) {
+    const isMessageRead = messageReadCheckOf(registryKey);
+    const isStoryMessageRead = storyOrder.messages.map(message => isMessageRead(String(hashSourceMessage(message))));
+    return storyOrder.places.map(({ start, end }) => isStoryMessageRead.slice(start, end).every(Boolean));
+}
+
+/** Whether ghosting runs: its own switch, and Summarizer Injection's, which holds auto-sync at 1 turn. */
+function isGhostingOn(settings) {
+    return Boolean(settings?.eventbase_ghost_enabled && settings?.summarizer_injection_enabled);
+}
+
+/**
+ * The collection whose reading ghosting goes by: the chat's collection in use, unless it is paused, as no reply then
+ * reads its events.
+ * @param {object} settings - extension_settings.vectfox
+ * @param {object|null} inUse - The chat's collection in use (collectionInUse), as the reply step resolved it
+ * @returns {object|null}
+ */
+function ghostedCollectionOf(settings, inUse) {
+    const { collection } = inUse ?? collectionInUse(settings);
+    return collection && !collection.isPaused ? collection : null;
+}
+
+/**
+ * Lists, once a page load, the windows the events of the collection ghosting goes by show (loadEventWindows), which
+ * with its window record say which messages EventBase has read. Nothing while ghosting is off. The reply step awaits
+ * it, bounded, before applyGhosting; a listing that fails leaves the record to answer alone, so that turn takes out
+ * fewer messages.
+ * @param {object} settings - extension_settings.vectfox
+ * @param {object|null} [inUse] - The chat's collection in use (collectionInUse), as the reply step resolved it
+ * @returns {Promise<void>}
+ */
+export async function loadMessagesReadForGhosting(settings, inUse = null) {
+    if (!isGhostingOn(settings)) return;
+    const collection = ghostedCollectionOf(settings, inUse);
+    if (!collection) return;
+    const answer = await loadEventWindows(collection.registryKey, settings);
+    if (!answer.isRead) {
+        log.domain('injection', 'lifecycle', `[Ghost] The events of ${collection.registryKey} were not listed (${answer.problem}), so this turn goes by the window record alone`);
     }
-    return count;
 }
 
 /**
@@ -167,25 +202,28 @@ function chatIndicesOfPrompt(prompt, chat, isToolCallingOn) {
 
 /**
  * Ephemeral "ghosting": keep the most recent N messages verbatim and take ALL older
- * already-vectorized messages out of the OUTGOING prompt only. The chat array we get is
+ * messages EventBase has read out of the OUTGOING prompt only. The chat array we get is
  * ST's interceptor working copy, so the saved chat + UI never change and the whole effect
  * resets on the next generation (nothing to un-ghost, branch-safe).
  *
  * Boundary `cutoff`: `rollingCutoff = min(inMemoryInPrompt, chat.length - keepFloor)`,
  * snapped DOWN to a multiple of the batch size (`eventbase_ghost_batch_size`):
- *   - `inMemoryInPrompt` — the prompt's messages, from its first, that copy a chat message in
- *     memory: the vectorization tip counts the story's messages in story order, mapped back to
- *     the chat's messages (chatMessagesInMemory), and each prompt message to the chat message it
- *     copies (chatIndicesOfPrompt). Nothing above the tip (not yet vectorized) is ever taken out.
+ *   - `inMemoryInPrompt` — the prompt's messages up to the last one with text that copies a chat
+ *     message in memory: one whose story messages EventBase has read, each by its hash on the
+ *     collection's window record or among the windows its events show (chatMessagesInMemory),
+ *     each prompt message found by the chat message it copies (chatIndicesOfPrompt). It is asked
+ *     of every message on every turn, so a message that left the chat after it was read, as
+ *     Regenerate takes out the reply it redoes, changes nothing about the messages still in it.
  *   - `chat.length - keepFloor` — keeps the last `keepRecent` messages raw, with a hard
  *     floor of 1 so the current outgoing turn is NEVER taken out (even at keepRecent=0).
  *   - the snap — at a batch size above 1 the boundary moves only once a whole batch can
  *     go, so the prompt's opening stays byte-identical between moves and a provider's
  *     prompt cache can reuse it. The raw window then spans keepFloor to keepFloor +
  *     batch size - 1 messages. Snapping down only takes out fewer, so both bounds above hold.
- * The messages before the boundary are taken out, all but two kinds, which stay where they are: a summary a message
- * source answers for (D6 of InternalProject/Vectfox/plans/executed/vectfox-public-api.md), and a message that copies none of the
- * chat's, as another extension's interceptor adds. "Keep last N" auto-scales to any chat length.
+ * The messages before the boundary are taken out, all but three kinds, which stay where they are: a summary a message
+ * source answers for (D6 of InternalProject/Vectfox/plans/executed/vectfox-public-api.md), a message EventBase has not
+ * read, as one edited after it was read, and a message that copies none of the chat's, as another extension's
+ * interceptor adds. "Keep last N" auto-scales to any chat length.
  *
  * Taken out, not flagged: a message taken out of the array leaves no empty turn, which some chat-completion APIs
  * reject, and SillyTavern builds the prompt from whatever the interceptors leave, as Vector Storage takes messages out
@@ -193,8 +231,8 @@ function chatIndicesOfPrompt(prompt, chat, isToolCallingOn) {
  * a hole for a flagged message after a sent one, so flagged messages must run from the first, and a summary that stays
  * would end the run.
  *
- * Gated to Summarizer Injection (forces auto-sync window=1 → the tip stays current). A tip past the story's end, as
- * after messages are deleted, or a summary no message source answers for replaces some, takes nothing out.
+ * Gated to Summarizer Injection, which holds auto-sync at 1 turn, so EventBase reads each turn as it ends. The windows
+ * its events show are listed once a page load, before the first turn ghosts (loadMessagesReadForGhosting).
  *
  * World Info safety: ST scans WI from this same chat array AFTER us, so the boundary is floored
  * to keep WI's full scan window raw (see worldInfoScanFloor) — keyword triggers keep firing
@@ -206,7 +244,7 @@ function chatIndicesOfPrompt(prompt, chat, isToolCallingOn) {
  * @returns {{ takenOutCount: number, charsRemoved: number }}
  */
 export function applyGhosting(chat, settings, inUse = null) {
-    if (!settings?.eventbase_ghost_enabled || !settings?.summarizer_injection_enabled) {
+    if (!isGhostingOn(settings)) {
         return { takenOutCount: 0, charsRemoved: 0 };
     }
     let takenOutCount = 0;
@@ -218,32 +256,23 @@ export function applyGhosting(chat, settings, inUse = null) {
     const keepRecent = Math.max(0, Math.floor(Number(settings.eventbase_ghost_keep_recent) || 0));
     // A missing or unreadable batch size moves the boundary every turn, as 1 does.
     const batchSize = Math.max(1, Math.floor(Number(settings.eventbase_ghost_batch_size) || 1));
-    // tip = the tip of the chat's collection in use, unless it is paused, as no reply then reads its events. A
-    // collection of another chat locked in here counts that chat's messages, so it never sets the tip.
-    const { collection } = inUse ?? collectionInUse(settings);
-    const ownCollection = collection && !collection.isPaused ? collection : null;
-    const tip = ownCollection ? getVectorizationTip(ownCollection.registryKey) : undefined;
-    // The tip counts the story's messages in story order (storyMessages), so it is mapped back to the chat below.
-    const storyOrder = typeof tip === 'number' ? openChatStoryOrder() : null;
-    const storyLength = storyOrder?.messages.length ?? 0;
-    // A tip past the story's end was read on a longer chat (messages deleted, or a summary no message source answers
-    // for replacing some), so it cannot say which messages here are in memory: nothing is taken out until the chat
-    // passes it again.
-    const isTipPastChatEnd = typeof tip === 'number' && tip > storyLength;
-    if (isTipPastChatEnd) {
-        log.domain('injection', 'verbose', `[Ghost] Taking nothing out: the tip (${tip}) is past the chat's ${storyLength} messages in story order`);
-    }
+    const collection = ghostedCollectionOf(settings, inUse);
 
-    if (!isTipPastChatEnd && Array.isArray(chat) && chat.length > 0 && typeof tip === 'number' && tip > 0) {
-        const inMemoryCount = chatMessagesInMemory(storyOrder.places, tip);
+    if (collection && Array.isArray(chat) && chat.length > 0) {
+        // EventBase reads the story in story order, so the messages it read are mapped back to the chat.
+        const storyOrder = openChatStoryOrder();
+        const isInMemory = chatMessagesInMemory(storyOrder, collection.registryKey);
         const chatIndices = chatIndicesOfPrompt(chat, chatMessages(), getContext()?.isToolCallingSupported?.() === true);
         const uncopiedCount = chatIndices.filter(chatIndex => chatIndex < 0).length;
         if (uncopiedCount > 0) {
             log.domain('injection', 'verbose', `[Ghost] ${uncopiedCount} prompt message(s) copy no chat message, so they stay`);
         }
-        // The prompt's messages in memory, from its first; one that copies no chat message is passed, and stays.
+        // The prompt's messages up to the last one with text that copies a chat message in memory.
         let inMemoryInPrompt = 0;
-        while (inMemoryInPrompt < chat.length && chatIndices[inMemoryInPrompt] < inMemoryCount) inMemoryInPrompt++;
+        for (const [index, chatIndex] of chatIndices.entries()) {
+            const place = chatIndex < 0 ? null : storyOrder.places[chatIndex];
+            if (place && place.end > place.start && isInMemory[chatIndex]) inMemoryInPrompt = index + 1;
+        }
 
         // keepFloor = how many recent messages stay raw no matter the slider:
         //   - >= 1      → never take out the current outgoing turn (prompt is never left empty).
@@ -261,12 +290,12 @@ export function applyGhosting(chat, settings, inUse = null) {
             messagesUntilNextBatch = cutoff + batchSize - rollingCutoff;
         }
 
-        // Before the boundary every message in memory goes, empty ones and hidden ones with tool calls too, but for a
-        // summary and a message that copies none of the chat's, which stay where they are.
+        // Before the boundary every message in memory goes, empty ones and hidden ones with tool calls too; a summary, a
+        // message EventBase has not read, and a message that copies none of the chat's stay where they are.
         const staying = [];
         for (let index = 0; index < cutoff; index++) {
             const chatIndex = chatIndices[index];
-            if (chatIndex < 0 || storyOrder.places[chatIndex].isSummary) {
+            if (chatIndex < 0 || storyOrder.places[chatIndex].isSummary || !isInMemory[chatIndex]) {
                 staying.push(chat[index]);
                 continue;
             }
@@ -281,7 +310,7 @@ export function applyGhosting(chat, settings, inUse = null) {
     }
 
     // Always publish the latest outcome while the feature is enabled — so the on-screen
-    // readout reflects "0 saved this turn" (e.g. tip hasn't advanced yet) instead of a
+    // readout reflects "0 saved this turn" (e.g. EventBase has read nothing yet) instead of a
     // stale value from an earlier generation.
     const approxTokens = Math.round(charsRemoved / 4); // rough 4-chars/token heuristic
     window.VectFox_LastGhost = { takenOutCount, charsRemoved, approxTokens, at: Date.now(), batchSize, keptVerbatimCount, messagesUntilNextBatch };
@@ -289,7 +318,7 @@ export function applyGhosting(chat, settings, inUse = null) {
         const batchNote = keptVerbatimCount === null
             ? ''
             : `; batches of ${batchSize}: ${keptVerbatimCount} message(s) kept verbatim, ${messagesUntilNextBatch} message(s) until the next batch`;
-        log.domain('injection', 'lifecycle', `[Ghost] Took ${takenOutCount} vectorized message(s) out of the prompt — ~${charsRemoved} chars (~${approxTokens} tokens) saved${batchNote}`);
+        log.domain('injection', 'lifecycle', `[Ghost] Took ${takenOutCount} message(s) EventBase has read out of the prompt — ~${charsRemoved} chars (~${approxTokens} tokens) saved${batchNote}`);
     }
     return { takenOutCount, charsRemoved };
 }

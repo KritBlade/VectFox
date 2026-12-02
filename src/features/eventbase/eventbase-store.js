@@ -138,14 +138,14 @@ function readMessageHashSetOf(windows) {
 const isFingerprintRead = (fingerprint, isMessageRead) => fingerprint.split(',').every(isMessageRead);
 
 /**
- * Whether a message, by its hash as a string, is in a window a collection has read: on its record, or shown by its
- * events once loaded.
+ * Whether a message, by its hash as a string (hashSourceMessage), is in a window a collection has read: on its record,
+ * or shown by its events once loaded (loadEventWindows). Ghosting asks it which messages it may take out of a prompt.
  *
  * @param {string} registryKey - The collection's registry key ("backend:id")
  * @param {Set<string>} [recordHashes] - The record's message hashes, when the caller has them
  * @returns {(hash: string) => boolean}
  */
-function messageReadCheckOf(registryKey, recordHashes = readMessageHashSetOf(readEventBaseProgress(registryKey).extractedWindows ?? NO_WINDOWS)) {
+export function messageReadCheckOf(registryKey, recordHashes = readMessageHashSetOf(readEventBaseProgress(registryKey).extractedWindows ?? NO_WINDOWS)) {
     const eventHashes = _eventWindowsByRegistryKey.get(registryKey)?.messageHashes;
     return hash => recordHashes.has(hash) || Boolean(eventHashes?.has(hash));
 }

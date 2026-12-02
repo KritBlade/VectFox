@@ -25,7 +25,7 @@ import { collectionInUse, showNoCollectionInUse } from './eventbase-chat-collect
 import { feedFieldsOfStoredEvent } from './eventbase-feed.js';
 import { runEventBaseRetrieval } from './eventbase-workflow.js';
 import { isStoryArcActive } from './story-arc-core.js';
-import { applyGhosting, runSummarizerInjection } from './summarizer-injection.js';
+import { applyGhosting, loadMessagesReadForGhosting, runSummarizerInjection } from './summarizer-injection.js';
 
 /**
  * The text EventBase searches with: the last `settings.query` messages that are not system messages, newest first,
@@ -172,7 +172,14 @@ export async function runEventBaseReplyStep(chat, settings, type) {
             settings,
         });
 
-        // Takes the oldest messages already vectorized out of this prompt only, after the search text was read.
+        // Takes the oldest messages EventBase has read out of this prompt only, after the search text was read. Which ones
+        // it read, its window record says with the windows its events show, listed once a page load in a bounded read.
+        await runBoundedRetrieval(() => loadMessagesReadForGhosting(settings, inUse), {
+            contextLabel: 'Ghosting',
+            sourceName: 'which messages EventBase has read',
+            timeoutMessage: 'Reading which messages EventBase has read timed out',
+            settings,
+        });
         try {
             applyGhosting(chat, settings, inUse);
         } catch (error) {

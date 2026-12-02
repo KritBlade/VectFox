@@ -48,8 +48,8 @@ export function chatMessages() {
 }
 
 /**
- * The open chat in story order, with the places each of its messages fills: what ghosting maps the tip back to the chat
- * by.
+ * The open chat in story order, with the places each of its messages fills: what ghosting maps the messages EventBase
+ * read back to the chat by.
  * @returns {{messages: object[], places: Array<{isSummary: boolean, start: number, end: number}>}}
  */
 export function openChatStoryOrder() {

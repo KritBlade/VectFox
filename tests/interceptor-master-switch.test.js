@@ -8,8 +8,9 @@
  * retrieval and no lifecycle logging; that a quiet prompt stops there too, so it searches nothing and sends none of the
  * last reply's memory, while a quiet-to-loud generation and an impersonation run the step (D4 of
  * vectfox-public-api.md); that a live turn searches EventBase
- * with the last messages, then runs the Summarizer and ghosting, each search bounded, all three on the one route's
- * answer asked once (collectionInUse); that with Search memory on each reply off a reply searches nothing and sends no
+ * with the last messages, then runs the Summarizer and ghosting, each read bounded, ghosting's listing of which
+ * messages EventBase has read before it ghosts, all three on the one route's answer asked once (collectionInUse); that
+ * with Search memory on each reply off a reply searches nothing and sends no
  * memory block, the Summarizer and ghosting still running (§3.6 of slash-commands.md); that a reply with none in use
  * says so once, naming what was switched on to read the chat's events (D18 of vectfox-multi-collection-per-chat.md);
  * and that a search outside a reply runs the reply's retrieval as a quiet preview, with the text given or a reply's
@@ -36,6 +37,7 @@ const mocks = vi.hoisted(() => {
         runEventBaseRetrieval: vi.fn(async () => {}),
         runSummarizerInjection: vi.fn(async () => {}),
         applyGhosting: vi.fn(),
+        loadMessagesReadForGhosting: vi.fn(async () => {}),
         collectionInUse: vi.fn(),
         showNoCollectionInUse: vi.fn(),
         lastGeneration: null,
@@ -63,7 +65,8 @@ vi.mock('../src/features/vector-backend/index.js', () => ({
 }));
 vi.mock('../src/features/eventbase/eventbase-workflow.js', () => ({ runEventBaseRetrieval: mocks.runEventBaseRetrieval }));
 vi.mock('../src/features/eventbase/summarizer-injection.js', () => ({
-    applyGhosting: mocks.applyGhosting, runSummarizerInjection: mocks.runSummarizerInjection,
+    applyGhosting: mocks.applyGhosting, loadMessagesReadForGhosting: mocks.loadMessagesReadForGhosting,
+    runSummarizerInjection: mocks.runSummarizerInjection,
 }));
 vi.mock('../src/features/eventbase/eventbase-chat-collections.js', () => ({
     collectionInUse: mocks.collectionInUse, showNoCollectionInUse: mocks.showNoCollectionInUse,
@@ -165,11 +168,14 @@ describe('runEventBaseReplyStep with the master switch ON', () => {
 
         expect(mocks.collectionInUse).toHaveBeenCalledTimes(1);
         expect(mocks.runEventBaseRetrieval).toHaveBeenCalledWith({ chat, searchText: 'Under the cart, I think.\nWhere did we leave the map?', settings, chatUUID: 'uuid-1', inUse: IN_USE, boundedRun: mocks.boundedRun });
-        expect(mocks.runBoundedRetrieval.mock.calls.map(([, bound]) => bound.contextLabel)).toEqual(['EventBase', 'Summarizer']);
+        expect(mocks.runBoundedRetrieval.mock.calls.map(([, bound]) => bound.contextLabel)).toEqual(['EventBase', 'Summarizer', 'Ghosting']);
         expect(mocks.runBoundedRetrieval.mock.calls[0][1]).toMatchObject({ settings, timeoutMs: 15000 });
+        expect(mocks.runBoundedRetrieval.mock.calls[2][1]).toMatchObject({ settings });
         expect(mocks.runSummarizerInjection).toHaveBeenCalledWith(settings, IN_USE, mocks.boundedRun);
+        expect(mocks.loadMessagesReadForGhosting).toHaveBeenCalledWith(settings, IN_USE);
         expect(mocks.applyGhosting).toHaveBeenCalledWith(chat, settings, IN_USE);
-        expect(mocks.applyGhosting.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.runSummarizerInjection.mock.invocationCallOrder[0]);
+        expect(mocks.applyGhosting.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.loadMessagesReadForGhosting.mock.invocationCallOrder[0]);
+        expect(mocks.loadMessagesReadForGhosting.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.runSummarizerInjection.mock.invocationCallOrder[0]);
         expect(chat.map(message => message.mes)).toEqual(['We camped by the river.', 'Where did we leave the map?', '[The scene changes.]', 'Under the cart, I think.']);
     });
 
@@ -180,7 +186,7 @@ describe('runEventBaseReplyStep with the master switch ON', () => {
 
         expect(mocks.runEventBaseRetrieval).not.toHaveBeenCalled();
         expect(valueOf('3_vectfox_eventbase')).toBe('');
-        expect(mocks.runBoundedRetrieval.mock.calls.map(([, bound]) => bound.contextLabel)).toEqual(['Summarizer']);
+        expect(mocks.runBoundedRetrieval.mock.calls.map(([, bound]) => bound.contextLabel)).toEqual(['Summarizer', 'Ghosting']);
         expect(mocks.runSummarizerInjection).toHaveBeenCalledWith(settings, IN_USE, mocks.boundedRun);
         expect(mocks.applyGhosting).toHaveBeenCalledWith(CHAT, settings, IN_USE);
 

@@ -1425,8 +1425,8 @@ export function isChatFullyVectorized(messages, settings, registryKey, windowSiz
  *                                                                       chat's end: messages were deleted, a summary
  *                                                                       replaced some, or the events came from a longer
  *                                                                       copy of the chat. Auto-sync goes on with new
- *                                                                       messages; ghosting takes nothing out until the
- *                                                                       chat passes the tip
+ *                                                                       messages; ghosting takes out only messages
+ *                                                                       EventBase has read, as on every turn
  *   { state: 'partial',          collectionId, registryKey,
  *     chatMessageCount, commitBoundary, unfinishedWindowCount,
  *     markerValue?, vectorizationTip? }                                — collection exists, last window not extracted or
