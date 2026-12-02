@@ -1,6 +1,7 @@
 /**
  * A collection exported and imported through the Database Browser keeps its StoryArc links, the entity merges and
- * hidden names of StoryArc's Entity tab, and Entity-Lore's record of the entries written from its events.
+ * hidden names of StoryArc's Entity tab, and Entity-Lore's record of the entries written from its events. A file from
+ * VectFox 3.6 and earlier carries no StoryArc lists, and leaves the lists of the collection it replaces.
  *
  * Runs the real exportCollection, importCollection and link graph. Only the host and the plugin's
  * chunk endpoints are faked; the fake stores points the way the plugin does, where a point's hash
@@ -55,8 +56,9 @@ vi.mock('../src/features/vector-backend/index.js', async () => ({
 }));
 
 import { extension_settings } from '../../../../extensions.js';
-import { purgeVectorIndex } from '../src/features/vector-backend/index.js';
-import { exportCollection, importCollection } from '../src/features/collections/collection-export.js';
+import { log } from '../src/sillytavern/log.js';
+import { getSavedHashes, purgeVectorIndex } from '../src/features/vector-backend/index.js';
+import { exportCollection, importCollection, readImportTarget } from '../src/features/collections/collection-export.js';
 import { getCollectionMeta, setCollectionMeta } from '../src/features/collections/collection-metadata.js';
 import { buildRegistryKey } from '../src/shared/collection-ids.js';
 import { buildStoryLinkGraph, measureStoryLinkCoverage } from '../src/features/eventbase/story-arc-links-core.js';
@@ -175,5 +177,60 @@ describe('a Database Browser export and import of a linked collection', () => {
         await importCollection(exportFile, SETTINGS, { overwrite: true });
 
         expect(getCollectionMeta(registryKey).storyEntityHiddenNames).toEqual([]);
+    });
+
+    it('keeps the merges and hidden names of the collection a file from VectFox 3.6 replaces, as the file carries none', async () => {
+        const registryKey = buildRegistryKey(COLLECTION_ID, SETTINGS);
+        setCollectionMeta(registryKey, { storyEntityMerges: { Rose: ['Rosie'] }, storyEntityHiddenNames: ['Waitress'] });
+        const releasedFile = { ...exportFile, settings: { alwaysActive: false, triggers: [], triggerMatchMode: 'any', context: '', xmlTag: '' } };
+
+        await importCollection(releasedFile, SETTINGS, { overwrite: true });
+
+        expect(getCollectionMeta(registryKey)).toMatchObject({ storyEntityMerges: { Rose: ['Rosie'] }, storyEntityHiddenNames: ['Waitress'] });
+    });
+
+    it("writes a file's StoryArc lists over the collection's as they are, empty ones too", async () => {
+        const registryKey = buildRegistryKey(COLLECTION_ID, SETTINGS);
+        expect(exportFile.settings).toMatchObject({ storyEntityMerges: {}, storyEntityHiddenNames: [] });
+        setCollectionMeta(registryKey, { storyEntityMerges: { Rose: ['Rosie'] }, storyEntityHiddenNames: ['Waitress'] });
+
+        await importCollection(exportFile, SETTINGS, { overwrite: true });
+
+        expect(getCollectionMeta(registryKey)).toMatchObject({ storyEntityMerges: {}, storyEntityHiddenNames: [] });
+    });
+});
+
+describe('what an import writes over, read before the Database Browser asks', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        extension_settings.vectfox = { collections: {}, vectfox_collection_registry: [] };
+    });
+
+    const fileFromAnotherAccount = () => ({
+        collection: { id: 'vf_eventbase_qdrant_wanderer_tamsin_aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', name: 'Tamsin at sea' },
+        embedding: { source: 'openrouter', backend: 'qdrant' },
+        settings: { storyEntityMerges: {}, storyEntityHiddenNames: [] },
+        chunks: [{ text: 'the gate opens', index: 0, metadata: {} }],
+    });
+
+    it('reads the collection under the ID the import writes to, with its record and chunk count', async () => {
+        const registryKey = buildRegistryKey(COLLECTION_ID, SETTINGS);
+        setCollectionMeta(registryKey, { storyEntityMerges: { Rose: ['Rosie'] } });
+        getSavedHashes.mockResolvedValue([FIRST_HASH, SECOND_HASH]);
+
+        const target = await readImportTarget(fileFromAnotherAccount(), SETTINGS);
+
+        expect(target).toMatchObject({ collectionId: COLLECTION_ID, registryKey, file: { typedName: 'Tamsin at sea' } });
+        expect(target.here).toMatchObject({ chunkCount: 2, meta: { storyEntityMerges: { Rose: ['Rosie'] } }, chatLockCount: 0, characterLockCount: 0 });
+        expect(getSavedHashes).toHaveBeenCalledWith(COLLECTION_ID, SETTINGS);
+    });
+
+    it('gives no count, and logs why, when the backend refuses to list the chunks', async () => {
+        getSavedHashes.mockRejectedValue(new Error('503 Service Unavailable'));
+
+        const target = await readImportTarget(fileFromAnotherAccount(), SETTINGS);
+
+        expect(target.here.chunkCount).toBeNull();
+        expect(log.warn).toHaveBeenCalledWith(expect.stringContaining(COLLECTION_ID), expect.any(Error));
     });
 });

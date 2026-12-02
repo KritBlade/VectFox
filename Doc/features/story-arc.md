@@ -138,7 +138,7 @@ To merge:
 
 Merged the wrong name? **Split a name off** takes it back out. **Hide this name from the list** keeps a name you already checked off the list, and StoryArc still reads it. [Entity-Lore](entity-lore.md#who-gets-an-entry) leaves it out too. **Show hidden** lists those names, and **Show again** puts one back. [Start over](vectorizing.md), which reads the chat's events again, shows every hidden name again and keeps your merges. **Regenerate links** changes neither.
 
-Nothing stored changes. A merge only changes how StoryArc reads the events, so it's free, and you can always split it again. The merges are kept with the chat's collection, so its export in the Database Browser carries them too.
+Nothing stored changes. A merge only changes how StoryArc reads the events, so it's free, and you can always split it again. Your merges and hidden names are kept with the chat's collection, so its export in the Database Browser carries them, and its import puts them back as they are. When a collection with the same ID is already here, the import first lists everything it replaces, your merges and hidden names included. A file from VectFox 3.6 or earlier has none, so the collection keeps yours.
 
 Check the list now and then, and every time someone in your story picks up a new name or title. With Entity-Lore on, a merge also gives that person 1 entry, written from the events of every name. [Entity-Lore](entity-lore.md#keeping-it-up-to-date) explains when it writes again.
 

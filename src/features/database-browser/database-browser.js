@@ -38,8 +38,11 @@ import {
   exportCollection,
   exportFileKind,
   importCollection,
+  describeImportOverCollection,
   downloadExport,
   readImportFile,
+  readImportTarget,
+  storyArcListsLine,
   validateImportData,
   getExportInfo,
   MAX_IMPORT_FILE_BYTES,
@@ -396,7 +399,8 @@ async function importFromPicker() {
 }
 
 /**
- * Imports a collection from a JSON file or a PNG card, after showing what it holds and asking.
+ * Imports a collection from a JSON file or a PNG card, after showing what it holds, what it replaces in the collection
+ * here with its ID and what of that collection it keeps, and asking.
  * @param {File} file
  */
 async function importCollectionFile(file) {
@@ -437,11 +441,17 @@ async function importCollectionFile(file) {
       return;
     }
 
+    // What the import writes over in the collection here with the file's ID, or keeps because the file carries none.
+    const target = await readImportTarget(data, browserState.settings);
+    const hasStoryLinks = hasStoryLinksRow({ id: target.collectionId, backend: browserState.settings.vector_backend });
+    const { replaced, kept } = describeImportOverCollection({ ...target.here, hasStoryLinks }, target.file);
+
     const lines = [
       { text: "Import this collection?" },
       { text: "Name:", name: info.collections[0]?.name || "collection" },
       { text: "Chunks:", name: `${info.totalChunks}, ${info.totalChunksWithVectors} with vectors` },
-    ];
+      storyArcListsLine(data.settings),
+    ].filter(Boolean);
     if (info.embedding) {
       // The backend move tells the user whether the data changes backend on the way in.
       const normalBackend = b => (String(b || "standard").toLowerCase() === "vectra" ? "standard" : String(b || "standard").toLowerCase());
@@ -458,8 +468,16 @@ async function importCollectionFile(file) {
         name: `${info.embedding?.source || "unknown"}/${info.embedding?.model || "default"}`,
       });
     }
-    lines.push({ text: "A collection with the same ID is replaced." });
-    lines.push({ text: "Import adds it. Cancel leaves everything as it is." });
+    if (replaced.length) {
+      lines.push({ text: "Import replaces, in the collection here with this ID:", name: target.here.name });
+      lines.push(...replaced);
+    }
+    lines.push(...kept);
+    lines.push({
+      text: replaced.length
+        ? "Import replaces them. Cancel leaves everything as it is."
+        : "Import adds it and replaces nothing here. Cancel leaves everything as it is.",
+    });
     if (!await confirmPopup(lines, { okButton: "Import", isDestructive: true })) return;
 
     const result = await importCollection(data, browserState.settings, { overwrite: true });

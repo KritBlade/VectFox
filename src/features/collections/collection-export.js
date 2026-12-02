@@ -20,17 +20,21 @@ import { getContext } from '../../sillytavern/chat.js';
 import { getRequestHeaders } from '../../sillytavern/requests.js';
 import { saveSettingsDebounced } from '../../sillytavern/settings.js';
 import { getStringHash } from '../../sillytavern/identifiers.js';
-import { copiedPointId, insertVectorItems, purgeVectorIndex, encodeSparseVector, qdrantTarget, textWithKeywordSuffix } from '../vector-backend/index.js';
+import { copiedPointId, getSavedHashes, insertVectorItems, purgeVectorIndex, encodeSparseVector, qdrantTarget, textWithKeywordSuffix } from '../vector-backend/index.js';
 import {
     getCollectionMeta,
     setCollectionMeta,
     clearCollectionLock,
+    getCollectionCharacterLockCount,
+    getCollectionLockCount,
     getEffectiveScope,
 } from './collection-metadata.js';
 import {
     clearStateOfDeletedOrImportedCollection,
+    collectionNameOf,
     registerCollection,
 } from './collection-loader.js';
+import { storyArcListsOfFile, typedNameOfFile } from './collection-import-core.js';
 import { retiredContentKindOf } from './retired-content-collections-core.js';
 import { buildRegistryKey, normalizeBackendForId, remapCollectionIdToBackend, remapCollectionIdToHandle, sanitizeHandleId } from '../../shared/collection-ids.js';
 import { getModelFromSettings, refuseSillyTavernEmbeddingRoute } from '../embedding/index.js';
@@ -523,10 +527,69 @@ export async function insertChunksWithVectors(collectionId, chunks, settings, on
 }
 
 /**
+ * The collection an import writes to: the file's ID, or the one given, with both of its identity segments moved to
+ * this setup:
+ *   backend — e.g. vf_eventbase_qdrant_wanderer_... → vf_eventbase_standard_wanderer_...
+ *   handle  — e.g. vf_eventbase_standard_wanderer_... → vf_eventbase_standard_heron_...
+ * Without the handle move the collection keeps the exporter's persona, and the Database Browser's persona filter
+ * hides it from the importing user (creatorHandle never matches); importCollection stamps creatorHandle too.
+ * Its metadata goes under the registry-key form ("backend:id"), the key setCollectionLock, cleanupOrphanedMeta and
+ * the loader's ensureCollectionMeta use: at the bare ID it would land in a bucket the orphan cleanup removes at once.
+ *
+ * @param {object} exportData - Single collection export data
+ * @param {object} settings - VectFox settings
+ * @param {string} [givenId] - An ID to import under instead of the file's
+ * @returns {{sourceId: string, collectionId: string, registryKey: string}}
+ * @throws {Error} When neither the file nor the caller gives an ID
+ */
+function importTargetOf(exportData, settings, givenId) {
+    const sourceId = givenId || exportData.collection?.id;
+    if (!sourceId) throw new Error('No collection ID specified');
+    const backendMoved = remapCollectionIdToBackend(sourceId, normalizeBackendForId(settings.vector_backend));
+    const collectionId = remapCollectionIdToHandle(backendMoved, sanitizeHandleId(getContext()?.name1));
+    return { sourceId, collectionId, registryKey: buildRegistryKey(collectionId, settings) };
+}
+
+/**
+ * The collection here that importing a file writes over, read before the Database Browser asks: its chunk count from
+ * the backend, its record, its name and its locks, with what of the file decides what it keeps
+ * (describeImportOverCollection, collection-import-core.js). A count the backend refuses is null, and logged.
+ *
+ * @param {object} exportData - Single collection export data
+ * @param {object} settings - VectFox settings
+ * @returns {Promise<{collectionId: string, registryKey: string, here: {name: string, chunkCount: number|null,
+ *     meta: object, chatLockCount: number, characterLockCount: number}, file: {settings?: object, typedName?: string}}>}
+ * @throws {Error} When the file gives no ID
+ */
+export async function readImportTarget(exportData, settings) {
+    const { sourceId, collectionId, registryKey } = importTargetOf(exportData, settings);
+    let chunkCount = null;
+    try {
+        chunkCount = (await getSavedHashes(collectionId, settings)).length;
+    } catch (error) {
+        log.warn(`VectFox Import: could not count the chunks of ${collectionId}, which an import replaces:`, error);
+    }
+    return {
+        collectionId,
+        registryKey,
+        here: {
+            name: collectionNameOf(registryKey),
+            chunkCount,
+            meta: getCollectionMeta(registryKey),
+            chatLockCount: getCollectionLockCount(registryKey),
+            characterLockCount: getCollectionCharacterLockCount(registryKey),
+        },
+        file: { settings: exportData.settings, typedName: typedNameOfFile(exportData.collection, sourceId) },
+    };
+}
+
+/**
  * Imports a collection from export data
  * Uses pre-computed vectors if available and settings match, otherwise re-embeds
  * The collection's EventBase pointer goes first; a whole import writes the file's, so the collection carries on
  * from it, and a file with none leaves none, so its next read reports what the collection holds now.
+ * StoryArc's lists the file carries replace the collection's; one it lacks leaves the collection's as it is, as a
+ * file from VectFox 3.6 or earlier carries none (storyArcListsOfFile).
  *
  * @param {object} exportData - Single collection export data (or one item from multi-export)
  * @param {object} settings - VectFox settings
@@ -538,27 +601,11 @@ export async function insertChunksWithVectors(collectionId, chunks, settings, on
  */
 export async function importCollection(exportData, settings, options = {}) {
     const sourceCollection = exportData.collection || {};
-    const sourceId = options.collectionId || sourceCollection.id;
-
-    if (!sourceId) {
-        throw new Error('No collection ID specified');
-    }
-
-    // Re-home the imported collection onto the current setup by rewriting both
-    // identity segments of the ID to match local state:
-    //   backend — e.g. vf_eventbase_qdrant_wanderer_... → vf_eventbase_standard_wanderer_...
-    //   handle  — e.g. vf_eventbase_standard_wanderer_... → vf_eventbase_standard_heron_...
-    // Without the handle rewrite the collection keeps the exporter's persona and the
-    // DB-browser persona filter hides it from the importing user (creatorHandle never
-    // matches). See remapCollectionIdToHandle + the creatorHandle stamp below.
-    const targetBackendLabel = normalizeBackendForId(settings.vector_backend);
+    const { sourceId, collectionId, registryKey } = importTargetOf(exportData, settings, options.collectionId);
     const targetHandle = sanitizeHandleId(getContext()?.name1);
-    const backendRemapped = remapCollectionIdToBackend(sourceId, targetBackendLabel);
-    const collectionId = remapCollectionIdToHandle(backendRemapped, targetHandle);
-    const wasRemapped = collectionId !== sourceId;
-    if (wasRemapped) {
+    if (collectionId !== sourceId) {
         const srcLabel = normalizeBackendForId(exportData.embedding?.backend || '?');
-        log.lifecycle(`VectFox Import: remapped collection ID (backend ${srcLabel} → ${targetBackendLabel}, handle → ${targetHandle}): "${sourceId}" → "${collectionId}"`);
+        log.lifecycle(`VectFox Import: remapped collection ID (backend ${srcLabel} → ${normalizeBackendForId(settings.vector_backend)}, handle → ${targetHandle}): "${sourceId}" → "${collectionId}"`);
     }
 
     const chunks = exportData.chunks || [];
@@ -622,12 +669,6 @@ export async function importCollection(exportData, settings, options = {}) {
     progressTracker.setCancelHandler(() => abortController.abort('user-stop'));
 
     const errors = [];
-
-    // Metadata is keyed by the registry-key form ("backend:id") — same key
-    // used by setCollectionLock, cleanupOrphanedMeta, and the loader's
-    // ensureCollectionMeta. Writing at the bare ID would land in a different
-    // bucket that the orphan-cleanup pass would immediately remove.
-    const registryKey = buildRegistryKey(collectionId, settings);
 
     try {
         // Step 1: Handle existing collection
@@ -704,15 +745,11 @@ export async function importCollection(exportData, settings, options = {}) {
         // are zeroed via importedMeta below.
         clearCollectionLock(registryKey);
 
-        // An export of a collection with no typed name carries its ID as the name. Only a
-        // name the user typed is kept; without one the loader shows the automatic name.
-        const exportedName = sourceCollection.name;
-        const isTypedName = Boolean(exportedName) && exportedName !== sourceCollection.id && exportedName !== sourceId;
-
         // Collection-level metadata
         const importedMeta = {
             enabled: true,
-            displayName: isTypedName ? exportedName : undefined,
+            // Only a name the user typed is kept; without one the loader shows the automatic name.
+            displayName: typedNameOfFile(sourceCollection, sourceId),
             description: sourceCollection.description || '',
             // Import side: sourceCollection comes from the export file payload
             // (not getCollectionMeta), so its scope is untrusted. Use the
@@ -735,10 +772,8 @@ export async function importCollection(exportData, settings, options = {}) {
 
         // Merge with exported settings
         if (exportData.settings) {
-            Object.assign(importedMeta, {
-                storyEntityMerges: exportData.settings.storyEntityMerges || {},
-                storyEntityHiddenNames: exportData.settings.storyEntityHiddenNames || [],
-            });
+            // StoryArc's lists as the file carries them; a list it lacks leaves the collection's (storyArcListsOfFile).
+            Object.assign(importedMeta, storyArcListsOfFile(exportData.settings));
             // Entity-Lore's record goes with the events it was counted from; a book the importing account lacks starts it over.
             if (exportData.settings.entityLore) importedMeta.entityLore = exportData.settings.entityLore;
             // Every chunk is in, so the collection carries on from the file's pointer. A file made before

@@ -16,9 +16,11 @@ export {
     importCollection,
     insertChunksWithVectors,
     readImportFile,
+    readImportTarget,
     setEventBaseWindowsForExport,
     validateImportData,
 } from './collection-export.js';
+export { describeImportOverCollection, storyArcListsLine } from './collection-import-core.js';
 export {
     cleanupCorruptedCollections,
     cleanupTestCollections,
