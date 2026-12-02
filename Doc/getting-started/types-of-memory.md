@@ -77,7 +77,7 @@ This is a tracker's job. A tracker keeps 1 current value for each of these, and 
 
 VectFox does NOT track these, on purpose. The next section explains why.
 
-What goes wrong without it: Mira wears 3 outfits in 1 scene, walks back into a room she just left, and the potion you drank 5 replies ago is still in your bag.
+What goes wrong without it: Mira wears 3 outfits in 1 scene, walks back into a room she just left, and the potion you drank 5 replies ago is still in your bag.  However, most chat don't need these information, so you can always skip #4 and it wouldn't affect how the story flows.
 
 ## Why 1 tool can't do all 4
 
