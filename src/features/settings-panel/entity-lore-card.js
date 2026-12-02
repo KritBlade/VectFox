@@ -5,9 +5,9 @@
  * fixed; Write at and Catch up every; the line naming the chat's book; Run now; the status line, the last run's outcome
  * in this chat or why a button did nothing, which a row's button says in a toast as well, as the rows sit below the
  * status line, often out of view; and the open chat's characters, each with its state and the buttons that state
- * offers, Lock among them, a toggle that locks and unlocks its character, searched by name and paged, a cleared search
- * showing again the page it was typed on. The switch and the
- * notice are drawn as the page opens, as LoreBase's switch changes and as the chat changes; the characters are read
+ * offers, Lock among them, a toggle that locks and unlocks its character, and Disallow again, which asks first when it
+ * deletes an entry, searched by name and paged, a cleared search showing again the page it was typed on. The switch and
+ * the notice are drawn as the page opens, as LoreBase's switch changes and as the chat changes; the characters are read
  * only while the card is shown, again as its tab opens, as the chat changes, as either count is set, and as Entity-Lore
  * changes (onEntityLoreChange): a run's end, or its record changed by a row's button, StoryArc's Entity tab or the
  * public API.
@@ -20,7 +20,7 @@ import { showSubTab } from '../../shared/gui-dna/gene-behaviours.js';
 import { listViewAfterSearchWord } from '../../shared/list-view-on-search.js';
 import {
     ENTITY_LORE_ACTION, ENTITY_LORE_FIX_AT, ENTITY_LORE_SETTING, allowEntityLoreAgain, anywayQuestionOf, catchUpEntityLoreEntryNow,
-    catchUpEveryEventsOf, entityLoreBlocker, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup, entityLoreNoticeMarkup,
+    catchUpEveryEventsOf, disallowEntityLoreAgain, disallowQuestionOf, entityLoreBlocker, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup, entityLoreNoticeMarkup,
     entityLoreProblemMarkup, isEntityLoreOn, isSwitchGatedBy, lastEntityLoreRun, lockEntityLoreCharacter, onEntityLoreChange,
     onEntityLoreRunEnded, readEntityLoreCharacters, runEntityLoreNow, writeAtEventsOf, writeEntityLoreEntryNow,
 } from '../entity-lore/index.js';
@@ -176,9 +176,17 @@ async function runAction({ entityLoreAction: action, name, uid, fixAt }) {
         if (await editLoreBookEntry(card.characters.bookName, uid)) await readCharacters();
         return;
     }
-    // Allow again and Lock read the characters again through Entity-Lore's change once the record is saved.
+    // Allow again, Disallow again and Lock read the characters again through Entity-Lore's change once the record is saved.
     if (action === ENTITY_LORE_ACTION.allowAgain) {
         showRowMessage((await allowEntityLoreAgain(name)).problem);
+        return;
+    }
+    // Disallow again asks first, as a danger, when it deletes the name's entry (D24).
+    if (action === ENTITY_LORE_ACTION.disallowAgain) {
+        const row = card.characters?.states?.find(each => each.name === name) ?? { name, state: '' };
+        const question = disallowQuestionOf(row);
+        if (question && !await confirmPopup(question.lines, { okButton: question.okButton, isDestructive: true })) return;
+        showRowMessage((await disallowEntityLoreAgain(name)).problem);
         return;
     }
     if (action === ENTITY_LORE_ACTION.lock || action === ENTITY_LORE_ACTION.unlock) {

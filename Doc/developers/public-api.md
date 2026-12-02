@@ -142,7 +142,7 @@ Think of calling a shop. "Sold out" and "we're closed" are normal answers, not a
 | `'entry-changed'` | The entry with that `uid` now has another title, so it's most likely another entry. Read the book again |
 | `'last-selection'` | You asked to delete a book's only selection. Remove from LoreBase, on VectFox's pages, removes a whole book |
 | `'entitylore-blocked'` | Entity-Lore can't do it now: it's off, or something it needs is, like StoryArc mode, a run of it is writing, or the character's state doesn't take that call. The console says which. See Changing Entity-Lore |
-| `'no-character'` | Entity-Lore counts no character by the `name` you gave in the open chat. Read `listCharacters` again |
+| `'no-character'` | Entity-Lore counts no character by the `name` you gave in the open chat, or the user hid that name on StoryArc's Entity tab. Read `listCharacters` again |
 
 ```js
 const answer = VectFox.chat.getChatId();
@@ -539,7 +539,7 @@ Both say `'backend-unsupported'` when VectFox isn't on Qdrant, as LoreBase keeps
 
 ## Reading Entity-Lore
 
-`entityLore.listCharacters()` gives you the open chat's characters, as the Entity-Lore card on the WorldInfo page lists them: the people StoryArc counts in the chat's events, each with where their entry stands. `capabilities` has `'entitylore.read'` when this VectFox has it. Reading asks the user nothing.
+`entityLore.listCharacters()` gives you the open chat's characters, as the Entity-Lore card on the WorldInfo page lists them: the people StoryArc counts in the chat's events, each with where their entry stands. A name the user hid on StoryArc's Entity tab isn't listed, as Entity-Lore leaves it alone. `capabilities` has `'entitylore.read'` when this VectFox has it. Reading asks the user nothing.
 
 It answers `{ ok: true, chatId, bookName, isBookMade, characters }`. `chatId` is the open chat's `chat_metadata.integrity`, `bookName` the chat's own lorebook, the one Entity-Lore writes into, and `isBookMade` is `false` until its first entry makes it. The most events first, each character is:
 
@@ -715,7 +715,7 @@ Every `entityLore` write takes `owner`, works on the open chat only, and names a
 | Call | What it does | The card's button | The states it takes |
 |---|---|---|---|
 | `lock({ owner, name, isLocked })` | Locks a character, so Entity-Lore leaves its entry as it is, or unlocks it with `isLocked: false` | Lock | `'waiting'`, `'due'`, `'written'`, `'catch-up-due'`, `'rewrite-due'`, `'edited-by-user'` and `'locked'` |
-| `allowAgain({ owner, name })` | Forgets what Entity-Lore decided about the name, so it's counted as new | Allow again | `'deleted-by-user'`, `'not-named'`, `'same-as'` and `'in-lorebook'` |
+| `allowAgain({ owner, name })` | Forgets what Entity-Lore decided about the name, so it's counted as new. On `'not-named'` it marks the name a named character instead, so its entry is written with no name check, until the card's Disallow again takes that back | Allow again | `'deleted-by-user'`, `'not-named'`, `'same-as'` and `'in-lorebook'` |
 | `writeNow({ owner, name })` | Writes a due character's first entry, or writes a written one again from every event naming it. Asks every time | Write now, Rewrite now, Rewrite anyway | `'due'`, `'written'`, `'catch-up-due'`, `'rewrite-due'` and `'edited-by-user'` |
 | `catchUp({ owner, name })` | Catches a written entry up from the events since it was last written | Catch up now, Catch up anyway | `'written'`, `'catch-up-due'` and `'edited-by-user'` |
 | `runNow({ owner })` | Writes every entry due: new ones, catch-ups and rewrites. Asks every time | Run now | Any |
@@ -744,7 +744,7 @@ Every `eventBase` and `loreBase` write works on Qdrant only, where the feed is a
 
 A LoreBase write answers `'busy'`, with no question, while LoreBase writes keys or vectors, so 2 writings never cross. A change to a book's selections answers `'busy'` too while the user has the selection screen open on that book: the screen saves its own view of the selection at the user's next click, and that would undo yours. Keys aren't held back by the screen, as it shows new keys as they come. Ask again once the screen closes or the run ends. `'no-book'`, `'no-selection'`, `'no-entry'` and `'entry-changed'` mean what you named isn't there as you read it, so read again. `'last-selection'` means you asked to delete a book's only selection.
 
-An `entityLore` write answers `'entitylore-blocked'` when Entity-Lore can't do it now, see Changing Entity-Lore, and `'no-character'` when the open chat counts no character by that name, so read `listCharacters` again.
+An `entityLore` write answers `'entitylore-blocked'` when Entity-Lore can't do it now, see Changing Entity-Lore, and `'no-character'` when the open chat counts no character by that name, or the user hid it on StoryArc's Entity tab, so read `listCharacters` again.
 
 ### What the question doesn't stop
 

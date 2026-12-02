@@ -17,8 +17,9 @@
  * row's its character's name and entry uid. What each state's row offers is
  * one table (entityLoreRowActions), which the public API's writes on a
  * character take too. Rewrite anyway and Catch up anyway ask first, as they
- * write over an entry the user edited (anywayQuestionOf). Pure: builds
- * strings.
+ * write over an entry the user edited (anywayQuestionOf), and Disallow again
+ * does, on a name the user named, when it deletes the name's entry
+ * (disallowQuestionOf). Pure: builds strings.
  * ============================================================================
  */
 
@@ -37,6 +38,7 @@ export const ENTITY_LORE_ACTION = Object.freeze({
     rewriteAnyway: 'rewrite-anyway',
     openEntry: 'open-entry',
     allowAgain: 'allow-again',
+    disallowAgain: 'disallow-again',
     lock: 'lock',
     unlock: 'unlock',
     previousPage: 'page-previous',
@@ -140,6 +142,7 @@ const rewriteButton = (row, action = ENTITY_LORE_ACTION.rewrite) => button({
     text: action === ENTITY_LORE_ACTION.rewriteAnyway ? 'Rewrite anyway' : 'Rewrite now', icon: 'fa-rotate', data: actionData(row, action),
 });
 const allowAgainButton = row => button({ text: 'Allow again', icon: 'fa-rotate-left', data: actionData(row, ENTITY_LORE_ACTION.allowAgain) });
+const disallowAgainButton = row => button({ text: 'Disallow again', icon: 'fa-user-slash', data: actionData(row, ENTITY_LORE_ACTION.disallowAgain) });
 // Lock, a toggle whose padlock shows the character's state (D16): open, in the success ink, while Entity-Lore writes its
 // entry; closed and pressed once it is locked, when pressing it unlocks. Its title, the toggle's name, stays the same, as
 // aria-pressed says which.
@@ -156,7 +159,7 @@ const lockToggle = row => {
 
 // Each state's actions, in the order of their buttons (§3's table); a state with none is left out. An entry due to be
 // rewritten for a change of its names offers no catch-up, which would read none of the events that change brings (D17).
-const { write, catchUp, rewrite, catchUpAnyway, rewriteAnyway, openEntry, allowAgain, lock, unlock } = ENTITY_LORE_ACTION;
+const { write, catchUp, rewrite, catchUpAnyway, rewriteAnyway, openEntry, allowAgain, disallowAgain, lock, unlock } = ENTITY_LORE_ACTION;
 const STATE_ACTIONS = {
     [ENTITY_STATE.waiting]: [lock],
     [ENTITY_STATE.due]: [write, lock],
@@ -180,20 +183,42 @@ const ACTION_BUTTONS = {
     [rewrite]: row => rewriteButton(row),
     [rewriteAnyway]: row => rewriteButton(row, rewriteAnyway),
     [allowAgain]: allowAgainButton,
+    [disallowAgain]: disallowAgainButton,
     [lock]: lockToggle,
     [unlock]: lockToggle,
 };
 
 /**
  * What a row's buttons do, in their order (§3's table), as its state offers them: Open entry only once the row has an
- * entry, and Lock as Unlock while it is locked. The card draws a button for each, and the public API's writes on a
- * character take only these.
- * @param {{state: string, uid?: string|number}} row - A character from readEntityLoreCharacters
+ * entry, Lock as Unlock while it is locked, and Disallow again, before Lock, on a name the user named (D24). The card
+ * draws a button for each, and the public API's writes on a character take only these.
+ * @param {{state: string, uid?: string|number, isNamedByUser?: boolean}} row - A character from readEntityLoreCharacters
  * @returns {string[]} ENTITY_LORE_ACTION values
  */
 export function entityLoreRowActions(row) {
-    const actions = STATE_ACTIONS[row.state] ?? [];
-    return row.uid === undefined ? actions.filter(action => action !== openEntry) : actions;
+    const stateActions = STATE_ACTIONS[row.state] ?? [];
+    const actions = row.uid === undefined ? stateActions.filter(action => action !== openEntry) : stateActions;
+    if (!row.isNamedByUser) return actions;
+    const lockAt = actions.findIndex(action => action === lock || action === unlock);
+    return lockAt === -1 ? [...actions, disallowAgain] : [...actions.slice(0, lockAt), disallowAgain, ...actions.slice(lockAt)];
+}
+
+/**
+ * The question before Disallow again deletes the entry of a name the user named (D24): what goes, and its action. None
+ * for a row with no entry in its book, which loses nothing. The card asks it as the button is pressed, as a danger.
+ * @param {{name: string, state: string, uid?: string|number}} row - A character from readEntityLoreCharacters
+ * @returns {{lines: object[], okButton: string}|null}
+ */
+export function disallowQuestionOf(row) {
+    if (row.uid === undefined || row.state === ENTITY_STATE.deletedByUser) return null;
+    return {
+        lines: [
+            { icon: 'fa-user-slash', text: 'Disallow this name again?' },
+            { name: row.name },
+            { text: "Its entry is deleted from this chat's lorebook, with its LoreBase keys and vectors, and no entry is written for the name again. Allow again on its row names it again." },
+        ],
+        okButton: 'Delete entry',
+    };
 }
 
 /**
@@ -244,6 +269,7 @@ function characterRow(row) {
         ...(row.state === ENTITY_STATE.inLorebook ? linkLines(row) : []),
         row.state === ENTITY_STATE.sameAs ? { text: "To count the two as one, merge their names on StoryArc's Entity tab." } : null,
         row.namesChangedBy ? { text: NAMES_CHANGED_HINTS[row.namesChangedBy] } : null,
+        row.isNamedByUser ? { text: 'You allowed this name again, so its entry is written with no name check.' } : null,
     ].filter(Boolean);
     return listRow({
         icon: 'fa-user',

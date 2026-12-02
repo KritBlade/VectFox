@@ -23,12 +23,16 @@
  *     stops the run; a chat opened during the run gets no book,
  *   - a long arc is written from the notes on each slice, each event with one time, and the book is saved one entry at
  *     a time,
- *   - the card reads each character's state as a run does, saving nothing; a row's button writes one due character's
- *     entry after the name check on that name, or rewrites a written one from every event, or catches it up from the
- *     events since its last write, an edited one from the entry as the user left it; Catch up says why when no event
+ *   - the card reads each character's state as a run does, saving nothing, with no row for a name StoryArc's Entity tab
+ *     hides, which Run now, a run and the name check skip too, its written entry as it was (D25); a row's button writes
+ *     one due character's entry after the name check on that name, or rewrites a written one from every event, or
+ *     catches it up from the events since its last write, an edited one from the entry as the user left it; Catch up
+ *     says why when no event
  *     names the character since, and catches up none due to be rewritten for its names; Allow again forgets a name,
- *     and Lock keeps a character from every run, each refused during a run; each run's end is told, and the last
- *     outcome kept,
+ *     and names one the name check said is not named, whose entry is then written with no name check, the check
+ *     failing or not; Disallow again reads that name as not named again, its written entry deleted with its LoreBase
+ *     keys and vectors, the record kept when the delete fails (D24); and Lock keeps a character from every run, each
+ *     refused during a run; each run's end is told, and the last outcome kept,
  *   - names merged on StoryArc's Entity tab make an entry written under any of them the kept name's at once, keyed by
  *     every name and due again, rewritten from the entry as it stands; a name split off one comes off its keys at once,
  *     and its entry is written afresh from the events of the names it keeps, as is the entry a name the name check
@@ -104,7 +108,10 @@ vi.mock('../src/features/collections/index.js', () => ({
 }));
 vi.mock('../src/features/eventbase/index.js', async () => {
     const entities = await import('../src/features/eventbase/story-arc-entity-core.js');
+    const savedEntities = await import('../src/features/eventbase/story-arc-entities.js');
     return {
+        // The names the Entity tab hides, read from the collection's metadata as StoryArc keeps them.
+        shownEntityRows: savedEntities.shownEntityRows,
         buildEntityNameWriter: entities.buildEntityNameWriter,
         eventsNamingEntity: entities.eventsNamingEntity,
         holdsName: entities.holdsName,
@@ -139,6 +146,11 @@ vi.mock('../src/features/lorebase/index.js', () => ({
     askTextOnLoreBase: vi.fn(() => (...args) => host.ask(...args)),
     chatBookNames: () => [...host.chatBooks],
     chatCharacters: () => host.characters,
+    // LoreBase's delete of one entry with its keys and vectors: from the book, refused while LoreBase writes.
+    deleteEntryWithVectors: vi.fn(async (bookName, uid) => {
+        if (host.isLoreBaseWriting) throw new Error('LoreBase is already writing keys or vectors; the progress panel shows them. Wait for it, or press Stop there.');
+        delete host.books[bookName].entries[uid];
+    }),
     // What LoreBase decides here: the entries the selection in use holds.
     decidedUidsHere: vi.fn(bookName => new Set((host.selections[bookName]?.selectedEntries ?? []).map(String))),
     ensureLoreSelection: vi.fn(bookName => (host.selections[bookName] ??= { id: 'selection-1', selectedEntries: [] })),
@@ -180,9 +192,11 @@ const { notifyInvalidModel } = await import('../src/shared/model-config-notifier
 const { log } = await import('../src/sillytavern/log.js');
 const { readChatStoryEvents } = await import('../src/features/eventbase/index.js');
 const { selectedUidsOf } = await import('../src/features/lorebase/lorebase-selections-core.js');
-const { addLoreBookToChat, regenerateKeysOfEntries, saveEntryWithVectors, setLoreSelectionLock, setNamesInLoreBaseKeys, writeMissing } = await import('../src/features/lorebase/index.js');
 const {
-    allowEntityLoreAgain, catchUpEntityLoreEntryNow, isEntityLoreWriting, lastEntityLoreRun, lockEntityLoreCharacter, onEntityLoreChange, onEntityLoreRunEnded,
+    addLoreBookToChat, deleteEntryWithVectors, regenerateKeysOfEntries, saveEntryWithVectors, setLoreSelectionLock, setNamesInLoreBaseKeys, writeMissing,
+} = await import('../src/features/lorebase/index.js');
+const {
+    allowEntityLoreAgain, catchUpEntityLoreEntryNow, disallowEntityLoreAgain, isEntityLoreWriting, lastEntityLoreRun, lockEntityLoreCharacter, onEntityLoreChange, onEntityLoreRunEnded,
     onEntityNameSplit, onEntityNamesMerged, onEventBaseRunEnded, readEntityLoreCharacters, runEntityLoreNow, writeEntityLoreEntryNow,
 } = await import('../src/features/entity-lore/index.js');
 const { entryContentHash } = await import('../src/features/entity-lore/entity-lore-core.js');
@@ -624,6 +638,24 @@ describe("the card's rows (§3)", () => {
         expect(host.ask).not.toHaveBeenCalled();
     });
 
+    it("leaves out every name StoryArc's Entity tab hides, in any case: off the rows, Run now's count and the name check, its written entry left as it is (D25)", async () => {
+        host.events = [...eventsNaming('Tamsin', 12), ...eventsNaming('Ash', 15), ...eventsNaming('Hollis', 45)];
+        writtenBook({ 0: { uid: 0, comment: 'Hollis', key: ['Hollis'], content: 'Hollis mends nets.' } });
+        const hollis = { state: 'written', uid: '0', writtenAtEvents: 12, lastReadEventSortKey: host.events[38].timeline_sort_key, contentHash: entryContentHash('Hollis mends nets.') };
+        host.collectionMeta[REGISTRY_KEY] = { storyEntityHiddenNames: ['ash', 'HOLLIS'], entityLore: { bookName: BOOK, entries: { Hollis: hollis } } };
+        expect((await readEntityLoreCharacters()).states.map(each => each.name)).toEqual(['Tamsin']);
+
+        expect((await runEntityLoreNow()).outcome).toMatchObject({ written: 1, caughtUp: 0, failed: 0 });
+        expect(confirmPopup.mock.calls[0][0][0].parts).toContainEqual({ name: '1' });
+        expect(checkedNames()).toEqual(['Tamsin']);
+        expect(host.ask.mock.calls.map(([messages]) => entryNameOf(messages)).filter(Boolean)).toEqual(['Tamsin']);
+        expect(host.books[BOOK].entries[0].content).toBe('Hollis mends nets.');
+        expect(record().entries.Hollis).toEqual(hollis);
+
+        host.collectionMeta[REGISTRY_KEY].storyEntityHiddenNames = [];
+        expect((await readEntityLoreCharacters()).states.map(({ name, state }) => [name, state])).toEqual([['Hollis', 'catch_up_due'], ['Ash', 'due'], ['Tamsin', 'written']]);
+    });
+
     it("writes one due character's entry now, after the name check on that name alone", async () => {
         host.events = [...eventsNaming('Tamsin', 12), ...eventsNaming('Ash', 15)];
         expect(await writeEntityLoreEntryNow('tamsin')).toEqual({
@@ -710,12 +742,16 @@ describe("the card's rows (§3)", () => {
         expect(await writeEntityLoreEntryNow('Tamsin')).toEqual({ problem: "Turn on Use LoreBase on the Main tab first. Entity-Lore's entries go through LoreBase." });
     });
 
-    it('forgets a name on Allow again, so it is counted as new; refused while a run writes', async () => {
-        host.events = eventsNaming('the ferryman', 12);
-        host.collectionMeta[REGISTRY_KEY] = { entityLore: { bookName: '', entries: { 'The Ferryman': { state: 'not_named' }, Hollis: { state: 'deleted', uid: '4' } } } };
+    it('forgets a deleted name on Allow again, so it is counted as new, and names one the check said is not named (D24); refused while a run writes', async () => {
+        host.events = [...eventsNaming('the ferryman', 12), ...eventsNaming('Bryn', 11)];
+        host.collectionMeta[REGISTRY_KEY] = { entityLore: { bookName: '', entries: {
+            'The Ferryman': { state: 'not_named' }, Bryn: { state: 'deleted', uid: '4' }, Hollis: { state: 'deleted', uid: '5' },
+        } } };
         expect(await allowEntityLoreAgain('the ferryman')).toEqual({ problem: null });
-        expect(record().entries).toEqual({ Hollis: { state: 'deleted', uid: '4' } });
-        expect((await readEntityLoreCharacters()).states[0]).toMatchObject({ name: 'the ferryman', state: 'due' });
+        expect(await allowEntityLoreAgain('bryn')).toEqual({ problem: null });
+        expect(record().entries).toEqual({ 'the ferryman': { state: 'named_by_user' }, Hollis: { state: 'deleted', uid: '5' } });
+        expect((await readEntityLoreCharacters()).states.map(({ name, state, isNamedByUser }) => ({ name, state, isNamedByUser })))
+            .toEqual([{ name: 'the ferryman', state: 'due', isNamedByUser: true }, { name: 'Bryn', state: 'due', isNamedByUser: undefined }]);
 
         let release;
         const held = new Promise((resolve) => { release = resolve; });
@@ -725,6 +761,60 @@ describe("the card's rows (§3)", () => {
         expect(await allowEntityLoreAgain('Hollis')).toEqual({ problem: 'Entity-Lore is writing already; the progress panel shows it.' });
         release();
         await settle();
+    });
+
+    it('writes a name the user named with no name check, which asks about the other names alone, and writes it when the check fails (D24)', async () => {
+        host.events = [...eventsNaming('the ferrymen', 19), ...eventsNaming('Tamsin', 12)];
+        host.collectionMeta[REGISTRY_KEY] = { entityLore: { bookName: '', entries: { 'the ferrymen': { state: 'named_by_user' } } } };
+        await runAfterEventBase();
+        expect(checkedNames()).toEqual(['Tamsin']);
+        expect(createLorebookEntry.mock.calls.map(([, fields]) => fields.comment).sort()).toEqual(['Tamsin', 'the ferrymen']);
+        expect(record().entries['the ferrymen']).toMatchObject({ state: 'written' });
+
+        vi.clearAllMocks();
+        Object.assign(host, { books: { 'Harbor Atlas': host.books['Harbor Atlas'] }, worldNames: ['Harbor Atlas'], chatBooks: ['Harbor Atlas'], selections: {} });
+        host.collectionMeta[REGISTRY_KEY] = { entityLore: { bookName: '', entries: { 'the ferrymen': { state: 'named_by_user' } } } };
+        host.ask = vi.fn(async messages => (isCheck(messages) ? 'no JSON here' : entryAbout(entryNameOf(messages))));
+        await runAfterEventBase();
+        expect(createLorebookEntry.mock.calls.map(([, fields]) => fields.comment)).toEqual(['the ferrymen']);
+        expect(host.ask.mock.calls.filter(([messages]) => isCheck(messages))).toHaveLength(1);
+    });
+
+    it('reads a name the user named as not named again on Disallow again, its written entry deleted with its LoreBase keys and vectors (D24)', async () => {
+        host.events = [...eventsNaming('the ferrymen', 19), ...eventsNaming('Hollis', 12), ...eventsNaming('Bryn', 12)];
+        host.worldNames.push(BOOK);
+        host.books[BOOK] = { entries: { 3: { uid: 3, comment: 'the ferrymen', key: ['the ferrymen'], content: 'They row the ferry.' } } };
+        host.collectionMeta[REGISTRY_KEY] = { entityLore: { bookName: BOOK, entries: {
+            'the ferrymen': { state: 'written', uid: '3', writtenAtEvents: 19, contentHash: entryContentHash('They row the ferry.'), isNamedByUser: true },
+            Hollis: { state: 'named_by_user' },
+            Bryn: { state: 'not_named' },
+        } } };
+
+        expect(await disallowEntityLoreAgain('The Ferrymen')).toEqual({ problem: null });
+        expect(deleteEntryWithVectors).toHaveBeenCalledWith(BOOK, '3', host.settings);
+        expect(host.books[BOOK].entries).toEqual({});
+        expect(await disallowEntityLoreAgain('hollis')).toEqual({ problem: null });
+        expect(deleteEntryWithVectors).toHaveBeenCalledTimes(1);
+        expect(record().entries).toEqual({ 'The Ferrymen': { state: 'not_named' }, hollis: { state: 'not_named' }, Bryn: { state: 'not_named' } });
+        expect((await readEntityLoreCharacters()).states.map(each => each.state)).toEqual(['not_named', 'not_named', 'not_named']);
+        expect(await disallowEntityLoreAgain('Bryn')).toEqual({ problem: 'Bryn was never allowed again, so there is nothing to disallow.' });
+    });
+
+    it('keeps the record and the entry as they were when Disallow again cannot delete the entry, and says why (D24)', async () => {
+        host.events = eventsNaming('the ferrymen', 19);
+        host.worldNames.push(BOOK);
+        host.books[BOOK] = { entries: { 3: { uid: 3, comment: 'the ferrymen', key: ['the ferrymen'], content: 'They row the ferry.' } } };
+        const stored = { bookName: BOOK, entries: {
+            'the ferrymen': { state: 'written', uid: '3', writtenAtEvents: 19, contentHash: entryContentHash('They row the ferry.'), isNamedByUser: true },
+        } };
+        host.collectionMeta[REGISTRY_KEY] = { entityLore: structuredClone(stored) };
+        host.isLoreBaseWriting = true;
+
+        expect(await disallowEntityLoreAgain('the ferrymen')).toEqual({
+            problem: 'Disallow again failed: LoreBase is already writing keys or vectors; the progress panel shows them. Wait for it, or press Stop there.',
+        });
+        expect(record()).toEqual(stored);
+        expect(host.books[BOOK].entries[3]).toBeDefined();
     });
 
     it('locks a character from every run, its entry left as it is, and unlocks it; refused while a run writes', async () => {

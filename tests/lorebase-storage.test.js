@@ -15,7 +15,9 @@
  * vectors deleted in every collection, its keys, then its record, every other book left as it was; refused while
  * LoreBase writes and off Qdrant, and its record kept when a delete fails. The entry editor's save (saveEntryWithVectors): the entry saved through
  * SillyTavern, then its vectors alone written when LoreBase decides it, LoreBase on or off; an entry it does not decide
- * saved alone; no vectors off Qdrant; nothing saved while LoreBase writes. A name Entity-Lore links added to an entry's
+ * saved alone; no vectors off Qdrant; nothing saved while LoreBase writes. One entry deleted (deleteEntryWithVectors):
+ * through SillyTavern, then its uid from every selection, its keys and, on Qdrant, its vectors; nothing while LoreBase
+ * writes. A name Entity-Lore links added to an entry's
  * keys or taken off them (setNamesInLoreBaseKeys), an entry with no keys left as it is, never while LoreBase writes.
  * Similharity's LoreBase routes are a fetch
  * stand-in holding the keys and titles in memory, as
@@ -39,7 +41,11 @@ vi.mock('../src/sillytavern/world-info.js', () => {
     const saveLorebookEntry = vi.fn(async (bookName, uid, fields) => {
         Object.assign((await loadWorldInfo(bookName)).entries[uid], fields);
     });
-    return { loadWorldInfo, saveLorebookEntry, world_names: host.worldNames };
+    // SillyTavern's delete of one entry, from the book loadWorldInfo gives.
+    const deleteLorebookEntry = vi.fn(async (bookName, uid) => {
+        delete (await loadWorldInfo(bookName)).entries[uid];
+    });
+    return { deleteLorebookEntry, loadWorldInfo, saveLorebookEntry, world_names: host.worldNames };
 });
 vi.mock('../src/sillytavern/chat.js', () => ({ getContext: vi.fn(() => ({})), getCurrentChatId: vi.fn(), chat_metadata: {} }));
 vi.mock('../src/features/vector-backend/index.js', () => ({ getBackend: (...args) => host.getBackend(...args) }));
@@ -108,6 +114,7 @@ vi.mock('../src/features/lorebase/lorebase-vectors.js', async () => {
         }),
         forgetVectorWriteFailures: vi.fn(),
         showVectorFailures: vi.fn(),
+        pruneBookVectors: vi.fn(async () => {}),
     };
 });
 
@@ -154,8 +161,14 @@ beforeEach(async () => {
         }
         if (url.endsWith('/delete')) {
             const books = request.books ?? Object.keys(stored);
-            const deleted = books.reduce((count, book) => count + Object.keys(stored[book] ?? {}).length, 0);
-            for (const book of books) delete stored[book];
+            let deleted = 0;
+            for (const book of books) {
+                // With uids, the keys of those entries alone; else the whole book's.
+                const uids = (request.uids ?? Object.keys(stored[book] ?? {})).filter(uid => Object.hasOwn(stored[book] ?? {}, uid));
+                deleted += uids.length;
+                if (request.uids) for (const uid of uids) delete stored[book][uid];
+                else delete stored[book];
+            }
             return { ok: true, json: async () => ({ deleted }) };
         }
         for (const { uid, keys, title } of request.entries) {
@@ -179,7 +192,7 @@ beforeEach(async () => {
     lockKeyedBooks.mockClear();
     const vectorsModule = await import('../src/features/lorebase/lorebase-vectors.js');
     for (const name of ['bookVectors', 'readBookVectors', 'hasStoredCurrentVectors', 'writeBookVectors', 'forgetVectorWriteFailures', 'showVectorFailures',
-        'readTenantPoints', 'importBookPoints', 'deleteTenantPoints', 'forgetBookVectors']) {
+        'readTenantPoints', 'importBookPoints', 'deleteTenantPoints', 'forgetBookVectors', 'pruneBookVectors']) {
         vectorsModule[name].mockClear();
     }
 });
@@ -983,6 +996,58 @@ describe("the entry editor's save", () => {
         await expect(storage.saveEntryWithVectors(BOOK, '1', EDITED, QDRANT)).rejects.toThrow(STILL_WRITING);
         expect(saveLorebookEntry).not.toHaveBeenCalled();
         expect(writeBookVectors).not.toHaveBeenCalled();
+        answer(answerWith(['tidewardens']));
+        await writing;
+    });
+});
+
+describe("deleting one entry, as Entity-Lore's Disallow again does (deleteEntryWithVectors)", () => {
+    let deleteLorebookEntry;
+    let pruneBookVectors;
+    const selectedUidsOfBook = async () => {
+        const { extension_settings } = await import('../src/sillytavern/settings.js');
+        const { selectedUidsOf } = await import('../src/features/lorebase/lorebase-selections-core.js');
+        return extension_settings.vectfox.lorebase_books[BOOK].selections.map(selectedUidsOf);
+    };
+
+    beforeEach(async () => {
+        ({ deleteLorebookEntry } = await import('../src/sillytavern/world-info.js'));
+        ({ pruneBookVectors } = await import('../src/features/lorebase/lorebase-vectors.js'));
+        deleteLorebookEntry.mockClear();
+    });
+
+    it('deletes the entry through SillyTavern, then its uid from every selection of the book, its keys and, on Qdrant, its vectors', async () => {
+        await selectBooks();
+        const { extension_settings } = await import('../src/sillytavern/settings.js');
+        extension_settings.vectfox.lorebase_books[BOOK].selections.push({ id: 'second', name: 'Second', selectedEntries: ['0', '3'], lockedToChatIds: [], lockedToCharacterAvatars: [] });
+        stored[BOOK] = { 0: ['old keys'], 1: ['tidewardens'] };
+
+        await storage.deleteEntryWithVectors(BOOK, '0', QDRANT);
+
+        expect(deleteLorebookEntry).toHaveBeenCalledWith(BOOK, '0');
+        expect(await selectedUidsOfBook()).toEqual([['1', '2'], ['3']]);
+        expect(stored[BOOK]).toEqual({ 1: ['tidewardens'] });
+        expect(pruneBookVectors).toHaveBeenCalledWith(BOOK, QDRANT);
+    });
+
+    it('deletes the entry and its keys off Qdrant, with no vectors to delete', async () => {
+        await selectBooks();
+        await storage.deleteEntryWithVectors(BOOK, '0', { vector_backend: 'standard' });
+        expect(deleteLorebookEntry).toHaveBeenCalledWith(BOOK, '0');
+        expect(stored[BOOK]).toEqual({});
+        expect(pruneBookVectors).not.toHaveBeenCalled();
+    });
+
+    it('deletes nothing while LoreBase writes', async () => {
+        await selectBooks();
+        let answer;
+        host.ask = vi.fn(() => new Promise(resolve => { answer = resolve; }));
+        const writing = keysModule.writeKeys(BOOK, [entry(1, 'Tidewardens')], QDRANT);
+        await vi.waitFor(() => expect(host.ask).toHaveBeenCalled());
+
+        await expect(storage.deleteEntryWithVectors(BOOK, '0', QDRANT)).rejects.toThrow(STILL_WRITING);
+        expect(deleteLorebookEntry).not.toHaveBeenCalled();
+        expect(await selectedUidsOfBook()).toEqual([['0', '1', '2']]);
         answer(answerWith(['tidewardens']));
         await writing;
     });

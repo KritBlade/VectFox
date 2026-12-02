@@ -74,7 +74,7 @@ export {
 } from './lorebase-files-core.js';
 export { deleteLoreSelectionAfterConfirm, deleteLoreSelectionWithVectors, removeLoreBookAfterConfirm } from './lorebase-removal.js';
 export {
-    deleteStored, deleteStoredRow, exportStored, isLoreBaseWriting, loreBaseImportRow, loreBaseStorageRows, onWritingProgress, onWritingRunChange,
+    deleteEntryWithVectors, deleteStored, deleteStoredRow, exportStored, isLoreBaseWriting, loreBaseImportRow, loreBaseStorageRows, onWritingProgress, onWritingRunChange,
     planImport, readBookEntryStates, regenerateKeysOfEntries, removableLoreBookNames, saveEntryWithVectors, selectedEntriesNotReady,
     setNamesInLoreBaseKeys, storedCountsOfBooks, writeImport, writeMissing,
 } from './lorebase-storage.js';

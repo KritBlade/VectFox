@@ -21,21 +21,21 @@
  * lorebase-vectors.js.
  */
 import { log } from '../../sillytavern/log.js';
-import { saveLorebookEntry, world_names } from '../../sillytavern/world-info.js';
+import { deleteLorebookEntry, saveLorebookEntry, world_names } from '../../sillytavern/world-info.js';
 import { counted } from '../../shared/counted.js';
 import { exportFileHeader } from '../../shared/export-file-header.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
 import {
     decidedCountOf, deleteLoreBookRecord, getLoreBook, getLoreSelection, hasSillyTavernBook, loadBookEntries, loadDecidableEntries,
-    loadDecidedEntries, loreBookRecordCounts, selectedLoreBookNames,
+    loadDecidedEntries, loreBookRecordCounts, loreSelectionsOf, selectedLoreBookNames, setLoreBookSelection,
 } from './lorebase-books.js';
 import { keyRunLockPlace, lockKeyedBooks } from './lorebase-chat-books.js';
 import { keysFileOf, planKeysImport, planVectorsImport, vectorsFileOf } from './lorebase-files-core.js';
 import { keysWithName } from './lorebase-keys-core.js';
 import {
-    deleteAllKeys, deleteBookKeys, hasStoredKeys, isWritingKeys, keyStateOf, readBookKeyRecords, readBookKeys, saveEditedKeys, stopKeyRun,
-    writeImportedKeys, writeKeys,
+    deleteAllKeys, deleteBookKeys, hasStoredKeys, isWritingKeys, keyStateOf, pruneBookKeys, readBookKeyRecords, readBookKeys, saveEditedKeys,
+    stopKeyRun, writeImportedKeys, writeKeys,
 } from './lorebase-keys.js';
 import { isEntryReady } from './lorebase-readiness.js';
 import { postLoreBaseRoute } from './lorebase-routes.js';
@@ -47,7 +47,8 @@ import {
 import { isLoreBaseBackend } from './lorebase-switch.js';
 import {
     bookVectors, currentEmbeddingModelKey, deleteTenantPoints, entriesWithPoints, forgetBookVectors, forgetVectorWriteFailures, hasStoredCurrentVectors,
-    importBookPoints, loreBaseVectorsCollection, readBookVectors, readTenantPoints, showVectorFailures, vectorStateOf, writeBookVectors,
+    importBookPoints, loreBaseVectorsCollection, pruneBookVectors, readBookVectors, readTenantPoints, showVectorFailures, vectorStateOf,
+    writeBookVectors,
 } from './lorebase-vectors.js';
 
 const uidOf = entry => String(entry.uid);
@@ -159,6 +160,29 @@ export async function saveEntryWithVectors(bookName, uid, fields, settings) {
     const { failures } = await writeBookVectors(bookName, decidedEntries, [entry], settings);
     log.lifecycle(`LoreBase: saved entry ${uid} of lorebook "${bookName}" from its editor${failures.length ? '; its vectors failed' : ', and wrote its vectors'}`);
     return { isDecided: true, failure: failures[0] ?? null, vectorProblem: null };
+}
+
+/**
+ * Delete one entry from its lorebook through SillyTavern, then what LoreBase holds of it, whether LoreBase is on or not:
+ * its uid from every selection of the book, its keys (pruneBookKeys), and, on Qdrant, its vectors (pruneBookVectors), so
+ * an entry SillyTavern later makes at its uid starts with none of them. Keys and vectors that fail to go are logged, and
+ * the book's next save tries again. Refused while LoreBase writes, as that writing would race this one.
+ * @param {string} bookName
+ * @param {string} uid - The entry's uid
+ * @param {object} settings - VectFox settings
+ * @returns {Promise<void>}
+ * @throws {Error} While LoreBase writes, or when SillyTavern has no such book or entry
+ */
+export async function deleteEntryWithVectors(bookName, uid, settings) {
+    refuseWhileWriting();
+    await deleteLorebookEntry(bookName, uid);
+    for (const selection of loreSelectionsOf(bookName)) {
+        const selected = selectedUidsOf(selection);
+        if (selected.includes(String(uid))) setLoreBookSelection(bookName, selection.id, selected.filter(each => each !== String(uid)));
+    }
+    await pruneBookKeys(bookName);
+    if (isLoreBaseBackend(settings)) await pruneBookVectors(bookName, settings);
+    log.lifecycle(`LoreBase: deleted entry ${uid} of lorebook "${bookName}", with its keys and vectors`);
 }
 
 /**

@@ -4,11 +4,11 @@
 // (`world_info_include_names`, a live binding), and the World Info settings. And adding a book to a character's
 // Additional Lorebooks, and taking one out of them, the way SillyTavern's own controls do; taking one off a chat as its
 // Chat Lorebook, as its Chat Lore button does, and out of the global list every chat loads; creating a book, adding an
-// entry to one, and saving one entry's title, text and keys, the way its World Info commands do.
+// entry to one, saving one entry's title, text and keys, and deleting one entry, the way its World Info commands do.
 // The rest of VectFox imports these here, never from SillyTavern (tools/check-host-imports.mjs).
 import {
-    METADATA_KEY, charSetAuxWorlds, charUpdateAddAuxWorld, createWorldInfoEntry, getWorldInfoSettings, loadWorldInfo, reloadEditor,
-    saveWorldInfo, selected_world_info, updateWorldInfoList, world_names,
+    METADATA_KEY, charSetAuxWorlds, charUpdateAddAuxWorld, createWorldInfoEntry, deleteWorldInfoEntry, getWorldInfoSettings, loadWorldInfo,
+    reloadEditor, saveWorldInfo, selected_world_info, updateWorldInfoList, world_names,
 } from '../../../../../world-info.js';
 import { chat_metadata, saveMetadata } from '../../../../../../script.js';
 import { equalsIgnoreCaseAndAccents } from '../../../../../utils.js';
@@ -162,5 +162,22 @@ export async function saveLorebookEntry(bookName, uid, { comment, content, keys 
     entry.comment = comment;
     entry.content = content;
     if (keys) entry.key = [...keys];
+    await saveBookNow(bookName, book);
+}
+
+/**
+ * Delete one entry from a lorebook as SillyTavern's /delentry command does, with no question of its own, as the caller
+ * asked one: the book loaded (a copy of SillyTavern's), the entry deleted, then the book saved at once and its editor
+ * drawn again. SillyTavern's save does not read the server's answer, so a save the server refused goes unseen here too.
+ * @param {string} bookName
+ * @param {string} uid - The entry's uid
+ * @returns {Promise<void>}
+ * @throws {Error} When SillyTavern has no such book, or the book no such entry
+ */
+export async function deleteLorebookEntry(bookName, uid) {
+    const book = await loadWorldInfo(bookName);
+    if (!book?.entries) throw new Error(noSuchBook(bookName));
+    const key = Object.keys(book.entries).find(each => String(book.entries[each].uid) === String(uid));
+    if (key === undefined || !await deleteWorldInfoEntry(book, key, { silent: true })) throw new Error(`Lorebook "${bookName}" has no entry ${uid} any more.`);
     await saveBookNow(bookName, book);
 }

@@ -11,7 +11,8 @@
  *   - the characters are read only while the card is shown, again as its tab opens and as Entity-Lore changes, through
  *     the card or outside it, as the public API changes it, and drawn with the book line, searched by name and paged,
  *   - each row's button does what its state offers: Write now and Rewrite now write that entry, Catch up now catches it
- *     up, Rewrite anyway and Catch up anyway ask first, Allow again forgets the name, Lock locks the row's character and,
+ *     up, Rewrite anyway and Catch up anyway ask first, Allow again forgets the name, Disallow again asks first, as a
+ *     danger, when it deletes an entry (D24), Lock locks the row's character and,
  *     pressed once locked, unlocks it, Open entry opens LoreBase's editor,
  *     each reading the characters again, Allow again and Lock through Entity-Lore's change; one
  *     that did nothing says why in a toast as well as on the status line, which sits above the rows, often out of view,
@@ -56,6 +57,10 @@ vi.mock('../src/features/entity-lore/index.js', async () => {
             return { problem: null };
         }),
         catchUpEntityLoreEntryNow: vi.fn(async () => ({ problem: null })),
+        disallowEntityLoreAgain: vi.fn(async () => {
+            host.entityLoreChanged?.('harbor-uuid');
+            return { problem: null };
+        }),
         lockEntityLoreCharacter: vi.fn(async () => {
             host.entityLoreChanged?.('harbor-uuid');
             return { problem: null };
@@ -83,7 +88,8 @@ const { confirmPopup } = await import('../src/sillytavern/popup.js');
 const { showPanelTab } = await import('../src/features/settings-panel/panel-shell.js');
 const { editLoreBookEntry } = await import('../src/features/lorebase/index.js');
 const {
-    allowEntityLoreAgain, catchUpEntityLoreEntryNow, lockEntityLoreCharacter, readEntityLoreCharacters, runEntityLoreNow, writeEntityLoreEntryNow,
+    allowEntityLoreAgain, catchUpEntityLoreEntryNow, disallowEntityLoreAgain, lockEntityLoreCharacter, readEntityLoreCharacters, runEntityLoreNow,
+    writeEntityLoreEntryNow,
 } = await import('../src/features/entity-lore/index.js');
 const { ENTITY_LORE_ELEMENT_ID, WORLDINFO_TAB, WORLDINFO_TABS_ID, worldInfoPageMarkup } = await import('../src/features/settings-panel/worldinfo-page-markup.js');
 const { showSubTab } = await import('../src/shared/gui-dna/gene-behaviours.js');
@@ -299,6 +305,28 @@ describe("a row's buttons", () => {
         buttonFor('Hollis', 'Open entry').click();
         await settle();
         expect(readEntityLoreCharacters).toHaveBeenCalledTimes(2);
+    });
+
+    it('Disallow again asks first, as a danger, on a name whose entry it deletes, and asks nothing for one with no entry (D24)', async () => {
+        host.characters.states = [character('the ferrymen', 'written', { uid: '4', writtenAtEvents: 19, isNamedByUser: true }), character('Mara', 'due', { isNamedByUser: true })];
+        refreshEntityLoreCard();
+        await settle();
+        host.isYes = false;
+        buttonFor('the ferrymen', 'Disallow again').click();
+        await settle();
+        expect(confirmPopup.mock.calls[0][0][1]).toEqual({ name: 'the ferrymen' });
+        expect(confirmPopup.mock.calls[0][1]).toEqual({ okButton: 'Delete entry', isDestructive: true });
+        expect(disallowEntityLoreAgain).not.toHaveBeenCalled();
+
+        host.isYes = true;
+        buttonFor('the ferrymen', 'Disallow again').click();
+        await settle();
+        expect(disallowEntityLoreAgain).toHaveBeenCalledWith('the ferrymen');
+        confirmPopup.mockClear();
+        buttonFor('Mara', 'Disallow again').click();
+        await settle();
+        expect(confirmPopup).not.toHaveBeenCalled();
+        expect(disallowEntityLoreAgain).toHaveBeenLastCalledWith('Mara');
     });
 
     it("Lock locks the row's character, and pressed once locked unlocks it, each reading the rows again", async () => {

@@ -52,7 +52,14 @@ export const EVENT_SLICE_TOKENS = 30000;
  * Entity-Lore wrote, or of another candidate; deleted by the user; or another name of the character of an entry in
  * another book the chat loads, which the name check linked it to (E2 of entity-lore-names-across-languages.md).
  */
-export const RECORD_STATE = Object.freeze({ written: 'written', notNamed: 'not_named', sameAs: 'same_as', deleted: 'deleted', inLorebook: 'in_lorebook' });
+// namedByUser: a name the name check said is not named, which Allow again says is one, before its entry is written; the
+// entry's record then carries `isNamedByUser`, until Disallow again (D24).
+export const RECORD_STATE = Object.freeze({
+    written: 'written', notNamed: 'not_named', namedByUser: 'named_by_user', sameAs: 'same_as', deleted: 'deleted', inLorebook: 'in_lorebook',
+});
+
+/** Whether the user named a name the name check said is not named (D24): before its entry is written, or after. */
+const isNamedByUserEntry = entry => entry?.state === RECORD_STATE.namedByUser || entry?.isNamedByUser === true;
 const RECORD_STATES = new Set(Object.values(RECORD_STATE));
 /**
  * How a written entry's character changed its names since the entry was written, which makes it due to be rewritten
@@ -269,7 +276,7 @@ export function entryContentHash(content) {
 /**
  * The record with an entry written for a kept name: its uid, the count it was written at, the place in the story of the
  * newest event it was written from, where its next catch-up starts (§5.2), and its text's hash, no longer due for a
- * change of its names (D17).
+ * change of its names (D17). A name the user named keeps that mark (D24).
  *
  * @param {object} record
  * @param {string} name
@@ -280,6 +287,7 @@ export function entryContentHash(content) {
 export function withWrittenEntry(record, name, { uid, writtenAtEvents, lastReadEventSortKey, content }) {
     return withEntry(record, name, {
         state: RECORD_STATE.written, uid: String(uid), writtenAtEvents, lastReadEventSortKey, contentHash: entryContentHash(content),
+        ...(isNamedByUserEntry(recordOfName(record, name)) ? { isNamedByUser: true } : {}),
     });
 }
 
@@ -460,35 +468,59 @@ export function withSplitName(record, { keptName, splitName }, bookUids) {
 
 /**
  * The record after Allow again (§3, §6): it forgets a kept name, which is counted as if new, due at Write at and asked
- * about by the next name check. A name the name check matched to an entry (§4.3) no longer reads as that entry's: the
- * two are kept apart (D18), so the name check never matches them again, and the entry, written and held by the book
- * still, is due again and written afresh (D17), as its text holds the name's events. A name it linked to an entry in
- * another book (E2) is kept apart from that entry's title, and its caller takes the name off that entry's LoreBase keys.
+ * about by the next name check. A name the name check said is not named is named by the user instead (D24): the name
+ * check is never asked about it again, as it would answer the same, and it is due at Write at as a named character; so
+ * is a named one whose entry the user deleted, which stays named. A
+ * name the name check matched to an entry (§4.3) no longer reads as that entry's: the two are kept apart (D18), so the
+ * name check never matches them again, and the entry, written and held by the book still, is due again and written
+ * afresh (D17), as its text holds the name's events. A name it linked to an entry in another book (E2) is kept apart
+ * from that entry's title, and its caller takes the name off that entry's LoreBase keys.
  *
  * @param {object} record
  * @param {string} name - The row's kept name
  * @param {Array<string|number>} bookUids - The uids of the entries the book holds now
  * @returns {{record: object, keptApartFrom: string|null, matchedEntryUid: string|null,
- *   lorebookEntry: {bookName: string, uid: string}|null}} record: a new record; keptApartFrom: the title the name was
- *   matched or linked to, now kept apart from it; matchedEntryUid: the uid of that title's entry, when it is marked to be
- *   written afresh; lorebookEntry: the entry of another book the name was linked to
+ *   lorebookEntry: {bookName: string, uid: string}|null, isNamedByUser: boolean}} record: a new record; keptApartFrom:
+ *   the title the name was matched or linked to, now kept apart from it; matchedEntryUid: the uid of that title's entry,
+ *   when it is marked to be written afresh; lorebookEntry: the entry of another book the name was linked to;
+ *   isNamedByUser: whether the name is now named by the user
  */
 export function withNameAllowedAgain(record, name, bookUids) {
     const entry = recordOfName(record, name);
     const forgotten = withEntryForgotten(record, name);
+    if (entry?.state === RECORD_STATE.notNamed || (entry?.state === RECORD_STATE.deleted && isNamedByUserEntry(entry))) {
+        return { record: withEntry(record, name, { state: RECORD_STATE.namedByUser }), keptApartFrom: null, matchedEntryUid: null, lorebookEntry: null, isNamedByUser: true };
+    }
     if (entry?.state === RECORD_STATE.inLorebook) {
         return {
             record: withKeptApart(forgotten, { name, from: entry.title }), keptApartFrom: entry.title, matchedEntryUid: null,
-            lorebookEntry: { bookName: entry.bookName, uid: entry.uid },
+            lorebookEntry: { bookName: entry.bookName, uid: entry.uid }, isNamedByUser: false,
         };
     }
-    if (entry?.state !== RECORD_STATE.sameAs || !entry.sameAs) return { record: forgotten, keptApartFrom: null, matchedEntryUid: null, lorebookEntry: null };
+    if (entry?.state !== RECORD_STATE.sameAs || !entry.sameAs) {
+        return { record: forgotten, keptApartFrom: null, matchedEntryUid: null, lorebookEntry: null, isNamedByUser: false };
+    }
     const changed = withEntryNamesChanged(forgotten, entry.sameAs, NAMES_CHANGED_BY.allowAgain, bookUids);
     const keptApartFrom = changed?.title ?? entry.sameAs;
     return {
         record: withKeptApart(changed?.record ?? forgotten, { name, from: keptApartFrom }), keptApartFrom, matchedEntryUid: changed?.uid ?? null,
-        lorebookEntry: null,
+        lorebookEntry: null, isNamedByUser: false,
     };
+}
+
+/**
+ * The record after Disallow again (§3, §6, D24): a name the user named reads as not named again, as the name check had
+ * answered, so no entry is written for it. Its written entry's uid is given for its caller to delete the entry.
+ *
+ * @param {object} record
+ * @param {string} name - The row's kept name
+ * @returns {{record: object, entryUid: string|null}|null} record: a new record; entryUid: the uid of its written entry;
+ *   null for a name the user did not name
+ */
+export function withNameDisallowedAgain(record, name) {
+    const entry = recordOfName(record, name);
+    if (!isNamedByUserEntry(entry)) return null;
+    return { record: withEntry(record, name, { state: RECORD_STATE.notNamed }), entryUid: entry.state === RECORD_STATE.written ? entry.uid : null };
 }
 
 /** The record with two names kept apart (D18), each pair once, in either order and any case. */
@@ -523,14 +555,16 @@ function namesKeptApartFrom(record, row, rows) {
 /**
  * The record starting over after its book went missing, as when the user deleted it (§6): it names no book, so the
  * next entry makes one, and its written entries are forgotten, so each is due again. What the user and the name check
- * decided about a name stays: deleted, not a named character, another name of an entry, and a link to an entry of
- * another book.
+ * decided about a name stays: deleted, not a named character, named by the user (D24), whose written entry goes back
+ * to that, another name of an entry, and a link to an entry of another book.
  *
  * @param {object} record
  * @returns {object} a new record
  */
 export function withBookStartedOver(record) {
-    const entries = Object.entries(record.entries).filter(([, entry]) => entry.state !== RECORD_STATE.written);
+    const entries = Object.entries(record.entries)
+        .filter(([, entry]) => entry.state !== RECORD_STATE.written || entry.isNamedByUser)
+        .map(([name, entry]) => [name, entry.state === RECORD_STATE.written ? { state: RECORD_STATE.namedByUser } : entry]);
     return { ...record, bookName: '', entries: Object.fromEntries(entries) };
 }
 
@@ -624,6 +658,9 @@ function loreEntryNamer(loreEntries) {
  *   row excluded for a lorebook names the entry its name is in the same way (E3).
  * - A character Allow again kept apart from others carries their names (`keptApartFrom`, D18), which the name check
  *   reads (§4.3), whatever its state.
+ * - A name Allow again named after the name check said it is not (D24) reads as a name with no record until its entry
+ *   is written, and is marked `isNamedByUser` whatever its state, so no name check asks about it and its row offers
+ *   Disallow again.
  *
  * @param {Array<{name: string, otherNames: string[], eventCount: number}>} rows - From listEntities, people
  * @param {object} options
@@ -633,7 +670,7 @@ function loreEntryNamer(loreEntries) {
  * @param {object} [options.chat] - What exclusionOf reads
  * @param {Array<{uid: string|number, content: string}>} [options.bookEntries] - The entries Entity-Lore's book holds now
  * @returns {object[]} each row with its `state`, and as it applies `writeAt`, `uid`, `writtenAtEvents`,
- *   `lastReadEventSortKey`, `namesChangedBy`, `sameAs`, `exclusion`, `lorebookEntry` or `keptApartFrom`
+ *   `lastReadEventSortKey`, `namesChangedBy`, `sameAs`, `exclusion`, `lorebookEntry`, `keptApartFrom` or `isNamedByUser`
  */
 export function entityLoreStates(rows, { record, writeAt, catchUpEvery, chat = {}, bookEntries = [] }) {
     const hashByUid = new Map(bookEntries.map(entry => [String(entry.uid), entryContentHash(entry.content)]));
@@ -641,8 +678,12 @@ export function entityLoreStates(rows, { record, writeAt, catchUpEvery, chat = {
     const lorebookEntryNaming = loreEntryNamer(loreEntries);
     return rows.map((counted) => {
         const keptApartFrom = namesKeptApartFrom(record, counted, rows);
-        const row = keptApartFrom.length ? { ...counted, keptApartFrom } : counted;
-        const entry = recordOfName(record, row.name);
+        const entry = recordOfName(record, counted.name);
+        const row = {
+            ...counted,
+            ...(keptApartFrom.length ? { keptApartFrom } : {}),
+            ...(isNamedByUserEntry(entry) ? { isNamedByUser: true } : {}),
+        };
         if (entry?.state === RECORD_STATE.deleted) return { ...row, state: ENTITY_STATE.deletedByUser };
         if (entry?.state === RECORD_STATE.notNamed) return { ...row, state: ENTITY_STATE.notNamed };
         if (entry?.state === RECORD_STATE.sameAs) return { ...row, state: ENTITY_STATE.sameAs, sameAs: entry.sameAs };

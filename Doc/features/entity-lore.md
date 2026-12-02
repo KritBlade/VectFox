@@ -38,6 +38,8 @@ The check also catches 1 person under 2 names. If your story says both "Reyes" a
 
 Some names never even get to the check: the chat's character (or a group chat's members), your persona, anyone whose name is already a title or key in one of the chat's lorebooks, and names in the character card's description. They're covered already, so their rows just say why.
 
+A name you hid on StoryArc's [Entity](story-arc.md#entity) tab gets no row here at all. Entity-Lore leaves it alone: no name check, no entry, no catch-up. If it already has an entry, that entry stays in the lorebook as it is, and LoreBase still uses it. **Show again** on the Entity tab brings its row back, as it stood.
+
 ## Keeping it up to date
 
 Stories move on. So every 30 more events that name a character, their entry catches up. LoreBase's model gets the entry as it stands, plus ONLY the events since its last write, and writes the entry again, whole. The old key events stay, and the new ones get added.
@@ -74,7 +76,11 @@ Under that is the list of characters, 1 row each. The row says where they stand,
 | This chat's character, Your persona, In the character card | Left out on purpose | none |
 | Locked | Entity-Lore leaves this character alone | Open entry, when there is one, and Lock |
 
-**Open entry** opens the entry in LoreBase's editor. **Allow again** takes back what happened to that name. On **Deleted by you**, the entry gets written again. On a name the check turned down, the next run asks about it again. On a **Same as** row, it also keeps the 2 names apart for good, so the check won't match them again.
+A name you allowed on a **Not a named character** row also gets **Disallow again**, before Lock, whatever its row says.
+
+**Open entry** opens the entry in LoreBase's editor. **Allow again** takes back what happened to that name. On **Deleted by you**, the entry gets written again. On **Not a named character**, you're saying it IS one: the check would only answer the same, so it's never asked about that name again, and the next run writes its entry. Handy for a group the story keeps coming back to, like "the three brothers". On a **Same as** row, it also keeps the 2 names apart for good, so the check won't match them again.
+
+**Disallow again** changes your mind back: the name reads as **Not a named character** again, and no entry gets written for it. If its entry is already written, it asks first, in red, then deletes the entry from the lorebook with its LoreBase keys and vectors. Allow again on that row names it again.
 
 ## Your edits win
 
@@ -106,7 +112,7 @@ A name the check turns down costs nothing more. No entry, no calls.
 
 **Long stories.** A character with more than about 30,000 tokens of events takes a few more calls for a first entry or a rewrite. Entity-Lore takes notes on each part of about 30,000 tokens first, 1 call per part, then writes the entry from the notes. A catch-up of 30 events never gets that big.
 
-**What costs nothing.** A locked character. An entry you edited or deleted, until you press a button on its row. A catch-up with no new events to read. And every name that's left out before the check.
+**What costs nothing.** A locked character. A name you hid on StoryArc's Entity tab. An entry you edited or deleted, until you press a button on its row. A catch-up with no new events to read. And every name that's left out before the check.
 
 To give you a feel for the size, here are real numbers from one of my test stories, on GPT-6 Luna, both calls together:
 

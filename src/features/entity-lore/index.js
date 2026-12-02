@@ -9,14 +9,14 @@
 // The WorldInfo page's Entity-Lore card turns it on, sets its two counts, runs it now (runEntityLoreNow), and lists the
 // open chat's characters (readEntityLoreCharacters), each row drawn here (entity-lore-ui.js) with its state and the
 // buttons that state offers (entityLoreRowActions): one entry written or rewritten now (writeEntityLoreEntryNow) or
-// caught up now (catchUpEntityLoreEntryNow), Allow again (allowEntityLoreAgain), Lock and Unlock
-// (lockEntityLoreCharacter). The public API's `entityLore` calls take the same functions, and the same buttons a
+// caught up now (catchUpEntityLoreEntryNow), Allow again (allowEntityLoreAgain), Disallow again (disallowEntityLoreAgain),
+// Lock and Unlock (lockEntityLoreCharacter). The public API's `entityLore` calls take the same functions, and the same buttons a
 // character's state offers; its Write now asks first, naming how many events the entry is written from (writeNowQuestion). It runs while its switch, StoryArc mode and LoreBase are on (entityLoreBlocker,
 // entityLoreProblem), and imports EventBase and LoreBase through their barrels, neither of which imports it.
 //
 // Re-exports only. Code outside this folder imports the feature here, never its files (.dependency-cruiser.cjs).
 export {
-    allowEntityLoreAgain, catchUpEntityLoreEntryNow, entityLoreBlocker, entityLoreProblem, isEntityLoreWriting, lastEntityLoreRun,
+    allowEntityLoreAgain, catchUpEntityLoreEntryNow, disallowEntityLoreAgain, entityLoreBlocker, entityLoreProblem, isEntityLoreWriting, lastEntityLoreRun,
     lockEntityLoreCharacter, onEntityLoreChange, onEntityLoreRunEnded, onEntityNameSplit, onEntityNamesMerged, onEventBaseRunEnded,
     readEntityLoreCharacters, runEntityLoreNow, writeEntityLoreEntryNow,
 } from './entity-lore.js';
@@ -25,6 +25,6 @@ export {
     isSameName, writeAtEventsOf, writeNowQuestion,
 } from './entity-lore-core.js';
 export {
-    ENTITY_LORE_ACTION, anywayQuestionOf, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup, entityLoreNoticeMarkup,
+    ENTITY_LORE_ACTION, anywayQuestionOf, disallowQuestionOf, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup, entityLoreNoticeMarkup,
     entityLoreProblemMarkup, entityLoreRowActions, isSwitchGatedBy,
 } from './entity-lore-ui.js';

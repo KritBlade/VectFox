@@ -17,8 +17,10 @@
  *   - the notice says what to turn on first while Entity-Lore is off, that it is paused while it is on, and offers the
  *     button to where it is fixed; LoreBase or StoryArc not acting disables the switch, the model not set does not,
  *   - the book line names the book before its first entry, once made, and once unlinked from the chat,
- *   - each state's actions are the row's buttons in their order, which the public API's writes take too, and the
- *     question before Rewrite anyway or Catch up anyway says what it does to the user's text, none for another action.
+ *   - each state's actions are the row's buttons in their order, which the public API's writes take too, Disallow
+ *     again before Lock on a name the user named; the question before Rewrite anyway or Catch up anyway says what it
+ *     does to the user's text, none for another action; and the one before Disallow again names what it deletes, none
+ *     for a row with no entry (D24).
  *
  * Names are made up and match no story.
  */
@@ -27,7 +29,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ENTITY_LORE_FIX_AT, ENTITY_LORE_NEED, ENTITY_STATE, EXCLUSION, NAMES_CHANGED_BY } from '../src/features/entity-lore/entity-lore-core.js';
 import {
-    ENTITY_LORE_ACTION, ENTITY_LORE_ROWS_PER_PAGE, anywayQuestionOf, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup,
+    ENTITY_LORE_ACTION, ENTITY_LORE_ROWS_PER_PAGE, anywayQuestionOf, disallowQuestionOf, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup,
     entityLoreNoticeMarkup, entityLoreProblemMarkup, entityLoreRowActions, isSwitchGatedBy,
 } from '../src/features/entity-lore/entity-lore-ui.js';
 
@@ -129,6 +131,36 @@ describe("a character's row (§3's table)", () => {
     it('shows the names Allow again kept a character apart from', () => {
         const holder = rowOf(ENTITY_STATE.due, { keptApartFrom: ['Tamsin Vale', 'Tam'] });
         expect([...holder.querySelectorAll('.vfx-row-sub')].map(line => line.textContent)).toEqual(['Kept apart from: Tamsin Vale · Tam']);
+    });
+
+    it('offers Disallow again, before Lock, on the row of a name the user named, whatever its state (D24)', () => {
+        const { write, openEntry, catchUp, rewrite, allowAgain, disallowAgain, lock, unlock } = ENTITY_LORE_ACTION;
+        expect(entityLoreRowActions({ state: ENTITY_STATE.due, isNamedByUser: true })).toEqual([write, disallowAgain, lock]);
+        expect(entityLoreRowActions({ state: ENTITY_STATE.written, uid: '3', isNamedByUser: true })).toEqual([openEntry, catchUp, rewrite, disallowAgain, lock]);
+        expect(entityLoreRowActions({ state: ENTITY_STATE.locked, uid: '3', isNamedByUser: true })).toEqual([openEntry, disallowAgain, unlock]);
+        expect(entityLoreRowActions({ state: ENTITY_STATE.deletedByUser, isNamedByUser: true })).toEqual([allowAgain, disallowAgain]);
+        expect(entityLoreRowActions({ state: ENTITY_STATE.due })).toEqual([write, lock]);
+        expect(buttonsOf(rowOf(ENTITY_STATE.due, { isNamedByUser: true }))).toEqual(['Write now', 'Disallow again', LOCK]);
+        expect({ ...rowOf(ENTITY_STATE.due, { isNamedByUser: true }).querySelectorAll('button')[1].dataset })
+            .toEqual({ entityLoreAction: disallowAgain, name: 'Tamsin' });
+    });
+
+    it('asks before Disallow again deletes the entry of a name the user named, and asks nothing for a row with no entry (D24)', () => {
+        expect(disallowQuestionOf(row('The Ferrymen', ENTITY_STATE.written, { uid: '3' }))).toEqual({
+            lines: [
+                { icon: 'fa-user-slash', text: 'Disallow this name again?' },
+                { name: 'The Ferrymen' },
+                { text: "Its entry is deleted from this chat's lorebook, with its LoreBase keys and vectors, and no entry is written for the name again. Allow again on its row names it again." },
+            ],
+            okButton: 'Delete entry',
+        });
+        expect(disallowQuestionOf(row('The Ferrymen', ENTITY_STATE.due))).toBeNull();
+        expect(disallowQuestionOf(row('The Ferrymen', ENTITY_STATE.deletedByUser, { uid: '3' }))).toBeNull();
+    });
+
+    it('says a name the user allowed again after the name check said it is not named is written with no name check (D24)', () => {
+        expect(subsOf(rowOf(ENTITY_STATE.due, { isNamedByUser: true }))).toEqual(['You allowed this name again, so its entry is written with no name check.']);
+        expect(subsOf(rowOf(ENTITY_STATE.due))).toEqual([]);
     });
 
     it("says why an entry is due to be rewritten when its names changed, on StoryArc's Entity tab, by the name check or by Allow again", () => {

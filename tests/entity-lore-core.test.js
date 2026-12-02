@@ -56,7 +56,7 @@ import {
     isCharacterLocked, isWrittenAfreshAfter, nameCheckTitles, readEntityLoreRecord, recordOfName, runNowQuestion, runOutcomeText,
     sliceEventLines, splitQuestion, withBookName,
     withBookStartedOver, withCharacterLocked, withMergedEntry, withMissingEntriesDeleted, withNameAllowedAgain, withNameCheckAnswer,
-    withNameInLorebook, withNameMatchedToEntry, withOneEventTime, withSplitName, withWrittenEntry,
+    withNameDisallowedAgain, withNameInLorebook, withNameMatchedToEntry, withOneEventTime, withSplitName, withWrittenEntry,
     writeAtEventsOf, writeNowQuestion,
 } from '../src/features/entity-lore/entity-lore-core.js';
 
@@ -117,10 +117,48 @@ describe('the record', () => {
         expect(record.entries).toEqual({ 'the bus driver': { state: 'not_named' }, Corrie: { state: 'same_as', sameAs: 'Corin' } });
     });
 
-    it('forgets a kept name in any case on Allow again', () => {
-        const record = withNameCheckAnswer(withNameCheckAnswer(emptyRecord(), 'Bram', { state: RECORD_STATE.notNamed }), 'Tess', { state: RECORD_STATE.notNamed });
-        expect(withNameAllowedAgain(record, 'BRAM', []))
-            .toEqual({ record: { ...record, entries: { Tess: { state: 'not_named' } } }, keptApartFrom: null, matchedEntryUid: null, lorebookEntry: null });
+    it('forgets a deleted name in any case on Allow again, and names one the name check said is not named (D24)', () => {
+        let record = withMissingEntriesDeleted(withWrittenEntry(emptyRecord(), 'Bram', { uid: 4, writtenAtEvents: 12, content: 'a' }), []);
+        record = withNameCheckAnswer(record, 'Tess', { state: RECORD_STATE.notNamed });
+        expect(withNameAllowedAgain(record, 'BRAM', [])).toEqual({
+            record: { ...record, entries: { Tess: { state: 'not_named' } } }, keptApartFrom: null, matchedEntryUid: null, lorebookEntry: null, isNamedByUser: false,
+        });
+        expect(withNameAllowedAgain(record, 'tess', [])).toEqual({
+            record: { ...record, entries: { Bram: record.entries.Bram, tess: { state: 'named_by_user' } } }, keptApartFrom: null, matchedEntryUid: null,
+            lorebookEntry: null, isNamedByUser: true,
+        });
+    });
+
+    it('reads a name the user named as a name with no record until its entry is written, marked whatever its state, so no name check asks about it (D24)', () => {
+        const named = withNameAllowedAgain(withNameCheckAnswer(emptyRecord(), 'The Ferrymen', { state: RECORD_STATE.notNamed }), 'the ferrymen', []).record;
+        const options = { writeAt: 10, catchUpEvery: 30 };
+        expect(entityLoreStates([row('The Ferrymen', 12), row('Corin', 12)], { record: named, ...options }).map(each => [each.name, each.state, each.isNamedByUser]))
+            .toEqual([['The Ferrymen', ENTITY_STATE.due, true], ['Corin', ENTITY_STATE.due, undefined]]);
+        expect(entityLoreStates([row('The Ferrymen', 4)], { record: named, ...options })[0]).toMatchObject({ state: ENTITY_STATE.waiting, isNamedByUser: true });
+        const written = withWrittenEntry(named, 'The Ferrymen', { uid: 3, writtenAtEvents: 12, content: 'c' });
+        expect(written.entries).toEqual({ 'The Ferrymen': expect.objectContaining({ state: 'written', uid: '3', isNamedByUser: true }) });
+        expect(entityLoreStates([row('The Ferrymen', 12)], { record: written, ...options, bookEntries: [{ uid: 3, content: 'c' }] })[0])
+            .toMatchObject({ state: ENTITY_STATE.written, uid: '3', isNamedByUser: true });
+        expect(withWrittenEntry(emptyRecord(), 'Corin', { uid: 4, writtenAtEvents: 12, content: 'd' }).entries.Corin).not.toHaveProperty('isNamedByUser');
+    });
+
+    it("keeps a name the user named through its entry's delete and its book's start over, Allow again on its deleted entry naming it still (D24)", () => {
+        const named = withNameAllowedAgain(withNameCheckAnswer(emptyRecord(), 'The Ferrymen', { state: RECORD_STATE.notNamed }), 'The Ferrymen', []).record;
+        const written = withWrittenEntry(withWrittenEntry(named, 'The Ferrymen', { uid: 3, writtenAtEvents: 12, content: 'c' }), 'Corin', { uid: 4, writtenAtEvents: 12, content: 'd' });
+        expect(withBookStartedOver(written).entries).toEqual({ 'The Ferrymen': { state: 'named_by_user' } });
+        const deleted = withMissingEntriesDeleted(written, [4]);
+        expect(deleted.entries['The Ferrymen']).toMatchObject({ state: 'deleted', isNamedByUser: true });
+        expect(withNameAllowedAgain(deleted, 'the ferrymen', [4])).toMatchObject({ record: { entries: { 'the ferrymen': { state: 'named_by_user' } } }, isNamedByUser: true });
+    });
+
+    it("reads a name the user named as not named again on Disallow again, giving its written entry's uid to delete; nothing for another name (D24)", () => {
+        const named = withNameAllowedAgain(withNameCheckAnswer(emptyRecord(), 'The Ferrymen', { state: RECORD_STATE.notNamed }), 'The Ferrymen', []).record;
+        expect(withNameDisallowedAgain(named, 'the ferrymen')).toEqual({ record: { ...named, entries: { 'the ferrymen': { state: 'not_named' } } }, entryUid: null });
+        const written = withWrittenEntry(named, 'The Ferrymen', { uid: 3, writtenAtEvents: 12, content: 'c' });
+        expect(withNameDisallowedAgain(written, 'The Ferrymen')).toEqual({ record: { ...written, entries: { 'The Ferrymen': { state: 'not_named' } } }, entryUid: '3' });
+        expect(withNameDisallowedAgain(withMissingEntriesDeleted(written, []), 'The Ferrymen').entryUid).toBeNull();
+        expect(withNameDisallowedAgain(withWrittenEntry(emptyRecord(), 'Corin', { uid: 4, writtenAtEvents: 12, content: 'd' }), 'Corin')).toBeNull();
+        expect(withNameDisallowedAgain(withNameCheckAnswer(emptyRecord(), 'Tess', { state: RECORD_STATE.notNamed }), 'Tess')).toBeNull();
     });
 
     it('marks deleted only the written entries whose uid the book no longer holds', () => {
@@ -330,7 +368,7 @@ describe('names in another book the chat loads (E1 to E3 of entity-lore-names-ac
         const allowed = withNameAllowedAgain(record, 'ISOLDE', []);
         expect(allowed).toEqual({
             record: { ...record, entries: {}, keptApart: [{ name: 'ISOLDE', from: '[NPC] Ysolde' }] }, keptApartFrom: '[NPC] Ysolde', matchedEntryUid: null,
-            lorebookEntry: { bookName: 'Harbor Atlas', uid: '7' },
+            lorebookEntry: { bookName: 'Harbor Atlas', uid: '7' }, isNamedByUser: false,
         });
         expect(entityLoreStates([row('Isolde', 30)], { record: allowed.record, ...options, chat: { loreEntries } })[0])
             .toMatchObject({ state: ENTITY_STATE.due, keptApartFrom: ['[NPC] Ysolde'] });
@@ -559,13 +597,13 @@ describe("names merged or split on StoryArc's Entity tab, and a matched name all
         const allowed = withNameAllowedAgain(record, 'MARROW', [2]);
         expect(allowed).toEqual({
             record: { ...record, entries: { Tamsin: { ...record.entries.Tamsin, namesChangedBy: NAMES_CHANGED_BY.allowAgain } }, keptApart: [{ name: 'MARROW', from: 'Tamsin' }] },
-            keptApartFrom: 'Tamsin', matchedEntryUid: '2', lorebookEntry: null,
+            keptApartFrom: 'Tamsin', matchedEntryUid: '2', lorebookEntry: null, isNamedByUser: false,
         });
         const mergedAgain = withMergedEntry(allowed.record, { keptName: 'Tamsin', otherNames: ['Corin'] }, [2]);
         expect(recordOfName(mergedAgain.record, 'Tamsin').namesChangedBy).toBe(NAMES_CHANGED_BY.allowAgain);
         expect(withNameAllowedAgain(record, 'Marrow', [])).toEqual({
             record: { ...record, entries: { Tamsin: record.entries.Tamsin }, keptApart: [{ name: 'Marrow', from: 'tamsin' }] }, keptApartFrom: 'tamsin', matchedEntryUid: null,
-            lorebookEntry: null,
+            lorebookEntry: null, isNamedByUser: false,
         });
         const matchedAgain = withNameCheckAnswer(allowed.record, 'Marrow', { state: RECORD_STATE.sameAs, sameAs: 'Tamsin' });
         expect(withNameAllowedAgain(matchedAgain, 'marrow', [2]).record.keptApart).toEqual([{ name: 'MARROW', from: 'Tamsin' }]);

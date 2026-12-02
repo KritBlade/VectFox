@@ -136,7 +136,7 @@ To merge:
 2. Pick or type the name to keep, like "Rudeus", and press **Merge**.
 3. The row of the name you kept now says **Also known as**, with the other names, and counts the events of all of them.
 
-Merged the wrong name? **Split a name off** takes it back out. **Hide this name from the list** keeps a name you already checked off the list, and StoryArc still reads it. **Show hidden** lists those names, and **Show again** puts one back. [Start over](vectorizing.md), which reads the chat's events again, shows every hidden name again and keeps your merges. **Regenerate links** changes neither.
+Merged the wrong name? **Split a name off** takes it back out. **Hide this name from the list** keeps a name you already checked off the list, and StoryArc still reads it. [Entity-Lore](entity-lore.md#who-gets-an-entry) leaves it out too. **Show hidden** lists those names, and **Show again** puts one back. [Start over](vectorizing.md), which reads the chat's events again, shows every hidden name again and keeps your merges. **Regenerate links** changes neither.
 
 Nothing stored changes. A merge only changes how StoryArc reads the events, so it's free, and you can always split it again. The merges are kept with the chat's collection, so its export in the Database Browser carries them too.
 

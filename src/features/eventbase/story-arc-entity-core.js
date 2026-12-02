@@ -367,8 +367,8 @@ export function showEntityNameAgain(hiddenNames, name) {
 
 /**
  * Rows split by whether the Entity tab hides their name. Hiding keeps a name off that
- * list only: StoryArc still reads every hidden name, in the search, the router and the
- * block.
+ * list and Entity-Lore's (shownEntityRows): StoryArc still reads every hidden name, in
+ * the search, the router and the block.
  *
  * @param {{name: string}[]} rows
  * @param {string[]} hiddenNames - Kept names

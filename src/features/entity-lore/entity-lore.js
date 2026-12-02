@@ -69,12 +69,12 @@ import { progressTracker } from '../../shared/progress-tracker.js';
 import { getCollectionMeta, setCollectionMeta } from '../collections/index.js';
 import {
     buildEntityNameWriter, chineseScriptNameOf, collectionInUse, eventsNamingEntity, formatStoryLine, holdsName, inTimelineOrder,
-    isStoryArcActive, listEntities, readChatStoryEvents, readEntityMerges, readStoryLanguage, timelineValueOf, withKeptEntityNames,
+    isStoryArcActive, listEntities, readChatStoryEvents, readEntityMerges, readStoryLanguage, shownEntityRows, timelineValueOf, withKeptEntityNames,
 } from '../eventbase/index.js';
 import { parseJsonArrayFromLlm } from '../llm-provider/index.js';
 import {
     ADD_TO_CHAT, BOTH_KINDS, THINKING_TOKEN_ALLOWANCE, addLoreBookToChat, askTextOnLoreBase, chatBookNames, chatCharacters, decidedUidsHere,
-    ensureLoreSelection, estimatedTokens, isLoreBaseSwitchedOn, isLoreBaseWriting, loreBaseInactiveReason, regenerateKeysOfEntries,
+    deleteEntryWithVectors, ensureLoreSelection, estimatedTokens, isLoreBaseSwitchedOn, isLoreBaseWriting, loreBaseInactiveReason, regenerateKeysOfEntries,
     resolveLoreBaseLlmConfig, saveEntryWithVectors, selectedUidsOf, selectionInUse, setLoreBookSelection, setLoreSelectionLock,
     setNamesInLoreBaseKeys, writeMissing,
 } from '../lorebase/index.js';
@@ -84,8 +84,8 @@ import {
     heldLinks, isEntityLoreOn, isSameName, isWrittenAfreshAfter, nameCheckTitles,
     namesMatchedTo, npcBookName, readEntityLoreRecord, recordOfName, runNowQuestion, runOutcomeText, sliceEventLines,
     splitQuestion, withBookName, withBookStartedOver, withCharacterLocked, withMergedEntry, withMissingEntriesDeleted, withNameAllowedAgain,
-    withNameCheckAnswer, withNameInLorebook, withNameMatchedToEntry, withOneEventTime, withSplitName, withWrittenEntry, writeAtEventsOf,
-    writtenEntryUids,
+    withNameCheckAnswer, withNameDisallowedAgain, withNameInLorebook, withNameMatchedToEntry, withOneEventTime, withSplitName, withWrittenEntry,
+    writeAtEventsOf, writtenEntryUids,
 } from './entity-lore-core.js';
 import {
     NAME_CHECK_ANSWER, entryMessages, nameCheckMessages, notesMessages, readEntryAnswer, readNameCheck, readNotesAnswer,
@@ -126,7 +126,7 @@ const storedRecordOf = collectionKey => readEntityLoreRecord(getCollectionMeta(c
 /**
  * What a run writes: the entries it picks from the states, and the due names its name check asks about. A run after an
  * EventBase run and Run now ask about every name due, so the record fills up (§4.3); a row's button about its own,
- * caught up or rewritten as the button says (ENTRY_UPDATE).
+ * caught up or rewritten as the button says (ENTRY_UPDATE). A name the user named (D24) is never asked about.
  * @typedef {{pickFrom: (states: object[]) => object[], dueToCheck: (states: object[]) => object[]}} RunScope
  */
 
@@ -137,11 +137,12 @@ const storedRecordOf = collectionKey => readEntityLoreRecord(getCollectionMeta(c
  *   bookProblem: string|null}} RunOutcome
  */
 
-const isDue = each => each.state === ENTITY_STATE.due;
-const wholeRun = limit => ({ pickFrom: states => entriesForRun(states, limit), dueToCheck: states => states.filter(isDue) });
+// A new entry due whose name the name check is asked about: every one but a name the user named (D24).
+const needsNameCheck = each => each.state === ENTITY_STATE.due && !each.isNamedByUser;
+const wholeRun = limit => ({ pickFrom: states => entriesForRun(states, limit), dueToCheck: states => states.filter(needsNameCheck) });
 const oneNameRun = (name, update) => ({
     pickFrom: states => entriesForName(states, name, update),
-    dueToCheck: states => entriesForName(states, name, update).filter(isDue),
+    dueToCheck: states => entriesForName(states, name, update).filter(needsNameCheck),
 });
 
 /**
@@ -302,11 +303,12 @@ function saveChatRecord(collectionKey, record) {
 
 /**
  * Allow again (§3, §6): the open chat's record forgets a kept name, so it is counted as if new, due at Write at and
- * asked about by the next name check. A name the name check matched to an entry (Same as) also comes off that entry's
- * keys at once, in any case, with no model call, and the entry is written afresh at the next run, without that name's
- * events (D17); the two are kept apart, so the name check never matches them again (D18). A name it linked to an entry
- * of another book comes off that entry's LoreBase keys at once, and is kept apart from its title (E2). Refused while a
- * run writes, and, for a link, while LoreBase writes.
+ * asked about by the next name check. A name the name check said is not named is named by the user instead, due at
+ * Write at with no name check, which would answer the same (D24). A name the name check matched to an entry (Same as)
+ * also comes off that entry's keys at once, in any case, with no model call, and the entry is written afresh at the next
+ * run, without that name's events (D17); the two are kept apart, so the name check never matches them again (D18). A
+ * name it linked to an entry of another book comes off that entry's LoreBase keys at once, and is kept apart from its
+ * title (E2). Refused while a run writes, and, for a link, while LoreBase writes.
  * @param {string} name - The row's kept name
  * @returns {Promise<{problem: string|null}>}
  */
@@ -325,6 +327,7 @@ async function allowAgainIn(collectionKey, name) {
         if (allowed.matchedEntryUid) await saveKeyedWithout(book, allowed.matchedEntryUid, name);
         if (allowed.lorebookEntry) await setNamesInLoreBaseKeys([{ ...allowed.lorebookEntry, name, isHeld: false }]);
         saveChatRecord(collectionKey, allowed.record);
+        if (allowed.isNamedByUser) log.lifecycle(`${LOG} ${name}: allowed again as a named character, so the name check is not asked about it`);
         if (allowed.keptApartFrom) {
             log.lifecycle(`${LOG} ${name}: allowed again and kept apart from ${allowed.keptApartFrom}`
                 + `${allowed.matchedEntryUid ? ', whose entry is keyed without it and written afresh at the next run' : ''}`
@@ -334,6 +337,36 @@ async function allowAgainIn(collectionKey, name) {
     } catch (error) {
         log.warn(`${LOG} ${name}: Allow again failed, so its record is as it was:`, error);
         return { problem: `Allow again failed: ${String(error?.message ?? error).slice(0, 200)}` };
+    }
+}
+
+/**
+ * Disallow again (§3, D24): a name the user named reads as not named again, as the name check had answered, so no entry
+ * is written for it, and its written entry, still in its book, is deleted with its LoreBase keys and vectors
+ * (deleteEntryWithVectors), which the card asks about first (disallowQuestionOf). Refused while a run writes, and, with
+ * an entry to delete, while LoreBase writes.
+ * @param {string} name - The row's kept name
+ * @returns {Promise<{problem: string|null}>}
+ */
+export function disallowEntityLoreAgain(name) {
+    return changeChatRecord(collectionKey => disallowAgainIn(collectionKey, name));
+}
+
+/** Disallow again's change: the entry deleted first, so a delete that fails leaves the record as it was. */
+async function disallowAgainIn(collectionKey, name) {
+    try {
+        const book = await recordWithBookEntries(collectionKey);
+        const record = book?.record ?? storedRecordOf(collectionKey);
+        const disallowed = withNameDisallowedAgain(record, name);
+        if (!disallowed) return { problem: `${name} was never allowed again, so there is nothing to disallow.` };
+        const isEntryHeld = disallowed.entryUid !== null && Boolean(book?.bookEntries.some(entry => String(entry.uid) === disallowed.entryUid));
+        if (isEntryHeld) await deleteEntryWithVectors(record.bookName, disallowed.entryUid, extension_settings.vectfox);
+        saveChatRecord(collectionKey, disallowed.record);
+        log.lifecycle(`${LOG} ${name}: disallowed again, so it reads as not a named character${isEntryHeld ? `; its entry in "${record.bookName}" is deleted` : ''}`);
+        return { problem: null };
+    } catch (error) {
+        log.warn(`${LOG} ${name}: Disallow again failed, so its record is as it was:`, error);
+        return { problem: `Disallow again failed: ${String(error?.message ?? error).slice(0, 200)}` };
     }
 }
 
@@ -354,7 +387,8 @@ export function lockEntityLoreCharacter(row, isLocked) {
 
 /**
  * The open chat's characters for the Entity-Lore card (§3): each person's state, as a run reads it, so a row says what
- * the next run does, and the chat's book: its name, whether it is made yet, and whether this chat loads it. Saves nothing.
+ * the next run does, none for a name StoryArc's Entity tab hides (D25), and the chat's book: its name, whether it is
+ * made yet, and whether this chat loads it. Saves nothing.
  * @param {object} [settings] - VectFox settings, the live ones by default
  * @returns {Promise<{problem: string}|{chatId: string, bookName: string, isBookMade: boolean, isBookInChat: boolean, states: object[]}>}
  */
@@ -575,8 +609,8 @@ async function saveKeyedWithout(book, uid, name) {
 /**
  * The open chat's characters as Entity-Lore sees them: its collection in use and stored events, StoryArc's merges and
  * people, the record, once the changes to it under way are made (recordTurn), its book's entries, what excludes a name
- * here, and each person's state (§4.2). A record whose book is gone starts over (D13), and each entry gone from its
- * book reads as deleted (§6).
+ * here, and each person's state (§4.2, statesOf). A record whose book is gone starts over (D13), and each entry gone
+ * from its book reads as deleted (§6).
  * @param {object} settings - VectFox settings
  * @returns {Promise<{problem: string}|{registryKey: string, events: object[], merges: object, rows: object[], record: object,
  *   bookEntries: object[], exclusions: object, states: object[]}>}
@@ -597,16 +631,18 @@ async function readChatEntities(settings) {
         record = withMissingEntriesDeleted(record, bookEntries.map(entry => entry.uid));
     }
     const exclusions = await chatExclusions(record.bookName);
-    const states = statesOf(settings, { events, merges, rows, record, exclusions, bookEntries });
+    const states = statesOf(settings, { registryKey, events, merges, rows, record, exclusions, bookEntries });
     return { registryKey, events, merges, rows, record, bookEntries, exclusions, states };
 }
 
 /**
- * Each person's state (entityLoreStates), as the card and a run read it. An entry due to catch up whose character no
- * event names since its last write reads as written: the count it is due at can rise with events read again in the
- * past, and a catch-up then has nothing to read.
+ * Each person's state (entityLoreStates), as the card and a run read it, before and after the name check. An entry due
+ * to catch up whose character no event names since its last write reads as written: the count it is due at can rise
+ * with events read again in the past, and a catch-up then has nothing to read. A name StoryArc's Entity tab hides has
+ * no state (shownEntityRows, D25), so the card, Run now, a run and the name check skip it, and its written entry stays
+ * as it is; the states are read among every person first, so another's keptApartFrom still names it.
  */
-function statesOf(settings, { events, merges, rows, record, exclusions, bookEntries }) {
+function statesOf(settings, { registryKey, events, merges, rows, record, exclusions, bookEntries }) {
     const states = entityLoreStates(rows, {
         record,
         writeAt: writeAtEventsOf(settings[ENTITY_LORE_SETTING.writeAtEvents]),
@@ -615,7 +651,7 @@ function statesOf(settings, { events, merges, rows, record, exclusions, bookEntr
         bookEntries,
     });
     const hasNothingToRead = state => state.state === ENTITY_STATE.catchUpDue && !eventsToRead({ events, merges }, record, state).length;
-    return states.map(state => (hasNothingToRead(state) ? { ...state, state: ENTITY_STATE.written } : state));
+    return shownEntityRows(registryKey, states.map(state => (hasNothingToRead(state) ? { ...state, state: ENTITY_STATE.written } : state)));
 }
 
 /**
@@ -718,7 +754,7 @@ async function writeOnPanel(job, { planned, due, scope }) {
         if (await checkNames(job, due)) {
             picks = scope.pickFrom(statesOf(job.settings, { ...job.chat, record: job.record }));
         } else {
-            picks = planned.filter(each => each.state !== ENTITY_STATE.due);
+            picks = planned.filter(each => !needsNameCheck(each));
         }
         advance();
         for (let skipped = planned.length - picks.length; skipped > 0; skipped -= 1) advance();
@@ -749,8 +785,8 @@ async function writeOnPanel(job, { planned, due, scope }) {
  * entity-lore-names-across-languages.md), unless Stop was pressed meanwhile, and each name it reads takes its answer. Then each answer read goes in the
  * record: a same_as naming an entry already written adds the name to that entry's keys and has it rewritten with that
  * name's events too (D23), one naming an entry of another book links the name to it (E2), and a name with no answer
- * read stays due. False when either ask failed, the record as
- * it was, so no new entry is written this run and every name is asked about again at the next.
+ * read stays due. False when either ask failed, the record as it was, so no new entry whose name it asks about is
+ * written this run, one the user named (D24) still is, and every name is asked about again at the next.
  * @returns {Promise<boolean>}
  */
 async function checkNames(job, due) {
