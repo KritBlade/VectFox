@@ -400,7 +400,8 @@ async function importFromPicker() {
 
 /**
  * Imports a collection from a JSON file or a PNG card, after showing what it holds, what it replaces in the collection
- * here with its ID and what of that collection it keeps, and asking.
+ * here with its ID and what of that collection it keeps, and asking. Done or stopped, it scans again, as opening does,
+ * so the collection's row counts the chunks it holds now.
  * @param {File} file
  */
 async function importCollectionFile(file) {
@@ -483,13 +484,13 @@ async function importCollectionFile(file) {
     const result = await importCollection(data, browserState.settings, { overwrite: true });
     if (result.success) {
       toastr.success(`Imported ${result.chunkCount} chunks ${result.usedVectors ? "(used existing vectors)" : "(re-embedded)"}`, "VectFox Import");
-      await refreshCollections();
+      await refreshCollections(true);
     }
   } catch (error) {
     const isStopped = error?.name === "AbortError" || String(error?.message || "").toLowerCase().includes("stopped by user");
     if (isStopped) {
       toastr.info("Import stopped", "VectFox");
-      await refreshCollections();
+      await refreshCollections(true);
       return;
     }
     log.error("VectFox: Import failed", error);
@@ -605,6 +606,12 @@ function _filterCollectionsByCurrentPersona(collections) {
   });
 }
 
+/**
+ * Reads the collection list again and redraws it, each StoryArc links row read afresh.
+ * @param {boolean} [withScan] Asks the plugin again for every collection and its count, as opening, Refresh scan,
+ *   Resync and an import do. Without it, a collection the last scan listed keeps the count that scan read.
+ * @returns {Promise<void>}
+ */
 async function refreshCollections(withScan = false) {
   try {
     browserState.storyLinkCoverage.clear();

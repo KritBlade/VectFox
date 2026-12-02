@@ -5,7 +5,8 @@
  * confirm names what the file holds, StoryArc's lists included, then everything the import replaces in the collection
  * here with the file's ID, and what of that collection it keeps because the file carries none, as a file from
  * VectFox 3.6 carries no StoryArc lists. With nothing here to replace, it says the import replaces nothing. Cancel
- * imports nothing.
+ * imports nothing. Done or stopped, it scans the collections again, as opening the browser does, so the row of the
+ * collection it replaced counts the chunks that collection holds now, not those the scan on opening read.
  *
  * The real browser and the words of collection-import-core.js run; the collections' reads and import, the file picker,
  * the dialogs and the host modules are stubbed, and its dialog is the page.
@@ -20,7 +21,7 @@ const host = vi.hoisted(() => ({ answer: true, close: null, fileData: null, targ
 vi.mock('../src/features/collections/index.js', async () => {
     const words = await import('../src/features/collections/collection-import-core.js');
     return {
-        loadAllCollections: async () => [],
+        loadAllCollections: vi.fn(async () => []),
         getCollectionListing: () => [],
         cleanupOrphanedMeta: () => ({ removed: 0 }),
         sanitizeHandleId: name => String(name ?? '').toLowerCase(),
@@ -70,7 +71,7 @@ vi.mock('../src/features/database-browser/collection-dialogs.js', () => ({ editC
 
 const { initializeDatabaseBrowser, openDatabaseBrowser } = await import('../src/features/database-browser/database-browser.js');
 const { confirmPopup } = await import('../src/sillytavern/popup.js');
-const { importCollection, readImportTarget } = await import('../src/features/collections/index.js');
+const { importCollection, loadAllCollections, readImportTarget } = await import('../src/features/collections/index.js');
 
 const SETTINGS = { vector_backend: 'qdrant', embedding_provider: 'openrouter', superadmin: true, story_arc_mode_enabled: true };
 const COLLECTION_ID = 'vf_eventbase_qdrant_heron_tamsin_aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
@@ -163,5 +164,29 @@ describe('Import a collection with a collection file', () => {
             'Kept, as the file carries none:', '3 names merged into another, 1 name hidden',
             'Import replaces them. Cancel leaves everything as it is.',
         ]);
+    });
+
+    // The first scan is the one opening makes; the second is the import's, which reads the chunk counts it left.
+    it('scans the collections again once it has imported', async () => {
+        host.fileData = collectionFile({ storyEntityMerges: {}, storyEntityHiddenNames: [] });
+        host.target = targetHere({ chunkCount: 1822 }, host.fileData);
+
+        await pressImport();
+
+        await vi.waitFor(() => expect(loadAllCollections).toHaveBeenCalledTimes(2));
+        expect(loadAllCollections).toHaveBeenNthCalledWith(1, SETTINGS, true);
+        expect(loadAllCollections).toHaveBeenLastCalledWith(SETTINGS, true);
+    });
+
+    it('scans the collections again when the import is stopped, as it may have written part of the file', async () => {
+        importCollection.mockRejectedValueOnce(Object.assign(new Error('Import stopped by user'), { name: 'AbortError' }));
+        host.fileData = collectionFile({ storyEntityMerges: {}, storyEntityHiddenNames: [] });
+        host.target = targetHere({ chunkCount: 1822 }, host.fileData);
+
+        await pressImport();
+
+        await vi.waitFor(() => expect(loadAllCollections).toHaveBeenCalledTimes(2));
+        expect(globalThis.toastr.info).toHaveBeenCalledWith('Import stopped', 'VectFox');
+        expect(loadAllCollections).toHaveBeenLastCalledWith(SETTINGS, true);
     });
 });
