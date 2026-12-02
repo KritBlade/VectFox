@@ -140,8 +140,8 @@ describe('a collection in the list', () => {
         const reading = parse(collectionEntryMarkup({ ...VIEW, hasStoryLinks: true }));
         expect(reading.querySelector('[data-story-links-row]').dataset.storyLinksRow).toBe(VIEW.key);
         expect(reading.querySelector('[data-story-links-row]').textContent).toContain('Reading…');
-        const counted = parse(storyLinksRowMarkup(VIEW.key, '3 of 14 events linked'));
-        expect(counted.textContent).toContain('3 of 14 events linked');
+        const counted = parse(storyLinksRowMarkup(VIEW.key, '14 of 14 events decided, 3 with links'));
+        expect(counted.textContent).toContain('14 of 14 events decided, 3 with links');
         expect(actionsOf(counted)).toEqual(['export-links', 'import-links', 'delete-links']);
     });
 

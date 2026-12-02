@@ -348,7 +348,9 @@ export function walkStoryLinks(seedHashes, neighbours, allowedTypes) {
 export const STORY_LINKS_FILE_TYPE = 'vectfox-story-links';
 
 /**
- * A collection's links in a few words, for its row in the Database Browser.
+ * A collection's links in a few words, for its row in the Database Browser and the StoryArc page's links line: how
+ * many of its events the link model has decided, which is all of them once its links are done, then how many of those
+ * have a link. A decided event without one starts a thread of its own, as a chat's first event does.
  *
  * @param {{totalCount: number, decidedCount: number, linkedCount: number}|null} coverage - Null when its events could not be read
  * @returns {string}
@@ -356,8 +358,7 @@ export const STORY_LINKS_FILE_TYPE = 'vectfox-story-links';
 export function describeStoryLinkCoverage(coverage) {
     if (!coverage) return 'Could not read its events. See the console.';
     if (!coverage.totalCount) return 'No events yet';
-    const undecidedCount = coverage.totalCount - coverage.decidedCount;
-    return `${coverage.linkedCount} of ${counted(coverage.totalCount, 'event')} linked${undecidedCount ? `, ${undecidedCount} not decided yet` : ''}`;
+    return `${coverage.decidedCount} of ${counted(coverage.totalCount, 'event')} decided, ${coverage.linkedCount} with links`;
 }
 
 /**

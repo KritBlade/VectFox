@@ -11,7 +11,7 @@
 import { button, detail, fieldLabel, grid, hint, iconButton, resultList, selectOption, select, field, subTabs } from '../../shared/gui-dna/gui-dna-core.js';
 import { cardHeader, pageHeader, sliderNumber, switchRow } from '../../shared/gui-dna/panel-page-genes.js';
 import { counted } from '../../shared/counted.js';
-import { LINK_PARALLEL_CALLS_DEFAULT, LINK_PARALLEL_CALLS_MAX, STORY_LINK_STATE, USABLE_DECIDED_SHARE, storyLinkState } from './story-arc-links-core.js';
+import { LINK_PARALLEL_CALLS_DEFAULT, LINK_PARALLEL_CALLS_MAX, STORY_LINK_STATE, USABLE_DECIDED_SHARE, describeStoryLinkCoverage, storyLinkState } from './story-arc-links-core.js';
 import { chatProviderOptions, connectionProfileRows, testConnectionButton } from '../../shared/connection-profile-rows-markup.js';
 import { STORY_ARC_MAX_TOKENS_MAX, STORY_ARC_MAX_TOKENS_MIN } from '../../shared/constants.js';
 import { ENTITY_KINDS } from './story-arc-entity-core.js';
@@ -115,18 +115,18 @@ function linkUseText({ linkedCount, isMostlyDecided, hasUsableLinks }) {
 }
 
 /**
- * The links line under Regenerate links: how far the collection in use is linked, coloured by storyLinkState, green
- * with every event decided, yellow with some, red with none, and what Regenerate links does about it; or, with no
- * collection to read, why (readStoryLinkCoverage's problem), uncoloured.
+ * The links line under Regenerate links: how far the collection in use is linked, in the words of its Database Browser
+ * row (describeStoryLinkCoverage), coloured by storyLinkState, green with every event decided, yellow with some, red
+ * with none, and what Regenerate links does about it; or, with no collection to read, why (readStoryLinkCoverage's
+ * problem), uncoloured.
  * @param {{problem?: string, collectionName?: string, totalCount?: number, decidedCount?: number, linkedCount?: number,
  *   isMostlyDecided?: boolean, hasUsableLinks?: boolean}} coverage - readStoryLinkCoverage's answer
  * @returns {string}
  */
 export function storyLinkStatusMarkup(coverage) {
     if (coverage.problem) return resultList({ lines: [{ name: coverage.problem }] });
-    const { collectionName, totalCount, decidedCount, linkedCount } = coverage;
     const state = storyLinkState(coverage);
-    const counts = `"${collectionName}": ${decidedCount} of ${counted(totalCount, 'event')} decided, ${linkedCount} with links.`;
+    const counts = `"${coverage.collectionName}": ${describeStoryLinkCoverage(coverage)}.`;
     let next;
     if (state === STORY_LINK_STATE.UNLINKED) {
         next = 'StoryArc searches without links until Regenerate links links them, after showing the cost.';

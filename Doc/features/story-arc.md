@@ -53,7 +53,7 @@ While the router decides, StoryArc already lists the chat's events and runs the 
 
 ## Links: how StoryArc knows the threads
 
-Every event gets links to the earlier events it belongs with. There are 3 kinds:
+Every event gets links to the earlier events it belongs with, or none when it starts a thread of its own, like your chat's very first event. There are 3 kinds:
 
 - **continues**: this is the next step of the same thread.
 - **caused_by**: that earlier event made this one happen.
@@ -101,7 +101,7 @@ It has 3 tabs: **Main** for the switch and the settings, **LinkGraph** to see yo
 ![The StoryArc mode card](../../image/story-arc.webp)
 
 - **Enable StoryArc mode**: the switch. It adds 1 small LLM call per message, on the link model, and needs Qdrant. While it's on, Agent Mode doesn't run. StoryArc answers questions about the past way better, and running both would only cost more.
-- **Regenerate links**, and **Events at once**, above. The line under it says how far this chat's collection is linked. The **Database Browser** can export each chat's links to a file and import them back, so you never pay to link the same chat twice.
+- **Regenerate links**, and **Events at once**, above. The line under it says how many of this chat's events the link model has decided, and how many of them got links. Once every event is decided, the line turns green and the links are done, even if some events got no link. The **Database Browser** shows the same count under each chat's collection, and can export each chat's links to a file and import them back, so you never pay to link the same chat twice.
 - **Block size**, above.
 - **Max tokens**: the most each call on the link model may write, thinking included, from 1,000 to 32,000, 9,000 by default. Raise it when a thinking model runs out of tokens before its answer.
 - **Route rules**, under **Debug**: logs each turn's route, so you can see what StoryArc did and why.

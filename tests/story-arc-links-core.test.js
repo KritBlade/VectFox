@@ -302,10 +302,12 @@ describe('STORY_LINK_PROMPT', () => {
 });
 
 describe('describeStoryLinkCoverage', () => {
-    it('says how many events are linked, and how many are not decided yet', () => {
-        expect(describeStoryLinkCoverage({ totalCount: 1803, decidedCount: 1803, linkedCount: 1672 })).toBe('1672 of 1803 events linked');
-        expect(describeStoryLinkCoverage({ totalCount: 10, decidedCount: 7, linkedCount: 5 })).toBe('5 of 10 events linked, 3 not decided yet');
-        expect(describeStoryLinkCoverage({ totalCount: 1, decidedCount: 1, linkedCount: 0 })).toBe('0 of 1 event linked');
+    // Done reads as every event decided: a decided event without a link starts a thread of its own.
+    it('says how many events are decided, then how many of them have links', () => {
+        expect(describeStoryLinkCoverage({ totalCount: 1911, decidedCount: 1911, linkedCount: 1864 })).toBe('1911 of 1911 events decided, 1864 with links');
+        expect(describeStoryLinkCoverage({ totalCount: 10, decidedCount: 7, linkedCount: 5 })).toBe('7 of 10 events decided, 5 with links');
+        expect(describeStoryLinkCoverage({ totalCount: 1525, decidedCount: 0, linkedCount: 0 })).toBe('0 of 1525 events decided, 0 with links');
+        expect(describeStoryLinkCoverage({ totalCount: 1, decidedCount: 1, linkedCount: 0 })).toBe('1 of 1 event decided, 0 with links');
     });
 
     it('says when there are no events, and when they could not be read', () => {
