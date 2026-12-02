@@ -13,6 +13,7 @@ VectFox는 SillyTavern용 메모리 익스텐션으로, 긴 스토리를 위해 
 ## 목차
 
 - [VectFox란](#vectfox란)
+- [SillyTavern의 기억 종류](#sillytavern의-기억-종류)
 - [적을수록 좋다: EventBase](#적을수록-좋다-eventbase)
 - [VectFox가 아닌 것](#vectfox가-아닌-것)
 - [기능](#기능)
@@ -42,6 +43,17 @@ VectFox는 긴 스토리를 위한 메모리 익스텐션입니다. 300개 미�
 VectFox는 원래 훌륭한 익스텐션인 VectHare에서 갈라져 나왔습니다. 그때 저는 영어가 아닌 스토리에서도 동작하는 벡터 익스텐션이 필요했습니다. 지금은 거의 절반을 다시 썼습니다.
 
 그럼 왜 벡터일까요? SillyTavern의 컨텍스트는 한정되어 있습니다. 2000개 이상의 메시지로 된 스토리를 거기에 밀어 넣으려는 메모리 익스텐션은 결국 요약을 압축할 수밖에 없고, 남기고 싶던 디테일을 잃게 됩니다. 벡터를 쓰면 모든 메시지를 저장해 두고, 응답 내용과 스토리 상황에 맞춰 필요할 때 기억을 꺼낼 수 있습니다. 단점은, 저장된 것이 잡담으로 가득하면 찾는 것을 못 찾을 수도 있다는 점입니다.
+
+## SillyTavern의 기억 종류
+
+스토리에서 늘 기억 문제가 생기나요? 먼저 SillyTavern에서 기억이 어떻게 작동하는지 이해해야 합니다. 사람은 기억 하나로 모든 것을 해냅니다. 반면 SillyTavern은 같은 일을 하려면 4가지 기억이 필요합니다.
+
+1. **스토리 전체의 역사**: 스토리에서 무슨 일이 언제 있었는지. 이건 기억 익스텐션이 맡습니다.
+2. **장소와 개념 정보**: 세계의 장소와 개념, 그리고 그 배경. 이건 로어북이 맡습니다.
+3. **캐릭터의 정적인 정보와 이력**: 정적이라는 건 거의 바뀌지 않거나 전혀 바뀌지 않는 것을 말합니다. NPC의 배경, 이력, 성격 같은 것들입니다. 이건 로어북이 맡습니다.
+4. **캐릭터의 동적인 정보**: 계속 바뀌는 모든 것입니다. 캐릭터의 기분, 오늘의 옷차림, 지금 있는 곳, RPG 모험에서의 스탯 같은 것들입니다. 이건 트래커 익스텐션이 맡습니다.
+
+VectFox는 #1과 #3을 맡습니다. [mvu-helper](https://github.com/KritBlade/mvu-helper)로 만든 캐릭터 카드는 #4를 맡고, 대부분의 트래커 익스텐션도 마찬가지입니다. #2는 로어북 항목을 직접 써야 합니다. 더 자세한 설명은 [Types of memory in SillyTavern](Doc/getting-started/types-of-memory.md)을 읽어 주세요.
 
 ## 적을수록 좋다: EventBase
 
@@ -102,7 +114,7 @@ VectFox는 트래커가 아닙니다. 스탯, 위치, 복장처럼 계속 바뀌
 
 예를 들어 "항구를 떠난 그날 밤부터, Elena와 그녀의 아버지 이야기를 처음부터 전부 그녀에게 들려준다."라고 입력했다고 해 봅시다. 긴 스토리에서는 그 디테일이 500개 이상의 메시지에 흩어져 있어서, 한 번의 검색으로는 다 가져올 수 없습니다. StoryArc는 사슬 전체를 시간 순서대로 가져오고, 돌아오는 글은 AI가 지어냈다고 보기엔 너무 정확한 디테일을 담고 있습니다.
 
-단점은요? 사슬이 길수록 보내는 양도 늘어납니다. 500개 이상의 응답에 걸친 사슬은 8,000개 이상의 토큰을 보낼 수 있습니다. 2,500개 이상의 메시지로 된 스토리에서는 적은 양이지만, 공짜는 아닙니다.
+단점은요? 사슬이 길수록 보내는 양도 늘어납니다. 500개 이상의 응답에 걸친 사슬은 8,000개 이상의 토큰을 보낼 수 있습니다. 2,500개 이상의 메시지로 된 스토리에서는 적은 양이지만, 공짜는 아닙니다. 그리고 롤링 요약(rolling summary) 방식보다는 확실히 낫습니다. 20k 토큰짜리 원문 창에는 2,500개가 넘는 메시지의 스토리가 물리적으로 들어갈 수 없고, 각 이벤트의 세세한 내용은 말할 것도 없습니다.
 
 StoryArc에는 Qdrant가 필요하고, 링크 모델이 메시지마다 작은 LLM 호출을 1번 더 합니다. 자세한 내용은 [StoryArc](Doc/features/story-arc.md)에 있습니다.
 
@@ -132,6 +144,8 @@ LoreBase에는 Qdrant가 필요합니다. [LoreBase](Doc/features/lorebase.md)�
 설정하려면 VectFox의 **WorldInfo** 페이지를 엽니다. **LoreBase model** 카드의 **Accuracy**에서 고르는 방식을 정합니다: Fast and Cheap [Jev](Jev 프로필도 필요합니다) 또는 High Accuracy. 그다음 **Choose entries**를 눌러 LoreBase가 정할 항목을 고르고, **Use LoreBase**를 켭니다.
 
 ![WorldInfo 페이지의 LoreBase model 카드](image/lorebase.webp)
+
+그리고 캐릭터 카드 하나에 여러 캐릭터를 넣기 위해 로어북을 제대로 쓰는 법을 모르는 분이 많은 것 같습니다. 한 채팅에 여러 캐릭터를 두는 데 그룹 채팅은 **필요 없습니다**. 주연과 조연이 10명이 넘는 큰 애니메이션 작품을 플레이하고 싶다면, 그룹 채팅은 악몽입니다. [Writing lorebook entries](Doc/getting-started/writing-lorebook-entries.md)를 읽고, 스토리가 기억 면에서 더 일관되도록 로어북을 제대로 쓰는 법을 알아 두세요. 아래 기능이 도움이 되지만, 그것이 어떻게 작동해야 하는지는 여전히 이해하고 있어야 합니다.
 
 ### Entity-Lore, 대신 써 주는 NPC 항목
 
@@ -253,6 +267,8 @@ GUI는 mvu-helper에 맞춰, 같은 디자인 프로토콜로 완전히 새로 �
 | [Qdrant on your own computer](Doc/getting-started/qdrant-local.md) | Windows, Linux, macOS의 Docker로 Qdrant 돌리기 |
 | [First setup](Doc/getting-started/first-setup.md) | 프로필, Core 페이지, 첫 벡터화, 자동 동기화 |
 | [FAQ and troubleshooting](Doc/getting-started/faq.md) | 자주 묻는 질문, 문제가 생겼을 때 확인할 것 |
+| [Types of memory in SillyTavern](Doc/getting-started/types-of-memory.md) | 스토리에 필요한 4가지 기억과, 각각을 무엇이 맡는지 |
+| [Writing lorebook entries](Doc/getting-started/writing-lorebook-entries.md) | 캐릭터, 장소, 배경마다 항목 1개, 그리고 키워드 항목이 어떻게 들어오고 빠지는지 |
 | [EventBase](Doc/features/eventbase.md) | 이벤트가 쓰이는 방식과, 벡터 데이터베이스가 필요한 이유 |
 | [The search](Doc/features/search.md) | 3가지 검색 경로, 백엔드, Agent Mode |
 | [Recent memory and ghosting](Doc/features/recent-memory.md) | Summarizer Injection과 Ghosting |

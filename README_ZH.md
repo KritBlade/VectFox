@@ -13,6 +13,7 @@ VectFox 是給 SillyTavern 用的記憶擴充功能，專門為長篇故事打�
 ## 目錄
 
 - [VectFox 是什麼？](#vectfox-是什麼)
+- [SillyTavern 的記憶類型](#sillytavern-的記憶類型)
 - [少即是多：EventBase](#少即是多eventbase)
 - [VectFox 不是什麼](#vectfox-不是什麼)
 - [功能](#功能)
@@ -42,6 +43,17 @@ VectFox 是專門給長篇故事用的記憶擴充功能。少於 300 則訊息�
 VectFox 原本是從 VectHare 分支出來的，那是一個很棒的擴充功能。當時我需要一個在非英文故事裡也能用的向量擴充功能。到現在，它差不多已經重寫了一半。
 
 那為什麼要用向量？SillyTavern 的 context 是有限的。任何想把 2000+ 則訊息的故事硬塞進去的記憶擴充功能，遲早都得壓縮它的摘要，然後你想保留的細節就不見了。用向量的話，每一則訊息都會存起來，記憶會依照你的回覆和故事的進度，在需要的時候被找回來。問題是：如果儲存裡塞滿了閒聊，它就可能找不到你要的東西。
+
+## SillyTavern 的記憶類型
+
+你的故事總是有記憶問題嗎？首先你得了解 SillyTavern 的記憶是怎麼運作的。人類只有 1 套記憶，什麼都靠它。SillyTavern 則需要 4 種，才能做到同樣的事：
+
+1. **整個故事的歷史**：故事裡發生了什麼、在什麼時候。這由記憶擴充功能負責。
+2. **地點與概念的資訊**：你的世界裡的地點和概念，以及它們的背景故事。這由世界書負責。
+3. **角色的靜態資訊與經歷**：靜態是指很少變、或根本不會變的東西，像是 NPC 的背景、經歷或個性。這由世界書負責。
+4. **角色的動態資訊**：任何一直在變的東西，像是角色的心情、今天的穿著、此刻在哪裡，或是在 RPG 冒險裡的數值。這由追蹤器擴充功能負責。
+
+VectFox 負責 #1 和 #3。用 [mvu-helper](https://github.com/KritBlade/mvu-helper) 做的角色卡負責 #4，大部分的追蹤器擴充功能也是。#2 的話，你得自己寫世界書條目。更詳細的說明請讀 [Types of memory in SillyTavern](Doc/getting-started/types-of-memory.md)。
 
 ## 少即是多：EventBase
 
@@ -102,7 +114,7 @@ VectFox 不是追蹤器。它不會追蹤一直在變的東西，像是數值、
 
 假設你輸入「我把 Elena 和她父親的故事從頭講給她聽，從我們離開港口的那一晚開始。」在長篇故事裡，這些細節散落在 500+ 則訊息裡，沒有任何一次搜尋能全部找到。StoryArc 會照時間順序拿到整條鏈，寫出來的內容細節精確到不可能是 AI 自己編的。
 
-問題是？鏈越長，送出去的就越多。一條橫跨 500+ 則回覆的鏈，可能會送出 8,000+ tokens。在 2,500+ 則訊息的故事裡這不算多，但也不是免費的。
+問題是？鏈越長，送出去的就越多。一條橫跨 500+ 則回覆的鏈，可能會送出 8,000+ tokens。在 2,500+ 則訊息的故事裡這不算多，但也不是免費的。而且這絕對比滾動摘要（rolling summary）的做法好。一個 20k tokens 的原文視窗，物理上根本裝不下 2,500+ 則訊息的故事，更別說每個事件的所有細節了。
 
 StoryArc 需要 Qdrant，它的連結模型每則訊息會多 1 次小的 LLM 呼叫。詳細內容在 [StoryArc](Doc/features/story-arc.md)。
 
@@ -132,6 +144,8 @@ LoreBase 需要 Qdrant。[LoreBase](Doc/features/lorebase.md) 說明它怎麼挑
 設定方式：打開 VectFox 的 **WorldInfo** 頁面。在 **LoreBase model** 卡片的 **Accuracy** 選它怎麼挑：Fast and Cheap [Jev]（還需要一個 Jev 連線設定檔），或 High Accuracy。然後按 **Choose entries** 選出由 LoreBase 決定的條目，再打開 **Use LoreBase**。
 
 ![WorldInfo 頁面上的 LoreBase model 卡片](image/lorebase.webp)
+
+另外，似乎很多人不知道怎麼正確使用世界書，讓一張角色卡裡有不只一個角色。你**不需要**群組聊天，也能在一個聊天裡有好幾個角色。如果你想玩任何一部主角和配角加起來 10 個以上的大型動畫作品，用群組聊天會是一場惡夢。請讀 [Writing lorebook entries](Doc/getting-started/writing-lorebook-entries.md)，了解怎麼寫出正確的世界書，讓你的故事在記憶上更一致。下面的功能會有幫助，但你還是得了解它應該怎麼運作。
 
 ### Entity-Lore，幫你寫好的 NPC 條目
 
@@ -253,6 +267,8 @@ VectFox 用 SillyTavern 自己的連線設定檔（connection profile）連到�
 | [Qdrant on your own computer](Doc/getting-started/qdrant-local.md) | 在 Windows、Linux 或 macOS 上用 Docker 跑 Qdrant |
 | [First setup](Doc/getting-started/first-setup.md) | 設定檔、Core 頁面、第一次向量化，以及自動同步 |
 | [FAQ and troubleshooting](Doc/getting-started/faq.md) | 大家常問的問題，以及出問題時要檢查什麼 |
+| [Types of memory in SillyTavern](Doc/getting-started/types-of-memory.md) | 一個故事需要的 4 種記憶，以及各由什麼負責 |
+| [Writing lorebook entries](Doc/getting-started/writing-lorebook-entries.md) | 每個角色、地點和背景各寫 1 個條目，以及關鍵字條目怎麼進出 prompt |
 | [EventBase](Doc/features/eventbase.md) | 事件是怎麼寫出來的，以及為什麼需要向量資料庫 |
 | [The search](Doc/features/search.md) | 3 種搜尋路徑、後端，以及 Agent Mode |
 | [Recent memory and ghosting](Doc/features/recent-memory.md) | Summarizer Injection 和 Ghosting |

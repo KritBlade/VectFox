@@ -13,6 +13,7 @@ VectFox は SillyTavern 用のメモリ拡張で、長編ストーリーのた�
 ## 目次
 
 - [VectFox とは](#vectfox-とは)
+- [SillyTavern の記憶の種類](#sillytavern-の記憶の種類)
 - [少ないほど良い：EventBase](#少ないほど良いeventbase)
 - [VectFox ではないもの](#vectfox-ではないもの)
 - [機能](#機能)
@@ -42,6 +43,17 @@ VectFox は長編ストーリーのためのメモリ拡張です。300 メッ�
 VectFox はもともと、素晴らしい拡張である VectHare から分岐したものです。当時の私は、英語以外のストーリーでも動くベクトル拡張が必要でした。今では、ほぼ半分を書き直しています。
 
 では、なぜベクトルなのか。SillyTavern のコンテキストには限りがあります。2000+ メッセージのストーリーを詰め込もうとするメモリ拡張は、いずれ要約を圧縮するしかなく、残したかった細部が失われます。ベクトルなら、すべてのメッセージを保存しておき、返信の内容とストーリーの状況に合わせて、必要なときに記憶を取り出せます。ただし、保存したものが雑談だらけだと、探しているものが見つからないことがあります。
+
+## SillyTavern の記憶の種類
+
+ストーリーで、いつも記憶の問題が起きていませんか？まずは、SillyTavern で記憶がどう働くかを理解する必要があります。人間は 1 つの記憶ですべてをまかなっています。一方 SillyTavern は、同じことをするのに 4 種類の記憶が必要です。
+
+1. **ストーリー全体の歴史**：ストーリーで何が、いつ起きたか。これは記憶の拡張が担当します。
+2. **場所や概念の情報**：世界の場所や概念と、その背景。これはロアブックが担当します。
+3. **キャラクターの静的な情報と経歴**：静的というのは、めったに変わらない、またはまったく変わらないもののことです。NPC の生い立ち、経歴、性格などです。これはロアブックが担当します。
+4. **キャラクターの動的な情報**：いつも変わるもの全部です。キャラクターの気分、今日の服装、今いる場所、RPG の冒険でのステータスなど。これはトラッカー拡張が担当します。
+
+VectFox は #1 と #3 を担当します。[mvu-helper](https://github.com/KritBlade/mvu-helper) で作ったキャラクターカードは #4 を担当し、たいていのトラッカー拡張も同じです。#2 は、ロアブックのエントリーを自分で書く必要があります。詳しい説明は [Types of memory in SillyTavern](Doc/getting-started/types-of-memory.md) を読んでください。
 
 ## 少ないほど良い：EventBase
 
@@ -102,7 +114,7 @@ VectFox はトラッカーではありません。ステータス、居場所、
 
 たとえば「Elena と彼女の父親の話を、港を出た夜から全部彼女に聞かせる。」と入力したとします。長いストーリーでは、その細部は 500+ メッセージに散らばっていて、1 回の検索では全部は取れません。StoryArc は鎖全体を時系列で取り出し、返ってくる文章は AI の作り話とは思えないほど細かいものになります。
 
-欠点は？鎖が長いほど、送る量も増えます。500+ 返信にまたがる鎖だと、8,000+ トークン送ることがあります。2,500+ メッセージのストーリーならわずかですが、タダではありません。
+欠点は？鎖が長いほど、送る量も増えます。500+ 返信にまたがる鎖だと、8,000+ トークン送ることがあります。2,500+ メッセージのストーリーならわずかですが、タダではありません。それに、ローリング要約（rolling summary）方式よりは断然いいです。20k トークンの原文ウィンドウには、2,500+ メッセージのストーリーは物理的に入りきりません。ましてや各イベントの細部まではとても無理です。
 
 StoryArc には Qdrant が必要で、リンクモデルがメッセージごとに小さな LLM 呼び出しを 1 回増やします。詳しくは [StoryArc](Doc/features/story-arc.md) にあります。
 
@@ -132,6 +144,8 @@ LoreBase には Qdrant が必要です。[LoreBase](Doc/features/lorebase.md) �
 設定するには、VectFox の **WorldInfo** ページを開きます。**LoreBase model** カードの **Accuracy** で選び方を決めます：Fast and Cheap [Jev]（Jev のプロファイルも必要）か High Accuracy です。それから **Choose entries** を押して LoreBase が決めるエントリーを選び、**Use LoreBase** をオンにします。
 
 ![WorldInfo ページの LoreBase model カード](image/lorebase.webp)
+
+それから、キャラクターカード 1 枚に複数のキャラクターを入れるためのロアブックの正しい使い方を、知らない人が多いようです。1 つのチャットに複数のキャラクターを出すのに、グループチャットは**必要ありません**。主要キャラと脇役が 10 人以上いる大きなアニメ作品を遊びたいなら、グループチャットは悪夢です。[Writing lorebook entries](Doc/getting-started/writing-lorebook-entries.md) を読んで、ストーリーの記憶がもっと一貫する、ちゃんとしたロアブックの書き方を知ってください。下の機能も助けになりますが、それがどう動くべきかは、やはり理解しておく必要があります。
 
 ### Entity-Lore、NPC のエントリーを自動で書く
 
@@ -253,6 +267,8 @@ GUI は mvu-helper に合わせて、同じデザインプロトコルで完全�
 | [Qdrant on your own computer](Doc/getting-started/qdrant-local.md) | Windows、Linux、macOS の Docker で Qdrant を動かす |
 | [First setup](Doc/getting-started/first-setup.md) | プロファイル、Core ページ、最初のベクトル化、自動同期 |
 | [FAQ and troubleshooting](Doc/getting-started/faq.md) | よくある質問と、困ったときに確認すること |
+| [Types of memory in SillyTavern](Doc/getting-started/types-of-memory.md) | ストーリーに必要な 4 種類の記憶と、それぞれを何が担当するか |
+| [Writing lorebook entries](Doc/getting-started/writing-lorebook-entries.md) | キャラクター、場所、背景ごとに 1 エントリー、そしてキーワードのエントリーがどう入ってどう抜けるか |
 | [EventBase](Doc/features/eventbase.md) | イベントの書かれ方と、ベクトルデータベースが必要な理由 |
 | [The search](Doc/features/search.md) | 3 つの検索パス、バックエンド、Agent Mode |
 | [Recent memory and ghosting](Doc/features/recent-memory.md) | Summarizer Injection と Ghosting |

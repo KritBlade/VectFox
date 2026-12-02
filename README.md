@@ -11,6 +11,7 @@ VectFox is a memory extension for SillyTavern, made for long stories. It pulls t
 ## Contents
 
 - [What is VectFox?](#what-is-vectfox)
+- [Types of memory in SillyTavern](#types-of-memory-in-sillytavern)
 - [Less is more: EventBase](#less-is-more-eventbase)
 - [What VectFox is NOT](#what-vectfox-is-not)
 - [Features](#features)
@@ -43,7 +44,19 @@ So why vectors? SillyTavern's context is limited. Any memory extension that trie
 
 ## Too long didn't read
 
-If you dont' care what vectfox does and just want to run it., head to [Install](Doc/getting-started/install.md)  and then [First setup](Doc/getting-started/first-setup.md).
+If you don't care what VectFox does and just want to run it, head to [Install](Doc/getting-started/install.md) and then [First setup](Doc/getting-started/first-setup.md).
+
+
+## Types of memory in SillyTavern
+
+Do you always have memory issues in your story? First you need to understand how memory works in SillyTavern. A human has only 1 memory that takes care of everything. SillyTavern, on the other hand, needs 4 to do the same job:
+
+1. **Story-wide history**: what happened in your story, and when. This is handled by a memory extension.
+2. **Location and concept information**: the places and ideas of your world, and their backstory. This is handled by a lorebook.
+3. **A character's static information and history**: by static, I mean something that rarely changes, or never changes at all, like an NPC's background, history or personality. This is handled by a lorebook.
+4. **A character's dynamic information**: anything that changes all the time, like a character's mood, today's outfit, where they are right now, or their stats in an RPG adventure. This is handled by a tracker extension.
+
+VectFox handles #1 and #3. A character card made with [mvu-helper](https://github.com/KritBlade/mvu-helper) handles #4, and so do most tracker extensions. For #2, you have to write the lorebook entries yourself. For a more detailed explanation, please read [Types of memory in SillyTavern](Doc/getting-started/types-of-memory.md).
 
 
 ## Less is more: EventBase
@@ -110,7 +123,7 @@ The prose actually showed me the following story.  You know the story below is n
 ![story-arc-example](image/story-arc-example.jpg)
 
 
-The catch? The longer the chain, the more it sends. A chain across 500+ replies can send 8,000+ tokens. On a story of 2,500+ messages that's tiny, but it's not free.
+The catch? The longer the chain, the more it sends. A chain across 500+ replies can send 8,000+ tokens. On a story of 2,500+ messages that's tiny, but it's not free. And it's definitely better than a rolling summary style. A 20k token verbatim window can't physically hold a 2,500+ message story, let alone all the details of each event.
 
 StoryArc needs Qdrant, and its link model adds 1 small LLM call per message. [StoryArc](Doc/features/story-arc.md) has the details.
 
@@ -140,6 +153,8 @@ LoreBase needs Qdrant. [LoreBase](Doc/features/lorebase.md) explains how it pick
 To set it up, open VectFox's **WorldInfo** page. On the **LoreBase model** card, pick how it picks under **Accuracy**: Fast and Cheap [Jev], which needs a Jev profile too, or High Accuracy. Then press **Choose entries** to choose the entries LoreBase decides, and turn on **Use LoreBase**.
 
 ![The LoreBase model card on the WorldInfo page](image/lorebase.webp)
+
+Moreover, it seems a lot of people don't know how to properly use a lorebook to have more than one character in a character card. You do NOT need a group chat to have more than one character in a chat. It will be a nightmare if you want to play any major anime series with 10+ main and supporting cast members in a group chat. Please read [Writing lorebook entries](Doc/getting-started/writing-lorebook-entries.md) to understand how to write a proper lorebook that makes your story more consistent for memory. The feature below helps, but you still have to understand how it should work.
 
 ### Entity-Lore, NPC entries written for you
 
@@ -262,6 +277,8 @@ The 3 that come up the most:
 | [Qdrant on your own computer](Doc/getting-started/qdrant-local.md) | Running Qdrant in Docker on Windows, Linux or macOS |
 | [First setup](Doc/getting-started/first-setup.md) | Profiles, the Core page, the first vectorize, and auto-sync |
 | [FAQ and troubleshooting](Doc/getting-started/faq.md) | The questions people ask, and what to check when something breaks |
+| [Types of memory in SillyTavern](Doc/getting-started/types-of-memory.md) | The 4 kinds of memory a story needs, and what keeps each one |
+| [Writing lorebook entries](Doc/getting-started/writing-lorebook-entries.md) | 1 entry per character, place and backstory, and how a keyword entry comes and goes |
 | [EventBase](Doc/features/eventbase.md) | How the events get written, and why they need a vector database |
 | [The search](Doc/features/search.md) | The 3 search paths, the backends, and Agent Mode |
 | [Recent memory and ghosting](Doc/features/recent-memory.md) | Summarizer Injection and Ghosting |
