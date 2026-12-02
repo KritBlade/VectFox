@@ -34,9 +34,9 @@ cause:          Wren needed better armor before the trip to the old mill
 result:         Wren now wears the leather chestpiece, and 80 gold left the party's purse
 characters:     [Wren, Mira]
 locations:      [Vell]
-factions:       []
 items:          [leather chestpiece, 80 gold]
 concepts:       []
+sub_tags:       {}
 keywords:       [armor, leather, chestpiece, gold, shopping]
 open_threads:   [the trip to the old mill]
 should_persist: false
@@ -56,8 +56,9 @@ And because the fields are there, a question like "armor for the dungeon" finds 
 | `summary` | What happened, in the chat's own language |
 | `DateTime` | When it happened in the story, as far as the story says |
 | `cause`, `result` | What made it happen, and what it changed |
-| `characters`, `locations`, `factions`, `items` | Who, where, which group, and what things. Characters, places and groups only when the story names them |
-| `concepts` | The named things of the story's world it mentions, like a race, a kind of magic or a war |
+| `characters`, `locations`, `items` | Who, where, and what things. People and places only when the story names them, and a place only where the event happens |
+| `concepts` | The other named things of the story's world it mentions, like a guild, a race, a kind of magic or a war |
+| `sub_tags` | Marks on a name. `title` marks someone the story only knows by a title, like the Tide Queen. StoryArc's [Entity](story-arc.md#entity) tab and [Entity-Lore](entity-lore.md#who-gets-an-entry) leave them out of the people |
 | `keywords` | The words to find it by |
 | `open_threads` | What it leaves unresolved, for later |
 | `should_persist` | Whether the model thinks it matters for a long time, which gives it a small bonus in the ranking |

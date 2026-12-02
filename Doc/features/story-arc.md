@@ -118,9 +118,9 @@ It has 3 tabs: **Main** for the switch and the settings, **LinkGraph** to see yo
 
 ### Entity
 
-**Entity** lists the people, places and factions your events name, with how many events name each, the most named first. Pick **People**, **Places** or **Factions** at the top, or search for a name.
+**Entity** lists the people your events name, with how many events name each, the most named first. Search for a name at the top.
 
-People are listed by their names. Someone the story never names, like a guard or an old man in the street, gets no row: the event's summary says who they were. Events written before VectFox 4.0.0 can still list such a role as if it were a name. **Hide this name from the list** takes those rows off.
+People are listed by their names. Someone the story never names, like a guard or an old man in the street, gets no row: the event's summary says who they were. Someone the story only knows by a title, like the Demon King, gets no row either, though the event still names them by that title, for the search and the AI. Events written before VectFox 4.0.0 can still list such a role as if it were a name. **Hide this name from the list** takes those rows off.
 
 This tab needs you from time to time. StoryArc follows a person by their name, and over a long story the events often call the same person by different names: "Rudeus", "Rudeus Greyrat", "Rudy". To StoryArc, those are 3 different people. So when you ask about Rudeus Greyrat, it can miss the events that only say Rudeus. Names that differ only in upper and lower case are already 1 name. Everything else is up to you.
 

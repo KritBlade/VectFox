@@ -43,11 +43,25 @@ export const EVENT_TYPES = Object.freeze([
 
 // Schema 1.2 adds the optional `scene_time` (verbatim in-story date/time); 1.3
 // adds `real_world_date`, the message's send_date stamped at ingestion as the
-// final date fallback (metadata, not an LLM field). Events stored under an older
-// version lack those fields. The value is only stamped onto events and stored,
-// never compared or ordered, so a float is safe, and no stored event is
-// re-extracted for a newer version.
-export const EVENTBASE_SCHEMA_VERSION = 1.3;
+// final date fallback (metadata, not an LLM field); 1.4 adds `sub_tags`, the
+// marks on a name (SUB_TAG_MARKS), and drops `factions`: a named group is a
+// concept, and a nation a location. Events stored under an older version lack
+// the newer fields, and one stored before 1.4 can still hold `factions`, which
+// nothing reads. The value is only stamped onto events and stored, never
+// compared or ordered, so a float is safe, and no stored event is re-extracted
+// for a newer version.
+export const EVENTBASE_SCHEMA_VERSION = 1.4;
+
+/**
+ * The marks an event's `sub_tags` can put on a name, each with the tag that holds the names it marks. The extraction
+ * prompt asks for "title", on a person the story knows only by a title of rank (the Tide Queen), whom StoryArc's
+ * entity kinds leave out (ENTITY_KINDS). "faction" marks a location that is a faction.
+ * @type {Readonly<Record<string, {tag: string}>>}
+ */
+export const SUB_TAG_MARKS = Object.freeze({
+    title: Object.freeze({ tag: 'characters' }),
+    faction: Object.freeze({ tag: 'locations' }),
+});
 
 /**
  * Stride used to pack (window_start, event_order) into a single sortable
@@ -156,6 +170,44 @@ function ensureDateTime(raw, errors) {
     return null;
 }
 
+/**
+ * An event's `sub_tags` as stored: each marked name as its tag writes it, with its marks in lower case, each once. A
+ * mark SUB_TAG_MARKS does not know, a name that mark's tag does not hold in any case, and marks not given as a list are
+ * dropped, each with a note in errors, as is a `sub_tags` that is not an object.
+ * @param {unknown} raw - The LLM's `sub_tags`
+ * @param {Record<string, string[]>} tags - The event's validated name tags, by field
+ * @param {string[]} errors
+ * @returns {Record<string, string[]>}
+ */
+function normalizeSubTags(raw, tags, errors) {
+    if (raw == null) return {};
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+        errors.push('sub_tags is not an object — dropped');
+        return {};
+    }
+    const marksByName = new Map();
+    for (const [name, marks] of Object.entries(raw)) {
+        if (!Array.isArray(marks)) {
+            errors.push(`sub_tags "${name}": its marks are not a list — dropped`);
+            continue;
+        }
+        for (const mark of normalizeStringList(marks).map(each => each.toLowerCase())) {
+            if (!Object.hasOwn(SUB_TAG_MARKS, mark)) {
+                errors.push(`sub_tags "${name}": mark "${mark}" is not known — dropped`);
+                continue;
+            }
+            const { tag } = SUB_TAG_MARKS[mark];
+            const taggedName = tags[tag].find(each => each.toLowerCase() === name.trim().toLowerCase());
+            if (!taggedName) {
+                errors.push(`sub_tags "${name}": not in ${tag}, so "${mark}" is dropped`);
+                continue;
+            }
+            marksByName.set(taggedName, [...new Set([...(marksByName.get(taggedName) ?? []), mark])]);
+        }
+    }
+    return Object.fromEntries(marksByName);
+}
+
 // ---------------------------------------------------------------------------
 // Validator
 // ---------------------------------------------------------------------------
@@ -199,6 +251,9 @@ export function validateEvent(raw) {
         return { ok: false, errors: ['summary is empty or missing'] };
     }
 
+    const characters = normalizeStringList((/** @type {any} */ (raw)).characters);
+    const locations = normalizeStringList((/** @type {any} */ (raw)).locations);
+    const items = normalizeStringList((/** @type {any} */ (raw)).items);
     const concepts = normalizeStringList((/** @type {any} */ (raw)).concepts);
     const rawKeywords = normalizeStringList((/** @type {any} */ (raw)).keywords);
 
@@ -229,11 +284,11 @@ export function validateEvent(raw) {
             : '',
         cause: typeof (/** @type {any} */ (raw)).cause === 'string' ? (/** @type {any} */ (raw)).cause.trim() : '',
         result: typeof (/** @type {any} */ (raw)).result === 'string' ? (/** @type {any} */ (raw)).result.trim() : '',
-        characters: normalizeStringList((/** @type {any} */ (raw)).characters),
-        locations: normalizeStringList((/** @type {any} */ (raw)).locations),
-        factions: normalizeStringList((/** @type {any} */ (raw)).factions),
-        items: normalizeStringList((/** @type {any} */ (raw)).items),
+        characters,
+        locations,
+        items,
         concepts,
+        sub_tags: normalizeSubTags((/** @type {any} */ (raw)).sub_tags, { characters, locations, items, concepts }, errors),
         keywords: mergedKeywords,
         open_threads: normalizeStringList((/** @type {any} */ (raw)).open_threads),
         should_persist: (/** @type {any} */ (raw)).should_persist === true,
@@ -263,12 +318,6 @@ export function buildEmbedText(event) {
     if (event.items?.length) parts.push(`ITEMS: ${event.items.join(', ')}`);
     if (event.keywords?.length) parts.push(`KEYS: ${event.keywords.join(', ')}`);
     if (event.open_threads?.length) parts.push(`THREADS: ${event.open_threads.join(', ')}`);
-    // Note: `factions` is INTENTIONALLY excluded from embed text — faction
-    // names tend to be generic strings ("Empire", "Council", "Rebels") that
-    // would dominate keyword recall and pollute vector similarity with
-    // matches that don't reflect actual narrative relevance. Factions are
-    // still collected by the validator + stored in payload. Treat factions
-    // as structured data, not a text-retrieval signal.
     return parts.join('\n');
 }
 

@@ -80,9 +80,9 @@ cause:          Wren 出發去舊磨坊之前需要更好的盔甲
 result:         Wren 現在穿著皮革胸甲，隊伍的錢包少了 80 金幣
 characters:     [Wren, Mira]
 locations:      [Vell]
-factions:       []
 items:          [皮革胸甲, 80 金幣]
 concepts:       []
+sub_tags:       {}
 keywords:       [盔甲, 皮革, 胸甲, 金幣, 購物]
 open_threads:   [前往舊磨坊]
 should_persist: false

@@ -19,7 +19,7 @@ import { readEntityMerges, readHiddenEntityNames, saveEntityMerges, saveHiddenEn
 import { buildEntityNameWriter, entityNamesLeftAlone, filterEntities, isHiddenEntityName, listEntities, mergeEntityNames, separateHiddenEntities, showEntityNameAgain, splitEntityName, withKeptEntityNames } from './story-arc-entity-core.js';
 import { ENTITY_MERGE_TARGET_ID, ENTITY_SPLIT_NAME_ID, entityListMarkup, hiddenNamesButton } from './story-arc-entity-ui.js';
 import { readChatStoryEvents } from './story-arc-links.js';
-import { STORY_ARC_ELEMENT_ID, STORY_ARC_PAGE_ID } from './story-arc-page-markup.js';
+import { ENTITY_KIND_SELECT_ID, STORY_ARC_ELEMENT_ID, STORY_ARC_PAGE_ID } from './story-arc-page-markup.js';
 import { findStoryWebEvents } from './story-arc-retrieval.js';
 import { drawStoryWeb } from './story-arc-web.js';
 import { buildStoryWeb, linksOfNode, selectedEventMarkup } from './story-arc-web-core.js';
@@ -349,7 +349,7 @@ export function wireStoryArcPage(settings) {
         if (event.key !== 'Enter') return;
         findLinks().catch(error => log.error('[VectFox-StoryArc] A story web search failed:', error));
     });
-    elementOf(STORY_ARC_ELEMENT_ID.entityKind).addEventListener('change', (event) => {
+    elementOf(ENTITY_KIND_SELECT_ID)?.addEventListener('change', (event) => {
         page.entityKind = event.target.value;
         page.entityPageIndex = 0;
         page.entityPageIndexBeforeSearch = 0;

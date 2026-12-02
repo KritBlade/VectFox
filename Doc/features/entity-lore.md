@@ -32,7 +32,7 @@ What never goes in: where they are right now, what they wear, how they look or f
 
 ## Who gets an entry
 
-Only named characters. Before Entity-Lore writes anyone new, LoreBase's model checks the new names. Mira and Captain Reyes get an entry. "The guard" and "a waitress" don't. Those are roles, not names.
+Only named characters. Before Entity-Lore writes anyone new, LoreBase's model checks the new names. Mira and Captain Reyes get an entry. "The guard" and "a waitress" don't. Those are roles, not names. Someone the story only knows by a title, like "the Demon King", doesn't get an entry either.
 
 The check also catches 1 person under 2 names. If your story says both "Reyes" and "Captain Reyes", that's 1 entry, keyed by both. And if a name belongs to someone who is already in one of the chat's lorebooks, it links the name to that entry instead of writing a second one.
 

@@ -6,12 +6,13 @@
  *   - the story web has each action its handlers read,
  *   - its tabs are the Sub-tabs gene, opening on Main,
  *   - only the DNA's own classes, state classes and Font Awesome icons are used,
- *   - the entity list pages, opens one panel under its row, and escapes names.
+ *   - the entity list pages, opens one panel under its row, and escapes names,
+ *   - the Entity tab offers a choice of kind only once StoryArc lists more than one kind of name, each from ENTITY_KINDS.
  */
 
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
-    STORY_ARC_ELEMENT_ID, linkEstimateText, linkPassChoices, storyArcPageMarkup, storyLinkPill, storyLinkStatusMarkup,
+    ENTITY_KIND_SELECT_ID, STORY_ARC_ELEMENT_ID, linkEstimateText, linkPassChoices, storyArcPageMarkup, storyLinkPill, storyLinkStatusMarkup,
 } from '../src/features/eventbase/story-arc-page-markup.js';
 import { estimateStoryLinkPass } from '../src/features/eventbase/story-arc-links-core.js';
 import { ENTITY_ROWS_PER_PAGE, entityListMarkup, hiddenNamesButton } from '../src/features/eventbase/story-arc-entity-ui.js';
@@ -91,6 +92,29 @@ describe('storyArcPageMarkup', () => {
         const classes = [...markup.matchAll(/class="([^"]*)"/g)].flatMap(match => match[1].split(/\s+/)).filter(Boolean);
         const strangers = classes.filter(name => !/^(vfx-|is-|fa-)/.test(name));
         expect(strangers).toEqual([]);
+    });
+});
+
+describe('the Entity tab\'s choice of kind', () => {
+    afterEach(() => {
+        vi.doUnmock('../src/features/eventbase/story-arc-entity-core.js');
+        vi.resetModules();
+    });
+
+    it('is not there while StoryArc lists people only', () => {
+        expect(storyArcPageMarkup()).not.toContain(`id="${ENTITY_KIND_SELECT_ID}"`);
+    });
+
+    it('offers every kind once ENTITY_KINDS holds a second one, the first chosen', async () => {
+        vi.resetModules();
+        vi.doMock('../src/features/eventbase/story-arc-entity-core.js', async (importOriginal) => {
+            const original = await importOriginal();
+            const places = { tag: 'locations', leftOutMarks: [], name: 'Places', icon: 'fa-location-dot' };
+            return { ...original, ENTITY_KINDS: { ...original.ENTITY_KINDS, places } };
+        });
+        const { storyArcPageMarkup: markupWithTwoKinds } = await import('../src/features/eventbase/story-arc-page-markup.js');
+        const kindSelect = markupWithTwoKinds().match(new RegExp(`<select id="${ENTITY_KIND_SELECT_ID}"[^>]*>(.*?)</select>`))?.[1];
+        expect(kindSelect).toBe('<option value="people" selected>People</option><option value="places">Places</option>');
     });
 });
 

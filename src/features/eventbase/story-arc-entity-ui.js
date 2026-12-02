@@ -12,13 +12,12 @@
 
 import { button, controlRow, emptyState, field, hint, iconButton, listRow, notice, pager, recordCard, select, selectOption, statusPill } from '../../shared/gui-dna/gui-dna-core.js';
 import { escapeHtmlAttribute } from '../../shared/html-escape.js';
+import { ENTITY_KINDS } from './story-arc-entity-core.js';
 
 export const ENTITY_ROWS_PER_PAGE = 20;
 export const ENTITY_MERGE_TARGET_ID = 'VectFox_story_arc_entity_merge_target';
 export const ENTITY_SPLIT_NAME_ID = 'VectFox_story_arc_entity_split_name';
 const ENTITY_NAME_CHOICES_ID = 'VectFox_story_arc_entity_names';
-
-const ICON_BY_KIND = { people: 'fa-user', factions: 'fa-flag', places: 'fa-location-dot' };
 
 /** A dropdown of the other names that can also be typed into, since a name can live only inside longer tags. */
 function mergeTargetInput(choices) {
@@ -66,7 +65,7 @@ function entityRow(row, kind, isShowingHidden) {
             iconButton({ icon: 'fa-eye-slash', title: 'Hide this name from the list', data: forName('hide') }),
         ];
     return listRow({
-        icon: ICON_BY_KIND[kind],
+        icon: ENTITY_KINDS[kind].icon,
         name: row.name,
         sub: row.otherNames.length ? { text: 'Also known as', name: row.otherNames.join(' · ') } : null,
         pills: [statusPill({ name: `${row.eventCount} ${row.eventCount === 1 ? 'event' : 'events'}`, status: row.otherNames.length ? 'accent' : 'neutral' })],
@@ -94,7 +93,7 @@ export function hiddenNamesButton({ isShowingHidden, hasHiddenNames }) {
  *
  * @param {object} params
  * @param {{name: string, otherNames: string[], eventCount: number}[]} params.rows - After any search
- * @param {string} params.kind - people, factions or places
+ * @param {string} params.kind - A kind of ENTITY_KINDS
  * @param {number} params.pageIndex
  * @param {string|null} params.mergingName - The row whose Merge panel is open
  * @param {string|null} params.splittingName - The row whose Split panel is open

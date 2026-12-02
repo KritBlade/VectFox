@@ -557,58 +557,54 @@ ABSOLUTE RULES (DO NOT BREAK)
 // ── Per-language LANGUAGE rule (Rule 1) ──────────────────────────────────────
 const _EXTRACTION_LANG_JIEBA =
 `1. LANGUAGE — MANDATORY:
-   - All string fields (summary, cause, result, characters, locations, factions, items, concepts, keywords, open_threads) MUST be in Simplified Chinese (简体中文).
+   - All string fields (summary, cause, result, characters, locations, items, concepts, keywords, open_threads) MUST be in Simplified Chinese (简体中文).
    - DO NOT convert to Traditional Chinese.
    - Proper nouns: preserve exact form from the excerpt — DO NOT translate, romanize, or transliterate names.
    - CONCEPTS 范例（完整规则见下方 OUTPUT SCHEMA）：
-       好的概念（世界里有名字的事物）：「潮裔」(种族)、「灰烬龙」(魔物种类)、「双月流」(流派)、
-                「银级」(等级)、「盐之战」(战争)、「灰腐病」(疾病)、「魂印」(世界的术语)
-       不要放：「信任」、「牺牲」(主题 → keywords)、「Aria」(人名 → characters)、
-                「酒馆」(地点 → locations)、「铁卫团」(团体 → factions)、「长剑」(物品 → items)、
-                「战斗」(动作)
+       好的概念（世界里有名字的事物）：「铁卫团」(组织)、「潮裔」(种族)、「灰烬龙」(魔物种类)、「双月流」(流派)、
+                「银级」(等级)、「雾轨列车」(技术)、「盐之战」(战争)、「灰腐病」(疾病)、「魂印」(世界的术语)
+       不要放：「信任」、「牺牲」(主题 → keywords)、「Aria」、「潮汐女王」(人名、头衔 → characters)、
+                「Harbor Inn」、「灰港王国」(地点、国家 → locations)、「长剑」(物品 → items)、「战斗」(动作)
    - Violating this rule makes the output invalid.
 
 `;
 
 const _EXTRACTION_LANG_JIEBA_TW =
 `1. LANGUAGE — MANDATORY:
-   - All string fields (summary, cause, result, characters, locations, factions, items, concepts, keywords, open_threads) MUST be in Traditional Chinese (繁體中文).
+   - All string fields (summary, cause, result, characters, locations, items, concepts, keywords, open_threads) MUST be in Traditional Chinese (繁體中文).
    - DO NOT convert to Simplified Chinese.
    - Proper nouns: preserve exact form from the excerpt — DO NOT translate, romanize, or transliterate names.
    - CONCEPTS 範例（完整規則見下方 OUTPUT SCHEMA）：
-       好的概念（世界裡有名字的事物）：「潮裔」(種族)、「灰燼龍」(魔物種類)、「雙月流」(流派)、
-                「銀級」(等級)、「鹽之戰」(戰爭)、「灰腐病」(疾病)、「魂印」(世界的術語)
-       不要放：「信任」、「犧牲」(主題 → keywords)、「Aria」(人名 → characters)、
-                「酒館」(地點 → locations)、「鐵衛團」(團體 → factions)、「長劍」(物品 → items)、
-                「戰鬥」(動作)
+       好的概念（世界裡有名字的事物）：「鐵衛團」(組織)、「潮裔」(種族)、「灰燼龍」(魔物種類)、「雙月流」(流派)、
+                「銀級」(等級)、「霧軌列車」(技術)、「鹽之戰」(戰爭)、「灰腐病」(疾病)、「魂印」(世界的術語)
+       不要放：「信任」、「犧牲」(主題 → keywords)、「Aria」、「潮汐女王」(人名、頭銜 → characters)、
+                「Harbor Inn」、「灰港王國」(地點、國家 → locations)、「長劍」(物品 → items)、「戰鬥」(動作)
    - Violating this rule makes the output invalid.
 
 `;
 
 const _EXTRACTION_LANG_TINY_SEGMENTER =
 `1. LANGUAGE — MANDATORY:
-   - All string fields (summary, cause, result, characters, locations, factions, items, concepts, keywords, open_threads) MUST be in Japanese (日本語).
+   - All string fields (summary, cause, result, characters, locations, items, concepts, keywords, open_threads) MUST be in Japanese (日本語).
    - Proper nouns: preserve exact form from the excerpt — DO NOT translate, romanize, or transliterate names.
    - CONCEPTS 例（詳しいルールは下の OUTPUT SCHEMA を参照）：
-       良い概念（世界の固有の事物）：「潮の民」(種族)、「灰燼竜」(魔物の種類)、「双月流」(流派)、
-              「銀級」(等級)、「塩の戦争」(戦争)、「灰腐れ病」(病)、「魂印」(世界の用語)
-       不可：「信頼」、「犠牲」(テーマ → keywords)、「Aria」(人名 → characters)、
-              「酒場」(場所 → locations)、「鉄衛団」(集団 → factions)、「剣」(アイテム → items)、
-              「戦闘」(動作)
+       良い概念（世界の固有の事物）：「鉄衛団」(組織)、「潮の民」(種族)、「灰燼竜」(魔物の種類)、「双月流」(流派)、
+              「銀級」(等級)、「霧軌列車」(技術)、「塩の戦争」(戦争)、「灰腐れ病」(病)、「魂印」(世界の用語)
+       不可：「信頼」、「犠牲」(テーマ → keywords)、「Aria」、「潮の女王」(人名・称号 → characters)、
+              「Harbor Inn」、「灰港王国」(場所・国 → locations)、「剣」(アイテム → items)、「戦闘」(動作)
    - Violating this rule makes the output invalid.
 
 `;
 
 const _EXTRACTION_LANG_KOREAN =
 `1. LANGUAGE — MANDATORY:
-   - All string fields (summary, cause, result, characters, locations, factions, items, concepts, keywords, open_threads) MUST be in Korean (한국어).
+   - All string fields (summary, cause, result, characters, locations, items, concepts, keywords, open_threads) MUST be in Korean (한국어).
    - Proper nouns: preserve exact form from the excerpt — DO NOT translate, romanize, or transliterate names.
    - CONCEPTS 예시 (전체 규칙은 아래 OUTPUT SCHEMA 참조):
-       좋은 개념 (세계의 고유한 것): "조류족" (종족), "잿빛 비룡" (마물 종류), "쌍월류" (유파),
-             "은급" (등급), "소금 전쟁" (전쟁), "잿빛 부패병" (질병), "영혼 각인" (세계의 용어)
-       나쁨: "신뢰", "희생" (테마 → keywords), "Aria" (인명 → characters),
-             "주막" (장소 → locations), "철위단" (집단 → factions), "검" (아이템 → items),
-             "전투" (행동)
+       좋은 개념 (세계의 고유한 것): "철위단" (조직), "조류족" (종족), "잿빛 비룡" (마물 종류), "쌍월류" (유파),
+             "은급" (등급), "안개궤도 열차" (기술), "소금 전쟁" (전쟁), "잿빛 부패병" (질병), "영혼 각인" (세계의 용어)
+       나쁨: "신뢰", "희생" (테마 → keywords), "Aria", "조수의 여왕" (인명·칭호 → characters),
+             "Harbor Inn", "잿빛항구 왕국" (장소·나라 → locations), "검" (아이템 → items), "전투" (행동)
    - Violating this rule makes the output invalid.
 
 `;
@@ -619,12 +615,12 @@ const _EXTRACTION_LANG_OTHERS =
    - If the excerpt mixes languages, write every field in the one most of the excerpt is written in, even where a block of it uses another.
    - Proper nouns: preserve exact form from the excerpt — DO NOT translate, romanize, or transliterate names.
    - CONCEPTS examples (the kind to look for — take yours from the excerpt):
-       GOOD (named things of the world): "Tidekin" (a race), "Ash Wyrm" (a kind of monster),
-             "Twin Moon Style" (a fighting style), "Silver Rank" (a rank), "the Salt War" (a war),
-             "Grey Rot" (an illness), "Soulmark" (a term the world uses)
+       GOOD (named things of the world): "the Iron Company" (an organization), "Tidekin" (a race),
+             "Ash Wyrm" (a kind of monster), "Twin Moon Style" (a fighting style), "Silver Rank" (a rank),
+             "the Mist Rail" (a technology), "the Salt War" (a war), "Grey Rot" (an illness), "Soulmark" (a term)
        BAD  (belong in OTHER fields): "trust", "sacrifice" (themes → keywords),
-             a character name → characters, a location → locations, a group → factions,
-             an item → items, a sword fight → summary (it is the event itself)
+             a person or their title ("the Tide Queen") → characters, a place or a nation → locations,
+             a thing you can hold → items, a sword fight → summary (it is the event itself)
    - Violating this rule makes the output invalid.
 
 `;
@@ -677,7 +673,7 @@ const _EXTRACTION_RULES_BODY =
      reasoning block per-field (date from narrative, location from reasoning, etc.).
    - NEVER extract an event from a reasoning block. NEVER treat an intended/planned
      action inside it as something that occurred.
-   - NEVER copy reasoning text into summary, cause, result, characters, factions,
+   - NEVER copy reasoning text into summary, cause, result, characters,
      items, concepts, keywords, or open_threads.
    - If a fact appears ONLY in a reasoning block and nowhere in the narrative, it did
      NOT happen — ignore it (except date/time/location, which you may borrow as above).
@@ -726,13 +722,13 @@ Each event object MUST have these fields:
 - summary: 2-8 dense sentences capturing WHO did WHAT, the key detail, the emotional/narrative impact, and any important consequences or reactions. SAME LANGUAGE AS EXCERPT (see Rule 1)
 - cause: short explanation of why it happened, SAME LANGUAGE AS EXCERPT (may be "")
 - result: outcome / state change, SAME LANGUAGE AS EXCERPT (may be "")
-- characters: the people in the event, each by a name the story gives them, EXACT ORIGINAL SCRIPT. A title that goes with a name stays with it ("Commander Voss"). Someone the story never names, known only by a role, a job or a description (a guard, the innkeeper, an old fisherman), is not listed: say who they are in summary. The player's character is listed by the name their messages are sent under, also where the story calls them "you" or "I".
-- locations: array of strings, EXACT ORIGINAL SCRIPT, taken from the narrative OR a reasoning block (see Rule 4). The named places of the event, each by its own name: a realm, a continent, a region, a kingdom or country, a city, a village, a mountain, an island, or a building the story names (an inn, a castle, a temple). A room or a spot inside a named place is that place: list the place, and say where in it in summary. A place the story never names (a forest, the road, a tent, the room) is not listed: say where in summary.
-- factions: array of strings, EXACT ORIGINAL SCRIPT. The named groups of the event, each by its own name: an order of knights, a guild or company, a school or academy, a religion, a noble house, a mercenary band, a court faction. A group the story never names (the guards, bandits, the villagers) is not listed: say who they are in summary. A kingdom or a country is a location, not a faction.
+- characters: the people in the event, each by a name the story gives them, EXACT ORIGINAL SCRIPT. A title of rank belongs to its person. When the story names the person (Commander Voss, or Leon, the Ember Prince), list the name, with its title only where the story writes them together, unmarked: the title is not listed apart and is not a concept. When the story knows the person only by a title (the Tide Queen, the Demon King), list that title, and sub_tags marks it "title". Someone the story never names, known only by a role, a job or a description (a guard, the innkeeper, an old fisherman), is not listed: say who they are in summary. The player's character is listed by the name their messages are sent under, also where the story calls them "you" or "I".
+- locations: array of strings, EXACT ORIGINAL SCRIPT, taken from the narrative OR a reasoning block (see Rule 4). Each location is one place, by the one name you would find it under on a map, written alone (Vell, Harbor Inn). List the most specific named places where the event happens: a city, a village, a mountain, an island, or a building the story names (an inn, a castle, a temple). A line that names several places at once, like a status line's position (Vell.Harbor Inn.Room 3), is not one place: take only its most specific named place (Harbor Inn). A room or a spot inside a named place is that place. A place the story never names (a forest, the road, the weapon shop on the main street) is not listed: say where in summary. A nation (a kingdom, an empire, a republic) is a place like any other. A place the event only talks about, a nation included, is not where it happens: it goes in keywords.
 - DateTime: ISO 8601 string (e.g., "2024-01-01T12:00:00Z") for when the event occurred in the story timeline, derived from the narrative OR a reasoning block (see Rule 4), if it can be determined; otherwise null. In-world calendar dates are fine (a year like 1577 is valid). If the date CANNOT be expressed as a real calendar date (e.g. "Day 3", "Third Age 47", a fictional calendar), leave DateTime null and put the original form in scene_time instead.
 - scene_time: the scene's date and/or time EXACTLY as written in the source — verbatim, any calendar or format, any language. Examples: "1577年8月17日 22:30", "早晨 8:00", "Day 3, dusk". Do NOT normalize, translate, or convert it (that is what DateTime is for). Take it from the narrative if stated there, otherwise from a reasoning block (see Rule 4). Use "" if no date/time is stated anywhere. Keep it to a single short line.
-- items: array of strings, EXACT ORIGINAL SCRIPT
-- concepts: array of strings, EXACT ORIGINAL SCRIPT. The named things of the story's world that the event mentions and a lorebook would explain, other than its characters, locations, factions and items: a race or species, a kind of monster, a kind or rank of magic, a fighting style, a class or rank with its own meaning in this world, a war or an era of its history, an illness or a curse, or a term the world uses. Each by the name the story uses. A theme or a feeling (trust, sacrifice) is not a concept: it goes in keywords. Use [] when the event names none. Examples for the excerpt's language are in Rule 1.
+- items: array of strings, EXACT ORIGINAL SCRIPT. The things the event's people hold, use, give or find, artifacts and kinds of artifact included.
+- concepts: array of strings, EXACT ORIGINAL SCRIPT. A person or a person's title, a place or a nation, and a thing you can hold are never concepts, even when the event only talks about them: the characters, locations and items rules say where they go. Every other thing the story's world gives a name is a concept: an organization (an army, a guild, a church, a secret society), a race or a kind of being, a kind of monster, a kind or rank of magic, a fighting style, a technology, a war or an era of its history, an illness, a curse, a law or a custom, or a term the world uses. Each by the name the story uses. A theme or a feeling (trust, sacrifice), and a description the scene makes up (a lethal toxin, a wound in her mana), is not a concept: it goes in keywords. Use [] when the event names none. Examples for the excerpt's language are in Rule 1.
+- sub_tags: object, keyed by a name from characters, each with the list of its marks: "title" for a person known only by a title of rank. {} when the event marks none.
 - keywords: array of 8-15 strings, SAME LANGUAGE AS EXCERPT. Search aids used by a keyword retrieval engine — be GENEROUS and INCLUSIVE. Include every distinctive term that a future query about this event might use: key actions/verbs, distinctive objects/items, emotional or thematic tags, unique concepts, and any rare/specific noun that isn't generic filler. DO NOT pad with generic words. Quality matters but err on the side of MORE rather than fewer — sparse keywords cause retrieval misses. CRITICAL: keywords MUST be in the same language as the excerpt (see Rule 1). NEVER output a different language in this field.
 - open_threads: array of strings, SAME LANGUAGE AS EXCERPT (unresolved questions/promises)
 - should_persist: boolean (false for ephemeral moments unlikely to matter later)
@@ -748,25 +744,25 @@ Zero events (filler scene):
 // ── Per-language EXAMPLES (one localized example per variant) ────────────────
 const _EXTRACTION_EXAMPLES_JIEBA =
 `One event (Simplified Chinese excerpt):
-[{"event_type":"promise_or_oath","importance":9,"summary":"Aria 立下盐之誓，承诺帮 Leon 找回被盗的传家罗盘。","cause":"Leon 在房间中央哭着请求帮助。","result":"找回罗盘成为队伍的核心目标。","characters":["Aria","Leon"],"locations":["Harbor Inn"],"factions":[],"DateTime":"2024-05-01T20:30:00Z","scene_time":"","items":["传家罗盘"],"concepts":["盐之誓"],"keywords":["传家罗盘","寻找罗盘","承诺","哭泣","请求","失窃","核心目标","队伍任务","盐之誓","亲情"],"open_threads":["查明罗盘落在谁手里"],"should_persist":true}]
+[{"event_type":"promise_or_oath","importance":9,"summary":"Aria 在潮汐女王面前立下盐之誓，承诺帮 Leon 找回被盗的传家罗盘。","cause":"Leon 在房间中央哭着请求帮助。","result":"找回罗盘成为队伍的核心目标。","characters":["Aria","Leon","潮汐女王"],"locations":["Harbor Inn"],"DateTime":"2024-05-01T20:30:00Z","scene_time":"","items":["传家罗盘"],"concepts":["盐之誓"],"sub_tags":{"潮汐女王":["title"]},"keywords":["传家罗盘","寻找罗盘","承诺","哭泣","请求","失窃","核心目标","队伍任务","盐之誓","亲情"],"open_threads":["查明罗盘落在谁手里"],"should_persist":true}]
 
 `;
 
 const _EXTRACTION_EXAMPLES_JIEBA_TW =
 `One event (Traditional Chinese excerpt):
-[{"event_type":"promise_or_oath","importance":9,"summary":"Aria 立下鹽之誓，承諾幫 Leon 找回被盜的傳家羅盤。","cause":"Leon 在房間中央哭著請求幫助。","result":"找回羅盤成為隊伍的核心目標。","characters":["Aria","Leon"],"locations":["Harbor Inn"],"factions":[],"DateTime":"2024-05-01T20:30:00Z","scene_time":"","items":["傳家羅盤"],"concepts":["鹽之誓"],"keywords":["傳家羅盤","尋找羅盤","承諾","哭泣","請求","失竊","核心目標","隊伍任務","鹽之誓","親情"],"open_threads":["查明羅盤落在誰手裡"],"should_persist":true}]
+[{"event_type":"promise_or_oath","importance":9,"summary":"Aria 在潮汐女王面前立下鹽之誓，承諾幫 Leon 找回被盜的傳家羅盤。","cause":"Leon 在房間中央哭著請求幫助。","result":"找回羅盤成為隊伍的核心目標。","characters":["Aria","Leon","潮汐女王"],"locations":["Harbor Inn"],"DateTime":"2024-05-01T20:30:00Z","scene_time":"","items":["傳家羅盤"],"concepts":["鹽之誓"],"sub_tags":{"潮汐女王":["title"]},"keywords":["傳家羅盤","尋找羅盤","承諾","哭泣","請求","失竊","核心目標","隊伍任務","鹽之誓","親情"],"open_threads":["查明羅盤落在誰手裡"],"should_persist":true}]
 
 `;
 
 const _EXTRACTION_EXAMPLES_TINY_SEGMENTER =
 `One event (Japanese excerpt):
-[{"event_type":"promise_or_oath","importance":9,"summary":"Aria は塩の誓いを立て、Leon の盗まれた家宝の羅針盤を取り戻すと約束した。","cause":"Leon が部屋の中央で泣きながら助けを求めた。","result":"羅針盤の奪還がパーティーの中心目標となった。","characters":["Aria","Leon"],"locations":["Harbor Inn"],"factions":[],"DateTime":"2024-05-01T20:30:00Z","scene_time":"","items":["家宝の羅針盤"],"concepts":["塩の誓い"],"keywords":["家宝の羅針盤","羅針盤の捜索","約束","泣く","懇願","盗難","中心目標","パーティーの任務","塩の誓い","家族の絆"],"open_threads":["羅針盤を持ち去った者を突き止める"],"should_persist":true}]
+[{"event_type":"promise_or_oath","importance":9,"summary":"Aria は潮の女王の前で塩の誓いを立て、Leon の盗まれた家宝の羅針盤を取り戻すと約束した。","cause":"Leon が部屋の中央で泣きながら助けを求めた。","result":"羅針盤の奪還がパーティーの中心目標となった。","characters":["Aria","Leon","潮の女王"],"locations":["Harbor Inn"],"DateTime":"2024-05-01T20:30:00Z","scene_time":"","items":["家宝の羅針盤"],"concepts":["塩の誓い"],"sub_tags":{"潮の女王":["title"]},"keywords":["家宝の羅針盤","羅針盤の捜索","約束","泣く","懇願","盗難","中心目標","パーティーの任務","塩の誓い","家族の絆"],"open_threads":["羅針盤を持ち去った者を突き止める"],"should_persist":true}]
 
 `;
 
 const _EXTRACTION_EXAMPLES_KOREAN =
 `One event (Korean excerpt):
-[{"event_type":"promise_or_oath","importance":9,"summary":"Aria는 소금의 맹세를 세우고 Leon의 도둑맞은 가보 나침반을 되찾아 주기로 약속했다.","cause":"Leon이 방 한가운데서 울며 도움을 청했다.","result":"나침반을 되찾는 것이 파티의 핵심 목표가 되었다.","characters":["Aria","Leon"],"locations":["Harbor Inn"],"factions":[],"DateTime":"2024-05-01T20:30:00Z","scene_time":"","items":["가보 나침반"],"concepts":["소금의 맹세"],"keywords":["가보 나침반","나침반 찾기","약속","울음","간청","도난","핵심 목표","파티 임무","소금의 맹세","가족의 정"],"open_threads":["나침반을 가져간 자 확인"],"should_persist":true}]
+[{"event_type":"promise_or_oath","importance":9,"summary":"Aria는 조수의 여왕 앞에서 소금의 맹세를 세우고 Leon의 도둑맞은 가보 나침반을 되찾아 주기로 약속했다.","cause":"Leon이 방 한가운데서 울며 도움을 청했다.","result":"나침반을 되찾는 것이 파티의 핵심 목표가 되었다.","characters":["Aria","Leon","조수의 여왕"],"locations":["Harbor Inn"],"DateTime":"2024-05-01T20:30:00Z","scene_time":"","items":["가보 나침반"],"concepts":["소금의 맹세"],"sub_tags":{"조수의 여왕":["title"]},"keywords":["가보 나침반","나침반 찾기","약속","울음","간청","도난","핵심 목표","파티 임무","소금의 맹세","가족의 정"],"open_threads":["나침반을 가져간 자 확인"],"should_persist":true}]
 
 `;
 
@@ -775,7 +771,7 @@ const _EXTRACTION_EXAMPLES_KOREAN =
 // write its own output in whatever language the excerpt uses.
 const _EXTRACTION_EXAMPLES_OTHERS =
 `One event (its shape only — write yours in the excerpt's language):
-[{"event_type":"relationship_change","importance":7,"summary":"Aria takes the blame for Leon's mistake in front of the commander, shielding him from punishment at personal cost. Leon is visibly shaken by her sacrifice and swears a Salt Oath to repay her.","cause":"Leon froze during the mission briefing and Aria covered for him without hesitation.","result":"Leon feels indebted to Aria; their dynamic shifts from rivalry to fragile trust.","characters":["Aria","Leon","Commander Voss"],"locations":[],"factions":["Iron Company"],"DateTime":null,"scene_time":"","items":[],"concepts":["Salt Oath"],"keywords":["blame","shield","punishment","mistake","sacrifice","debt","trust","rivalry","Salt Oath","repay","commander","mission briefing","froze","covered"],"open_threads":["Will Leon repay Aria?","How will Commander Voss react if he finds out?"],"should_persist":true}]
+[{"event_type":"relationship_change","importance":7,"summary":"Aria takes the blame for Leon's mistake in front of the commander and the visiting Tide Queen, shielding him from punishment at personal cost. Leon is visibly shaken by her sacrifice and swears a Salt Oath to repay her.","cause":"Leon froze during the mission briefing and Aria covered for him without hesitation.","result":"Leon feels indebted to Aria; their dynamic shifts from rivalry to fragile trust.","characters":["Aria","Leon","Commander Voss","the Tide Queen"],"locations":[],"DateTime":null,"scene_time":"","items":[],"concepts":["Salt Oath","the Iron Company"],"sub_tags":{"the Tide Queen":["title"]},"keywords":["blame","shield","punishment","mistake","sacrifice","debt","trust","rivalry","Salt Oath","repay","commander","mission briefing","froze","covered"],"open_threads":["Will Leon repay Aria?","How will Commander Voss react if he finds out?"],"should_persist":true}]
 
 `;
 

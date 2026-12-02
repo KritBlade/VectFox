@@ -113,7 +113,7 @@ if (major !== 1) {
 }
 ```
 
-EventBase's events have a version of their own, `schemaVersion`, which every `listEvents` answer carries, like `'1.3'`. It follows the exact same rule, so you compare its major only too. A new field on an event is a new minor version, and nothing you read changes.
+EventBase's events have a version of their own, `schemaVersion`, which every `listEvents` answer carries, like `'1.4'`. It follows the exact same rule, so you compare its major only too. A new field on an event is a new minor version, and nothing you read changes.
 
 `schemaVersion` and `apiVersion` are 2 separate numbers, and each one rises for its own changes. So if you read events, check both majors.
 
@@ -317,7 +317,7 @@ That's the whole loop for one collection: drop what was emptied or removed, keep
 
 | Field | What it is |
 |---|---|
-| `schemaVersion` | The version of EventBase's events, like `'1.3'`. See Versions above |
+| `schemaVersion` | The version of EventBase's events, like `'1.4'`. See Versions above |
 | `collectionId` | The collection this answer read |
 | `events` | The events stored or edited since `after`, oldest change first. With no `after`, every event the collection holds |
 | `removedEventIds` | The `eventId` of each event removed since `after` |

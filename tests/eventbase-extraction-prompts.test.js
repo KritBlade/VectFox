@@ -5,11 +5,15 @@
  * Guards that:
  *   - each language's example is valid JSON: one event with every field the schema asks for,
  *   - its cast is made up and written in English, whatever language the example is in,
- *   - characters lists people by the names the story gives them, an unnamed one going in summary, and the
- *     player by the name their messages are sent under,
- *   - locations and factions list only named places and groups, a room going under its place,
- *   - concepts lists the named things of the world, a theme going in keywords, and the example names one,
- *   - the BAD list of concepts names a character in English too.
+ *   - characters lists people by the names the story gives them, a title going with its named person, a person known
+ *     only by a title listed by it and marked "title" in sub_tags, an unnamed one going in summary, and the player by
+ *     the name their messages are sent under,
+ *   - locations lists only the named places where the event happens, each one place by its own name, a room going
+ *     under its place, a nation as a place, and a place only talked about going in keywords; there is no factions field,
+ *   - concepts lists the other named things of the world, never a person, title, place, nation or thing you can hold,
+ *     a theme going in keywords, and the example names one,
+ *   - sub_tags marks a name from characters, and the example marks its title-only person,
+ *   - the BAD list of concepts sends a character name in English and a title to characters.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -19,14 +23,16 @@ import { getEventBaseExtractionPrompt } from '../src/features/eventbase/prompts-
 const STORY_LANGUAGE_MODES = ['intl', 'jieba', 'jieba_tw', 'tiny_segmenter', 'korean', 'others'];
 const MODES_LISTING_A_BAD_NAME = ['jieba', 'jieba_tw', 'tiny_segmenter', 'korean'];
 const SCHEMA_FIELDS = [
-    'DateTime', 'cause', 'characters', 'concepts', 'event_type', 'factions', 'importance', 'items',
-    'keywords', 'locations', 'open_threads', 'result', 'scene_time', 'should_persist', 'summary',
+    'DateTime', 'cause', 'characters', 'concepts', 'event_type', 'importance', 'items', 'keywords',
+    'locations', 'open_threads', 'result', 'scene_time', 'should_persist', 'sub_tags', 'summary',
 ];
 
 const exampleEventsOf = (prompt) => {
     const exampleLine = prompt.split(/\r?\n/).find(line => line.startsWith('[{"event_type"'));
     return JSON.parse(exampleLine);
 };
+
+const ruleOf = (prompt, field) => prompt.split(/\r?\n/).find(line => line.startsWith(`- ${field}:`));
 
 describe.each(STORY_LANGUAGE_MODES)('extraction prompt in %s', (mode) => {
     const prompt = getEventBaseExtractionPrompt(mode);
@@ -44,38 +50,56 @@ describe.each(STORY_LANGUAGE_MODES)('extraction prompt in %s', (mode) => {
         expect(event.summary).toContain('Leon');
     });
 
-    it('lists people by the names the story gives them, an unnamed one in summary, and the player by the name their messages are sent under', () => {
-        const rule = prompt.split(/\r?\n/).find(line => line.startsWith('- characters:'));
+    it('lists people by the names the story gives them, a title with its person, an unnamed one in summary, and the player by the name their messages are sent under', () => {
+        const rule = ruleOf(prompt, 'characters');
         expect(rule).toContain('each by a name the story gives them');
+        expect(rule).toContain('A title of rank belongs to its person');
+        expect(rule).toContain('list that title, and sub_tags marks it "title"');
         expect(rule).toContain('is not listed: say who they are in summary');
         expect(rule).toContain('by the name their messages are sent under');
     });
 
-    it('lists only named places, a room under its place, and only named groups, a country as a place', () => {
-        const lines = prompt.split(/\r?\n/);
-        const locationRule = lines.find(line => line.startsWith('- locations:'));
-        const factionRule = lines.find(line => line.startsWith('- factions:'));
-        expect(locationRule).toContain('A room or a spot inside a named place is that place');
-        expect(locationRule).toContain('is not listed: say where in summary');
-        expect(factionRule).toContain('is not listed: say who they are in summary');
-        expect(factionRule).toContain('A kingdom or a country is a location, not a faction');
+    it('lists the named places where the event happens, one place each, a nation as a place, and a place only talked about in keywords', () => {
+        const rule = ruleOf(prompt, 'locations');
+        expect(rule).toContain('Each location is one place, by the one name you would find it under on a map');
+        expect(rule).toContain('take only its most specific named place');
+        expect(rule).toContain('A room or a spot inside a named place is that place');
+        expect(rule).toContain('is not listed: say where in summary');
+        expect(rule).toContain('A nation (a kingdom, an empire, a republic) is a place like any other');
+        expect(rule).toContain('A place the event only talks about, a nation included, is not where it happens: it goes in keywords');
+        expect(ruleOf(prompt, 'factions')).toBeUndefined();
         const [event] = exampleEventsOf(prompt);
         expect(event.locations.every(place => place === 'Harbor Inn')).toBe(true);
     });
 
-    it('lists the named things of the world as concepts, a theme going in keywords, and its example names one', () => {
-        const rule = prompt.split(/\r?\n/).find(line => line.startsWith('- concepts:'));
-        expect(rule).toContain('The named things of the story\'s world');
+    it('lists the other named things of the world as concepts, a theme going in keywords, and its example names one', () => {
+        const rule = ruleOf(prompt, 'concepts');
+        expect(rule).toContain('are never concepts, even when the event only talks about them');
+        expect(rule).toContain('Every other thing the story\'s world gives a name is a concept');
         expect(rule).toContain('is not a concept: it goes in keywords');
         const [event] = exampleEventsOf(prompt);
-        expect(event.concepts).toHaveLength(1);
+        expect(event.concepts.length).toBeGreaterThan(0);
         expect(event.keywords).toContain(event.concepts[0]);
         expect(event.summary).toContain(event.concepts[0].replace(/^the /, ''));
+    });
+
+    it('marks a person known only by a title, and its example marks its title-only person', () => {
+        expect(ruleOf(prompt, 'sub_tags')).toContain('keyed by a name from characters');
+        expect(ruleOf(prompt, 'sub_tags')).toContain('"title" for a person known only by a title of rank');
+        const [event] = exampleEventsOf(prompt);
+        const marked = Object.entries(event.sub_tags);
+        expect(marked).toHaveLength(1);
+        const [[title, marks]] = marked;
+        expect(marks).toEqual(['title']);
+        expect(event.characters).toContain(title);
+        expect(['Aria', 'Leon']).not.toContain(title);
+        expect(event.summary).toContain(title.replace(/^the /, ''));
     });
 });
 
 describe.each(MODES_LISTING_A_BAD_NAME)('extraction prompt in %s', (mode) => {
-    it('shows a character name as a bad concept in English', () => {
-        expect(getEventBaseExtractionPrompt(mode)).toMatch(/[「"]Aria[」"] ?\(/);
+    it('sends a character name in English and a title to characters, not concepts', () => {
+        const lines = getEventBaseExtractionPrompt(mode).split(/\r?\n/);
+        expect(lines.some(line => /[「"]Aria[」"]/.test(line) && line.includes('→ characters'))).toBe(true);
     });
 });

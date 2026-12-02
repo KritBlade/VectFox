@@ -3,7 +3,7 @@
  *
  * StoryArc's Entity tab, on the page's real code and markup: a search word shows its first page, and clearing the word
  * shows again the page the list was on when it was typed, whatever pages the search went through. A word of spaces
- * searches nothing and moves no page. Switching the kind lists other names, so it starts them on their first page.
+ * searches nothing and moves no page.
  */
 /* global document -- this file runs under the jsdom environment */
 
@@ -14,7 +14,7 @@ const host = vi.hoisted(() => ({
     // 50 people, one event each: 3 pages of 20 rows.
     events: Array.from({ length: 50 }, (_, index) => {
         const name = `Person ${String(index + 1).padStart(2, '0')}`;
-        return { _hash: index + 1, event_id: `e${index + 1}`, text: `${name} walks to the Harbor Library.`, characters: [name], locations: ['Harbor Library'], factions: [] };
+        return { _hash: index + 1, event_id: `e${index + 1}`, text: `${name} walks to the Harbor Library.`, characters: [name], locations: ['Harbor Library'] };
     }),
 }));
 
@@ -39,12 +39,6 @@ function typeSearch(word) {
     const search = document.getElementById('VectFox_story_arc_entity_search');
     search.value = word;
     search.dispatchEvent(new Event('input'));
-}
-
-function chooseKind(kind) {
-    const select = document.getElementById('VectFox_story_arc_entity_kind');
-    select.value = kind;
-    select.dispatchEvent(new Event('change'));
 }
 
 const pressNextPage = () => document.querySelector('[data-entity-action="page-next"]').click();
@@ -94,14 +88,5 @@ describe('StoryArc Entity tab, the page a search leaves', () => {
     it('moves no page for a word of spaces', () => {
         typeSearch('   ');
         expect(rowNames()).toEqual(thirdPageRows);
-    });
-
-    it('goes to the first page once the word is cleared after the kind was switched', () => {
-        typeSearch('Person');
-        chooseKind('places');
-        chooseKind('people');
-
-        typeSearch('');
-        expect(rowNames()).toEqual(firstPageRows);
     });
 });

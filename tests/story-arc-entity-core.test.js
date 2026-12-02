@@ -6,7 +6,9 @@
  *   - a short name inside a different person's name is left alone, while a full name holding it as a part and a one-off spelling are rewritten,
  *   - the search asks for the other names of anyone the question names, except the rare ones,
  *   - the entity list counts a merged entity once and never loses one that no tag names,
- *   - the events an entity's row counts are the ones its count counted, for every row,
+ *   - a person known only by a title is not one of the people in an event that marks the name "title" (sub_tags),
+ *     and a title merged into a name still counts for it,
+ *   - the events an entity's row counts are the ones its count counted, for every row of every kind,
  *   - merging carries a source's own other names, and splitting undoes it,
  *   - a name's spellings that differ only in case are one name, in the list, the hidden names, a merge and the search,
  *   - a Chinese, Japanese, Thai, Lao, Khmer or Burmese name counts only where it stands as a word, so a merged 家 never rewrites or counts 家族,
@@ -20,6 +22,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+    ENTITY_KINDS,
     buildEntityNameWriter,
     entityNamesInMessage,
     entityNamesLeftAlone,
@@ -230,7 +233,6 @@ describe('listEntities', () => {
             { name: 'Rose', otherNames: [], eventCount: 2 },
             { name: 'Tom', otherNames: [], eventCount: 2 },
         ]);
-        expect(listEntities(events, {}, 'places')).toEqual([{ name: 'Bay', otherNames: [], eventCount: 1 }]);
     });
 
     it('shows a merged entity once, counting each event naming it once', () => {
@@ -251,11 +253,6 @@ describe('listEntities', () => {
 
     it('keeps a merged entity no tag names, so it can be split again', () => {
         expect(listEntities(events, { Harbour: ['Port'] }, 'people')[3]).toEqual({ name: 'Harbour', otherNames: ['Port'], eventCount: 0 });
-    });
-
-    it('shows a merged entity under the kind that tags its other name', () => {
-        expect(listEntities(events, { Harbour: ['Bay'] }, 'places')).toEqual([{ name: 'Harbour', otherNames: ['Bay'], eventCount: 0 }]);
-        expect(listEntities(events, { Harbour: ['Bay'] }, 'people').map(row => row.name)).not.toContain('Harbour');
     });
 
     const casedEvents = [
@@ -281,6 +278,29 @@ describe('listEntities', () => {
     });
 });
 
+describe('listEntities, a person known only by a title', () => {
+    const events = [
+        { text: 'Aria bows to the Tide Queen.', characters: ['Aria', 'the Tide Queen'], sub_tags: { 'the Tide Queen': ['title'] } },
+        { text: 'The Tide Queen sails at dawn.', characters: ['the Tide Queen'], sub_tags: { 'the Tide Queen': ['title'] } },
+        { text: 'Lady Mira writes to Aria.', characters: ['Lady Mira', 'Aria'] },
+        { text: 'Lady Mira waits.', characters: ['Lady Mira'], sub_tags: { 'Lady Mira': ['title'] } },
+    ];
+
+    it('leaves a name out of the people in each event that marks it "title"', () => {
+        expect(listEntities(events, {}, 'people')).toEqual([
+            { name: 'Aria', otherNames: [], eventCount: 2 },
+            { name: 'Lady Mira', otherNames: [], eventCount: 1 },
+        ]);
+        expect(eventsNamingEntity(events, {}, 'Lady Mira')).toEqual([events[2]]);
+        expect(eventsNamingEntity(events, {}, 'the Tide Queen')).toEqual([]);
+    });
+
+    it('still counts a title merged into a name, in every event naming either', () => {
+        expect(listEntities(events, { Maris: ['the Tide Queen'] }, 'people'))
+            .toContainEqual({ name: 'Maris', otherNames: ['the Tide Queen'], eventCount: 2 });
+    });
+});
+
 describe('eventsNamingEntity', () => {
     const events = [
         { text: 'Rose', characters: ['Rose', 'Tom'], locations: ['Bay'] },
@@ -290,11 +310,12 @@ describe('eventsNamingEntity', () => {
         { text: 'Rose', characters: ['ROSE', 'rose'] },
         { text: '他回到家了', characters: ['家'] },
         { text: '家族 的 事', characters: ['Tom'] },
+        { text: 'Mira bows to the Tide Queen', characters: ['Mira', 'the Tide Queen'], sub_tags: { 'the Tide Queen': ['title'] } },
     ];
-    const mergeSets = [{}, { Rose: ['Rosa'] }, { rose: ['Rosie'] }, { Tom: ['ROSE'] }, { 雪: ['家'] }, { Harbour: ['Bay'] }];
+    const mergeSets = [{}, { Rose: ['Rosa'] }, { rose: ['Rosie'] }, { Tom: ['ROSE'] }, { 雪: ['家'] }, { Harbour: ['Bay'] }, { Maris: ['the Tide Queen'] }];
 
     it.each(mergeSets)('gives every row of listEntities the events its count counts (merges %j)', (merges) => {
-        for (const kind of ['people', 'places']) {
+        for (const kind of Object.keys(ENTITY_KINDS)) {
             for (const row of listEntities(events, merges, kind)) {
                 expect(eventsNamingEntity(events, merges, row.name, kind), `${kind} ${row.name}`).toHaveLength(row.eventCount);
             }
@@ -311,7 +332,7 @@ describe('eventsNamingEntity', () => {
     it("reads any other name by its kind's tag, in any case and once per event", () => {
         expect(eventsNamingEntity(events, {}, 'rose')).toEqual([events[0], events[2], events[4]]);
         expect(eventsNamingEntity(events, {}, 'Tom')).toEqual([events[0], events[3], events[6]]);
-        expect(eventsNamingEntity(events, {}, 'Bay', 'places')).toEqual([events[0]]);
+        expect(eventsNamingEntity(events, {}, 'the Tide Queen')).toEqual([]);
         expect(eventsNamingEntity(events, {}, 'Nobody')).toEqual([]);
     });
 });

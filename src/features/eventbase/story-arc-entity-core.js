@@ -2,7 +2,7 @@
  * ============================================================================
  * STORY ARC ENTITIES
  * ============================================================================
- * A person, place or faction can go by several names in a chat's stored events.
+ * An entity, such as a person, can go by several names in a chat's stored events.
  * An entity merge records which names are one entity and which name is kept, as
  * { kept name: [other names] }. It applies when StoryArc reads: stored events and
  * their vectors never change, so a merge costs nothing and can be split again.
@@ -17,12 +17,19 @@
  * ============================================================================
  */
 
-/** Which stored tag lists each kind of entity. */
-const ENTITY_TAG_BY_KIND = Object.freeze({ people: 'characters', factions: 'factions', places: 'locations' });
+/**
+ * The kinds of entity StoryArc lists, each read from one stored tag, with the name and icon the Entity tab shows it by;
+ * the tab offers a choice of kind only when there is more than one. A name its event marks in `sub_tags` with one of
+ * the kind's left-out marks (SUB_TAG_MARKS) does not count for that event: a person known only by a title of rank is
+ * not listed among the people. Entity-Lore reads the people.
+ */
+export const ENTITY_KINDS = Object.freeze({
+    people: Object.freeze({ tag: 'characters', leftOutMarks: Object.freeze(['title']), name: 'People', icon: 'fa-user' }),
+});
 const KIND_OF_UNTAGGED_ENTITY = 'people';
 
 /** The event fields that can hold a name, which a reader or an LLM sees. */
-const NAME_FIELDS = ['text', 'summary', 'cause', 'result', 'characters', 'locations', 'factions', 'items', 'concepts', 'keywords', 'open_threads'];
+const NAME_FIELDS = ['text', 'summary', 'cause', 'result', 'characters', 'locations', 'items', 'concepts', 'keywords', 'open_threads'];
 
 /**
  * A name holding less than this share of its entity's events stays out of the
@@ -136,10 +143,24 @@ function keptNameByName(merges) {
     return new Map([...Object.keys(merges).map(kept => [kept.toLowerCase(), kept]), ...keptNameByOtherName(merges)]);
 }
 
-/** The names an event's tag of one kind lists, trimmed, each written as its kept name: how an unmerged name is counted. */
+/** The marks an event's `sub_tags` put on a name as its tag writes it: none for a name it does not mark. */
+function marksOf(event, name) {
+    const subTags = event.sub_tags;
+    const marks = subTags && typeof subTags === 'object' && Object.hasOwn(subTags, name) ? subTags[name] : null;
+    return Array.isArray(marks) ? marks : [];
+}
+
+/**
+ * The names an event's tag of one kind lists, trimmed, each written as its kept name: how an unmerged name is counted.
+ * A name the event marks with one of the kind's left-out marks is not among them.
+ */
 function taggedKeptNames(event, kind, keptNameOf) {
-    const tags = Array.isArray(event[ENTITY_TAG_BY_KIND[kind]]) ? event[ENTITY_TAG_BY_KIND[kind]] : [];
-    return tags.map(tag => String(tag).trim()).filter(Boolean).map(keptNameOf);
+    const { tag, leftOutMarks } = ENTITY_KINDS[kind];
+    const tags = Array.isArray(event[tag]) ? event[tag] : [];
+    return tags
+        .map(each => String(each).trim())
+        .filter(name => name && !marksOf(event, name).some(mark => leftOutMarks.includes(mark)))
+        .map(keptNameOf);
 }
 
 /** The events whose text holds one of the names as a word: how a merged entity is counted. */
@@ -266,7 +287,7 @@ export function entityNamesInMessage(message, merges) {
  *
  * @param {object[]} storedEvents
  * @param {Record<string, string[]>} merges
- * @param {string} kind - people, factions or places
+ * @param {string} kind - A kind of ENTITY_KINDS
  * @returns {{name: string, otherNames: string[], eventCount: number}[]}
  */
 export function listEntities(storedEvents, merges, kind) {
@@ -291,7 +312,7 @@ export function listEntities(storedEvents, merges, kind) {
     };
     const tallyByLowerCaseName = tallyOfKind(kind);
     if (kind === KIND_OF_UNTAGGED_ENTITY) {
-        const tagged = new Set(Object.keys(ENTITY_TAG_BY_KIND).flatMap(eachKind => [...tallyOfKind(eachKind).keys()]));
+        const tagged = new Set(Object.keys(ENTITY_KINDS).flatMap(eachKind => [...tallyOfKind(eachKind).keys()]));
         for (const kept of Object.keys(merges)) {
             if (!tagged.has(kept.toLowerCase())) tallyByLowerCaseName.set(kept.toLowerCase(), { eventCount: 0, eventCountBySpelling: new Map([[kept, 0]]) });
         }
@@ -317,7 +338,7 @@ export function listEntities(storedEvents, merges, kind) {
  * @param {object[]} storedEvents
  * @param {Record<string, string[]>} merges
  * @param {string} name - A row's name, or another name of its entity
- * @param {string} [kind] - people, factions or places
+ * @param {string} [kind] - A kind of ENTITY_KINDS
  * @returns {object[]}
  */
 export function eventsNamingEntity(storedEvents, merges, name, kind = KIND_OF_UNTAGGED_ENTITY) {

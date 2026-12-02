@@ -84,9 +84,9 @@ cause:          Wren needed better armor before the trip to the old mill
 result:         Wren now wears the leather chestpiece, and 80 gold left the party's purse
 characters:     [Wren, Mira]
 locations:      [Vell]
-factions:       []
 items:          [leather chestpiece, 80 gold]
 concepts:       []
+sub_tags:       {}
 keywords:       [armor, leather, chestpiece, gold, shopping]
 open_threads:   [the trip to the old mill]
 should_persist: false
