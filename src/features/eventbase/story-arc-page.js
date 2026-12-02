@@ -45,6 +45,7 @@ const page = {
     entityKind: 'people',
     entityWord: '',
     entityPageIndex: 0,
+    entityPageIndexBeforeSearch: 0, // the page the list was on when a search word was typed, shown again once it is cleared
     mergingName: null,
     splittingName: null,
 };
@@ -138,6 +139,7 @@ async function runEntityAction(action, name) {
     } else if (action === 'toggle-hidden') {
         page.isShowingHidden = !page.isShowingHidden;
         page.entityPageIndex = 0;
+        page.entityPageIndexBeforeSearch = 0;
         page.mergingName = null;
         page.splittingName = null;
     } else if (action === 'page-previous') {
@@ -349,11 +351,17 @@ export function wireStoryArcPage(settings) {
     elementOf(STORY_ARC_ELEMENT_ID.entityKind).addEventListener('change', (event) => {
         page.entityKind = event.target.value;
         page.entityPageIndex = 0;
+        page.entityPageIndexBeforeSearch = 0;
         paintEntityTab();
     });
+    // A search shows its first page, and clearing its word shows again the page the list was on when it was typed.
     elementOf(STORY_ARC_ELEMENT_ID.entitySearch).addEventListener('input', (event) => {
+        const wasSearching = Boolean(page.entityWord.trim());
         page.entityWord = event.target.value;
-        page.entityPageIndex = 0;
+        const isSearching = Boolean(page.entityWord.trim());
+        if (isSearching && !wasSearching) page.entityPageIndexBeforeSearch = page.entityPageIndex;
+        if (isSearching) page.entityPageIndex = 0;
+        else if (wasSearching) page.entityPageIndex = page.entityPageIndexBeforeSearch;
         paintEntityTab();
     });
 }
