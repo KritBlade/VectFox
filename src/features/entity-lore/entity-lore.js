@@ -85,6 +85,7 @@ import {
     namesMatchedTo, npcBookName, readEntityLoreRecord, recordOfName, runNowQuestion, runOutcomeText, sliceEventLines,
     splitQuestion, withBookName, withBookStartedOver, withCharacterLocked, withMergedEntry, withMissingEntriesDeleted, withNameAllowedAgain,
     withNameCheckAnswer, withNameInLorebook, withNameMatchedToEntry, withOneEventTime, withSplitName, withWrittenEntry, writeAtEventsOf,
+    writtenEntryUids,
 } from './entity-lore-core.js';
 import {
     NAME_CHECK_ANSWER, entryMessages, nameCheckMessages, notesMessages, readEntryAnswer, readNameCheck, readNotesAnswer,
@@ -978,18 +979,34 @@ async function bookEntryOf(job, uid) {
 
 /**
  * Save a new entry (§4.6): the chat's book made and added to the chat when it has none, or added again when the user
- * unlinked it, which only the run's own chat may be; the entry; it joins the selection in use there; the record.
- * While another chat is open a book that must be made or added waits, and the entry stays due.
+ * unlinked it, which only the run's own chat may be; the entry; it joins the selection in use there
+ * (selectWrittenEntry); the record. While another chat is open a book that must be made or added waits, and the entry
+ * stays due.
  */
 async function saveNewEntry(job, pick, otherNames, { content, lastReadEventSortKey }) {
     const bookName = await chatBook(job);
     if (!bookName) return;
     const uid = await createLorebookEntry(bookName, { comment: pick.name, keys: entryKeysOf({ name: pick.name, otherNames }), content });
-    const selection = selectionInUse(bookName, { chatId: job.run.chatId }) ?? lockedToChat(bookName, job.run.chatId);
-    setLoreBookSelection(bookName, selection.id, [...selectedUidsOf(selection), uid]);
+    selectWrittenEntry(job, uid);
     job.record = withWrittenEntry(job.record, pick.name, { uid, writtenAtEvents: pick.eventCount, lastReadEventSortKey, content });
     saveRecord(job);
     job.outcome.written += 1;
+}
+
+/**
+ * Put an entry Entity-Lore writes, new, caught up or rewritten, in the selection of its book in use in the run's chat,
+ * so LoreBase decides it there, an entry the user had turned off included. A book with no selection in use there, as one
+ * the user removed from LoreBase, gets its first selection locked to the chat, holding every entry the record says
+ * Entity-Lore wrote as well, so the book comes back whole.
+ */
+function selectWrittenEntry(job, uid) {
+    const { bookName } = job.record;
+    const { chatId } = job.run;
+    const inUse = selectionInUse(bookName, { chatId });
+    const selection = inUse ?? lockedToChat(bookName, chatId);
+    const selected = selectedUidsOf(selection);
+    const joining = [...(inUse ? [] : writtenEntryUids(job.record)), String(uid)].filter(each => !selected.includes(each));
+    if (joining.length) setLoreBookSelection(bookName, selection.id, [...selected, ...new Set(joining)]);
 }
 
 /** The book's first selection, locked to the run's chat: a book whose LoreBase record the user removed has none in use there. */
@@ -1015,10 +1032,11 @@ async function chatBook(job) {
 }
 
 /**
- * Save an entry caught up or rewritten (§5.3) through LoreBase's entry save, which writes its vectors, its keys its
- * names and those it had. An entry the user deleted meanwhile is left gone, and one they edited is left as it is,
- * unless they asked to catch it up or rewrite it anyway (`isEditAccepted`); one LoreBase cannot save while it writes
- * stays due.
+ * Save an entry caught up or rewritten (§5.3): the book added to the chat again when the user unlinked it, which only the
+ * run's own chat may be; the entry in the selection in use there (selectWrittenEntry); then LoreBase's entry save, which
+ * writes its vectors, its keys its names and those it had. An entry the user deleted meanwhile is left gone, and one
+ * they edited is left as it is, unless they asked to catch it up or rewrite it anyway (`isEditAccepted`); one LoreBase
+ * cannot save while it writes stays due.
  */
 async function saveUpdatedEntry(job, pick, otherNames, { content, lastReadEventSortKey }) {
     const entry = await bookEntryOf(job, pick.uid);
@@ -1029,6 +1047,8 @@ async function saveUpdatedEntry(job, pick, otherNames, { content, lastReadEventS
         log.lifecycle(`${LOG} ${pick.name}: LoreBase is writing, so its ${isCatchUp ? 'catch-up' : 'rewrite'} waits for the next run`);
         return;
     }
+    await chatBook(job);
+    selectWrittenEntry(job, pick.uid);
     const keys = entryKeysOf({ name: pick.name, otherNames }, entry.key ?? []);
     const { failure } = await saveEntryWithVectors(job.record.bookName, pick.uid, { comment: entry.comment, content, keys }, job.settings);
     if (failure) log.warn(`${LOG} ${pick.name}: its vectors could not be written; LoreBase writes them with the book's next keys and vectors:`, failure.detail);

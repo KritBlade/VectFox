@@ -10,7 +10,8 @@
  *     that is another candidate's keys that candidate's entry and adds its events to it,
  *   - the first entry makes the chat's book and adds it to the chat, the entry joins the selection in use there, the
  *     record keeps its uid, count, the newest event it read and its hash, and LoreBase then writes that book's keys and
- *     vectors alone,
+ *     vectors alone; an entry caught up joins it too, where the user had turned it off, and a book removed from
+ *     LoreBase gets a selection again, locked to the chat, holding every entry Entity-Lore wrote,
  *   - after an EventBase run at most 5 entries are written, most events first; Run now writes, catches up and rewrites
  *     every one once the user says yes to how many, its yes saying which,
  *   - an entry due to catch up is written from the entry as it stands and the events after the newest one it read,
@@ -179,7 +180,7 @@ const { notifyInvalidModel } = await import('../src/shared/model-config-notifier
 const { log } = await import('../src/sillytavern/log.js');
 const { readChatStoryEvents } = await import('../src/features/eventbase/index.js');
 const { selectedUidsOf } = await import('../src/features/lorebase/lorebase-selections-core.js');
-const { addLoreBookToChat, regenerateKeysOfEntries, saveEntryWithVectors, setNamesInLoreBaseKeys, writeMissing } = await import('../src/features/lorebase/index.js');
+const { addLoreBookToChat, regenerateKeysOfEntries, saveEntryWithVectors, setLoreSelectionLock, setNamesInLoreBaseKeys, writeMissing } = await import('../src/features/lorebase/index.js');
 const {
     allowEntityLoreAgain, catchUpEntityLoreEntryNow, isEntityLoreWriting, lastEntityLoreRun, lockEntityLoreCharacter, onEntityLoreChange, onEntityLoreRunEnded,
     onEntityNameSplit, onEntityNamesMerged, onEventBaseRunEnded, readEntityLoreCharacters, runEntityLoreNow, writeEntityLoreEntryNow,
@@ -343,6 +344,37 @@ describe('a run (§4.2 to §4.6)', () => {
         expect(regenerateKeysOfEntries).toHaveBeenCalledWith(BOOK, [expect.objectContaining({ uid: 3 })], host.settings);
         expect(progressTracker.updateCurrentItem).toHaveBeenCalledWith('Catching up Tamsin, 1 of 1');
         expect(progressTracker.complete).toHaveBeenCalledWith(true, '0 entries written, 1 caught up');
+    });
+
+    it('puts an entry it catches up back in the selection in use, where the user had turned it off', async () => {
+        host.events = eventsNaming('Tamsin', 40);
+        writtenTamsin(host.events[9].timeline_sort_key);
+        host.selections[BOOK] = { id: 'selection-1', selectedEntries: [] };
+        await runAfterEventBase();
+
+        expect(saveEntryWithVectors).toHaveBeenCalledWith(BOOK, '3', expect.anything(), host.settings);
+        expect(selectedUidsOf(host.selections[BOOK])).toEqual(['3']);
+    });
+
+    it('gives a book removed from LoreBase a selection again, locked to the chat, holding every entry it wrote as well as the new one', async () => {
+        host.events = [...eventsNaming('Tamsin', 10), ...eventsNaming('Ash', 10), ...eventsNaming('Hollis', 12)];
+        host.worldNames.push(BOOK);
+        host.chatBooks.push(BOOK);
+        host.books[BOOK] = { entries: {
+            3: { uid: 3, comment: 'Tamsin', key: ['Tamsin'], content: 'Tamsin trades salt.' },
+            4: { uid: 4, comment: 'Ash', key: ['Ash'], content: 'Ash mends nets.' },
+        } };
+        host.collectionMeta[REGISTRY_KEY] = { entityLore: { bookName: BOOK, entries: {
+            Tamsin: { state: 'written', uid: '3', writtenAtEvents: 10, lastReadEventSortKey: host.events[9].timeline_sort_key, contentHash: entryContentHash('Tamsin trades salt.') },
+            Ash: { state: 'written', uid: '4', writtenAtEvents: 10, lastReadEventSortKey: host.events[19].timeline_sort_key, contentHash: entryContentHash('Ash mends nets.') },
+        } } };
+        // No selection: the user removed the book from LoreBase.
+        await runAfterEventBase();
+
+        expect(createLorebookEntry).toHaveBeenCalledTimes(1);
+        expect(createLorebookEntry).toHaveBeenCalledWith(BOOK, expect.objectContaining({ comment: 'Hollis' }));
+        expect(setLoreSelectionLock).toHaveBeenCalledWith(BOOK, 'selection-1', { chatId: CHAT_ID }, true);
+        expect(selectedUidsOf(host.selections[BOOK])).toEqual(['3', '4', '0']);
     });
 
     it('catches up an entry whose record holds no newest event from every event naming the character, once, then from its newest one on', async () => {

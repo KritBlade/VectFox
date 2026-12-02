@@ -12,7 +12,9 @@ It's like a game master's notes on every NPC the players ever met. Nobody rememb
 
 The entries go in a book of their own, `VectFox NPCs - <your chat's name>`, and that book is added to this chat only. Another chat with the same character card never loads it. That's on purpose. 2 stories with the same card can each have their own Mira.
 
-LoreBase writes each entry's keys and vectors and turns the entry on for this chat, the same as for any book you give it. So the entry goes in only when LoreBase picks it for a reply, not every time someone says "Mira". How LoreBase picks is in [LoreBase](lorebase.md).
+Each time Entity-Lore writes an entry, new, caught up or rewritten, it turns the entry on for this chat, and LoreBase writes its keys and vectors, the same as for any book you give it. That's true even for an entry you turned off in **Choose entries**: the next write turns it back on. To keep a character's entry as it is, **Lock** them. And if you removed the book from LoreBase, the next write brings it back with every entry Entity-Lore wrote turned on.
+
+The entry goes in only when LoreBase picks it for a reply, not every time someone says "Mira". How LoreBase picks is in [LoreBase](lorebase.md).
 
 ## What goes in an entry
 

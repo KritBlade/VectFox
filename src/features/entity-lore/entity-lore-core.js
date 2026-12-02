@@ -818,6 +818,17 @@ function writtenEntryTitles(record) {
     return Object.entries(record.entries).filter(([, entry]) => entry.state === RECORD_STATE.written).map(([name]) => name);
 }
 
+/**
+ * The uids of the entries a record says Entity-Lore wrote: those its book holds, once a run has marked the others
+ * deleted (withMissingEntriesDeleted).
+ *
+ * @param {{entries: Record<string, object>}} record
+ * @returns {string[]}
+ */
+export function writtenEntryUids(record) {
+    return Object.values(record.entries).filter(entry => entry.state === RECORD_STATE.written).map(entry => String(entry.uid));
+}
+
 // The name check's second ask (E5 of entity-lore-names-across-languages.md) shows under a title at most this many of
 // its entries' author keys; a word of a bare title this long or longer makes a key holding it a form of the title.
 const KEYS_SHOWN_PER_TITLE = 8;

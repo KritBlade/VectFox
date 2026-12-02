@@ -7,7 +7,8 @@
  * in use; New selection copies the one shown and puts the copy in use here, Rename renames it, and Delete, once
  * confirmed, deletes it with the vectors no other selection holds, the WorldInfo row's trash's one delete
  * (deleteLoreSelectionAfterConfirm), a book's last selection staying. Its lock switches are the shown selection's. Every
- * control saves as it changes, as GUI-DNA asks. Turning entries on only selects them: once the screen closes while LoreBase is
+ * control saves as it changes, as GUI-DNA asks, keeping selected an entry written into the book while it is open, which
+ * it does not list. Turning entries on only selects them: once the screen closes while LoreBase is
  * on, it asks to write the keys and vectors the selected entries lack (D17, §4.3 of InternalProject/Vectfox/plans/
  * executed/lorebook-multi-vector.md), under the progress panel, and turns LoreBase off when they are not written and no entry is
  * ready, by the question turning LoreBase on asks (lorebase-keys-question.js). The books that writing keys lock to the
@@ -285,9 +286,15 @@ function renderLocks(root, session) {
     byId(root, ids.lockNotice).innerHTML = lockNoticeMarkup({ hasChat: Boolean(target.chatId), hasCharacter: Boolean(target.characterAvatar), groupMemberName });
 }
 
-/** Save the selection shown, noting its book, so the vectors of the entries turned off go as the screen closes. */
+/**
+ * Save the selection shown, noting its book, so the vectors of the entries turned off go as the screen closes. A selected
+ * entry the screen does not list stays selected: one written into the book while the screen is open, as Entity-Lore
+ * puts each entry it writes in the selection, is never turned off by a change made here.
+ */
 function saveBookSelection(session, bookName, selectedUids) {
-    setLoreBookSelection(bookName, session.selectionId, selectedUids);
+    const listedUids = new Set(session.rows.map(row => row.uid));
+    const unlistedUids = selectedUidsOf(getLoreSelection(bookName, session.selectionId)).filter(uid => !listedUids.has(uid));
+    setLoreBookSelection(bookName, session.selectionId, [...selectedUids, ...unlistedUids]);
     session.booksWithChangedSelection.add(bookName);
 }
 

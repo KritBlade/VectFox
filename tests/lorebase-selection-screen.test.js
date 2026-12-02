@@ -584,6 +584,17 @@ describe('choosing entries', () => {
         expect(tickBox('3').disabled).toBe(true);
     });
 
+    it('keeps selected an entry written into the book while it is open, which it does not list, as a row is turned on', async () => {
+        await openScreen();
+        // Entity-Lore writes an entry into the book and puts it in the selection while the screen is open.
+        host.books['Harbor Atlas'].entries[9] = { uid: 9, comment: '[Harbor] Ferryman Tobin', key: ['Tobin'], content: 'Tobin rows the ferry.' };
+        selection().selectedEntries = ['9'];
+        entryToggle('1').click();
+        expect(selectedUidsOf(selection())).toEqual(['1', '9']);
+        entryToggle('1').click();
+        expect(selectedUidsOf(selection())).toEqual(['9']);
+    });
+
     it('turns a whole category on but its engine entry, reads it in words, and turns it off again', async () => {
         await openScreen();
         actionButton('toggle-category', '[data-lorebase-category="[Harbor]"]').click();
