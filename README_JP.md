@@ -48,6 +48,10 @@ VectFox はもともと、素晴らしい拡張である VectHare から分岐�
 
 下の [SillyTavern の接続プロファイル](#sillytavern-の接続プロファイル) を読んでください。変える必要があるのはそこだけです。それから Auto-sync、Summarizer、Ghosting をオンにして、デフォルトの設定のまま使ってください。EventBase のコレクションをベクトル化し直す必要はないはずですが、やり直すとデータベースの古いタグが整理されるので、やっても害はありません。SillyTavern のサーバーを再起動して、サーバープラグインを最新版に更新するのを忘れないでください。サーバープラグインは必須になりました。もちろん、新しい機能は使いたければオンにしてかまいません。
 
+- **StoryArc**：**StoryArc** ページで **Enable StoryArc mode** をオンにし、リンクモデルを選び、前からあるチャットでは **Regenerate links** を 1 回押します。[StoryArc](Doc/features/story-arc.md)。（記憶を呼び出すとき、VectFox がイベントの鎖をまるごと返せるようになります）
+- **LoreBase**：**WorldInfo** ページで **LoreBase model** カードを設定し、**Choose entries** を押して、**Use LoreBase** をオンにします。[LoreBase](Doc/features/lorebase.md)。（VectFox が、今のストーリーの状況に合わせてロアブックのエントリーを入れられるようになります）
+- **Entity-Lore**：**WorldInfo** ページの **Entity-Lore** タブで。StoryArc と LoreBase が両方動いている必要があります。[Entity-Lore](Doc/features/entity-lore.md)。（新しい NPC のロアブックエントリーを VectFox が自動で作れるようになります）
+
 ## 長すぎて読めない人へ
 
 VectFox が何をするかはどうでもよくて、とにかく動かしたいなら、[Install](Doc/getting-started/install.md) に進み、次に [First setup](Doc/getting-started/first-setup.md) へ。

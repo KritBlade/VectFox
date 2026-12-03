@@ -48,6 +48,10 @@ VectFox는 원래 훌륭한 익스텐션인 VectHare에서 갈라져 나왔습�
 
 아래 [SillyTavern 연결 프로필](#sillytavern-연결-프로필)을 읽어 주세요. 바꿔야 하는 건 그것 하나뿐입니다. 그리고 Auto-sync, Summarizer, Ghosting을 켜고 기본 설정을 그대로 쓰세요. EventBase 컬렉션을 다시 벡터화할 필요는 없을 겁니다. 다만 다시 벡터화하면 DB의 예전 태그가 정리되니, 해도 손해는 없습니다. SillyTavern 서버를 재시작해서 최신 서버 플러그인으로 업데이트되게 하는 것을 잊지 마세요. 이제 서버 플러그인은 필수입니다. 물론 새 기능은 원한다면 얼마든지 켜도 됩니다.
 
+- **StoryArc**, **StoryArc** 페이지에서: **Enable StoryArc mode**를 켜고, 링크 모델을 고르고, 전부터 있던 채팅은 **Regenerate links**를 1번 누릅니다. [StoryArc](Doc/features/story-arc.md). (기억을 불러올 때 VectFox가 완전한 이벤트 사슬을 돌려줄 수 있게 됩니다)
+- **LoreBase**, **WorldInfo** 페이지에서: **LoreBase model** 카드를 설정하고, **Choose entries**를 누르고, **Use LoreBase**를 켭니다. [LoreBase](Doc/features/lorebase.md). (VectFox가 지금 스토리 상황에 맞춰 로어북 항목을 넣을 수 있게 됩니다)
+- **Entity-Lore**, **WorldInfo** 페이지의 **Entity-Lore** 탭에서. StoryArc와 LoreBase가 둘 다 돌아가고 있어야 합니다. [Entity-Lore](Doc/features/entity-lore.md). (VectFox가 새 NPC의 로어북 항목을 자동으로 만들 수 있게 됩니다)
+
 ## 너무 길어서 안 읽은 분께
 
 VectFox가 무엇을 하는지는 관심 없고 그냥 돌리고 싶다면, [Install](Doc/getting-started/install.md)로 가서 [First setup](Doc/getting-started/first-setup.md)을 따라 하세요.

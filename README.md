@@ -47,6 +47,10 @@ So why vectors? SillyTavern's context is limited. Any memory extension that trie
 
 Read section SillyTavern connection profiles below, that is the only thing you need to change.  And turn on Auto-sync, summerizer and ghosting and use the default setting.  You shouldn't need to re-vectorize your Eventbase collection again, but rev-vectorize will retire older tags in the DB, which is no harm.  Remember to restart the Sillytavern server so that it will upgrade to the newest server plugin.  The server plugin is now mandatory. Of course any new features, you can enable it if you would like.
 
+- **StoryArc**, on the **StoryArc** page: turn on **Enable StoryArc mode**, pick a link model, and press **Regenerate links** once for a chat you already have. [StoryArc](Doc/features/story-arc.md).   (It allows Vectfox to hand you back a complete event chain on memory recall)
+- **LoreBase**, on the **WorldInfo** page: set up the **LoreBase model** card, press **Choose entries**, and turn on **Use LoreBase**. [LoreBase](Doc/features/lorebase.md).   (It allows Vectfox to inject your lorebook entry based on current story status)
+- **Entity-Lore**, on the **WorldInfo** page's **Entity-Lore** tab, once StoryArc and LoreBase both run. [Entity-Lore](Doc/features/entity-lore.md).  (It allows Vectfox to automatically create lorebook entry for new NPC)
+
 
 ## Too long didn't read
 

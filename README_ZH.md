@@ -48,6 +48,10 @@ VectFox 原本是從 VectHare 分支出來的，那是一個很棒的擴充功�
 
 請讀下面的 [SillyTavern 連線設定檔](#sillytavern-連線設定檔)，那是你唯一需要改的地方。然後打開 Auto-sync、Summarizer 和 Ghosting，用預設的設定就好。你應該不需要重新向量化你的 EventBase collection，不過重新向量化會把資料庫裡舊的標籤汰換掉，也沒有壞處。記得重新啟動 SillyTavern 伺服器，讓它更新到最新的伺服器外掛。伺服器外掛現在是必裝的。當然，任何新功能你想開都可以開。
 
+- **StoryArc**，在 **StoryArc** 頁面：打開 **Enable StoryArc mode**，選一個連結模型，之前就有的聊天按一次 **Regenerate links**。[StoryArc](Doc/features/story-arc.md)。（它讓 VectFox 在回想記憶時，交回一條完整的事件鏈）
+- **LoreBase**，在 **WorldInfo** 頁面：設定好 **LoreBase model** 卡片，按 **Choose entries**，再打開 **Use LoreBase**。[LoreBase](Doc/features/lorebase.md)。（它讓 VectFox 依照目前的故事狀況，送出你的世界書條目）
+- **Entity-Lore**，在 **WorldInfo** 頁面的 **Entity-Lore** 分頁，要等 StoryArc 和 LoreBase 都在運作。[Entity-Lore](Doc/features/entity-lore.md)。（它讓 VectFox 自動幫新的 NPC 寫世界書條目）
+
 ## 太長不看
 
 如果你不在乎 VectFox 在做什麼，只想把它跑起來，請直接看 [Install](Doc/getting-started/install.md)，然後是 [First setup](Doc/getting-started/first-setup.md)。
