@@ -49,7 +49,8 @@ import { addedSelectionNames, selectedUidsOf, unionOfSelections } from './loreba
 import { uidRunsOf } from './lorebase-uid-runs-core.js';
 import { qdrantProblem, writingProblem } from './lorebase-setup.js';
 import {
-    KEYS, VECTORS, emptyRowOf, hasLoreBaseHoldings, listedHoldingsOf, pendingOfKinds, storageRowsOf, storedCountsOf, writingPanelTitle, writtenSummary,
+    KEYS, VECTORS, emptyRowOf, hasLoreBaseHoldings, listedHoldingsOf, pendingOfKinds, storageRowsOf, storedCountsOf, writingPanelTitle,
+    writingStepLine, writtenSummary,
 } from './lorebase-storage-core.js';
 import { isLoreBaseBackend } from './lorebase-switch.js';
 import {
@@ -347,9 +348,11 @@ export async function readBookEntryStates(bookName, settings) {
 /**
  * Write each book's keys, then its vectors, as `pending` names them, under VectFox's progress panel, brought to the
  * front with its Stop, which drops what is not yet sent; then lock each book it wrote keys for where `lockPlace` says
- * (lockKeyedBooks), and tell the run listeners as it starts and ends. An entry counts once on the panel, done when the
- * last of what it lacked is written or fails; one whose keys this run asked for gets vectors only once they are
- * written, so one whose keys failed or were stopped gets none. Each book's failures get its toasts and the panel's list.
+ * (lockKeyedBooks), and tell the run listeners as it starts and ends. An entry counts once on the panel's Entries pill,
+ * done when the last of what it lacked is written or fails; its bar moves with each entry's keys and each entry's
+ * vectors, and the line under its pills names the book, what it writes there and how far it is (writingStepLine). One
+ * whose keys this run asked for gets vectors only once they are written, so one whose keys failed or were stopped gets
+ * none. Each book's failures get its toasts and the panel's list.
  * Nothing to write shows no panel. Refused while LoreBase writes, even with nothing to write.
  * @param {object} settings - VectFox settings
  * @param {{books: Array<{bookName: string, decidedEntries?: object[], keyEntries?: object[], vectorEntries?: object[]}>,
@@ -372,6 +375,18 @@ async function runOnPanel(settings, { books, count, unreadBooks = 0 }, { kinds, 
             if (failure) progressTracker.addError(`${failure.title}: ${failure.detail.slice(0, 200)}`);
             progressTracker.updateProgress(done);
         };
+        // The bar moves with each entry's keys and each entry's vectors, so a run writing both moves while it writes keys,
+        // where an entry lacking vectors too is not yet done.
+        const stepCount = books.reduce((sum, book) => sum + (book.keyEntries?.length ?? 0) + (book.vectorEntries?.length ?? 0), 0);
+        let stepsDone = 0;
+        const advanceSteps = (steps) => {
+            stepsDone += steps;
+            progressTracker.updateEmbeddingProgress(stepsDone, stepCount);
+        };
+        const showStep = (progress) => {
+            progressTracker.updateCurrentItem(writingStepLine(progress));
+            tellProgressListeners(progress);
+        };
         const keyedBookNames = [];
         progressTracker.show(writingPanelTitle(kinds), count, 'Entries', { unitLabel: 'Entries' });
         progressTracker.setCancelHandler(() => stopKeyRun(run));
@@ -384,15 +399,16 @@ async function runOnPanel(settings, { books, count, unreadBooks = 0 }, { kinds, 
             progressTracker.updateCurrentItem(bookName);
             const needsVectors = new Set(vectorEntries.map(uidOf));
             const keysAsked = new Set(keyEntries.map(uidOf));
+            let keysDone = 0;
             if (keyEntries.length) {
-                let keysDone = 0;
-                tellProgressListeners({ bookName, kind: KEYS, done: 0, total: keyEntries.length });
+                showStep({ bookName, kind: KEYS, done: 0, total: keyEntries.length });
                 const result = await writeKeys(bookName, keyEntries, settings, {
                     isRegenerating,
                     run,
                     onEntryDone: (failure, entry) => {
                         keysDone += 1;
-                        tellProgressListeners({ bookName, kind: KEYS, done: keysDone, total: keyEntries.length });
+                        showStep({ bookName, kind: KEYS, done: keysDone, total: keyEntries.length });
+                        advanceSteps(1);
                         if (failure || !needsVectors.has(uidOf(entry))) advance(failure);
                     },
                 });
@@ -403,14 +419,18 @@ async function runOnPanel(settings, { books, count, unreadBooks = 0 }, { kinds, 
             }
             // An entry whose keys failed or were stopped is counted already, and gets no vectors.
             const vectorsToWrite = vectorEntries.filter(entry => !keysAsked.has(uidOf(entry)) || keyStateOf(bookName, uidOf(entry)).status === 'ready');
+            // The keys never asked for, as a refused run's, and the vectors left out pass on the bar.
+            const skippedSteps = (keyEntries.length - keysDone) + (vectorEntries.length - vectorsToWrite.length);
+            if (skippedSteps) advanceSteps(skippedSteps);
             if (!vectorsToWrite.length) continue;
             let vectorsDone = 0;
-            tellProgressListeners({ bookName, kind: VECTORS, done: 0, total: vectorsToWrite.length });
+            showStep({ bookName, kind: VECTORS, done: 0, total: vectorsToWrite.length });
             const result = await writeBookVectors(bookName, decidedEntries, vectorsToWrite, settings, {
                 run,
                 onEntryDone: (_entry, failure) => {
                     vectorsDone += 1;
-                    tellProgressListeners({ bookName, kind: VECTORS, done: vectorsDone, total: vectorsToWrite.length });
+                    showStep({ bookName, kind: VECTORS, done: vectorsDone, total: vectorsToWrite.length });
+                    advanceSteps(1);
                     advance(failure);
                 },
             });

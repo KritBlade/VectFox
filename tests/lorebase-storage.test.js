@@ -65,6 +65,7 @@ vi.mock('../src/shared/progress-tracker.js', () => ({
     progressTracker: {
         show: (...args) => host.panel.show(...args), setCancelHandler: handler => { host.panel.stop = handler; },
         updateCurrentItem: (...args) => host.panel.updateCurrentItem(...args), updateProgress: (...args) => host.panel.updateProgress(...args),
+        updateEmbeddingProgress: (...args) => host.panel.updateEmbeddingProgress(...args),
         addError: (...args) => host.panel.addError(...args), complete: (...args) => host.panel.complete(...args),
         reopen: (...args) => host.panel.reopen(...args),
     },
@@ -196,7 +197,10 @@ beforeEach(async () => {
     host.lockPlace = null;
     host.vectorized = new Set();
     host.vectorFailures = new Set();
-    host.panel = { show: vi.fn(), updateCurrentItem: vi.fn(), updateProgress: vi.fn(), addError: vi.fn(), complete: vi.fn(), reopen: vi.fn(), stop: null };
+    host.panel = {
+        show: vi.fn(), updateCurrentItem: vi.fn(), updateProgress: vi.fn(), updateEmbeddingProgress: vi.fn(), addError: vi.fn(), complete: vi.fn(),
+        reopen: vi.fn(), stop: null,
+    };
     host.ask = vi.fn(async messages => answerWith([`keys from ${messages[1].content.split('\n')[2].split(' ')[0]}`]));
     storage = await import('../src/features/lorebase/lorebase-storage.js');
     keysModule = await import('../src/features/lorebase/lorebase-keys.js');
@@ -393,6 +397,19 @@ describe('writing on the progress panel', () => {
         expect(host.panel.complete).toHaveBeenCalledWith(true, 'Wrote the keys of 2 entries and the vectors of 3 entries');
     });
 
+    it("moves the bar with each entry's keys and each entry's vectors, so it moves while it writes keys, and names the book and what it writes there under the pills", async () => {
+        await selectBooks({ isVectorized: false });
+        await storage.writeMissing(QDRANT, kinds.BOTH_KINDS);
+        // Harbor Atlas: entry 1's keys, then the vectors of 0 and 1; Desert Atlas: entry 5's keys, then its vectors.
+        expect(host.panel.updateEmbeddingProgress.mock.calls).toEqual([[1, 5], [2, 5], [3, 5], [4, 5], [5, 5]]);
+        expect(host.panel.updateCurrentItem.mock.calls.map(([line]) => line)).toEqual([
+            BOOK, `${BOOK}: writing keys, 0 of 1`, `${BOOK}: writing keys, 1 of 1`,
+            `${BOOK}: vectorizing, 0 of 2`, `${BOOK}: vectorizing, 1 of 2`, `${BOOK}: vectorizing, 2 of 2`,
+            'Desert Atlas', 'Desert Atlas: writing keys, 0 of 1', 'Desert Atlas: writing keys, 1 of 1',
+            'Desert Atlas: vectorizing, 0 of 1', 'Desert Atlas: vectorizing, 1 of 1',
+        ]);
+    });
+
     it('Generate keys writes only the missing keys, under "LoreBase keys", and locks the books it wrote keys for', async () => {
         await selectBooks({ isVectorized: false });
         host.lockPlace = { chatId: 'chat-harbor', characterAvatar: null, lockableBookNames: new Set([BOOK, 'Desert Atlas']) };
@@ -425,6 +442,8 @@ describe('writing on the progress panel', () => {
         expect(await storage.writeMissing(QDRANT, kinds.BOTH_KINDS)).toEqual(outcomeOf({ keysWritten: 1, vectorsWritten: 2, failed: 1, unreadBooks: 1 }));
         expect(writeBookVectors.mock.calls.map(([bookName]) => bookName)).toEqual([BOOK]);
         expect(host.panel.updateProgress.mock.calls.map(([done]) => done)).toEqual([1, 2, 3]);
+        // Dunes's keys failed, so its vectors, never written, pass on the bar with them.
+        expect(host.panel.updateEmbeddingProgress.mock.calls).toEqual([[1, 5], [2, 5], [3, 5], [4, 5], [5, 5]]);
     });
 
     it('names the entries whose vectors failed on the panel and in their toast, and counts them failed', async () => {
@@ -442,7 +461,10 @@ describe('writing on the progress panel', () => {
         host.ask = vi.fn(async messages => (messages[1].content.includes('Dunes') ? UNREADABLE : answerWith(['tidewardens'])));
         await storage.writeMissing(QDRANT, kinds.BOTH_KINDS);
         expect(host.panel.show).toHaveBeenCalledWith('LoreBase keys and vectors', 2, 'Entries', { unitLabel: 'Entries' });
-        expect(host.panel.updateCurrentItem.mock.calls.map(([bookName]) => bookName)).toEqual([BOOK, 'Desert Atlas']);
+        expect(host.panel.updateCurrentItem.mock.calls.map(([line]) => line)).toEqual([
+            BOOK, `${BOOK}: writing keys, 0 of 1`, `${BOOK}: writing keys, 1 of 1`,
+            'Desert Atlas', 'Desert Atlas: writing keys, 0 of 1', 'Desert Atlas: writing keys, 1 of 1',
+        ]);
         expect(host.panel.updateProgress.mock.calls.map(([done]) => done)).toEqual([1, 2]);
         expect(host.panel.addError).toHaveBeenCalledWith('Dunes: its answer did not hold a list of keys and a description');
         expect(host.panel.complete).toHaveBeenCalledWith(false, 'Wrote the keys of 1 entry; 1 failed');

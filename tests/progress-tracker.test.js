@@ -96,6 +96,15 @@ describe('the progress panel', () => {
         expect(shownPills().filter(text => text.startsWith('Events'))).toEqual(['Events 3 / 10']);
     });
 
+    it('moves the bar with its units before the first item is done, and says it is past starting', () => {
+        tracker = new ProgressTracker();
+        tracker.show('LoreBase keys and vectors', 83, 'Entries', { unitLabel: 'Entries' });
+        tracker.updateEmbeddingProgress(83, 166);
+        expect(part('percent').textContent).toBe('50%');
+        expect(part('status').textContent).toBe('Processing…');
+        expect(shownPills().filter(text => text.startsWith('Entries'))).toEqual(['Entries 0 / 83']);
+    });
+
     it('shows Stop while a run can stop, Stopping once asked, and stops through its handler', () => {
         tracker = new ProgressTracker();
         const stop = vi.fn();

@@ -354,7 +354,8 @@ export class ProgressTracker {
     generateStatusMessage() {
         const { processedItems, totalItems, totalChunksToEmbed, embeddedChunks, currentBatch, totalBatches } = this.stats;
         if (this.isCancelling) return 'Stopping…';
-        if (processedItems === 0) return 'Starting…';
+        // A run whose units move before its first item is done has started.
+        if (processedItems === 0 && !embeddedChunks) return 'Starting…';
         if (totalChunksToEmbed > 0) return embeddedChunks < totalChunksToEmbed ? 'Processing…' : 'Finishing…';
         if (processedItems >= totalItems) return 'Finishing…';
         if (totalBatches > 0) return `Batch ${currentBatch} of ${totalBatches}`;

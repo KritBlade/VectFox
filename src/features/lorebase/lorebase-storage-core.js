@@ -101,6 +101,16 @@ export function writtenSummary({ keysWritten, vectorsWritten, failed, stopped })
 }
 
 /**
+ * The progress panel's line under its pills while a run writes a book: the book, what it writes there now and how many
+ * of the entries it writes that for are done, in the words of the book's row on the books card.
+ * @param {{bookName: string, kind: string, done: number, total: number}} progress - As onWritingProgress tells it
+ * @returns {string}
+ */
+export function writingStepLine({ bookName, kind, done, total }) {
+    return `${bookName}: ${kind === KEYS ? 'writing keys' : 'vectorizing'}, ${done} of ${total}`;
+}
+
+/**
  * Where a book's selected entries LoreBase decides stand, for its row on the books card (§7.1 of
  * lorebook-multi-vector.md): how many it decides, so a selected entry it skips, as a disabled one, needs nothing; how
  * many have keys stored, an empty list the model found counted; how many have vectors from the embedding model set now;
