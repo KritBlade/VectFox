@@ -23,7 +23,20 @@
  * it was added; removing one only stops it reaching those installs.
  * @type {ReadonlyArray<Readonly<{id: string, key: string, value: unknown}>>}
  */
-export const FORCED_SETTING_VALUES = Object.freeze([]);
+export const FORCED_SETTING_VALUES = Object.freeze([
+    // AutoSync's counts and the place of VectFox's blocks, set once on every install from before VectFox 4.0.0 to the
+    // values that keep a provider's prompt cache whole: 15 recent events, 1 message kept verbatim, and every block in
+    // the chat at depth 2 (SillyTavern's extension_prompt_types.IN_CHAT is 1). Only the counts and the place: the
+    // switches that turn Summarizer Injection and ghosting on stay as the user left them.
+    Object.freeze({ id: 'summarizer-injection-count-15', key: 'summarizer_injection_count', value: 15 }),
+    Object.freeze({ id: 'ghosting-keep-recent-1', key: 'eventbase_ghost_keep_recent', value: 1 }),
+    Object.freeze({ id: 'injection-position-in-chat', key: 'position', value: 1 }),
+    Object.freeze({ id: 'injection-depth-2', key: 'depth', value: 2 }),
+    // EventBase's extraction prompt emptied once on every install from before VectFox 4.0.0, so extraction sends the
+    // built-in prompt of the install's CJK Tokenizer Mode, the one that fills sub_tags and the story-language notice,
+    // in place of a copy the user saved from an older built-in.
+    Object.freeze({ id: 'eventbase-extraction-prompt-built-in', key: 'eventbase_custom_prompt', value: '' }),
+]);
 
 /** The IDs a new install records as applied: every push listed. */
 export function forcedSettingValueIds(pushes = FORCED_SETTING_VALUES) {
