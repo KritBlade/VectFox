@@ -3,7 +3,8 @@
  * HTML comments and tags set aside, so a picture or a background another extension re-rolls in a message leaves it
  * read, while the words between tags, a <maintext>'s story, still count. Every check of whether a message was read
  * accepts the hash of its whole text too, which earlier versions of VectFox recorded, so their records stay read: the
- * window record, the windows the events show, the unread count and auto-sync's marker, all on the real store.
+ * window record, the windows the events show, the unread count and auto-sync's marker, all on the real store. A check
+ * taken as the record stands, as ghosting takes it before the recap, does not see a window read after it.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -40,8 +41,8 @@ import { extension_settings } from '../../../../extensions.js';
 import { hashSourceMessage, isMessageKnown, sourceMessageHashes } from '../src/features/eventbase/eventbase-message-hash.js';
 import { windowFingerprint, windowFingerprintsOf } from '../src/features/eventbase/eventbase-window-record-core.js';
 import {
-    capAutoSyncMarker, countUnreadMessages, isWindowAlreadyExtracted, loadEventWindows, markWindowExtracted, readEventBaseProgress,
-    writeEventBaseProgress,
+    capAutoSyncMarker, countUnreadMessages, isWindowAlreadyExtracted, loadEventWindows, markWindowExtracted, messageReadCheckAsItStands,
+    messageReadCheckOf, readEventBaseProgress, writeEventBaseProgress,
 } from '../src/features/eventbase/eventbase-store.js';
 
 /** The hash earlier versions of VectFox recorded: djb2 of "name:" and the message's whole text, trimmed. */
@@ -150,6 +151,18 @@ describe('a message read before', () => {
         const reRolled = replyWith({ picture: 'Harbor_2026-10-14@00h17m30s315ms.png' });
         const reWritten = replyWith({ story: 'Mira put out the lamp.' });
         expect(countUnreadMessages([sourceMessageHashes(user), sourceMessageHashes(reRolled), sourceMessageHashes(reWritten)], registryKey)).toBe(2);
+    });
+
+    it('is not read on a check taken as the record stood before its window was read, and is on one taken live', () => {
+        const registryKey = freshRegistryKey();
+        const reply = replyWith();
+        markWindowExtracted([hashSourceMessage({ name: 'Wren', mes: 'Earlier.' })], registryKey);
+        const asItStood = messageReadCheckAsItStands(registryKey);
+        const live = messageReadCheckOf(registryKey);
+        markWindowExtracted([hashSourceMessage(user), hashSourceMessage(reply)], registryKey);
+        expect(isMessageKnown(sourceMessageHashes(reply), asItStood)).toBe(false);
+        expect(isMessageKnown(sourceMessageHashes(reply), live)).toBe(true);
+        expect(isMessageKnown(sourceMessageHashes(reply), messageReadCheckAsItStands(registryKey))).toBe(true);
     });
 
     it("keeps auto-sync's marker where the record of whole-text hashes says reading ended", () => {

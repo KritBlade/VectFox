@@ -72,7 +72,7 @@ function ghostingCard() {
                 fieldLabel({ text: 'Messages kept verbatim', forId: 'VectFox_eventbase_ghost_keep_recent', hasHelp: true }),
                 sliderNumber({ id: 'VectFox_eventbase_ghost_keep_recent', min: 1, max: 50, step: 1, title: 'Messages' }),
                 hint({ text: 'Older vectorized messages are taken out. Lower saves more tokens.' }),
-                detail({ text: 'Every message World Info scans is kept as well, so keyword triggers still fire. The turns taken out live on only as events, so check recall as you lower it.' }),
+                detail({ text: 'Every message World Info scans is kept as well, so keyword triggers still fire, and so is the latest turn, which EventBase reads once you answer it. Your reply waits for that read, at most the Retrieval timeout, so the turn before it goes. The turns taken out live on only as events, so check recall as you lower it.' }),
             ])}
             ${field([
                 fieldLabel({ text: 'Take out in batches of', forId: 'VectFox_eventbase_ghost_batch_size', hasHelp: true }),

@@ -16,7 +16,8 @@
  * keeps a summary and a message it has not read where they are, and at a batch
  * size above 1 moves its boundary only in whole batches, so the prompt's opening
  * stays the same between moves. It lists the windows the collection's events show
- * only while ghosting is on.
+ * only while ghosting is on, and goes by which messages were read when the reply
+ * step took it, before the recap, so a window read while the recap is built stays.
  *
  * summarizer-injection.js's imports are mocked (same pattern as backend-manager.test.js),
  * except feature-gate.js and constants.js, which stay real.
@@ -42,7 +43,9 @@ vi.mock('../../../../world-info.js', () => ({ getWorldInfoSettings: vi.fn(() => 
 vi.mock('../../../../utils.js', () => ({}));
 vi.mock('../src/features/vector-backend/backend-registry.js', () => ({ getBackend: vi.fn(async () => ({ listChunks: mocks.listChunks })) }));
 vi.mock('../src/shared/collection-ids.js', () => ({ getChatUUID: mocks.getChatUUID }));
-vi.mock('../src/features/eventbase/eventbase-store.js', () => ({ messageReadCheckOf: vi.fn(), loadEventWindows: vi.fn() }));
+vi.mock('../src/features/eventbase/eventbase-store.js', () => ({
+    messageReadCheckOf: vi.fn(), messageReadCheckAsItStands: vi.fn(), loadEventWindows: vi.fn(),
+}));
 vi.mock('../src/features/eventbase/eventbase-chat-collections.js', () => ({
     NOT_IN_USE_REASON: { NO_CHAT: 'no-chat', NO_COLLECTION: 'no-collection', NONE_IN_USE: 'none-in-use' },
     collectionInUse: mocks.collectionInUse,
@@ -56,11 +59,14 @@ vi.mock('../../../../openai.js', () => ({}));
 vi.mock('../../../../secrets.js', () => ({ SECRET_KEYS: {} }));
 vi.mock('../../../../textgen-settings.js', () => ({}));
 
-import { applyGhosting, loadMessagesReadForGhosting, runSummarizerInjection, buildSummarizerInjection, refreshWorldInfoEntryDepthCache } from '../src/features/eventbase/summarizer-injection.js';
+import {
+    applyGhosting, loadMessagesReadForGhosting, messagesReadForGhosting, runSummarizerInjection, buildSummarizerInjection,
+    refreshWorldInfoEntryDepthCache,
+} from '../src/features/eventbase/summarizer-injection.js';
 import { runBoundedRetrieval } from '../src/features/vector-backend/index.js';
 import { getSortedEntries, getWorldInfoSettings } from '../../../../world-info.js';
 import { getContext } from '../../../../extensions.js';
-import { loadEventWindows, messageReadCheckOf } from '../src/features/eventbase/eventbase-store.js';
+import { loadEventWindows, messageReadCheckAsItStands, messageReadCheckOf } from '../src/features/eventbase/eventbase-store.js';
 import { hashSourceMessage, sourceMessageHashes } from '../src/features/eventbase/eventbase-message-hash.js';
 import { openChatStoryOrder, setMessageSource } from '../src/shared/chat-messages.js';
 import { log } from '../src/sillytavern/log.js';
@@ -85,6 +91,7 @@ const promptOf = (chat, isToolCallingOn = false) => chat
 const readMessagesAre = (messages) => {
     const readHashes = new Set(messages.map(message => String(hashSourceMessage(message))));
     messageReadCheckOf.mockReturnValue(hash => readHashes.has(hash));
+    messageReadCheckAsItStands.mockReturnValue(hash => readHashes.has(hash));
 };
 // EventBase read the open chat's first `count` messages in story order.
 const readStoryFirst = count => readMessagesAre(openChatStoryOrder().messages.slice(0, count));
@@ -336,6 +343,7 @@ describe('applyGhosting and the collection in use', () => {
     beforeEach(() => {
         globalThis.window = {};
         messageReadCheckOf.mockReset();
+        messageReadCheckAsItStands.mockReset();
     });
 
     it('takes the messages the collection in use has read out of the prompt, and changes no chat message', () => {
@@ -397,6 +405,27 @@ describe('applyGhosting and the collection in use', () => {
         const prompt = promptOf(chat);
         expect(applyGhosting(prompt, GHOSTING, IN_USE).takenOutCount).toBe(4);
         expect(prompt.map(message => message.mes)).toEqual(['e', 'f']);
+    });
+
+    it('goes by which messages were read when the reply step took it, so a window read while the recap was built stays', () => {
+        const chat = chatOf();
+        getContext.mockReturnValue({ chat });
+        readMessagesAre(chat.slice(0, 2));
+        const readBeforeRecap = messagesReadForGhosting(GHOSTING, IN_USE);
+        expect(messageReadCheckAsItStands).toHaveBeenCalledWith('k');
+        // Auto-sync reads c and d while the recap is built.
+        readMessagesAre(chat.slice(0, 4));
+        const prompt = promptOf(chat);
+        expect(applyGhosting(prompt, GHOSTING, IN_USE, readBeforeRecap)).toEqual({ takenOutCount: 2, charsRemoved: 2 });
+        expect(prompt.map(message => message.mes)).toEqual(['c', 'd', 'e', 'f']);
+    });
+
+    it('takes which messages were read of no collection while ghosting is off, paused or with none in use', () => {
+        expect(messagesReadForGhosting({ ...GHOSTING, eventbase_ghost_enabled: false }, IN_USE)).toBeNull();
+        expect(messagesReadForGhosting({ ...GHOSTING, summarizer_injection_enabled: false }, IN_USE)).toBeNull();
+        expect(messagesReadForGhosting(GHOSTING, { ...IN_USE, collection: { ...IN_USE.collection, isPaused: true } })).toBeNull();
+        expect(messagesReadForGhosting(GHOSTING, { collection: null, reason: 'none-in-use', collections: [], lockedElsewhere: [] })).toBeNull();
+        expect(messageReadCheckAsItStands).not.toHaveBeenCalled();
     });
 });
 

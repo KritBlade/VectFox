@@ -27,7 +27,7 @@ import { getWorldInfoSettings, getSortedEntries } from '../../sillytavern/world-
 import { chatMessages, openChatStoryOrder } from '../../shared/chat-messages.js';
 import { getBackend, UNBOUNDED_RUN } from '../vector-backend/index.js';
 import { NOT_IN_USE_REASON, collectionInUse, noCollectionInUseText } from './eventbase-chat-collections.js';
-import { loadEventWindows, messageReadCheckOf } from './eventbase-store.js';
+import { loadEventWindows, messageReadCheckAsItStands, messageReadCheckOf } from './eventbase-store.js';
 import { isMessageKnown, sourceMessageHashes } from './eventbase-message-hash.js';
 import { SUMMARIZER_PROMPT_TAG } from '../../shared/constants.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
@@ -130,17 +130,20 @@ function worldInfoScanFloor() {
  * place, and is in memory as it is: taking it out saves nothing.
  * @param {{messages: object[], places: Array<{isSummary: boolean, start: number, end: number}>}} storyOrder - The open
  *   chat in story order (openChatStoryOrder)
- * @param {string} registryKey - The collection's registry key ("backend:id")
+ * @param {(hash: string) => boolean} isMessageRead - Whether the collection has read a message hash (messageReadCheckOf)
  * @returns {boolean[]} For each of the chat's messages, in order
  */
-function chatMessagesInMemory(storyOrder, registryKey) {
-    const isMessageRead = messageReadCheckOf(registryKey);
+function chatMessagesInMemory(storyOrder, isMessageRead) {
     const isStoryMessageRead = storyOrder.messages.map(message => isMessageKnown(sourceMessageHashes(message), isMessageRead));
     return storyOrder.places.map(({ start, end }) => isStoryMessageRead.slice(start, end).every(Boolean));
 }
 
-/** Whether ghosting runs: its own switch, and Summarizer Injection's, which holds auto-sync at 1 turn. */
-function isGhostingOn(settings) {
+/**
+ * Whether ghosting runs: its own switch, and Summarizer Injection's, which holds auto-sync at 1 turn.
+ * @param {object} settings - extension_settings.vectfox
+ * @returns {boolean}
+ */
+export function isGhostingOn(settings) {
     return Boolean(settings?.eventbase_ghost_enabled && settings?.summarizer_injection_enabled);
 }
 
@@ -173,6 +176,21 @@ export async function loadMessagesReadForGhosting(settings, inUse = null) {
     if (!answer.isRead) {
         log.domain('injection', 'lifecycle', `[Ghost] The events of ${collection.registryKey} were not listed (${answer.problem}), so this turn goes by the window record alone`);
     }
+}
+
+/**
+ * Which messages EventBase has read, as ghosting goes by them, taken now: the window record as it stands and the
+ * windows the collection's events show, as listed so far (messageReadCheckAsItStands). The reply step takes it before the
+ * recap is built and ghosts by it, so a window auto-sync finishes while the recap is built stays in that prompt: its
+ * events may not be in the recap.
+ * @param {object} settings - extension_settings.vectfox
+ * @param {object|null} [inUse] - The chat's collection in use (collectionInUse), as the reply step resolved it
+ * @returns {((hash: string) => boolean)|null} null while ghosting is off or has no collection to go by
+ */
+export function messagesReadForGhosting(settings, inUse = null) {
+    if (!isGhostingOn(settings)) return null;
+    const collection = ghostedCollectionOf(settings, inUse);
+    return collection ? messageReadCheckAsItStands(collection.registryKey) : null;
 }
 
 /**
@@ -232,8 +250,10 @@ function chatIndicesOfPrompt(prompt, chat, isToolCallingOn) {
  * a hole for a flagged message after a sent one, so flagged messages must run from the first, and a summary that stays
  * would end the run.
  *
- * Gated to Summarizer Injection, which holds auto-sync at 1 turn, so EventBase reads each turn as it ends. The windows
- * its events show are listed once a page load, before the first turn ghosts (loadMessagesReadForGhosting).
+ * Gated to Summarizer Injection, which holds auto-sync at 1 turn. Auto-sync reads a turn once a newer message comes, so
+ * the user's message settles the turn before it, and the reply step waits for that read (runAutoSyncBeforeReply), at
+ * most the Retrieval timeout, then takes which messages are read (messagesReadForGhosting) before the recap is built.
+ * The windows its events show are listed once a page load, before the first turn ghosts (loadMessagesReadForGhosting).
  *
  * World Info safety: ST scans WI from this same chat array AFTER us, so the boundary is floored
  * to keep WI's full scan window raw (see worldInfoScanFloor) — keyword triggers keep firing
@@ -242,9 +262,11 @@ function chatIndicesOfPrompt(prompt, chat, isToolCallingOn) {
  * @param {Array} chat - ST interceptor chat array (coreChat; the messages taken out are spliced from it)
  * @param {object} settings - extension_settings.vectfox
  * @param {object|null} [inUse] - The chat's collection in use (collectionInUse), as the reply step resolved it
+ * @param {((hash: string) => boolean)|null} [isMessageRead] - Which messages EventBase has read, as the reply step took
+ *   it (messagesReadForGhosting); with none given, as the collection stands now
  * @returns {{ takenOutCount: number, charsRemoved: number }}
  */
-export function applyGhosting(chat, settings, inUse = null) {
+export function applyGhosting(chat, settings, inUse = null, isMessageRead = null) {
     if (!isGhostingOn(settings)) {
         return { takenOutCount: 0, charsRemoved: 0 };
     }
@@ -262,7 +284,7 @@ export function applyGhosting(chat, settings, inUse = null) {
     if (collection && Array.isArray(chat) && chat.length > 0) {
         // EventBase reads the story in story order, so the messages it read are mapped back to the chat.
         const storyOrder = openChatStoryOrder();
-        const isInMemory = chatMessagesInMemory(storyOrder, collection.registryKey);
+        const isInMemory = chatMessagesInMemory(storyOrder, isMessageRead ?? messageReadCheckOf(collection.registryKey));
         const chatIndices = chatIndicesOfPrompt(chat, chatMessages(), getContext()?.isToolCallingSupported?.() === true);
         const uncopiedCount = chatIndices.filter(chatIndex => chatIndex < 0).length;
         if (uncopiedCount > 0) {

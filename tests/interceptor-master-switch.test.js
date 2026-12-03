@@ -8,9 +8,10 @@
  * retrieval and no lifecycle logging; that a quiet prompt stops there too, so it searches nothing and sends none of the
  * last reply's memory, while a quiet-to-loud generation and an impersonation run the step (D4 of
  * vectfox-public-api.md); that a live turn searches EventBase
- * with the last messages, then runs the Summarizer and ghosting, each read bounded, ghosting's listing of which
- * messages EventBase has read before it ghosts, all three on the one route's answer asked once (collectionInUse); that
- * with Search memory on each reply off a reply searches nothing and sends no
+ * with the last messages, lists and takes which messages EventBase has read, then runs the Summarizer and ghosting by
+ * what it took, each read bounded, all on the one route's answer asked once (collectionInUse); that with ghosting on,
+ * auto-sync reads beside the search and the Summarizer waits for it, at most the Retrieval timeout, going on when it is
+ * still reading then; that with Search memory on each reply off a reply searches nothing and sends no
  * memory block, the Summarizer and ghosting still running (§3.6 of slash-commands.md); that a reply with none in use
  * says so once, naming what was switched on to read the chat's events (D18 of vectfox-multi-collection-per-chat.md);
  * and that a search outside a reply runs the reply's retrieval as a quiet preview, with the text given or a reply's
@@ -38,6 +39,11 @@ const mocks = vi.hoisted(() => {
         runSummarizerInjection: vi.fn(async () => {}),
         applyGhosting: vi.fn(),
         loadMessagesReadForGhosting: vi.fn(async () => {}),
+        // Which messages EventBase has read, as the reply step takes it before the recap.
+        isMessageRead: () => true,
+        messagesReadForGhosting: vi.fn(),
+        // Auto-sync before the reply, ending within the Retrieval timeout.
+        runAutoSyncBeforeReply: vi.fn(async () => true),
         collectionInUse: vi.fn(),
         showNoCollectionInUse: vi.fn(),
         lastGeneration: null,
@@ -57,7 +63,9 @@ vi.mock('../src/sillytavern/prompt-injection.js', () => ({ setExtensionPrompt: m
 vi.mock('../src/sillytavern/settings.js', () => ({ extension_settings: { vectfox: {} } }));
 vi.mock('../src/sillytavern/log.js', () => ({ log: mocks.log }));
 vi.mock('../src/shared/collection-ids.js', () => ({ getChatUUID: vi.fn(() => 'uuid-1') }));
-vi.mock('../src/shared/retrieval-budget.js', () => ({ resolveEventBaseRetrievalTimeoutMs: vi.fn(() => 15000) }));
+vi.mock('../src/shared/retrieval-budget.js', () => ({
+    resolveEventBaseRetrievalTimeoutMs: vi.fn(() => 15000), resolveRetrievalTimeoutMs: vi.fn(() => 12000),
+}));
 // What GENERATION_AFTER_COMMANDS carried for the generation under test.
 vi.mock('../src/shared/last-generation.js', () => ({ lastGenerationPastCommands: () => mocks.lastGeneration }));
 vi.mock('../src/features/vector-backend/index.js', () => ({
@@ -66,8 +74,10 @@ vi.mock('../src/features/vector-backend/index.js', () => ({
 vi.mock('../src/features/eventbase/eventbase-workflow.js', () => ({ runEventBaseRetrieval: mocks.runEventBaseRetrieval }));
 vi.mock('../src/features/eventbase/summarizer-injection.js', () => ({
     applyGhosting: mocks.applyGhosting, loadMessagesReadForGhosting: mocks.loadMessagesReadForGhosting,
-    runSummarizerInjection: mocks.runSummarizerInjection,
+    runSummarizerInjection: mocks.runSummarizerInjection, messagesReadForGhosting: mocks.messagesReadForGhosting,
+    isGhostingOn: settings => Boolean(settings?.eventbase_ghost_enabled && settings?.summarizer_injection_enabled),
 }));
+vi.mock('../src/features/eventbase/eventbase-chat-sync.js', () => ({ runAutoSyncBeforeReply: mocks.runAutoSyncBeforeReply }));
 vi.mock('../src/features/eventbase/eventbase-chat-collections.js', () => ({
     collectionInUse: mocks.collectionInUse, showNoCollectionInUse: mocks.showNoCollectionInUse,
 }));
@@ -92,6 +102,8 @@ const CHAT = [{ mes: 'Where did we leave the map?', is_user: true }];
 beforeEach(() => {
     for (const key of Object.keys(mocks.extensionPrompts)) delete mocks.extensionPrompts[key];
     vi.clearAllMocks();
+    mocks.messagesReadForGhosting.mockReturnValue(mocks.isMessageRead);
+    mocks.runAutoSyncBeforeReply.mockImplementation(async () => true);
     mocks.lastGeneration = null;
     mocks.chat = [];
     seedPreviousGeneration();
@@ -155,7 +167,7 @@ describe('runEventBaseReplyStep with the master switch ON', () => {
         expect(mocks.runEventBaseRetrieval).toHaveBeenCalledTimes(2);
     });
 
-    it('searches EventBase with the last messages, then runs the Summarizer and ghosting, each search bounded', async () => {
+    it('searches EventBase with the last messages, takes which messages EventBase read, then runs the Summarizer and ghosting, each read bounded', async () => {
         const chat = [
             { mes: 'We camped by the river.', is_user: false },
             { mes: 'Where did we leave the map?', is_user: true },
@@ -168,15 +180,59 @@ describe('runEventBaseReplyStep with the master switch ON', () => {
 
         expect(mocks.collectionInUse).toHaveBeenCalledTimes(1);
         expect(mocks.runEventBaseRetrieval).toHaveBeenCalledWith({ chat, searchText: 'Under the cart, I think.\nWhere did we leave the map?', settings, chatUUID: 'uuid-1', inUse: IN_USE, boundedRun: mocks.boundedRun });
-        expect(mocks.runBoundedRetrieval.mock.calls.map(([, bound]) => bound.contextLabel)).toEqual(['EventBase', 'Summarizer', 'Ghosting']);
+        expect(mocks.runBoundedRetrieval.mock.calls.map(([, bound]) => bound.contextLabel)).toEqual(['EventBase', 'Ghosting', 'Summarizer']);
         expect(mocks.runBoundedRetrieval.mock.calls[0][1]).toMatchObject({ settings, timeoutMs: 15000 });
-        expect(mocks.runBoundedRetrieval.mock.calls[2][1]).toMatchObject({ settings });
+        expect(mocks.runBoundedRetrieval.mock.calls[1][1]).toMatchObject({ settings });
         expect(mocks.runSummarizerInjection).toHaveBeenCalledWith(settings, IN_USE, mocks.boundedRun);
         expect(mocks.loadMessagesReadForGhosting).toHaveBeenCalledWith(settings, IN_USE);
-        expect(mocks.applyGhosting).toHaveBeenCalledWith(chat, settings, IN_USE);
-        expect(mocks.applyGhosting.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.loadMessagesReadForGhosting.mock.invocationCallOrder[0]);
-        expect(mocks.loadMessagesReadForGhosting.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.runSummarizerInjection.mock.invocationCallOrder[0]);
+        expect(mocks.messagesReadForGhosting).toHaveBeenCalledWith(settings, IN_USE);
+        expect(mocks.applyGhosting).toHaveBeenCalledWith(chat, settings, IN_USE, mocks.isMessageRead);
+        // Which messages EventBase read is listed and taken before the recap is built, and ghosting goes by it after.
+        expect(mocks.messagesReadForGhosting.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.loadMessagesReadForGhosting.mock.invocationCallOrder[0]);
+        expect(mocks.runSummarizerInjection.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.messagesReadForGhosting.mock.invocationCallOrder[0]);
+        expect(mocks.applyGhosting.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.runSummarizerInjection.mock.invocationCallOrder[0]);
         expect(chat.map(message => message.mes)).toEqual(['We camped by the river.', 'Where did we leave the map?', '[The scene changes.]', 'Under the cart, I think.']);
+    });
+
+    it('runs no auto-sync before the reply while ghosting is off', async () => {
+        mocks.collectionInUse.mockReturnValue(IN_USE);
+        await runEventBaseReplyStep(CHAT, { enabled: true, query: 2, position: 1, depth: 2, summarizer_injection_enabled: true }, 'normal');
+        await runEventBaseReplyStep(CHAT, { enabled: true, query: 2, position: 1, depth: 2, eventbase_ghost_enabled: true }, 'normal');
+        expect(mocks.runAutoSyncBeforeReply).not.toHaveBeenCalled();
+        expect(mocks.runSummarizerInjection).toHaveBeenCalledTimes(2);
+    });
+
+    it('with ghosting on, runs auto-sync beside the search, at most the Retrieval timeout, and the Summarizer waits for it', async () => {
+        mocks.collectionInUse.mockReturnValue(IN_USE);
+        const settings = { enabled: true, query: 2, position: 1, depth: 2, summarizer_injection_enabled: true, eventbase_ghost_enabled: true };
+        let endAutoSync;
+        mocks.runAutoSyncBeforeReply.mockImplementation(() => new Promise((resolve) => {
+            endAutoSync = resolve;
+        }));
+        const step = runEventBaseReplyStep(CHAT, settings, 'normal');
+        await vi.waitFor(() => expect(mocks.runEventBaseRetrieval).toHaveBeenCalledTimes(1));
+        expect(mocks.runAutoSyncBeforeReply).toHaveBeenCalledWith(settings, 12000);
+        expect(mocks.runAutoSyncBeforeReply.mock.invocationCallOrder[0]).toBeLessThan(mocks.runEventBaseRetrieval.mock.invocationCallOrder[0]);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(mocks.loadMessagesReadForGhosting).not.toHaveBeenCalled();
+        expect(mocks.runSummarizerInjection).not.toHaveBeenCalled();
+
+        endAutoSync(true);
+        await step;
+        expect(mocks.runSummarizerInjection).toHaveBeenCalledTimes(1);
+        expect(mocks.applyGhosting).toHaveBeenCalledWith(CHAT, settings, IN_USE, mocks.isMessageRead);
+        expect(mocks.log.domain).not.toHaveBeenCalledWith('injection', 'lifecycle', expect.stringContaining('still reading'));
+    });
+
+    it('goes on to the Summarizer and ghosting when auto-sync is still reading at the Retrieval timeout, and logs it', async () => {
+        mocks.collectionInUse.mockReturnValue(IN_USE);
+        mocks.runAutoSyncBeforeReply.mockImplementation(async () => false);
+        const settings = { enabled: true, query: 2, position: 1, depth: 2, summarizer_injection_enabled: true, eventbase_ghost_enabled: true };
+        await runEventBaseReplyStep(CHAT, settings, 'normal');
+        expect(mocks.log.domain).toHaveBeenCalledWith('injection', 'lifecycle', '[Ghost] Auto-sync was still reading after the Retrieval timeout (12 s), so the messages it has not read stay in this prompt');
+        expect(mocks.runSummarizerInjection).toHaveBeenCalledTimes(1);
+        expect(mocks.applyGhosting).toHaveBeenCalledWith(CHAT, settings, IN_USE, mocks.isMessageRead);
+        expect(mocks.log.error).not.toHaveBeenCalled();
     });
 
     it('searches nothing and sends no memory block with Search memory on each reply off, the Summarizer and ghosting still running', async () => {
@@ -186,9 +242,9 @@ describe('runEventBaseReplyStep with the master switch ON', () => {
 
         expect(mocks.runEventBaseRetrieval).not.toHaveBeenCalled();
         expect(valueOf('3_vectfox_eventbase')).toBe('');
-        expect(mocks.runBoundedRetrieval.mock.calls.map(([, bound]) => bound.contextLabel)).toEqual(['Summarizer', 'Ghosting']);
+        expect(mocks.runBoundedRetrieval.mock.calls.map(([, bound]) => bound.contextLabel)).toEqual(['Ghosting', 'Summarizer']);
         expect(mocks.runSummarizerInjection).toHaveBeenCalledWith(settings, IN_USE, mocks.boundedRun);
-        expect(mocks.applyGhosting).toHaveBeenCalledWith(CHAT, settings, IN_USE);
+        expect(mocks.applyGhosting).toHaveBeenCalledWith(CHAT, settings, IN_USE, mocks.isMessageRead);
 
         await runEventBaseReplyStep(CHAT, { ...settings, should_search_eventbase_on_reply: true }, 'normal');
         expect(mocks.runEventBaseRetrieval).toHaveBeenCalledTimes(1);

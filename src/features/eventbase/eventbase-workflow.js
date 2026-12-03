@@ -473,8 +473,8 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // Auto-sync popup: shown once per ingestion call, and only when windows are left
     // to extract. Passing the quick-exit does not guarantee that — the start-marker
     // filter or the fast-forward can still remove every window. suppressAutoSyncPopup
-    // is set by synchronizeChat when the trigger was MESSAGE_SENT (user-send
-    // mid-generation) — extraction still runs, only the toast is hidden.
+    // is set by synchronizeChat when the user's message or a reply on its way started
+    // it (mid-generation) — extraction still runs, only the toast is hidden.
     const windowsToExtract = windows.length - fastForwardSkipped;
     const popupAllowed = isAutoSync && windowsToExtract > 0 && !suppressAutoSyncPopup && settings.eventbase_autosync_popup !== false;
     log.verbose(`[EventBase Popup] auto-sync gate: isAutoSync=${isAutoSync}, windowsToExtract=${windowsToExtract}, suppressAutoSyncPopup=${suppressAutoSyncPopup}, eventbase_autosync_popup=${settings.eventbase_autosync_popup} → fire=${popupAllowed}`);

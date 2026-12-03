@@ -153,6 +153,18 @@ export function messageReadCheckOf(registryKey, recordHashes = readMessageHashSe
 }
 
 /**
+ * messageReadCheckOf as the collection stands now, on a copy of its record's message hashes: a window read later adds
+ * its hashes to the record's own set (markWindowExtracted), and this check does not see them. The windows its events
+ * show are listed once and never added to.
+ *
+ * @param {string} registryKey - The collection's registry key ("backend:id")
+ * @returns {(hash: string) => boolean}
+ */
+export function messageReadCheckAsItStands(registryKey) {
+    return messageReadCheckOf(registryKey, new Set(readMessageHashSetOf(readEventBaseProgress(registryKey).extractedWindows ?? NO_WINDOWS)));
+}
+
+/**
  * Whole Auto-sync windows behind the sync boundary at which a chat counts as far behind: the
  * auto-sync enable flow asks before spending on the backlog, and ensureVectorizationTip checks the
  * tip against the backend.

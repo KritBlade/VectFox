@@ -1,6 +1,7 @@
 /**
- * Running EventBase over the open chat: auto-sync after chat events (synchronizeChat, which src/index.js runs through
- * SillyTavern's module worker) and the Vectorize Content dialog's runs (runEventBaseOnOpenChat).
+ * Running EventBase over the open chat: auto-sync, one run at a time (runAutoSync), which src/index.js runs after chat
+ * events and the reply step before a reply's prompt is built (runAutoSyncBeforeReply), and the Vectorize Content
+ * dialog's runs (runEventBaseOnOpenChat).
  */
 import { getCurrentChatId } from '../../sillytavern/chat.js';
 import { is_send_press } from '../../sillytavern/generation.js';
@@ -20,6 +21,15 @@ import {
 /** Chats already told that auto-sync left windows undone, so a failing provider does not toast on every turn. */
 const chatsWarnedOfUnfinishedWindows = new Set();
 
+/** What starts the auto-sync a reply runs before its prompt is built (runAutoSyncBeforeReply). */
+const BEFORE_REPLY_TRIGGER = 'BEFORE_REPLY';
+
+/** What starts an auto-sync that shows no popup: the user's own message and a reply on its way, so never mid-generation. */
+const TRIGGERS_WITHOUT_POPUP = new Set(['MESSAGE_SENT', BEFORE_REPLY_TRIGGER]);
+
+/** The auto-sync run going on, which any auto-sync asked for meanwhile joins, so two runs never read the chat at once. */
+let autoSyncRunGoingOn = null;
+
 /**
  * Auto-sync: runs EventBase over the open chat's new windows when the chat's collection in use (collectionInUse) has
  * auto-sync on. With none in use it writes nothing, and while one of the chat's collections has auto-sync on, it says
@@ -30,7 +40,7 @@ const chatsWarnedOfUnfinishedWindows = new Set();
  * @param {string|null} [triggerEvent] - The SillyTavern event that scheduled this sync
  * @returns {Promise<void>}
  */
-export async function synchronizeChat(settings, triggerEvent = null) {
+async function synchronizeChat(settings, triggerEvent = null) {
     log.lifecycle(`[AutoSync] synchronizeChat: invoked (trigger=${triggerEvent || 'unknown'})`);
 
     if (!isVectFoxEnabled(settings)) {
@@ -82,8 +92,8 @@ export async function synchronizeChat(settings, triggerEvent = null) {
             // name, which in a group chat is whoever speaks this turn, so each speaker would get a collection of their
             // own that nothing reading the collection in use ever sees (Doc/technical/collection_helper.md, collectionInUse).
             collectionIdOverride: activeCollection.collectionId,
-            // No popup when the user's own message triggered the sync: it shows after the reply, never mid-generation.
-            suppressAutoSyncPopup: triggerEvent === 'MESSAGE_SENT',
+            // No popup when the user's own message or a reply on its way started the sync: it shows after the reply.
+            suppressAutoSyncPopup: TRIGGERS_WITHOUT_POPUP.has(triggerEvent),
             // Auto-sync reads its own windows (turns × 2) with no overlap, not the dialog's window size.
             windowSizeOverride: getAutoSyncWindowSize(settings),
             windowOverlapOverride: 0,
@@ -94,7 +104,7 @@ export async function synchronizeChat(settings, triggerEvent = null) {
             log.warn(`[AutoSync] ${error.message} The listing met: ${error.problem}`);
             return;
         }
-        // SillyTavern's module worker would swallow the error and fail again on every message.
+        // Thrown on, the error would reach no one who can act, and auto-sync would fail again on every message.
         if (isInvalidModelConfigError(error)) {
             notifyInvalidModel(error.message);
             pauseCollectionAutoSync(activeCollection.registryKey);
@@ -111,6 +121,56 @@ export async function synchronizeChat(settings, triggerEvent = null) {
         notifyUnfinishedWindows(result, 'Auto-sync sends them again with the next turn.', { timeOut: 15000 });
     }
 
+}
+
+/**
+ * Auto-sync, one run at a time: the run going on, or else a new one. src/index.js runs it after chat events.
+ *
+ * @param {object} settings - VectFox settings
+ * @param {string|null} [triggerEvent] - The SillyTavern event that scheduled this sync
+ * @returns {Promise<void>}
+ */
+export function runAutoSync(settings, triggerEvent = null) {
+    autoSyncRunGoingOn ??= synchronizeChat(settings, triggerEvent).finally(() => {
+        autoSyncRunGoingOn = null;
+    });
+    return autoSyncRunGoingOn;
+}
+
+/**
+ * Auto-sync before a reply's prompt is built, so ghosting can take out the turn the user's message just settled:
+ * auto-sync holds the latest turn back until a newer message comes, and the message just sent is that one. A run going
+ * on read the chat without it, so this waits for that run, then runs. It waits at most `timeoutMs`: a run still going
+ * on then carries on, and the messages it has not read stay in this prompt. A run that fails leaves them there too.
+ *
+ * @param {object} settings - VectFox settings
+ * @param {number} timeoutMs - The longest wait, the Retrieval timeout
+ * @returns {Promise<boolean>} Whether auto-sync ended within it
+ */
+export async function runAutoSyncBeforeReply(settings, timeoutMs) {
+    const autoSyncEnd = (async () => {
+        const runWithoutTheMessage = autoSyncRunGoingOn;
+        if (runWithoutTheMessage) {
+            try {
+                await runWithoutTheMessage;
+            } catch (error) {
+                log.warn('[AutoSync] The run going on when the reply began failed, so the reply runs its own:', error);
+            }
+        }
+        await runAutoSync(settings, BEFORE_REPLY_TRIGGER);
+    })().then(() => true, (error) => {
+        log.warn('[AutoSync] Auto-sync before the reply failed, so the messages it did not read stay in the prompt:', error);
+        return true;
+    });
+    let timer;
+    const bound = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+    });
+    try {
+        return await Promise.race([autoSyncEnd, bound]);
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 /**

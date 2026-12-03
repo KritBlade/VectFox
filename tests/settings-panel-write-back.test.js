@@ -43,7 +43,6 @@ vi.mock('../src/sillytavern/prompt-injection.js', () => ({
     extension_prompt_types: { IN_CHAT: 1 },
 }));
 vi.mock('../src/sillytavern/extension-runtime.js', () => ({
-    ModuleWorkerWrapper: class {},
     debounce: callback => callback,
     debounce_timeout: { relaxed: 1 },
 }));
@@ -63,8 +62,8 @@ vi.mock('../src/features/eventbase/index.js', () => ({
     followCollectionInUse: vi.fn(),
     refreshWorldInfoEntryDepthCache: vi.fn(),
     runEventBaseReplyStep: vi.fn(),
+    runAutoSync: vi.fn(),
     setEventBaseListeners: vi.fn(),
-    synchronizeChat: vi.fn(),
     showNoCollectionInUse: vi.fn(),
     windowsReadForExport: vi.fn(),
 }));

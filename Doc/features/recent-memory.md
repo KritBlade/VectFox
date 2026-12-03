@@ -30,7 +30,7 @@ Basically, it's the 1 useful thing a rolling summary does, always reminding the 
 
 A few things to know:
 
-- **It turns auto-sync on, and holds its window at 1 turn.** "The newest events" only means something when the database is current, so the latest reply is always read before the next prompt.
+- **It turns auto-sync on, and holds its window at 1 turn.** "The newest events" only means something when the database is current. Auto-sync reads a turn once you've sent the message after it, so a swipe you throw away is never read. That read runs while the reply is written, and those messages are still in the prompt word for word, so nothing is missed. With Ghosting on, the reply waits for the read, as below.
 - **A size cap keeps it in check.** **Max size**, 10,000 characters by default, caps the block. When the events run over, the oldest are left out and the newest stay. 0 means no cap.
 - **[Summarizer preview](action-page-tools.md#summarizer-preview)**, on the **Action** page, shows the exact block it would put in, without putting it in.
 
@@ -40,6 +40,7 @@ Once Summarizer Injection keeps the recent thread in the prompt, the raw text of
 
 So Ghosting keeps the newest messages word for word, and takes the older messages EventBase already read out of the prompt. The AI leans on the memories instead, the injection plus the search, and you stop paying for the same history 2 times.
 
+- **Your reply waits for the read.** Ghosting only takes out what EventBase has read, and EventBase reads a turn once you've sent the message after it. So when you send, the turn before your message gets read, and your reply waits for that before its prompt is built, so the recap holds its events and Ghosting takes it out. The latest turn always stays word for word, as it isn't read yet. The wait is at most the **Retrieval timeout**, on the **Core** page. If the read takes longer, the reply goes ahead, and that turn stays word for word this time.
 - **Nothing is deleted.** Ghosting only takes messages out of the prompt being sent. Your chat and its saved file stay untouched, and it starts fresh every turn, so there's nothing to undo and branches are safe.
 - **It scales to any length.** "Keep the last N" means a 2,000-message chat sends about the same number of raw messages as a 200-message one. Everything older comes from memory. So the cost stops growing with the chat.
 - **The memory is the dial.** The fewer raw messages you keep, the more the AI relies on what the search brings back. So check how well it remembers as you keep fewer, and stop where the AI still follows the scene well.
@@ -70,7 +71,7 @@ All of these are on the **AutoSync** page.
 | **Max size (chars)** | The most characters the block may hold, 10,000 by default. Over it, the oldest events are left out. 0 means no cap |
 | **Full event detail** | Adds each event's fields to its line. On by default |
 | **Ghost vectorized messages** | Turns Ghosting on. Needs Summarizer Injection |
-| **Messages kept verbatim** | How many of the newest messages stay word for word, from 1 to 50, 1 by default. Lower saves more tokens |
+| **Messages kept verbatim** | How many of the newest messages stay word for word, from 1 to 50, 1 by default. The latest turn stays too, as it isn't read yet, and so do the messages World Info scans. Lower saves more tokens |
 | **Take out in batches of** | Above 1, waits to take that many messages out together, for prompt caching. 1 by default |
 
 [Back to the README](../../README.md)

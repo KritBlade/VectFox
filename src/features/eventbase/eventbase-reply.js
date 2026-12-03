@@ -3,8 +3,10 @@
  * vectfox_rearrangeChat). It empties the last turn's blocks first, so a turn that injects nothing, a quiet prompt
  * among them, never sends the last turn's memory; then, on any generation but a quiet prompt, while VectFox is on and
  * the chat is long enough, it runs EventBase retrieval, unless Search memory on each reply is off, then the Summarizer
- * injection and ghosting. Each search is bounded: one that is slow or fails sends the reply without that memory and
- * says why, and one that settles past its bound publishes nothing (src/features/vector-backend/bounded-retrieval.js).
+ * injection and ghosting. With ghosting on, auto-sync reads the turn the user's message settled beside the search, and
+ * the Summarizer waits for it, at most the Retrieval timeout (runAutoSyncBeforeReply). Each search is bounded: one that
+ * is slow or fails sends the reply without that memory and says why, and one that settles past its bound publishes
+ * nothing (src/features/vector-backend/bounded-retrieval.js).
  * All three read the chat's collection in use, which the step asks the one route for once (collectionInUse); with none
  * in use they read none of the chat's events, and one red toast per reply says so, naming those switched on (D18 of
  * vectfox-multi-collection-per-chat.md). A search outside a reply runs the same retrieval, quietly, and injects
@@ -19,13 +21,16 @@ import { EVENTBASE_PROMPT_TAG, SUMMARIZER_PROMPT_TAG } from '../../shared/consta
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import { lastGenerationPastCommands } from '../../shared/last-generation.js';
 import { isQuietPrompt } from '../../shared/last-generation-core.js';
-import { resolveEventBaseRetrievalTimeoutMs } from '../../shared/retrieval-budget.js';
+import { resolveEventBaseRetrievalTimeoutMs, resolveRetrievalTimeoutMs } from '../../shared/retrieval-budget.js';
 import { runBoundedRetrieval } from '../vector-backend/index.js';
 import { collectionInUse, showNoCollectionInUse } from './eventbase-chat-collections.js';
+import { runAutoSyncBeforeReply } from './eventbase-chat-sync.js';
 import { feedFieldsOfStoredEvent } from './eventbase-feed.js';
 import { runEventBaseRetrieval } from './eventbase-workflow.js';
 import { isStoryArcActive } from './story-arc-core.js';
-import { applyGhosting, loadMessagesReadForGhosting, runSummarizerInjection } from './summarizer-injection.js';
+import {
+    applyGhosting, isGhostingOn, loadMessagesReadForGhosting, messagesReadForGhosting, runSummarizerInjection,
+} from './summarizer-injection.js';
 
 /**
  * The text EventBase searches with: the last `settings.query` messages that are not system messages, newest first,
@@ -148,6 +153,11 @@ export async function runEventBaseReplyStep(chat, settings, type) {
         // The chat's collection for the whole reply, from the one route every reader asks.
         const inUse = collectionInUse(settings);
         warnOfReplyWithoutCollection(inUse, settings, Boolean(queryText));
+        // Ghosting takes out only what EventBase has read, and the message just sent settles the turn before it, which
+        // auto-sync held back: auto-sync reads it now, beside the search, and the Summarizer waits for it, at most the
+        // Retrieval timeout, so the turn's events are in this prompt's recap and ghosting can take the turn out.
+        const retrievalTimeoutMs = resolveRetrievalTimeoutMs(settings);
+        const autoSyncBeforeReply = isGhostingOn(settings) ? runAutoSyncBeforeReply(settings, retrievalTimeoutMs) : null;
         if (queryText) {
             // The one path that can route through Agent Mode, whose planner call and query fanout run inside this
             // bound with their own user-set timeouts; the Agent Mode-inclusive budget keeps the bound from overruling
@@ -164,6 +174,20 @@ export async function runEventBaseReplyStep(chat, settings, type) {
             );
         }
 
+        if (autoSyncBeforeReply && !(await autoSyncBeforeReply)) {
+            log.domain('injection', 'lifecycle', `[Ghost] Auto-sync was still reading after the Retrieval timeout (${retrievalTimeoutMs / 1000} s), so the messages it has not read stay in this prompt`);
+        }
+
+        // Which messages EventBase has read, taken before the recap is built: its window record says with the windows its
+        // events show, listed once a page load in a bounded read.
+        await runBoundedRetrieval(() => loadMessagesReadForGhosting(settings, inUse), {
+            contextLabel: 'Ghosting',
+            sourceName: 'which messages EventBase has read',
+            timeoutMessage: 'Reading which messages EventBase has read timed out',
+            settings,
+        });
+        const isMessageRead = messagesReadForGhosting(settings, inUse);
+
         // The most recent events every turn, apart from the search above. It empties its own block when it is off.
         await runBoundedRetrieval(boundedRun => runSummarizerInjection(settings, inUse, boundedRun), {
             contextLabel: 'Summarizer',
@@ -172,16 +196,9 @@ export async function runEventBaseReplyStep(chat, settings, type) {
             settings,
         });
 
-        // Takes the oldest messages EventBase has read out of this prompt only, after the search text was read. Which ones
-        // it read, its window record says with the windows its events show, listed once a page load in a bounded read.
-        await runBoundedRetrieval(() => loadMessagesReadForGhosting(settings, inUse), {
-            contextLabel: 'Ghosting',
-            sourceName: 'which messages EventBase has read',
-            timeoutMessage: 'Reading which messages EventBase has read timed out',
-            settings,
-        });
+        // Takes the oldest messages EventBase had read out of this prompt only, after the search text was read.
         try {
-            applyGhosting(chat, settings, inUse);
+            applyGhosting(chat, settings, inUse, isMessageRead);
         } catch (error) {
             log.error('VectFox Ghost: taking messages out of the prompt failed (non-fatal):', error);
         }

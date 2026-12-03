@@ -11,7 +11,7 @@
 
 import { eventSource, event_types } from './sillytavern/events.js';
 import { extension_prompt_types } from './sillytavern/prompt-injection.js';
-import { ModuleWorkerWrapper, debounce, debounce_timeout } from './sillytavern/extension-runtime.js';
+import { debounce, debounce_timeout } from './sillytavern/extension-runtime.js';
 import { extension_settings } from './sillytavern/settings.js';
 import { accountPersonaNames } from './sillytavern/user.js';
 
@@ -26,8 +26,8 @@ import {
     setEventBaseWindowsForExport,
 } from './features/collections/index.js';
 import {
-    clearCachesForDeletedOrImportedCollection, followCollectionInUse, refreshWorldInfoEntryDepthCache, runEventBaseReplyStep,
-    setEventBaseListeners, synchronizeChat, windowsReadForExport,
+    clearCachesForDeletedOrImportedCollection, followCollectionInUse, refreshWorldInfoEntryDepthCache, runAutoSync,
+    runEventBaseReplyStep, setEventBaseListeners, windowsReadForExport,
 } from './features/eventbase/index.js';
 import { setLlmCallFinishedListener, setOwnRequestMarker } from './features/llm-provider/index.js';
 import { setInsertedCollectionRegistrar, setPurgedCollectionListener } from './features/vector-backend/index.js';
@@ -456,18 +456,16 @@ const defaultSettings = {
 // Runtime settings: the defaults until start-up makes this extension_settings.vectfox itself.
 let settings = { ...defaultSettings };
 
-// Module worker for automatic syncing
-const moduleWorker = new ModuleWorkerWrapper(() => synchronizeChat(settings, _lastChatTriggerEvent));
-
 // Most recent SillyTavern event that triggered the debounced chat-event handler.
-// Read by synchronizeChat to suppress the auto-sync popup on MESSAGE_SENT (so the
+// Read by auto-sync to suppress its popup on MESSAGE_SENT (so the
 // popup only appears after the AI's reply arrives, never mid-generation).
 // If the debounce coalesces SENT+RECEIVED within one window, the later event wins.
 let _lastChatTriggerEvent = null;
 
-// Chat event handler (debounced). Each registration below sets the trigger flag
-// before invoking this, so the debounced fire knows what coalesced into it.
-const onChatEvent = debounce(async () => await moduleWorker.update(), debounce_timeout.relaxed);
+// Chat event handler (debounced): auto-sync, which joins a run already going on.
+// Each registration below sets the trigger flag before invoking this, so the
+// debounced fire knows what coalesced into it.
+const onChatEvent = debounce(() => runAutoSync(settings, _lastChatTriggerEvent), debounce_timeout.relaxed);
 
 /**
  * The generation interceptor, which SillyTavern runs after slash commands and never on a dry run: EventBase's reply
@@ -707,9 +705,9 @@ jQuery(async () => {
     }
 
     // Register event handlers. Each wrapper stamps _lastChatTriggerEvent so that
-    // when the debounce fires, synchronizeChat knows which event coalesced last —
+    // when the debounce fires, auto-sync knows which event coalesced last —
     // currently only used to suppress the auto-sync popup on MESSAGE_SENT.
-    // Master switch OFF → nothing is scheduled. synchronizeChat checks the switch
+    // Master switch OFF → nothing is scheduled. Auto-sync checks the switch
     // again when the debounce fires, covering a switch-off inside that window.
     const trigger = (name) => () => {
         if (!isVectFoxEnabled(settings)) return;
