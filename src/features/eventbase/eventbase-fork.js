@@ -30,7 +30,7 @@ import { purgeVectorIndex } from '../vector-backend/index.js';
 import { getModelFromSettings } from '../embedding/index.js';
 import { sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
 import { loadEventWindows, markWindowExtracted, setVectorizationTip, getCollectionWindowSize, setCollectionWindowSize, windowsReadOf } from './eventbase-store.js';
-import { hashSourceMessage } from './eventbase-message-hash.js';
+import { sourceMessageHashes } from './eventbase-message-hash.js';
 import {
     measureSharedPrefix,
     rankForkSourcesFromWindowRecords,
@@ -79,7 +79,7 @@ export async function findEventBaseForkSource(settings) {
     if (!chatUUID || !chatId) return nothing;
 
     const messages = storyMessages();
-    const branchHashes = messages.map(hashSourceMessage);
+    const branchHashes = messages.map(sourceMessageHashes);
     const backend = getRegistryBackend(settings?.vector_backend);
     // An EventBase collection of a chat other than this one, its first or a later one.
     const isOtherChatsEventBase = collectionId => collectionId.startsWith(COLLECTION_PREFIXES.VECTFOX_EVENTBASE)

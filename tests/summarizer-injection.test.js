@@ -61,7 +61,7 @@ import { runBoundedRetrieval } from '../src/features/vector-backend/index.js';
 import { getSortedEntries, getWorldInfoSettings } from '../../../../world-info.js';
 import { getContext } from '../../../../extensions.js';
 import { loadEventWindows, messageReadCheckOf } from '../src/features/eventbase/eventbase-store.js';
-import { hashSourceMessage } from '../src/features/eventbase/eventbase-message-hash.js';
+import { hashSourceMessage, sourceMessageHashes } from '../src/features/eventbase/eventbase-message-hash.js';
 import { openChatStoryOrder, setMessageSource } from '../src/shared/chat-messages.js';
 import { log } from '../src/sillytavern/log.js';
 
@@ -377,6 +377,26 @@ describe('applyGhosting and the collection in use', () => {
         const prompt = promptOf(chat);
         expect(applyGhosting(prompt, GHOSTING, IN_USE)).toEqual({ takenOutCount: 4, charsRemoved: 4 });
         expect(prompt.map(message => message.mes)).toEqual(['c, edited', 'f']);
+    });
+
+    it('takes out a message whose picture was re-rolled after it was read, and one read under the hash of its whole text', () => {
+        const pictureOf = file => `<maintext>Mira lit the lamp.</maintext>\n<span class="auto-img-wrap"><img src="/user/images/${file}"></span>`;
+        const chat = [...chatOf().slice(0, 4), { mes: 'e', is_user: false }, { mes: 'f', is_user: false }];
+        chat[0].mes = 'Go\n\n  now';
+        chat[1].mes = pictureOf('lamp_2026-10-08.png');
+        chat[2].mes = 'Wait  here';
+        chat[3].mes = pictureOf('lamp_2026-10-09.png');
+        // b was read as it is now; d was read before its picture was re-rolled, a and c under the hash of their whole
+        // text, as earlier versions of VectFox recorded them.
+        const readHashes = new Set([
+            String(hashSourceMessage(chat[1])), String(hashSourceMessage({ ...chat[3], mes: pictureOf('lamp_2026-10-01.png') })),
+            ...[chat[0], chat[2]].map(message => sourceMessageHashes(message).at(-1)),
+        ]);
+        messageReadCheckOf.mockReturnValue(hash => readHashes.has(hash));
+        getContext.mockReturnValue({ chat });
+        const prompt = promptOf(chat);
+        expect(applyGhosting(prompt, GHOSTING, IN_USE).takenOutCount).toBe(4);
+        expect(prompt.map(message => message.mes)).toEqual(['e', 'f']);
     });
 });
 

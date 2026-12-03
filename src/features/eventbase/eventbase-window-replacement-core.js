@@ -78,15 +78,19 @@ export function mayHoldEarlierEvents(runEvents, tipAtRunStart) {
  * @param {object[]} [windowsReadEmpty] - Windows a run reading a stretch again read with no event found, each shaped
  *   as an event: source_window_start, source_window_end, source_message_hashes, and created_at, when its read began.
  *   Their earlier events are replaced by nothing.
+ * @param {Map<string, Iterable<string>>} [readHashesBySpan] - By window span (windowSpanOf), every hash of the messages
+ *   the run read there (sourceMessageHashes in eventbase-message-hash.js), so a stored event that holds them under the
+ *   hash of their whole text, as earlier versions of VectFox stored it, shares a message too
  * @returns {object[]}
  */
-export function findReplacedEvents(storedEvents, newEvents, runEventIds, windowsReadEmpty = []) {
+export function findReplacedEvents(storedEvents, newEvents, runEventIds, windowsReadEmpty = [], readHashesBySpan = new Map()) {
     const newCallBySpan = new Map();
     for (const event of [...newEvents, ...windowsReadEmpty]) {
         const span = windowSpanOf(event);
         const time = extractionTimeOf(event);
         if (time === null || newCallBySpan.has(span)) continue;
-        newCallBySpan.set(span, { time, messageHashes: new Set((event.source_message_hashes ?? []).map(String)) });
+        const messageHashes = new Set([...(event.source_message_hashes ?? []), ...(readHashesBySpan.get(span) ?? [])].map(String));
+        newCallBySpan.set(span, { time, messageHashes });
     }
     return storedEvents.filter((event) => {
         const newCall = newCallBySpan.get(windowSpanOf(event));

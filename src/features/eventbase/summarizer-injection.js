@@ -28,7 +28,7 @@ import { chatMessages, openChatStoryOrder } from '../../shared/chat-messages.js'
 import { getBackend, UNBOUNDED_RUN } from '../vector-backend/index.js';
 import { NOT_IN_USE_REASON, collectionInUse, noCollectionInUseText } from './eventbase-chat-collections.js';
 import { loadEventWindows, messageReadCheckOf } from './eventbase-store.js';
-import { hashSourceMessage } from './eventbase-message-hash.js';
+import { isMessageKnown, sourceMessageHashes } from './eventbase-message-hash.js';
 import { SUMMARIZER_PROMPT_TAG } from '../../shared/constants.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import { log } from '../../sillytavern/log.js';
@@ -124,9 +124,10 @@ function worldInfoScanFloor() {
 
 /**
  * Which of the chat's messages are in memory for ghosting: each whose places in story order the collection has all
- * read, every story message by its hash (messageReadCheckOf), so a summary is when every message it stands for is. A
- * message changed after it was read, by an edit or a swipe, reads as a new one. A message with no text takes no place,
- * and is in memory as it is: taking it out saves nothing.
+ * read, every story message by any of its hashes (sourceMessageHashes, messageReadCheckOf), so a summary is when every
+ * message it stands for is. A message whose words changed after it was read, by an edit or a swipe, reads as a new one;
+ * markup rewritten in it, as a picture or a background re-rolled, changes nothing. A message with no text takes no
+ * place, and is in memory as it is: taking it out saves nothing.
  * @param {{messages: object[], places: Array<{isSummary: boolean, start: number, end: number}>}} storyOrder - The open
  *   chat in story order (openChatStoryOrder)
  * @param {string} registryKey - The collection's registry key ("backend:id")
@@ -134,7 +135,7 @@ function worldInfoScanFloor() {
  */
 function chatMessagesInMemory(storyOrder, registryKey) {
     const isMessageRead = messageReadCheckOf(registryKey);
-    const isStoryMessageRead = storyOrder.messages.map(message => isMessageRead(String(hashSourceMessage(message))));
+    const isStoryMessageRead = storyOrder.messages.map(message => isMessageKnown(sourceMessageHashes(message), isMessageRead));
     return storyOrder.places.map(({ start, end }) => isStoryMessageRead.slice(start, end).every(Boolean));
 }
 

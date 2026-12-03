@@ -22,7 +22,8 @@ import {
 } from '../collections/index.js';
 import { buildEmbedText } from './eventbase-schema.js';
 import { findReplacedEvents, linksMovedToReplacements, mayHoldEarlierEvents, replacementIdsOf, windowSpanOf } from './eventbase-window-replacement-core.js';
-import { eventWindowsOf, everyWindowRead, isListingWithPayload, windowFingerprint, windowsOnlyOnTheRecord } from './eventbase-window-record-core.js';
+import { eventWindowsOf, everyWindowRead, isListingWithPayload, windowFingerprint, windowFingerprintsOf, windowsOnlyOnTheRecord } from './eventbase-window-record-core.js';
+import { isMessageKnown } from './eventbase-message-hash.js';
 import { log } from '../../sillytavern/log.js';
 import { readErrorBody } from '../../shared/server-error-text.js';
 import { announceEventsRemoved } from './eventbase-announcements.js';
@@ -138,8 +139,9 @@ function readMessageHashSetOf(windows) {
 const isFingerprintRead = (fingerprint, isMessageRead) => fingerprint.split(',').every(isMessageRead);
 
 /**
- * Whether a message, by its hash as a string (hashSourceMessage), is in a window a collection has read: on its record,
- * or shown by its events once loaded (loadEventWindows). Ghosting asks it which messages it may take out of a prompt.
+ * Whether a message, by one of its hashes as a string (sourceMessageHashes), is in a window a collection has read: on
+ * its record, or shown by its events once loaded (loadEventWindows). Ghosting asks it, through isMessageKnown, which
+ * messages it may take out of a prompt.
  *
  * @param {string} registryKey - The collection's registry key ("backend:id")
  * @param {Set<string>} [recordHashes] - The record's message hashes, when the caller has them
@@ -500,12 +502,13 @@ export async function insertEvents(events, settings, abortSignal, collectionId) 
  * until it is extracted again, and a link left on a removed event is one no walk can follow.
  *
  * @param {{collectionId: string, settings: object, tipAtRunStart: number|null|undefined}} run
- * @returns {{replaceEarlierEvents: (newEvents: object[], windowsReadEmpty?: object[]) => Promise<void>,
- *   moveLinksOffReplacedEvents: () => Promise<string[]>}}
+ * @returns {{replaceEarlierEvents: (newEvents: object[], windowsReadEmpty?: object[],
+ *   readHashesBySpan?: Map<string, Iterable<string>>) => Promise<void>, moveLinksOffReplacedEvents: () => Promise<string[]>}}
  */
 export function createWindowReplacement({ collectionId, settings, tipAtRunStart }) {
     const runEvents = [];
     const runWindowsReadEmpty = [];
+    const runReadHashesBySpan = new Map();
     let uncheckedEvents = [];
     let uncheckedWindowsReadEmpty = [];
     let storedEventsRead = null;
@@ -520,10 +523,13 @@ export function createWindowReplacement({ collectionId, settings, tipAtRunStart 
          * @param {object[]} newEvents - The batch's stored events
          * @param {object[]} [windowsReadEmpty] - The batch's windows read again with no event found, as
          *   findReplacedEvents takes them
+         * @param {Map<string, Iterable<string>>} [readHashesBySpan] - Every hash of the messages of each window the batch
+         *   read, as findReplacedEvents takes them
          */
-        async replaceEarlierEvents(newEvents, windowsReadEmpty = []) {
+        async replaceEarlierEvents(newEvents, windowsReadEmpty = [], readHashesBySpan = new Map()) {
             runEvents.push(...newEvents);
             runWindowsReadEmpty.push(...windowsReadEmpty);
+            for (const [span, hashes] of readHashesBySpan) runReadHashesBySpan.set(span, hashes);
             uncheckedEvents.push(...newEvents);
             uncheckedWindowsReadEmpty.push(...windowsReadEmpty);
             if (!storedEventsRead && !mayHoldEarlierEvents([...runEvents, ...runWindowsReadEmpty], tipAtRunStart)) return;
@@ -538,7 +544,7 @@ export function createWindowReplacement({ collectionId, settings, tipAtRunStart 
             uncheckedWindowsReadEmpty = [];
             if (!storedEvents) return;
 
-            const replacedEvents = findReplacedEvents(storedEvents, eventsToCheck, new Set(runEvents.map(event => event.event_id)), emptyWindowsToCheck);
+            const replacedEvents = findReplacedEvents(storedEvents, eventsToCheck, new Set(runEvents.map(event => event.event_id)), emptyWindowsToCheck, runReadHashesBySpan);
             if (!replacedEvents.length) return;
             try {
                 await deleteVectorItems(collectionId, replacedEvents.map(event => event._hash), settings);
@@ -626,8 +632,9 @@ export function clearAutoSyncMarker(registryKey) {
  * with the new messages, and no message read before is read again.
  * @param {string} registryKey - The collection's registry key ("backend:id")
  * @param {object[]} messages - The messages auto-sync reads in the chat
- * @param {{windowSize: number, step: number, hashFn: (message: object) => number}} autoSyncWindow - Auto-sync's window
- *   size, how far apart its windows start, and the hash a window's fingerprint holds for each message
+ * @param {{windowSize: number, step: number, hashFn: (message: object) => number|string|string[]}} autoSyncWindow -
+ *   Auto-sync's window size, how far apart its windows start, and each message's hashes (sourceMessageHashes), any of
+ *   which a read window may hold
  * @returns {number|undefined} The marker after the move, or undefined if none is stamped
  */
 export function capAutoSyncMarker(registryKey, messages, { windowSize, step, hashFn }) {
@@ -637,7 +644,7 @@ export function capAutoSyncMarker(registryKey, messages, { windowSize, step, has
     const isMessageRead = messageReadCheckOf(registryKey);
     const earliestUnreadEnd = Math.max(0, messageCount - (windowSize + step - 1));
     let movedMarker = messageCount;
-    while (movedMarker > earliestUnreadEnd && !isMessageRead(String(hashFn(messages[movedMarker - 1])))) movedMarker--;
+    while (movedMarker > earliestUnreadEnd && !isMessageKnown(hashFn(messages[movedMarker - 1]), isMessageRead)) movedMarker--;
     writeEventBaseProgress(registryKey, { autoSyncStartMarker: movedMarker });
     log.lifecycle(`[EventBase] AutoSyncMarker ${marker} is past the chat's ${messageCount} messages: moved to ${movedMarker}`);
     return movedMarker;
@@ -810,7 +817,7 @@ export async function prepareForFreshExtraction(registryKey) {
 // Window records (which windows a collection has read, and which failed)
 // ---------------------------------------------------------------------------
 
-export { windowFingerprint };
+export { windowFingerprint, windowFingerprintsOf };
 
 /**
  * Marks a window as extracted in a collection's pointer, and takes off its unfinished record that window and every
@@ -998,7 +1005,7 @@ export function clearCachesForDeletedOrImportedCollection(collectionId) {
  * @param {number}   windowSize
  * @param {number}   step       - windowSize - windowOverlap
  * @param {string}   registryKey - The collection's registry key ("backend:id")
- * @param {Function} hashFn     - (message) => number hash for that message
+ * @param {Function} hashFn     - (message) => that message's hashes (sourceMessageHashes), or its one hash
  * @param {number}   [firstWindowStart] - The message the first window starts at: auto-sync's from its start marker
  *   (autoSyncFirstWindowStart), 0 for every other run
  * @returns {boolean}
@@ -1023,34 +1030,35 @@ export function isLastWindowExtracted(messages, windowSize, step, registryKey, h
  * read already, of any size (§2.7 of
  * InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md). So a Catch up after auto-sync read at another
  * size reads only the unread messages, and a deleted message or a changed overlap, which move every later window,
- * read nothing again.
+ * read nothing again. A message is read under any of its hashes (sourceMessageHashes), so a window read before its
+ * messages were hashed by their words alone stays read.
  *
- * @param {number[]} sourceHashes
+ * @param {Array<number|string|string[]>} messageHashes - Each message's hashes (sourceMessageHashes), or its one hash
  * @param {string} registryKey - The collection's registry key ("backend:id")
  * @returns {boolean}
  */
-export function isWindowAlreadyExtracted(sourceHashes, registryKey) {
-    if (!sourceHashes?.length || !registryKey) return false;
+export function isWindowAlreadyExtracted(messageHashes, registryKey) {
+    if (!messageHashes?.length || !registryKey) return false;
     const windows = readEventBaseProgress(registryKey).extractedWindows ?? NO_WINDOWS;
-    const fingerprint = windowFingerprint(sourceHashes);
-    if (extractedWindowSetOf(windows).has(fingerprint)) return true;
-    if (_eventWindowsByRegistryKey.get(registryKey)?.fingerprints.has(fingerprint)) return true;
+    const extracted = extractedWindowSetOf(windows);
+    const eventFingerprints = _eventWindowsByRegistryKey.get(registryKey)?.fingerprints;
+    if (windowFingerprintsOf(messageHashes).some(fingerprint => extracted.has(fingerprint) || eventFingerprints?.has(fingerprint))) return true;
     const isMessageRead = messageReadCheckOf(registryKey, readMessageHashSetOf(windows));
-    return sourceHashes.every(hash => isMessageRead(String(hash)));
+    return messageHashes.every(hashes => isMessageKnown(hashes, isMessageRead));
 }
 
 /**
  * How many of these messages, by their hashes, a collection has read in no window of any size: none on its record, and
- * none its events show once loaded (loadEventWindows). A run reads each window that holds one (isWindowAlreadyExtracted),
- * so /vf-vectorize counts by it what a stretch's run would read.
+ * none its events show once loaded (loadEventWindows), under any of a message's hashes. A run reads each window that
+ * holds one (isWindowAlreadyExtracted), so /vf-vectorize counts by it what a stretch's run would read.
  *
- * @param {Array<number|string>} sourceHashes - Each message's hashSourceMessage
+ * @param {Array<number|string|string[]>} messageHashes - Each message's hashes (sourceMessageHashes), or its one hash
  * @param {string} registryKey - The collection's registry key ("backend:id")
  * @returns {number}
  */
-export function countUnreadMessages(sourceHashes, registryKey) {
+export function countUnreadMessages(messageHashes, registryKey) {
     const isMessageRead = messageReadCheckOf(registryKey);
-    return sourceHashes.filter(hash => !isMessageRead(String(hash))).length;
+    return messageHashes.filter(hashes => !isMessageKnown(hashes, isMessageRead)).length;
 }
 
 /**

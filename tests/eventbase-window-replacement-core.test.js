@@ -103,6 +103,15 @@ describe('findReplacedEvents', () => {
         expect(findWith([eventOf('text-hashes', 4, { hashes: ['40', '41'] })])).toEqual(['text-hashes']);
     });
 
+    it("replaces an event stored under its messages' other hashes, the ones the run read the window under", () => {
+        // Stored by an earlier version under the hashes of the messages' whole text, 4000 and 4001; the run read the
+        // window under both kinds.
+        const stored = [eventOf('whole-text', 4, { hashes: [4000, 4001] })];
+        expect(findWith(stored)).toEqual([]);
+        const readHashesBySpan = new Map([['4-5', ['99', '4000', '41', '4001']]]);
+        expect(idsOf(findReplacedEvents([...stored, newEvent], [newEvent], new Set(['new-a']), [], readHashesBySpan))).toEqual(['whole-text']);
+    });
+
     it('replaces the earlier events of a window a stretch read again read with no event found, and only those written before its read', () => {
         const readEmpty = { source_window_start: 6, source_window_end: 7, source_message_hashes: [60, 61], created_at: 2000 };
         const stored = [eventOf('empty-old', 6), eventOf('empty-later', 6, { time: 3000 }), eventOf('other', 8)];

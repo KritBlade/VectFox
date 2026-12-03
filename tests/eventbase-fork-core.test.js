@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { hashSourceMessage } from '../src/features/eventbase/eventbase-message-hash.js';
+import { hashSourceMessage, sourceMessageHashes } from '../src/features/eventbase/eventbase-message-hash.js';
 import {
     measureSharedPrefix,
     rankForkSourcesFromWindowRecords,
@@ -71,6 +71,15 @@ describe('measureSharedPrefix', () => {
         const known = new Set(parentHashes.map(String));
         known.delete(String(parentHashes[3]));
         expect(measureSharedPrefix(branchHashes, known)).toBe(3);
+    });
+
+    it('matches a message under the hash of its whole text, as a parent read by earlier versions recorded it', () => {
+        const withPicture = [message('User', 'Open the gate.'), message('Char', '<maintext>The gate opens.\n\n<img src="gate.png"></maintext>')];
+        // The hash of the whole text, as earlier versions of VectFox stored it: the second of sourceMessageHashes.
+        const recordedBefore = new Set(withPicture.map(each => sourceMessageHashes(each).at(-1)));
+        expect(sourceMessageHashes(withPicture[1])).toHaveLength(2);
+        expect(measureSharedPrefix(withPicture.map(sourceMessageHashes), recordedBefore)).toBe(2);
+        expect(measureSharedPrefix(withPicture.map(hashSourceMessage), recordedBefore)).toBe(1);
     });
 });
 

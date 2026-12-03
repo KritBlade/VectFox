@@ -50,7 +50,7 @@ import {
 } from './content-vectorizer-core.js';
 import { CHAT_TYPE_ID, contentVectorizerMarkup, cvId, cvPageId, loadedSourceMarkup } from './content-vectorizer-markup.js';
 import { runEventBaseOnOpenChat } from './eventbase-chat-sync.js';
-import { hashSourceMessage } from './eventbase-message-hash.js';
+import { sourceMessageHashes } from './eventbase-message-hash.js';
 import { describeReadingAgain, finishReadingAgain } from './eventbase-read-again.js';
 import { readAgainConfirmLines } from './eventbase-read-again-core.js';
 import {
@@ -62,7 +62,7 @@ import {
 } from './eventbase-store.js';
 import { readHiddenEntityNames } from './story-arc-entities.js';
 import { stretchWindowsOf } from './eventbase-window-grid-core.js';
-import { windowFingerprint } from './eventbase-window-record-core.js';
+import { windowFingerprintsOf } from './eventbase-window-record-core.js';
 import {
     EVENT_WINDOWS_UNREAD, countUnfinishedWindows, getChatAutoSyncStatus, notifyUnfinishedWindows, runEventBaseIngestion,
 } from './eventbase-workflow.js';
@@ -864,11 +864,11 @@ export async function syncOpenChat() {
  */
 async function unreadOfStretch({ registryKey, windows, windowSize, messages, settings }) {
     await loadEventWindows(registryKey, settings);
-    const hashesOf = ({ start, end }) => messages.slice(start, end + 1).map(hashSourceMessage);
+    const hashesOf = ({ start, end }) => messages.slice(start, end + 1).map(sourceMessageHashes);
     const unfinished = getUnfinishedWindowFingerprints(registryKey, windowSize);
-    const failedWindowCount = windows.filter(window => unfinished.has(windowFingerprint(hashesOf(window)))).length;
+    const failedWindowCount = windows.filter(window => windowFingerprintsOf(hashesOf(window)).some(fingerprint => unfinished.has(fingerprint))).length;
     const storyPositions = new Set(windows.flatMap(({ start, end }) => Array.from({ length: end - start + 1 }, (_, offset) => start + offset)));
-    return { unreadMessageCount: countUnreadMessages([...storyPositions].map(position => hashSourceMessage(messages[position])), registryKey), failedWindowCount };
+    return { unreadMessageCount: countUnreadMessages([...storyPositions].map(position => sourceMessageHashes(messages[position])), registryKey), failedWindowCount };
 }
 
 /**

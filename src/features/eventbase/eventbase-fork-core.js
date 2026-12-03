@@ -14,21 +14,24 @@
  * window ends before the split point are copied — everything after it belongs to
  * the parent's own continuation.
  *
- * Message hashes come from hashSourceMessage (eventbase-message-hash.js). Chunks
- * use the portable shape from fetchPortableChunks (collection-export.js).
+ * A branch message's hashes come from sourceMessageHashes (eventbase-message-hash.js): it matches the parent's under
+ * any of them, so a parent read before messages were hashed by their words alone is found too. Chunks use the portable
+ * shape from fetchPortableChunks (collection-export.js).
  * ============================================================================
  */
 
+import { asMessageHashes, isMessageKnown } from './eventbase-message-hash.js';
+
 /**
- * Length of the run of leading messages whose hashes are all known.
+ * Length of the run of leading messages known under any of their hashes.
  *
- * @param {Array<number|string>} branchHashes - This chat's message hashes, in order
+ * @param {Array<number|string|string[]>} branchHashes - This chat's messages' hashes (sourceMessageHashes), in order
  * @param {Set<string>} knownHashes - Hashes recorded for the candidate parent (as strings)
  * @returns {number}
  */
 export function measureSharedPrefix(branchHashes, knownHashes) {
     let length = 0;
-    while (length < branchHashes.length && knownHashes.has(String(branchHashes[length]))) length++;
+    while (length < branchHashes.length && isMessageKnown(branchHashes[length], hash => knownHashes.has(hash))) length++;
     return length;
 }
 
@@ -44,7 +47,7 @@ export function measureSharedPrefix(branchHashes, knownHashes) {
  * @param {Array<{ registryKey: string, collectionId: string, windowFingerprints: string[], isLockedToParentChat: boolean }>} candidates -
  *   Collections of other chats, each with its window record (each fingerprint the window's source hashes, sorted,
  *   comma-joined) and whether it is locked to the branch's parent chat
- * @param {Array<number|string>} branchHashes - This chat's message hashes, in order
+ * @param {Array<number|string|string[]>} branchHashes - This chat's messages' hashes (sourceMessageHashes), in order
  * @returns {Array<{ registryKey: string, collectionId: string, sharedPrefixLength: number, coveredWindowCount: number }>}
  *   Longest shared prefix first; of two that share as many messages, the one locked to the parent chat, then the one
  *   with more covered windows.
@@ -56,7 +59,7 @@ export function rankForkSourcesFromWindowRecords(candidates, branchHashes) {
         const windows = windowFingerprints.map(fingerprint => String(fingerprint).split(','));
         const sharedPrefixLength = measureSharedPrefix(branchHashes, new Set(windows.flat()));
         if (sharedPrefixLength === 0) continue;
-        const prefixHashes = new Set(branchHashes.slice(0, sharedPrefixLength).map(String));
+        const prefixHashes = new Set(branchHashes.slice(0, sharedPrefixLength).flatMap(asMessageHashes));
         const coveredWindowCount = windows.filter(window => window.every(hash => prefixHashes.has(hash))).length;
         if (coveredWindowCount === 0) continue;
         ranked.push({ registryKey, collectionId, sharedPrefixLength, coveredWindowCount, isLockedToParentChat: Boolean(isLockedToParentChat) });

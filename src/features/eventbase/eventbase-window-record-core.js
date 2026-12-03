@@ -5,10 +5,13 @@
  * A collection's window record (its pointer's extractedWindows, eventbase-store.js) keeps only the windows its events
  * cannot show (InternalProject/Vectfox/plans/executed/eventbase-window-record.md): every event EventBase stores carries its
  * window's message hashes (source_message_hashes), so a window with an event read back from the collection is read.
- * These are the pure parts: a window's fingerprint, the windows a listing's events show, whether a listing holds the
- * events' payload at all, and what a record keeps once trimmed. No host or feature imports.
+ * These are the pure parts: a window's fingerprint, the fingerprints a record may hold a chat window under, the windows a
+ * listing's events show, whether a listing holds the events' payload at all, and what a record keeps once trimmed. No
+ * host or feature imports.
  * ============================================================================
  */
+
+import { asMessageHashes } from './eventbase-message-hash.js';
 
 /**
  * A window's fingerprint, from its messages' hashes: the hashes as strings, sorted, joined by commas.
@@ -18,6 +21,18 @@
  */
 export function windowFingerprint(sourceHashes) {
     return [...sourceHashes].map(String).sort().join(',');
+}
+
+/**
+ * The fingerprints a record may hold a window of the chat under: of its messages' hashes, and of the hashes of their
+ * whole text that earlier versions of VectFox recorded (sourceMessageHashes in eventbase-message-hash.js), once each.
+ *
+ * @param {Array<number|string|Array<number|string>>} messageHashes - Each message's hashes (asMessageHashes)
+ * @returns {string[]}
+ */
+export function windowFingerprintsOf(messageHashes) {
+    const lists = messageHashes.map(asMessageHashes);
+    return [...new Set([windowFingerprint(lists.map(hashes => hashes[0])), windowFingerprint(lists.map(hashes => hashes.at(-1)))])];
 }
 
 /**

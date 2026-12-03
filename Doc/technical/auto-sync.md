@@ -106,6 +106,7 @@ What the record makes safe:
 | Loaded | `_eventWindowsByRegistryKey`, a `Map` keyed by registry key | The fingerprints and message hashes of the windows the collection's events show | Listed once a page load by `loadEventWindows`. Forgotten with the record by `clearWindowCache`, and on a delete or an import |
 
 - The saved array is what survives a reload. The Sets are what make a lookup O(1). `array.includes` would be O(N), and a chat with thousands of windows would slow down. Keyed by the array itself, a Set never outlives it, so a record whose array is replaced, as an import replaces it, is read again.
+- **A message's hash** is of its name and its words (`hashSourceMessage`). Every HTML comment and every tag, with its attributes, is set aside, and runs of white space count as 1. So when another extension rewrites markup in an old reply, like a picture or a background you re-roll, the message stays read. The words between tags, like a `<maintext>`'s story, still count. Earlier versions hashed the whole text, markup and all, and their records and events still hold those hashes. So every check takes a message as read under either one (`sourceMessageHashes`), and looks a window up under both fingerprints (`windowFingerprintsOf`). What VectFox writes from now on is the new hash.
 - **A fingerprint** is the window's message hashes, sorted and joined by commas, like `"123,456,789"` (`windowFingerprint(hashes)`), 1 hash per message. A fingerprint from window size 2 never equals one from size 4, but `isWindowAlreadyExtracted` also reads each message's hash out of the fingerprints, so a window whose messages were all read in windows of other sizes counts as read. A window holding messages read and unread doesn't, which is why [the start marker](#where-auto-sync-starts) is a second layer.
 - **Failed windows:** `getUnfinishedWindowFingerprints(registryKey, windowSize)` reads the windows of 1 size, counting the hashes in each fingerprint.
 - **Forgetting it:** `clearWindowCache(registryKey)` drops the collection's window list, its trim mark, its unfinished record and the windows its events showed, a load under way included, so its next run reads every window its events don't show. The far-behind tip check calls it. `clearExtractionCaches` clears them together with the tip, as a chat's first read, Start over and a chat file's Vectorize do before reading. Don't call it on a window size change, which would read the whole chat again. Stamp the marker instead (`stampAutoSyncMarker`).
@@ -132,9 +133,9 @@ A fatal error, a bad key or a bad model, stops the run with no resend, but its w
 
 ## When a window is read again
 
-A message edited after its window was read, or rewritten by a script, gives the window a new fingerprint, so a later run reads it again. So does a window the record lost, as an older settings file saved by another tab can do.
+A message whose words were edited after its window was read, or rewritten by a script, gives the window a new fingerprint, so a later run reads it again. Markup rewritten in it doesn't, like a picture re-rolled: [the message's hash](#the-window-record) sets it aside. A window the record lost is read again too, as an older settings file saved by another tab can do.
 
-Then the new events replace the old ones of that window. Without that, the window would hold 2 versions of the same moment.
+Then the new events replace the old ones of that window. Without that, the window would hold 2 versions of the same moment. An old event counts as the window's when it shares a message with the new read under either of the message's hashes, so events an earlier version wrote get replaced too.
 
 <details>
 <summary>Technical detail</summary>
@@ -444,7 +445,7 @@ SillyTavern gives each new branch and checkpoint its own `chat_metadata.integrit
 | `findEventBaseForkSource(settings)` | [eventbase-fork.js](../../src/features/eventbase/eventbase-fork.js) | `{ source, problem }`: the source locked to the parent chat and the split, or none, with why when collections of another chat hold the branch's messages but none is locked to its parent |
 | `forkEventBaseFromSource(settings, source)` | eventbase-fork.js | The copy and putting it in use, with the progress panel |
 | `rankForkSourcesFromWindowRecords`, `measureSharedPrefix`, `selectChunksBeforeSplit` and the others | [eventbase-fork-core.js](../../src/features/eventbase/eventbase-fork-core.js) | The pure rules for matching and choosing |
-| `hashSourceMessage(message)` | [eventbase-message-hash.js](../../src/features/eventbase/eventbase-message-hash.js) | The 1 message hash behind `source_message_hashes`, window fingerprints and the fork's matching |
+| `hashSourceMessage(message)`, `sourceMessageHashes(message)` | [eventbase-message-hash.js](../../src/features/eventbase/eventbase-message-hash.js) | The message hash written into `source_message_hashes` and window fingerprints, of the message's words; and with it the hash of its whole text that earlier versions wrote, which the fork's matching and every read check accept |
 | `fetchPortableChunks`, `insertChunksWithVectors` | [collection-export.js](../../src/features/collections/collection-export.js) | The export's read and the import's write, which the fork shares |
 
 </details>

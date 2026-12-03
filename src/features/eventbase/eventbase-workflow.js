@@ -22,10 +22,10 @@ import { EVENTBASE_PROMPT_TAG } from '../../shared/constants.js';
 import { EventBaseFatalError, EventBaseExtractionError } from './eventbase-schema.js';
 import { extractEvents } from './eventbase-extractor.js';
 import { readStoryLanguage } from './story-language.js';
-import { hashSourceMessage } from './eventbase-message-hash.js';
+import { hashSourceMessage, sourceMessageHashes } from './eventbase-message-hash.js';
 import { chatWindowsOf, windowsInStretch } from './eventbase-window-grid-core.js';
 import { generationRateLimiter, generationRateLimitSettings } from './generation-rate-limiter.js';
-import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprint, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncFirstWindowStart, loadEventWindows, hasReadWindows } from './eventbase-store.js';
+import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncFirstWindowStart, loadEventWindows, hasReadWindows } from './eventbase-store.js';
 import { retrieveEventsForTurn } from './agentic-retrieval.js';
 import { collectionInUse, noCollectionInUseText, resolveEventBaseRunTarget, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
 import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from './eventbase-injection.js';
@@ -285,7 +285,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // A chat that got shorter than its auto-sync marker, as after messages are deleted or a summarizer replaces some
     // with a summary, has the marker moved back to its unread end before the quick-exit below can end the run, so
     // auto-sync reads its new messages again.
-    if (isAutoSync) capAutoSyncMarker(registryKey, messages, { windowSize, step, hashFn: hashSourceMessage });
+    if (isAutoSync) capAutoSyncMarker(registryKey, messages, { windowSize, step, hashFn: sourceMessageHashes });
     // Auto-sync's windows start at its start marker and every step after it, so one starts exactly at the marker
     // whatever window size stamped it; every other run's start at the chat's first message.
     const firstWindowStart = isAutoSync ? autoSyncFirstWindowStart(registryKey, step) : 0;
@@ -313,7 +313,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
 
     const unfinishedFingerprints = getUnfinishedWindowFingerprints(registryKey, windowSize);
     const shouldSendUnfinishedWindows = !isAutoSync && unfinishedFingerprints.size > 0;
-    if (!isReadingAgain && !shouldSendUnfinishedWindows && isLastWindowExtracted(committedMessages, windowSize, step, registryKey, hashSourceMessage, firstWindowStart)) {
+    if (!isReadingAgain && !shouldSendUnfinishedWindows && isLastWindowExtracted(committedMessages, windowSize, step, registryKey, sourceMessageHashes, firstWindowStart)) {
         log.lifecycle(`[EventBase] Quick-exit: last committed window already extracted, nothing new`);
         return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
     }
@@ -324,7 +324,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     const messagesWaitingForWindow = Math.max(0, commitBoundary - (windows.length > 0 ? windows[windows.length - 1].end + 1 : firstWindowStart));
 
     if (shouldSendUnfinishedWindows) {
-        const chatFingerprints = new Set(windows.map(win => windowFingerprint(win.msgs.map(hashSourceMessage))));
+        const chatFingerprints = new Set(windows.flatMap(win => windowFingerprintsOf(win.msgs.map(sourceMessageHashes))));
         forgetUnfinishedWindowsNotInChat(registryKey, windowSize, chatFingerprints);
         log.lifecycle(`[EventBase] ${getUnfinishedWindowFingerprints(registryKey, windowSize).size} unfinished window(s) on record for this collection`);
     }
@@ -403,8 +403,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     let fastForwardSkipped = 0;
     while (!isReadingAgain && fastForwardSkipped < windows.length) {
         const win = windows[fastForwardSkipped];
-        const hashes = win.msgs.map(hashSourceMessage);
-        const isDone = isWindowAlreadyExtracted(hashes, registryKey);
+        const isDone = isWindowAlreadyExtracted(win.msgs.map(sourceMessageHashes), registryKey);
         if (!isDone) break;
         fastForwardSkipped++;
     }
@@ -546,11 +545,12 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
 
                 if (abortSignal?.aborted) return { skipped: true };
 
-                // Compute source hashes for dedup check
+                // The hashes the window is recorded under, and every hash a record may hold its messages under
                 const sourceHashes = win.msgs.map(hashSourceMessage);
+                const messageHashes = win.msgs.map(sourceMessageHashes);
 
                 // Skip if already extracted, unless the run reads the stretch again
-                const alreadyDone = !isReadingAgain && isWindowAlreadyExtracted(sourceHashes, registryKey);
+                const alreadyDone = !isReadingAgain && isWindowAlreadyExtracted(messageHashes, registryKey);
                 if (alreadyDone) {
                     // Per-window skip log removed — the "Ingestion complete: skipped=N"
                     // summary at the end already conveys this. For a 720-message chat
@@ -625,7 +625,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                     log.verbose(`[EventBase] Window ${wIdx}: dropped ${annotated.length - toStore.length} event(s) below minImportance=${minImportanceStore}`);
                 }
 
-                return { skipped: false, events: toStore, sourceHashes, windowStart: win.start, windowEnd: win.end, readStartedAt };
+                return { skipped: false, events: toStore, sourceHashes, messageHashes, windowStart: win.start, windowEnd: win.end, readStartedAt };
             }),
         );
 
@@ -638,10 +638,13 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
         const hashesToMark = [];
         const endsExtracted = [];
         const windowsReadEmpty = [];
+        // Every hash of each window's messages, so a window read again replaces the events stored under either kind.
+        const readHashesBySpan = new Map();
         for (const r of batchResults) {
             if (r.status !== 'fulfilled' || r.value?.skipped) continue;
-            const { events: winEvents, sourceHashes: winHashes, windowStart, windowEnd, readStartedAt } = r.value;
+            const { events: winEvents, sourceHashes: winHashes, messageHashes: winMessageHashes, windowStart, windowEnd, readStartedAt } = r.value;
             if (!winHashes) continue; // extraction failed — do not mark
+            readHashesBySpan.set(`${windowStart}-${windowEnd}`, winMessageHashes.flat());
             if (winEvents?.length > 0) {
                 allEvents.push(...winEvents);
             } else if (isReadingAgain) {
@@ -660,6 +663,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
             hashesToMark,
             endsExtracted,
             windowsReadEmpty,
+            readHashesBySpan,
             batchStartedAt,
             extractPhaseEndedAt,
         };
@@ -734,9 +738,8 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
      * @param {object}  tally
      */
     function _recordUnfinishedWindow(win, wasTimedOut, tally) {
-        const sourceHashes = win.msgs.map(hashSourceMessage);
-        markWindowUnfinished(sourceHashes, registryKey);
-        if (!unfinishedFingerprints.has(windowFingerprint(sourceHashes))) {
+        markWindowUnfinished(win.msgs.map(hashSourceMessage), registryKey);
+        if (!windowFingerprintsOf(win.msgs.map(sourceMessageHashes)).some(fingerprint => unfinishedFingerprints.has(fingerprint))) {
             tally.windowsToResend.push({ win, wasTimedOut });
         }
     }
@@ -751,7 +754,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
      * insert errors bubble (Promise.race in the coordinator surfaces them).
      */
     async function _finalizeBatch(extractResult) {
-        const { windowsSlice, batchFirstIdx, batchResults, allEvents, hashesToMark, endsExtracted, windowsReadEmpty, batchStartedAt, extractPhaseEndedAt } = extractResult;
+        const { windowsSlice, batchFirstIdx, batchResults, allEvents, hashesToMark, endsExtracted, windowsReadEmpty, readHashesBySpan, batchStartedAt, extractPhaseEndedAt } = extractResult;
 
         let isStored = false;
         if (!abortSignal?.aborted && allEvents.length > 0) {
@@ -770,7 +773,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
             for (const end of endsExtracted) {
                 setVectorizationTip(registryKey, end + 1);
             }
-            if (allEvents.length > 0 || windowsReadEmpty.length > 0) await windowReplacement.replaceEarlierEvents(allEvents, windowsReadEmpty);
+            if (allEvents.length > 0 || windowsReadEmpty.length > 0) await windowReplacement.replaceEarlierEvents(allEvents, windowsReadEmpty, readHashesBySpan);
         }
 
         const batchEndedAt = performance.now();
@@ -1399,7 +1402,7 @@ export function isChatFullyVectorized(messages, settings, registryKey, windowSiz
         : Math.max(0, Math.min(windowSize - 1, settings.eventbase_window_overlap ?? 0));
     const step = windowSize - windowOverlap;
     return getUnfinishedWindowFingerprints(registryKey, windowSize).size === 0
-        && isLastWindowExtracted(messages, windowSize, step, registryKey, hashSourceMessage, firstWindowStart);
+        && isLastWindowExtracted(messages, windowSize, step, registryKey, sourceMessageHashes, firstWindowStart);
 }
 
 /**
