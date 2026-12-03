@@ -8,7 +8,7 @@ VectFox 是給 SillyTavern 用的記憶擴充功能，專門為長篇故事打�
 
 **Languages:** [English](README.md) | **繁體中文** | [日本語](README_JP.md) | [한국어](README_KR.md)
 
-![](assets/20260514_163417_vectfox.jpg)
+![vectfox-banner](image/vectfox_banner.jpg)
 
 ## 目錄
 
@@ -43,6 +43,14 @@ VectFox 是專門給長篇故事用的記憶擴充功能。少於 300 則訊息�
 VectFox 原本是從 VectHare 分支出來的，那是一個很棒的擴充功能。當時我需要一個在非英文故事裡也能用的向量擴充功能。到現在，它差不多已經重寫了一半。
 
 那為什麼要用向量？SillyTavern 的 context 是有限的。任何想把 2000+ 則訊息的故事硬塞進去的記憶擴充功能，遲早都得壓縮它的摘要，然後你想保留的細節就不見了。用向量的話，每一則訊息都會存起來，記憶會依照你的回覆和故事的進度，在需要的時候被找回來。問題是：如果儲存裡塞滿了閒聊，它就可能找不到你要的東西。
+
+## 從舊版升級到 v4 的人
+
+請讀下面的 [SillyTavern 連線設定檔](#sillytavern-連線設定檔)，那是你唯一需要改的地方。然後打開 Auto-sync、Summarizer 和 Ghosting，用預設的設定就好。你應該不需要重新向量化你的 EventBase collection，不過重新向量化會把資料庫裡舊的標籤汰換掉，也沒有壞處。記得重新啟動 SillyTavern 伺服器，讓它更新到最新的伺服器外掛。伺服器外掛現在是必裝的。當然，任何新功能你想開都可以開。
+
+## 太長不看
+
+如果你不在乎 VectFox 在做什麼，只想把它跑起來，請直接看 [Install](Doc/getting-started/install.md)，然後是 [First setup](Doc/getting-started/first-setup.md)。
 
 ## SillyTavern 的記憶類型
 
@@ -106,13 +114,17 @@ VectFox 不是追蹤器。它不會追蹤一直在變的東西，像是數值、
 
 ### StoryArc
 
+![LinkGraph 分頁，把聊天的每個事件畫成一個點，每條連結畫成一條線](image/story-arc-linkgraph.webp)
+
 一般的記憶搜尋，會找出看起來最接近你訊息的 10 個事件。StoryArc 則是跟著故事的線走。
 
 每個事件都會連到它所屬的、更早的事件。所以當搜尋找到 1 個事件時，StoryArc 可以沿著整條鏈走，從第 1 步一路走到現在。
 
-想像你問朋友「你們兩個是怎麼在一起的？」。他們不會從手機裡隨便拿 10 張照片給你看。他們會從認識的那天開始，一步一步講給你聽。一般的搜尋就是那些照片。StoryArc 是你的朋友在講故事。
+舉個例子，我輸入了：「我開始把薇拉和她父親『影翼』的整個故事從頭講起，從我們出發前往亞特蘭蒂斯的那時候開始。」
 
-假設你輸入「我把 Elena 和她父親的故事從頭講給她聽，從我們離開港口的那一晚開始。」在長篇故事裡，這些細節散落在 500+ 則訊息裡，沒有任何一次搜尋能全部找到。StoryArc 會照時間順序拿到整條鏈，寫出來的內容細節精確到不可能是 AI 自己編的。
+寫出來的內容就是下面這段故事。你知道下面的故事不是 AI 當場編的，因為以我打的那句話來說，它實在太詳細了；這些都是故事裡真的發生過的事件。我回覆的時候，下面這條事件鏈完全不在 context 裡。下面故事裡的細節，來自橫跨 500+ 則訊息、散落各處的單一事件，沒有 StoryArc 的舊版 VectFox，絕對不可能在一次記憶回想裡拿到這麼多細節。StoryArc 能精準找出整條事件鏈，從我出發前往亞特蘭蒂斯，一路到現在，橫跨 500+ 則訊息。
+
+![story-arc-example](image/story-arc-example.jpg)
 
 問題是？鏈越長，送出去的就越多。一條橫跨 500+ 則回覆的鏈，可能會送出 8,000+ tokens。在 2,500+ 則訊息的故事裡這不算多，但也不是免費的。而且這絕對比滾動摘要（rolling summary）的做法好。一個 20k tokens 的原文視窗，物理上根本裝不下 2,500+ 則訊息的故事，更別說每個事件的所有細節了。
 
@@ -128,7 +140,7 @@ LoreBase 會挑出每則回覆需要的世界書條目，而不是讓它們的�
 
 在原版 SillyTavern 裡，關鍵字只認得一個詞。假設你的世界書有一個 1,500 tokens 的條目 Lighthouse of Vell，關鍵字是「lighthouse」。每次有人提到「lighthouse」，SillyTavern 就會把整整 1,500 tokens 塞進去，就算 Wren 只是說「I can see the lighthouse from here」。LoreBase 則是看場景在講什麼，只在場景真的需要時才送這個條目。
 
-我是從零開始打造它的，所以如果你用過 VectHare 或舊版 VectFox 的世界書向量，它們不會沿用過來。在做之前，我研究了很多其他擴充功能和產品是怎麼挑世界書的，而且我需要一個公平的方式來跟我的比較。所以我用了 WorldsApart 擴充功能的基準測試，在 300+、400+ 和 1000+ 條目的 3 本世界書上跑了 40+ 次測試。LoreBase 送出的條目更少、更合理、更便宜，每則回覆大約 1 秒。
+我是從零開始打造它的，所以如果你用過 VectHare 或舊版 VectFox 的世界書向量，它們不會沿用過來。在做之前，我研究了很多其他擴充功能和產品是怎麼挑世界書的，也看了 Obsidian、Graphiti、Hindsight 等現成的產品，而且我需要一個公平的方式來跟我的比較。所以我用了另一個叫 WorldsApart 的擴充功能的基準測試，在 300+、400+ 和 1000+ 條目的 3 本世界書上跑了 40+ 次測試。LoreBase 送出的條目更少、更合理、更便宜，每則回覆最快只要 1 秒。詳細的技術基準測試在[這裡](Doc/technical/benchmarking.md)。
 
 它有 2 種挑法：
 
@@ -165,6 +177,8 @@ Entity-Lore 在 StoryArc mode 和 LoreBase 都開啟時運作。詳細內容在 
 
 ### 近期記憶與 Ghosting
 
+**幾乎所有安裝，都應該用預設設定打開 Auto-sync、Summarizer 和 Ghosting。這會省下很多 token。**
+
 搜尋回答的是「哪個舊事件跟這則訊息有關？」。但一則回覆也需要知道最近幾回合剛發生了什麼，而這不應該要贏過搜尋才進得來。
 
 所以 **Summarizer Injection** 會把最新的事件（預設 15 個）照故事順序放進每一次的 prompt。而它們一旦在裡面，舊訊息的原文就等於付了兩次錢。**Ghosting** 會把 EventBase 已經讀過的舊訊息從 prompt 裡拿掉，用它們的事件代替。你的聊天檔案完全不會被動到。
@@ -179,25 +193,25 @@ Entity-Lore 在 StoryArc mode 和 LoreBase 都開啟時運作。詳細內容在 
 
 一般的搜尋只能找你字面上打的東西。Agent Mode 加了一個小的規劃模型，它會讀你最近的聊天，再從其他角度多寫幾個搜尋，像是事情是怎麼開始的，或當時還有誰在場。這些搜尋最多會補上 5 個一般搜尋漏掉的事件。
 
-它需要 Qdrant，而且 StoryArc mode 開著的時候它不會執行，因為 StoryArc 做這件事做得更好。詳細內容在 [The search](Doc/features/search.md#agent-mode)。
+它需要 Qdrant，而且 StoryArc mode 開著的時候它不會執行，因為 StoryArc 做這件事做得更好。詳細內容在 [The search](Doc/features/search.md#agent-mode)。請注意，如果你用 StoryArc，就**不需要**開 Agent Mode。StoryArc 是 Agent Mode 的進階版。
 
 ### 真正的多語言支援
 
-幾乎所有其他的向量擴充功能，都在某個地方把英文寫死了，這裡一個觸發詞，那裡一個 regex。VectFox 沒有。很多語言的結構跟英文完全不一樣，所以以英文為前提做出來的搜尋，在這些語言裡很容易壞掉。這就是我一開始做 VectFox 的原因。
+幾乎所有其他的向量擴充功能，甚至連類似 SillyTavern 的應用程式，都在某個地方把英文寫死了，這裡一個觸發詞，那裡一個 regex。VectFox 沒有。很多語言的結構跟英文完全不一樣，所以以英文為前提做出來的搜尋，在這些語言裡很容易壞掉。這就是我一開始做 VectFox 的原因。
 
 就算程式在任何語言都能跑，也不代表結果是合理的。開發的時候我發現，AI 根本分不出搜尋結果合不合理。所以我自己親手看了非英文故事的搜尋結果，看了非常多。這就是為什麼 EventBase 的搜尋和 LoreBase 的挑選，在英文和結構完全不同的語言裡都一樣好用。
 
-你可以用英文玩中文的世界書，反過來也可以。關鍵字跨語言會失效，LoreBase 不會。斷詞器和停用詞在 [Multi-language support](Doc/features/multi-language.md)。
+**我帶來的是全新的東西。** 你可以用英文玩中文的世界書，反過來也可以。原版 SillyTavern 的關鍵字跨語言就觸發不了，LoreBase 不會。斷詞器和停用詞在 [Multi-language support](Doc/features/multi-language.md)。
 
 ### SillyTavern 連線設定檔
 
 VectFox 用 SillyTavern 自己的連線設定檔（connection profile）連到所有 AI 廠商和模型，包括任何相容 OpenAI 的自訂端點、Ollama、KoboldCpp 和 llama.cpp。你的金鑰留在 SillyTavern 裡，VectFox 只記得你選了哪個設定檔。
 
-舊的手動 OpenRouter 和 vLLM 連線，會在推出設定檔的那個版本之後 3 個月退役。如果你還在用，請改成設定檔。VectFox 會提醒你一次，並列出每個要改的下拉選單。[First setup](Doc/getting-started/first-setup.md) 有教怎麼做。
+**舊的手動 OpenRouter 和 vLLM 連線，會在推出設定檔的那個版本之後 3 個月退役。** 如果你還在用，請改成設定檔。VectFox 會提醒你一次，並列出每個要改的下拉選單。[First setup](Doc/getting-started/first-setup.md) 有教怎麼做。
 
 ### 斜線指令
 
-6 個 `/vf-` 指令，可以從 Quick Reply 或腳本做到 VectFox 按鈕做的事。大部分人最想要的是 `/vf-search`：它會針對你指定的任何文字，取得 EventBase 會給 AI 的記憶，放進一個變數，讓你放在任何地方，像是你的 Author's Note。每個指令和範例都在 [Slash commands](Doc/features/slash-commands.md)。
+幾個 `/vf-` 指令，可以從 Quick Reply 或腳本做到 VectFox 按鈕做的事。大部分人最想要的是 `/vf-search`：它會針對你指定的任何文字，取得 EventBase 會給 AI 的記憶，放進一個變數，讓你放在任何地方，像是你的 Author's Note。每個指令和範例都在 [Slash commands](Doc/features/slash-commands.md)。
 
 ### Action 頁面上的工具
 

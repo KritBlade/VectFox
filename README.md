@@ -42,6 +42,12 @@ VectFox started as a branch of VectHare, an awesome extension. Back then I neede
 
 So why vectors? SillyTavern's context is limited. Any memory extension that tries to stuff a 2000+ message story into it has to compress its summary one way or another, and you lose the details you wanted to keep. With vectors, every single message goes into storage, and the memory comes back on demand, based on your reply and where the story is. The catch: when that storage is full of chit-chat, it may not find what you are looking for.
 
+
+## For people who upgrade to v4 from previous version
+
+Read section SillyTavern connection profiles below, that is the only thing you need to change.  And turn on Auto-sync, summerizer and ghosting and use the default setting.  You shouldn't need to re-vectorize your Eventbase collection again, but rev-vectorize will retire older tags in the DB, which is no harm.  Remember to restart the Sillytavern server so that it will upgrade to the newest server plugin.  The server plugin is now mandatory. Of course any new features, you can enable it if you would like.
+
+
 ## Too long didn't read
 
 If you don't care what VectFox does and just want to run it, head to [Install](Doc/getting-started/install.md) and then [First setup](Doc/getting-started/first-setup.md).
@@ -118,7 +124,7 @@ Every event gets linked to the earlier events it belongs with. So when the searc
 
 For example, I typed: "I began to recount the whole story regarding Vera and her father, 'Shadow Wing', starting from the time we set off for Atlantis."
 
-The prose actually showed me the following story.  You know the story below is not made up by AI because it's just too detailed; these are actual events that happened in the story.   The details in the story below come from scattered individual events spanning across 500+ messages, and there is no way older version of Vectfox without Story-Arc would be able to get all these details in one single memory recall.  The Story-Arc is able to pinpoint the complete event chain from how I set off for Atlantis all the way to the present, which spans across 500+ messages.
+The prose actually showed me the following story.  You know the story below is not made up by AI on the spot because it's just too detailed for the reply I typed; these are actual events that happened in the story.   The event chain below is completely out of context when I replied.  The details in the story below come from scattered individual events spanning across 500+ messages, and there is no way older version of Vectfox without Story-Arc would be able to get all these details in one single memory recall.  The Story-Arc is able to pinpoint the complete event chain from how I set off for Atlantis all the way to the present, which spans across 500+ messages.
 
 ![story-arc-example](image/story-arc-example.jpg)
 
@@ -205,7 +211,7 @@ Even code that works with any language doesn't promise the results make sense. D
 
 VectFox uses SillyTavern's own connection profiles to reach every AI vendor and model. That includes any OpenAI-compatible custom endpoint, Ollama, KoboldCpp and llama.cpp. Your key stays in SillyTavern, and VectFox only remembers which profile you picked.
 
-The old manual OpenRouter and vLLM connections retire 3 months after the release that brought profiles. If you still use one, move it to a profile. VectFox tells you once, with every dropdown to move. [First setup](Doc/getting-started/first-setup.md) shows how.
+**The old manual OpenRouter and vLLM connections retire 3 months after the release that brought profiles.**  If you still use one, move it to a profile. VectFox tells you once, with every dropdown to move. [First setup](Doc/getting-started/first-setup.md) shows how.
 
 ### Slash commands
 
