@@ -46,6 +46,7 @@ vi.mock('../src/features/lorebase/index.js', () => ({
     KEYS: 'keys',
     VECTORS: 'vectors',
     LOREBASE_KEYS_FILE_TYPE: 'vectfox-lorebase-keys',
+    LOREBASE_LOREBOOK_FILE_TYPE: 'vectfox-lorebase-lorebook',
     LOREBASE_VECTORS_FILE_TYPE: 'vectfox-lorebase-vectors',
     loreBaseStorageRows: async () => [],
 }));

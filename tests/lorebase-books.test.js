@@ -20,7 +20,7 @@ const { extension_settings, saveSettingsDebounced } = await import('../src/silly
 const { loadWorldInfo, world_names: worldNames } = await import('../src/sillytavern/world-info.js');
 const { noteLoreBookChanged } = await import('../src/features/lorebase/lorebase-book-changes.js');
 const {
-    cleanUpLoreBookLocks, deleteLoreBookRecord, deleteLoreSelection, ensureLoreSelection, getLoreBook, getLoreSelection, hasSillyTavernBook,
+    addLoreSelections, cleanUpLoreBookLocks, deleteLoreBookRecord, deleteLoreSelection, ensureLoreSelection, getLoreBook, getLoreSelection, hasSillyTavernBook,
     loadDecidedEntries, loreBookRecordCounts, loreBookRecords, loreSelectionsOf, newLoreSelection, onLoreBookChatLocksMoved, renameLoreBookCharacter,
     renameLoreBookChat, renameLoreSelection, selectedLoreBookNames, selectionInUse, setLoreBookSeenEntries, setLoreBookSelection,
     setLoreSelectionLock,
@@ -262,6 +262,22 @@ describe("a book's selections", () => {
         expect(getLoreSelection(BOOK, id).selectedEntries).toEqual(['1-2']);
         expect(newLoreSelection(BOOK, second.id).name).toBe('Harbor Lore 3');
         expect(loreSelectionsOf(BOOK).map(selection => selection.name)).toEqual(['Harbor Lore', 'Harbor Lore 2', 'Harbor Lore 3']);
+    });
+
+    it("adds a lorebook file's selections locked nowhere, each with its own ID, numbered when the name is taken, the book's own kept", () => {
+        const id = firstOf(BOOK);
+        setLoreSelectionLock(BOOK, id, { chatId: 'Harbor Night' }, true);
+        vi.mocked(noteLoreBookChanged).mockClear();
+
+        const added = addLoreSelections(BOOK, [{ name: 'Harbor Lore', entries: ['1', '2'] }, { name: 'Night watch', entries: ['7'] }]);
+        expect(added.map(selection => [selection.name, selection.selectedEntries, selection.lockedToChatIds, selection.lockedToCharacterAvatars]))
+            .toEqual([['Harbor Lore 2', ['1-2'], [], []], ['Night watch', ['7'], [], []]]);
+        expect(new Set(loreSelectionsOf(BOOK).map(selection => selection.id)).size).toBe(3);
+        expect(getLoreSelection(BOOK, id).lockedToChatIds).toEqual(['Harbor Night']);
+        expect(notedBooks()).toEqual([BOOK]);
+
+        expect(addLoreSelections('Tide Lore', [])).toEqual([]);
+        expect(getLoreBook('Tide Lore')).toBeNull();
     });
 
     it("makes a book's first when none is named on a book with none, copies its first when it has some, and refuses a selection the book does not have", () => {

@@ -2,10 +2,21 @@
  * A lorebook's selections, the pure half (§3.7 of InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md):
  * the selection a chat uses, and every entry a book's selections hold. Which locks change when one is put in use is
  * src/shared/one-in-use-locks.js's (one-in-use-locks.test.js), and the name and ID New selection gives are
- * src/shared/new-group-member.js's (new-group-member.test.js).
+ * src/shared/new-group-member.js's (new-group-member.test.js). The names selections a lorebook file adds take: their
+ * own, numbered when the book or one added before has it.
  */
 import { describe, expect, it } from 'vitest';
-import { emptySelection, isSelectionLockedTo, selectionInUseOf, unionOfSelections } from '../src/features/lorebase/lorebase-selections-core.js';
+import {
+    addedSelectionNames, emptySelection, isSelectionLockedTo, selectionInUseOf, unionOfSelections,
+} from '../src/features/lorebase/lorebase-selections-core.js';
+
+describe('addedSelectionNames', () => {
+    it("keeps each name the book lacks, and numbers one the book or an added one before it has", () => {
+        expect(addedSelectionNames(['Harbor Atlas', 'Harbor Atlas 2'], ['Harbor Atlas', 'Night watch', 'Night watch', 'Harbor Atlas']))
+            .toEqual(['Harbor Atlas 3', 'Night watch', 'Night watch 2', 'Harbor Atlas 4']);
+        expect(addedSelectionNames([], [])).toEqual([]);
+    });
+});
 import { uidRunsOf } from '../src/features/lorebase/lorebase-uid-runs-core.js';
 
 const selectionOf = (id, locks = {}, selectedUids = []) => ({ ...emptySelection(id, `Selection ${id}`), selectedEntries: uidRunsOf(selectedUids), ...locks });

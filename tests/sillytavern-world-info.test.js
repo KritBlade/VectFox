@@ -15,7 +15,9 @@
  * and a book the list lacks once saved refused. Adding an entry as /createentry does: SillyTavern's template at the
  * first free uid, its title as its memo, its keys and text set, saved at once and the editor drawn again. Deleting one
  * entry as /delentry does, through SillyTavern's delete with no question of its own, saved at once and the editor drawn
- * again; a book or entry SillyTavern lacks refused, saving nothing.
+ * again; a book or entry SillyTavern lacks refused, saving nothing. Saving a whole book, as a LoreBase lorebook file's
+ * import does: over the one of its name, never deleted first, or as a new one under the name a file holds; the list
+ * read again and the editor drawn again; a book the list lacks once saved refused.
  */
 /* global document -- this file runs under the jsdom environment */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -75,8 +77,8 @@ const {
 } = await import('../../../../world-info.js');
 const { saveMetadata } = await import('../../../../../script.js');
 const {
-    addCharacterLorebook, createLorebook, createLorebookEntry, deleteLorebookEntry, removeCharacterLorebook, removeChatLorebook, removeGlobalLorebook,
-    saveLorebookEntry,
+    addCharacterLorebook, createLorebook, createLorebookEntry, deleteLorebookEntry, lorebookNameFor, removeCharacterLorebook, removeChatLorebook,
+    removeGlobalLorebook, saveLorebookEntry, saveWholeLorebook,
 } = await import('../src/sillytavern/world-info.js');
 
 let changeCount = 0;
@@ -121,6 +123,29 @@ describe('createLorebook', () => {
     it('refuses a book SillyTavern does not list once saved', async () => {
         host.isServerRefusing = true;
         await expect(createLorebook('VectFox NPCs - Tide')).rejects.toThrow('SillyTavern did not save the lorebook "VectFox NPCs - Tide".');
+    });
+});
+
+describe('saveWholeLorebook and lorebookNameFor', () => {
+    it("names a book by its own name while SillyTavern has it, else as a file holds it", async () => {
+        expect(await lorebookNameFor('Harbor Atlas')).toBe('Harbor Atlas');
+        expect(await lorebookNameFor('Night: Harbor?')).toBe('Night Harbor');
+    });
+
+    it("saves the whole book at once over the one of its name, never deleting it, then reads the list again and draws the editor again", async () => {
+        const book = { entries: { 0: { uid: 0, comment: 'Lighthouse', content: 'The lamp turns.' } } };
+        await saveWholeLorebook('Harbor Atlas', book);
+        expect(saveWorldInfo).toHaveBeenCalledWith('Harbor Atlas', book, true);
+        expect(saveWorldInfo.mock.invocationCallOrder[0]).toBeLessThan(updateWorldInfoList.mock.invocationCallOrder[0]);
+        expect(reloadEditor).toHaveBeenCalledWith('Harbor Atlas');
+        expect(deleteWorldInfoEntry).not.toHaveBeenCalled();
+    });
+
+    it('saves a new book into the list, and refuses one SillyTavern does not list once saved', async () => {
+        await saveWholeLorebook('Lantern Atlas', { entries: {} });
+        expect(host.worldNames).toContain('Lantern Atlas');
+        host.isServerRefusing = true;
+        await expect(saveWholeLorebook('Tide Atlas', { entries: {} })).rejects.toThrow('SillyTavern did not save the lorebook "Tide Atlas".');
     });
 });
 

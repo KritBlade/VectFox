@@ -54,6 +54,8 @@ const storedVectors = new Map();
 const pointsMemo = new Map();
 // Each book's refresh after an edit, waiting for SillyTavern's saves to settle: book name -> timer.
 const editTimers = new Map();
+// The books whose saves start no refresh while a lorebook file's import writes them (withBookEditsHeld).
+const heldBooks = new Set();
 // Entries whose vectors are being written or whose writing failed: book name -> uid -> {status: 'writing'} |
 // {status: 'failed', detail}.
 const writeStates = new Map();
@@ -553,12 +555,33 @@ async function refreshEditedBook(bookName) {
 }
 
 /**
- * Follow SillyTavern's saves of edited books, each brought up to date once its saves settle (refreshEditedBook).
- * Called once at start-up.
+ * Run a lorebook file's import of a book with its saves starting no refresh, so the refresh never runs between the
+ * import's writes of the book, its selections, keys and vectors; then bring the book up to date once (refreshEditedBook),
+ * which deletes the keys and vectors of the entries the import removed, as after an edit in World Info.
+ * @template T
+ * @param {string} bookName
+ * @param {() => Promise<T>} task
+ * @returns {Promise<T>}
+ */
+export async function withBookEditsHeld(bookName, task) {
+    heldBooks.add(bookName);
+    try {
+        return await task();
+    } finally {
+        heldBooks.delete(bookName);
+        clearTimeout(editTimers.get(bookName));
+        editTimers.delete(bookName);
+        void refreshEditedBook(bookName);
+    }
+}
+
+/**
+ * Follow SillyTavern's saves of edited books, each brought up to date once its saves settle (refreshEditedBook), but
+ * for a book a lorebook file's import holds (withBookEditsHeld). Called once at start-up.
  */
 export function followEditedBooks() {
     eventSource.on(event_types.WORLDINFO_UPDATED, bookName => {
-        if (!bookName) return;
+        if (!bookName || heldBooks.has(bookName)) return;
         clearTimeout(editTimers.get(bookName));
         editTimers.set(bookName, setTimeout(() => {
             editTimers.delete(bookName);

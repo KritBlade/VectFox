@@ -74,6 +74,7 @@ import {
 import {
   KEYS,
   LOREBASE_KEYS_FILE_TYPE,
+  LOREBASE_LOREBOOK_FILE_TYPE,
   LOREBASE_VECTORS_FILE_TYPE,
   VECTORS,
   currentEmbeddingModel,
@@ -82,6 +83,12 @@ import {
   describeExport,
   describeImport,
   describeImported,
+  describeLorebookExport,
+  describeLorebookImport,
+  describeLorebookImported,
+  exportLoreBook,
+  planLoreBookImport,
+  writeLoreBookImport,
   describeRemovedLoreBook,
   editLoreBookEntry,
   exportStored,
@@ -304,6 +311,9 @@ function bindBrowserEvents(root) {
   $root.on("click", "[data-lorebase-remove]", function () {
     void removeLoreBookOfRow(this.dataset.lorebaseRemove);
   });
+  $root.on("click", "[data-lorebase-export-book]", function () {
+    void exportLoreBookOfRow(this.dataset.lorebaseExportBook);
+  });
   $root.on("click", "[data-lorebase-flag]", function () {
     toggleLoreBaseFlag(this.dataset.lorebaseFlag);
   });
@@ -401,7 +411,8 @@ async function importFromPicker() {
 /**
  * Imports a collection from a JSON file or a PNG card, after showing what it holds, what it replaces in the collection
  * here with its ID and what of that collection it keeps, and asking. Done or stopped, it scans again, as opening does,
- * so the collection's row counts the chunks it holds now.
+ * so the collection's row counts the chunks it holds now. A LoreBase lorebook file goes to importLoreBookFile, and a
+ * LoreBase keys or vectors file into the lorebook it names.
  * @param {File} file
  */
 async function importCollectionFile(file) {
@@ -426,6 +437,10 @@ async function importCollectionFile(file) {
     }
 
     const kind = exportFileKind(data);
+    if (kind === LOREBASE_LOREBOOK_FILE_TYPE) {
+      await importLoreBookFile(data);
+      return;
+    }
     if (LOREBASE_FILE_KINDS[kind]) {
       await importLoreBaseFileByBook(data, LOREBASE_FILE_KINDS[kind]);
       return;
@@ -751,8 +766,9 @@ function noSelectionWords(hasVectors) {
 /**
  * A lorebook's LoreBase rows as plain values, for loreBaseBookMarkup (§3.2 of vectfox-multi-collection-per-chat.md):
  * the lorebook's row, with its selected entries in the list, where its vectors are stored and their ID, its ⚠ while
- * none of its entries is selected, and Remove from LoreBase on a lorebook of the list, a leftover's rows being deleted
- * one at a time (D13); then each of its rows in one line. Export and Delete need something stored, and so does a
+ * none of its entries is selected, Export of the whole lorebook in one file on a lorebook of the list SillyTavern has,
+ * and Remove from LoreBase on a lorebook of the list, a leftover's rows being deleted one at a time (D13); then each of
+ * its rows in one line. Export and Delete need something stored, and so does a
  * vectors row's View chunks; Import needs a row of the list and, for vectors, the collection LoreBase reads now, which
  * an import writes to; a keys row of the list opens Choose entries on its lorebook, which SillyTavern has.
  * @param {object[]} rows - One book's rows, from loreBaseStorageRows
@@ -768,6 +784,7 @@ function loreBaseBookView(rows) {
     name: `📖 Lorebook: ${first.book ?? "none named"}`,
     bookName: first.book,
     canRemove: !first.isLeftover,
+    canExport: !first.isLeftover && first.isInSillyTavern,
     isInSillyTavern: first.isInSillyTavern,
     selectedCount: first.isLeftover ? null : first.selectedCount,
     selectionCount: first.isLeftover ? null : first.selectionCount,
@@ -1313,6 +1330,59 @@ async function removeLoreBookOfRow(bookName) {
     log.error(`VectFox: Remove of lorebook "${bookName}" from LoreBase failed`, error);
     toastr.error(`Remove failed: ${error.message}`, LOREBASE_TOAST);
   }
+}
+
+/**
+ * Saves a lorebook to one file from its row: SillyTavern's lorebook, its LoreBase keys, vectors and selections
+ * (exportLoreBook), and says how much it holds and what it left out.
+ * @param {string} bookName
+ * @returns {Promise<void>}
+ */
+async function exportLoreBookOfRow(bookName) {
+  try {
+    const exported = await exportLoreBook(bookName, browserState.settings);
+    downloadExport(exported.file, `${bookName}-lorebook`);
+    toastr.success(describeLorebookExport(bookName, exported), LOREBASE_TOAST);
+  } catch (error) {
+    log.error(`VectFox: Export of lorebook "${bookName}" failed`, error);
+    toastr.error(`Export failed: ${error.message}`, LOREBASE_TOAST);
+  }
+}
+
+/**
+ * Imports a lorebook file Import a collection took: after a confirm that names what it writes into SillyTavern's
+ * lorebook of the file's name, or that it makes one, and what it writes of keys, vectors and selections, each with what
+ * it replaces and keeps, the lorebook and then the rest are written (writeLoreBookImport), and the rows read again.
+ * @param {object} data The file, parsed
+ * @returns {Promise<void>}
+ */
+async function importLoreBookFile(data) {
+  let plan;
+  try {
+    plan = await planLoreBookImport(data, browserState.settings);
+  } catch (error) {
+    log.warn("VectFox: LoreBase lorebook file not imported:", error);
+    toastr.error(error.message, LOREBASE_TOAST);
+    return;
+  }
+  const sections = describeLorebookImport(plan, currentEmbeddingModel(browserState.settings));
+  const isConfirmed = await confirmPopup([
+    { text: "Import this lorebook with its LoreBase keys, vectors and selections?" },
+    ...sections.flatMap(({ heading, sentences }) => [{ text: `${heading}:` }, ...sentences.map((sentence) => ({ parts: [{ name: sentence }] }))]),
+    { text: "Saved from:", name: `${data.book?.name ?? plan.bookName}, on ${String(plan.exportDate ?? "an unknown date").slice(0, 10)}` },
+    { text: "Import lorebook writes all of it. Cancel leaves everything as it is." },
+  ], { okButton: "Import lorebook", isDestructive: !plan.book.isNew });
+  if (!isConfirmed) return;
+  try {
+    const outcome = await writeLoreBookImport(plan, browserState.settings);
+    const failed = (outcome.keys?.failed ?? 0) + (outcome.vectors?.failed ?? 0);
+    if (failed) toastr.warning(describeLorebookImported(outcome), LOREBASE_TOAST);
+    else toastr.success(describeLorebookImported(outcome), LOREBASE_TOAST);
+  } catch (error) {
+    log.error(`VectFox: Import of lorebook "${plan.bookName}" failed`, error);
+    toastr.error(`Import failed: ${error.message}`, LOREBASE_TOAST);
+  }
+  await refreshLoreBaseRows();
 }
 
 /**

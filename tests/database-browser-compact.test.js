@@ -29,7 +29,7 @@ vi.mock('../src/features/eventbase/index.js', async () => ({
 }));
 vi.mock('../src/features/lorebase/index.js', () => ({
     KEYS: 'keys', VECTORS: 'vectors', LOREBASE_KEYS_FILE_TYPE: 'vectfox-lorebase-keys', LOREBASE_VECTORS_FILE_TYPE: 'vectfox-lorebase-vectors',
-    loreBaseStorageRows: async () => [],
+    LOREBASE_LOREBOOK_FILE_TYPE: 'vectfox-lorebase-lorebook', loreBaseStorageRows: async () => [],
 }));
 vi.mock('../src/features/vector-backend/index.js', () => ({}));
 vi.mock('../src/features/embedding/index.js', () => ({ searchPieces: text => (String(text ?? '').trim() ? [text] : []) }));

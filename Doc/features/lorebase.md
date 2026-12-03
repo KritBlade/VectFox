@@ -169,7 +169,7 @@ Say you turn on 200 entries in Harbor Atlas and play 100 replies. Getting them r
 | A reply on Fast and Cheap [Jev] | 1, to Jev | Every reply |
 | A reply on High Accuracy | 1, the pick | Every reply |
 | Regenerate in the pencil, or Regenerate keys | 1 per entry | When you press it |
-| Import of a keys or vectors file | None | When you press it |
+| Import of a lorebook, keys or vectors file | None | When you press it |
 
 **What costs nothing.** An entry you don't turn on. Every reply while **Use LoreBase** is off, or in a chat with no book locked to it. And Import, which puts saved keys and vectors back with no call at all.
 
@@ -381,7 +381,13 @@ Keys and descriptions are the part worth saving, since each entry's took a LoreB
 
 It's all in the **Database Browser**, under the type LoreBase, right after your chat collections. Each book you use with LoreBase has a row there, like a chat collection: its name, how many entries its selections turn on, and where its vectors are stored. A book with more than 1 selection says how many, like `Selected entries: 312, in 2 selections`. Under it sit 2 rows, its keys and its vectors, like `313 entries with keys` and `504 parts`.
 
-Each of those 2 rows has its own Export, Import and Delete. Export saves that one kind to a file. Import puts a file back. Delete removes that kind, of that book, and nothing else. Your selections stay, LoreBase stays on, and those entries just sit out of your replies until Generate keys or Generate vectors writes them again.
+The book's own row has an **Export** too, and that's the one to use when you move a book to another account or another install. It saves the whole book in 1 file: the lorebook itself, every entry, then its keys and descriptions, its vectors, and its selections. The selections go without their locks, since those name your chats and characters here. Give that file to **Import a collection**, at the top of the list, and it brings the lot in at once:
+
+- **The lorebook.** If SillyTavern has no lorebook of that name, Import makes it. If it has one, Import writes the file's entries over it, and tells you first how many entries change, get added, get removed and stay the same. A removed entry's keys and vectors go with it, as after a delete in World Info. The lorebook keeps its links to your characters, chats, persona and the global list. SillyTavern's own import deletes the old book first, which drops those links, so this one doesn't.
+- **Its keys and vectors**, the same as their own imports below: what matches goes on, with no LLM call.
+- **Its selections**, added next to the ones the book has, locked nowhere. One whose name is taken gets a number, like `Harbor Atlas 2`. Lock one to your chat or character on the WorldInfo page, and it's in use. Until then they still count as selected, so the next write keeps the vectors you just brought in.
+
+Each of the 2 rows under the book has its own Export, Import and Delete too, for when you want just one kind. Export saves that one kind to a file. Import puts a file back. Delete removes that kind, of that book, and nothing else. Your selections stay, LoreBase stays on, and those entries just sit out of your replies until Generate keys or Generate vectors writes them again.
 
 Import only writes what still matches. A keys file goes onto an entry only when its number AND its title match, because every book numbers its entries 0, 1, 2. That's what keeps another book's keys off your entries. A vectors file goes onto a part only when that part still has the same text.
 
@@ -389,11 +395,12 @@ Before it writes, Import tells you how many it writes, how many of those replace
 
 If you switched your embedding model since the export, Import says so, and embeds those parts again with your current model, the same as Generate vectors. Only the entries your selections have on get embedded. To use the saved vectors as they are, switch back to the model the file names first.
 
-After a fresh install, a book isn't in the list at all, since it has nothing stored and you never opened it in Choose entries. That's what **Import a collection**, at the top of the list, is for. Give it a keys or vectors file, and it puts it into the lorebook the file names, with the same check before it writes. So after a fresh install:
+After a fresh install, a book isn't in the list at all, since it has nothing stored and you never opened it in Choose entries. That's what **Import a collection**, at the top of the list, is for. So after a fresh install, or on another account:
 
-1. Bring the lorebook into SillyTavern, as always.
-2. Import its keys file, then its vectors file, with Import a collection.
-3. Select its entries. The ones you had before already have their keys and vectors, so nothing gets written for them, and no model gets called.
+1. Import the book's lorebook file with Import a collection. It brings the lorebook, its keys, its vectors and its selections.
+2. On the WorldInfo page, lock one of its selections to your chat or character. Its entries already have their keys and vectors, so nothing gets written for them, and no model gets called.
+
+Only have a keys or vectors file? Bring the lorebook into SillyTavern first, as always. Then give Import a collection the keys file, then the vectors file: each goes into the lorebook it names, with the same check before it writes. Then select its entries.
 
 See a ⚠ next to a book's name? None of its selections has an entry on, so LoreBase leaves the whole book out of your replies. Its keys stay. Its vectors don't: the next write erases them, like the next time you change its selection, unless you select their entries first. Hover the ⚠ and it tells you the same. On a phone, tap it.
 

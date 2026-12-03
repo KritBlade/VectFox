@@ -10,7 +10,8 @@
  * too, against the book as SillyTavern loads it (loadDecidedEntries): what the reply sends from, and the one count of
  * them every LoreBase page shows (decidedCountOf). The public API lists every book's record with its selections
  * (loreBookRecords) and changes them through the setters here. Every save of a book's selections notes the book as
- * changed (noteLoreBookChanged), the seen entries alone left out, as no reader of that notification reads them. Clean up
+ * changed (noteLoreBookChanged), the seen entries alone left out, as no reader of that notification reads them. A
+ * LoreBase lorebook file's import adds the selections it carries, locked nowhere (addLoreSelections). Clean up
  * locks, on the Action page, drops the locks on chats and characters that no longer exist, and Remove from LoreBase
  * deletes a book's record once its keys and vectors are deleted.
  */
@@ -22,7 +23,7 @@ import { newTimeId, numberedName } from '../../shared/new-group-member.js';
 import { oneInUseLockChanges } from '../../shared/one-in-use-locks.js';
 import { noteLoreBookChanged } from './lorebase-book-changes.js';
 import { decidedEntries } from './lorebase-reply-core.js';
-import { emptySelection, selectedUidsOf, selectionInUseOf, unionOfSelections } from './lorebase-selections-core.js';
+import { addedSelectionNames, emptySelection, selectedUidsOf, selectionInUseOf, unionOfSelections } from './lorebase-selections-core.js';
 import { uidRunsOf } from './lorebase-uid-runs-core.js';
 
 /** @typedef {import('./lorebase-selections-core.js').LoreSelection} LoreSelection */
@@ -243,6 +244,28 @@ export function newLoreSelection(bookName, sourceSelectionId) {
     selections.push(selection);
     saveLoreBookRecords(bookName);
     return selection;
+}
+
+/**
+ * Add the selections a LoreBase lorebook file carries to a book, each with its entries, locked nowhere, with an ID of
+ * its own, and its name unless a selection of the book has it, when it is numbered (addedSelectionNames). The book's
+ * own selections and their locks stay.
+ * @param {string} bookName
+ * @param {Array<{name: string, entries: string[]}>} selections - From readLorebookFile
+ * @returns {LoreSelection[]} The selections added
+ * @throws {Error} When the book's record has no selections list (recordFor)
+ */
+export function addLoreSelections(bookName, selections) {
+    if (!selections.length) return [];
+    const record = recordFor(bookName);
+    const names = addedSelectionNames(record.selections.map(selection => selection.name), selections.map(selection => selection.name));
+    const added = selections.map(({ entries }, index) => {
+        const selection = { ...emptySelection(newTimeId(record.selections.map(each => each.id)), names[index]), selectedEntries: uidRunsOf(entries) };
+        record.selections.push(selection);
+        return selection;
+    });
+    saveLoreBookRecords(bookName);
+    return added;
 }
 
 /**

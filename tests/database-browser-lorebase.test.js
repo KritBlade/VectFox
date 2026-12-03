@@ -14,8 +14,9 @@
  * nothing on Cancel or when nothing matches; Delete confirming what is lost; Remove from LoreBase on a lorebook of the
  * list, never a leftover, running LoreBase's one confirm and removal, then saying what went and reading the rows
  * again; Import a collection taking a LoreBase file
- * into the lorebook it names and refusing a StoryArc links file, naming its row; and a notice where the rows go when
- * they cannot be read.
+ * into the lorebook it names and refusing a StoryArc links file, naming its row; a lorebook's Export of all of it in
+ * one file, on a lorebook of the list SillyTavern has, and Import a collection confirming what that file writes before
+ * writing it; and a notice where the rows go when they cannot be read.
  *
  * The real browser, its markup and LoreBase's file words (lorebase-files-core.js) run; the collections, LoreBase's
  * storage module, the file picker, the dialogs and the host modules are stubbed, and its dialog is the page.
@@ -28,7 +29,7 @@ import $ from 'jquery';
 const host = vi.hoisted(() => ({ answer: true, close: null, collections: [], rows: [], rowsError: null, fileData: null, rowReads: 0 }));
 const storage = vi.hoisted(() => ({
     exportStored: vi.fn(), planImport: vi.fn(), writeImport: vi.fn(), deleteStoredRow: vi.fn(), loreBaseImportRow: vi.fn(), editLoreBookEntry: vi.fn(),
-    removeLoreBookAfterConfirm: vi.fn(), openLoreBaseSelection: vi.fn(),
+    removeLoreBookAfterConfirm: vi.fn(), openLoreBaseSelection: vi.fn(), exportLoreBook: vi.fn(), planLoreBookImport: vi.fn(), writeLoreBookImport: vi.fn(),
 }));
 
 vi.mock('../src/features/collections/index.js', () => ({
@@ -47,11 +48,15 @@ vi.mock('../src/features/lorebase/index.js', async () => {
         KEYS: 'keys',
         VECTORS: 'vectors',
         LOREBASE_KEYS_FILE_TYPE: files.LOREBASE_KEYS_FILE_TYPE,
+        LOREBASE_LOREBOOK_FILE_TYPE: files.LOREBASE_LOREBOOK_FILE_TYPE,
         LOREBASE_VECTORS_FILE_TYPE: files.LOREBASE_VECTORS_FILE_TYPE,
         describeDelete: files.describeDelete,
         describeExport: files.describeExport,
         describeImport: files.describeImport,
         describeImported: files.describeImported,
+        describeLorebookExport: files.describeLorebookExport,
+        describeLorebookImport: files.describeLorebookImport,
+        describeLorebookImported: files.describeLorebookImported,
         describeRemovedLoreBook: files.describeRemovedLoreBook,
         modelWords: files.modelWords,
         nothingToImportText: files.nothingToImportText,
@@ -466,6 +471,97 @@ describe('LoreBase rows in the Database Browser', () => {
         expect(document.querySelectorAll('[data-collection-entry]')).toHaveLength(1);
         expect(document.querySelector('#vectfox_collections_list').textContent)
             .toContain("LoreBase's keys and vectors could not be read: Similharity could not list LoreBase's books (HTTP 404): Not Found");
+    });
+});
+
+describe("A lorebook's Export and Import in one file", () => {
+    const exporter = key => bookRow(key).querySelector('[data-lorebase-export-book]');
+    const importButton = () => document.querySelector('[data-browser-action="import"]');
+    const LOREBOOK_FILE = { type: 'vectfox-lorebase-lorebook', book: { name: 'Harbor Atlas' }, exportDate: '2026-12-02T08:00:00.000Z' };
+    const PLAN = {
+        bookName: 'Harbor Atlas',
+        book: { isNew: false, entryCount: 4, changedCount: 1, addedCount: 1, removedCount: 1, sameCount: 2 },
+        keysPlan: { writes: [{ uid: '0' }, { uid: '3' }], replaceCount: 1, unmatchedCount: 0, damagedCount: 0 },
+        vectorsPlan: null,
+        selections: [{ name: 'Harbor Atlas 2', entries: ['0', '3'] }],
+        selectionsHereCount: 1,
+        exportDate: '2026-12-02T08:00:00.000Z',
+    };
+
+    it('offers Export on each lorebook of the list SillyTavern has, never on one it lacks or a leftover', async () => {
+        const WREN_GONE = [WREN_KEYS, WREN_VECTORS].map(row => ({ ...row, isInSillyTavern: false }));
+        host.rows = [HARBOR_KEYS, HARBOR_VECTORS, ...WREN_GONE, PIER_KEYS, PIER_ELSEWHERE];
+        await openBrowser();
+        leftoversButton().click();
+        expect([...document.querySelectorAll('[data-lorebase-export-book]')].map(button => [button.dataset.lorebaseExportBook, button.title]))
+            .toEqual([['Harbor Atlas', 'Export the lorebook with its keys, vectors and selections']]);
+        expect([exporter('list|Wren Journal'), exporter('leftovers|Old Pier')]).toEqual([null, null]);
+    });
+
+    it('downloads the lorebook in one file and says what it holds and left out', async () => {
+        storage.exportLoreBook.mockResolvedValue({
+            file: LOREBOOK_FILE, entryCount: 313, keys: { count: 311, leftOutCount: 2 }, vectors: { count: 504, leftOutCount: 0 }, selectionCount: 2,
+        });
+        await openBrowser();
+        exporter('list|Harbor Atlas').click();
+        await vi.waitFor(() => expect(toastr.success).toHaveBeenCalledTimes(1));
+        expect(storage.exportLoreBook).toHaveBeenCalledWith('Harbor Atlas', SETTINGS);
+        expect(downloadExport).toHaveBeenCalledWith(LOREBOOK_FILE, 'Harbor Atlas-lorebook');
+        expect(toastr.success.mock.calls[0][0]).toBe('Exported Harbor Atlas: 313 entries, the keys of 311 entries, the vectors of 504 parts and 2 selections; '
+            + '2 entries were left out, as neither SillyTavern nor the stored keys name their title');
+    });
+
+    it('confirms what Import a collection writes of a lorebook file, each part with what it replaces and keeps, then writes it', async () => {
+        storage.planLoreBookImport.mockResolvedValue(PLAN);
+        storage.writeLoreBookImport.mockResolvedValue({
+            bookName: 'Harbor Atlas', book: PLAN.book, selectionCount: 1, keys: { written: 2, failed: 0, isEmbedded: false }, vectors: null,
+        });
+        host.fileData = LOREBOOK_FILE;
+        await openBrowser();
+        importButton().click();
+        await vi.waitFor(() => expect(toastr.success).toHaveBeenCalledTimes(1));
+        expect(storage.planLoreBookImport).toHaveBeenCalledWith(LOREBOOK_FILE, SETTINGS);
+        const [lines, options] = confirmPopup.mock.calls[0];
+        expect(sentencesOf(lines)).toEqual([
+            'Import this lorebook with its LoreBase keys, vectors and selections?',
+            'Lorebook:',
+            'It replaces the entries of lorebook "Harbor Atlas" with the file\'s 4 entries: 1 changed, 1 added, 1 removed, 2 the same.',
+            "The removed entry's keys and vectors go with it, as after a delete in World Info while LoreBase is on.",
+            'Its links to characters, chats, your persona and the global list stay.',
+            'Keys:',
+            'It writes the keys of 2 entries, 1 of them replacing the keys that entry has.',
+            'Vectors:',
+            'The file holds no vectors.',
+            'Selections:',
+            "It adds 1 selection, locked nowhere: Harbor Atlas 2 (2 entries). The lorebook's own selection and its locks stay.",
+            'Lock one to a chat or a character on the WorldInfo page to use it there.',
+            'Saved from:', 'Harbor Atlas, on 2026-12-02',
+            'Import lorebook writes all of it. Cancel leaves everything as it is.',
+        ]);
+        expect(options).toEqual({ okButton: 'Import lorebook', isDestructive: true });
+        expect(storage.writeLoreBookImport).toHaveBeenCalledWith(PLAN, SETTINGS);
+        expect(toastr.success.mock.calls[0][0]).toBe('Imported lorebook Harbor Atlas: wrote its 4 entries, the keys of 2 entries, 1 selection locked nowhere');
+        expect(storage.loreBaseImportRow).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(host.rowReads).toBe(2));
+    });
+
+    it('writes nothing on Cancel, and says why when the file cannot be planned', async () => {
+        storage.planLoreBookImport.mockResolvedValue({ ...PLAN, book: { isNew: true, entryCount: 4, changedCount: 0, addedCount: 4, removedCount: 0, sameCount: 0 } });
+        host.fileData = LOREBOOK_FILE;
+        host.answer = false;
+        await openBrowser();
+        importButton().click();
+        await vi.waitFor(() => expect(confirmPopup).toHaveBeenCalledTimes(1));
+        expect(sentencesOf(confirmPopup.mock.calls[0][0])[2]).toBe('SillyTavern has no lorebook "Harbor Atlas", so the import makes it, with 4 entries.');
+        expect(confirmPopup.mock.calls[0][1]).toEqual({ okButton: 'Import lorebook', isDestructive: false });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(storage.writeLoreBookImport).not.toHaveBeenCalled();
+
+        const offQdrant = "LoreBase keeps each entry's keys and vectors in Qdrant. Choose Qdrant as the vector backend on the Core page.";
+        storage.planLoreBookImport.mockRejectedValue(new Error(offQdrant));
+        importButton().click();
+        await vi.waitFor(() => expect(toastr.error).toHaveBeenCalledWith(offQdrant, 'VectFox LoreBase'));
+        expect(confirmPopup).toHaveBeenCalledTimes(1);
     });
 });
 

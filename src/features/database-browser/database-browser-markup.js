@@ -286,12 +286,12 @@ const BLANK_PICK_CHECK = '<span class="vfx-pick-check is-blank" aria-hidden="tru
  * One lorebook's LoreBase rows (§3.2 of InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md), shaped as a
  * chat collection's: the lorebook's row, in the collections' column, with the entries its selections hold, and how
  * many selections when there are more than one, where its vectors are
- * stored and their ID, the ⚠ flag when the view gives one, and Remove from LoreBase when the view allows it, then a
- * branch for its keys, whose eye opens Choose entries on the lorebook when the view allows it, and one for each
- * collection holding its vectors, whose View chunks opens them read only. No tick box, lock, pause or rename, none of
- * which means anything for them.
+ * stored and their ID, the ⚠ flag when the view gives one, and Export of the whole lorebook and Remove from LoreBase
+ * when the view allows each, then a branch for its keys, whose eye opens Choose entries on the lorebook when the view
+ * allows it, and one for each collection holding its vectors, whose View chunks opens them read only. No tick box,
+ * lock, pause or rename, none of which means anything for them.
  *
- * @param {{key: string, name: string, bookName: string|null, canRemove: boolean, isInSillyTavern: boolean,
+ * @param {{key: string, name: string, bookName: string|null, canRemove: boolean, canExport: boolean, isInSillyTavern: boolean,
  *   selectedCount: number|null, selectionCount: number|null, storedIn: string, id: string, flag: string, isFlagOpen: boolean,
  *   rows: object[]}} view - selectedCount: null leaves its line out; flag: the ⚠'s words, '' for none; rows: as
  *   loreBaseRowMarkup takes them
@@ -311,9 +311,12 @@ export function loreBaseBookMarkup(view) {
         ],
         pills: view.isInSillyTavern ? [] : [statusPill({ text: 'Not in SillyTavern', status: 'warning' })],
         flag: view.flag ? { title: view.flag, isOpen: view.isFlagOpen, data: { 'lorebase-flag': view.key } } : null,
-        actions: view.canRemove
-            ? [iconButton({ icon: 'fa-trash-can', title: 'Remove from LoreBase', isDanger: true, data: { 'lorebase-remove': view.bookName } })]
-            : [],
+        actions: [
+            view.canExport
+                ? iconButton({ icon: 'fa-file-export', title: 'Export the lorebook with its keys, vectors and selections', data: { 'lorebase-export-book': view.bookName } })
+                : '',
+            view.canRemove ? iconButton({ icon: 'fa-trash-can', title: 'Remove from LoreBase', isDanger: true, data: { 'lorebase-remove': view.bookName } }) : '',
+        ].filter(Boolean),
     });
     return `<div class="vfx-pick-row" data-lorebase-book="${escape(view.key)}">${BLANK_PICK_CHECK}<div class="vfx-pick-body">`
         + bookRow + view.rows.map(loreBaseRowMarkup).join('')

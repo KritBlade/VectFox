@@ -69,14 +69,14 @@ export { openLoreBaseSelection, selectionScreenBookName } from './lorebase-selec
 export { deleteSelectionLines } from './lorebase-selection-markup.js';
 export { selectedUidsOf } from './lorebase-selections-core.js';
 export {
-    LOREBASE_KEYS_FILE_TYPE, LOREBASE_VECTORS_FILE_TYPE, describeDelete, describeExport, describeImport, describeImported, modelWords,
-    describeRemovedLoreBook, nothingToImportText,
+    LOREBASE_KEYS_FILE_TYPE, LOREBASE_LOREBOOK_FILE_TYPE, LOREBASE_VECTORS_FILE_TYPE, describeDelete, describeExport, describeImport, describeImported,
+    describeLorebookExport, describeLorebookImport, describeLorebookImported, modelWords, describeRemovedLoreBook, nothingToImportText,
 } from './lorebase-files-core.js';
 export { deleteLoreSelectionAfterConfirm, deleteLoreSelectionWithVectors, removeLoreBookAfterConfirm } from './lorebase-removal.js';
 export {
-    deleteEntryWithVectors, deleteStored, deleteStoredRow, exportStored, isLoreBaseWriting, loreBaseImportRow, loreBaseStorageRows, onWritingProgress, onWritingRunChange,
-    planImport, readBookEntryStates, regenerateKeysOfEntries, removableLoreBookNames, saveEntryWithVectors, selectedEntriesNotReady,
-    setNamesInLoreBaseKeys, storedCountsOfBooks, writeImport, writeMissing,
+    deleteEntryWithVectors, deleteStored, deleteStoredRow, exportLoreBook, exportStored, isLoreBaseWriting, loreBaseImportRow, loreBaseStorageRows,
+    onWritingProgress, onWritingRunChange, planImport, planLoreBookImport, readBookEntryStates, regenerateKeysOfEntries, removableLoreBookNames,
+    saveEntryWithVectors, selectedEntriesNotReady, setNamesInLoreBaseKeys, storedCountsOfBooks, writeImport, writeLoreBookImport, writeMissing,
 } from './lorebase-storage.js';
 export { currentEmbeddingModel, pruneBookVectors, tenantChunkSource } from './lorebase-vectors.js';
 export { BOTH_KINDS, KEYS, VECTORS, kindsLacking, missingCountsOf } from './lorebase-storage-core.js';

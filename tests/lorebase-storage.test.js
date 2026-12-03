@@ -11,7 +11,9 @@
  * listing and the books with a record, each with its selected count; the row a file the global Import takes goes to; a
  * row's keys or vectors exported; a file's import planned onto what matches, an unselected entry's parts included, and
  * written, a vectors file of another model embedded again for the selected entries; a row deleted; and an import or a
- * delete refused while LoreBase writes. Remove from LoreBase (§3.6): what a book holds read for its confirm, then its
+ * delete refused while LoreBase writes. A book as one lorebook file, its vectors from its tenant here; that file's
+ * import planned against its own lorebook, then written with the book held from refreshes: the lorebook first, then its
+ * selections locked nowhere, its keys and vectors; refused off Qdrant, for another kind of file, and while LoreBase writes. Remove from LoreBase (§3.6): what a book holds read for its confirm, then its
  * vectors deleted in every collection, its keys, then its record, every other book left as it was; refused while
  * LoreBase writes and off Qdrant, and its record kept when a delete fails. The entry editor's save (saveEntryWithVectors): the entry saved through
  * SillyTavern, then its vectors alone written when LoreBase decides it, LoreBase on or off; an entry it does not decide
@@ -29,7 +31,7 @@ import { oneSelectionRecord } from './lorebase-book-record.js';
 
 const host = vi.hoisted(() => ({
     connection: { ok: true }, ask: null, panel: null, lockPlace: null, vectorized: new Set(), vectorFailures: new Set(),
-    worldNames: [], listing: { keys: [], vectors: [] }, tenantPoints: [], getBackend: null,
+    worldNames: [], listing: { keys: [], vectors: [] }, tenantPoints: [], getBackend: null, savedBooks: {}, heldBooks: [],
 }));
 
 vi.mock('../src/sillytavern/log.js', () => ({ log: { warn: vi.fn(), error: vi.fn(), lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn() } }));
@@ -45,7 +47,13 @@ vi.mock('../src/sillytavern/world-info.js', () => {
     const deleteLorebookEntry = vi.fn(async (bookName, uid) => {
         delete (await loadWorldInfo(bookName)).entries[uid];
     });
-    return { deleteLorebookEntry, loadWorldInfo, saveLorebookEntry, world_names: host.worldNames };
+    // SillyTavern's save of a whole book, which the next load reads, a new one joining its list.
+    const saveWholeLorebook = vi.fn(async (bookName, book) => {
+        host.savedBooks[bookName] = book;
+        if (!host.worldNames.includes(bookName)) host.worldNames.push(bookName);
+    });
+    const lorebookNameFor = vi.fn(async bookName => bookName);
+    return { deleteLorebookEntry, loadWorldInfo, lorebookNameFor, saveLorebookEntry, saveWholeLorebook, world_names: host.worldNames };
 });
 vi.mock('../src/sillytavern/chat.js', () => ({ getContext: vi.fn(() => ({})), getCurrentChatId: vi.fn(), chat_metadata: {} }));
 vi.mock('../src/features/vector-backend/index.js', () => ({ getBackend: (...args) => host.getBackend(...args) }));
@@ -115,6 +123,11 @@ vi.mock('../src/features/lorebase/lorebase-vectors.js', async () => {
         forgetVectorWriteFailures: vi.fn(),
         showVectorFailures: vi.fn(),
         pruneBookVectors: vi.fn(async () => {}),
+        // The book held while the task runs, as lorebase-vectors.test.js holds it, its hold recorded.
+        withBookEditsHeld: vi.fn(async (bookName, task) => {
+            host.heldBooks.push(bookName);
+            return task();
+        }),
     };
 });
 
@@ -150,6 +163,8 @@ beforeEach(async () => {
     host.worldNames.length = 0;
     host.listing = { keys: [], vectors: [] };
     host.tenantPoints = [];
+    host.savedBooks = {};
+    host.heldBooks = [];
     host.getBackend = vi.fn(async () => ({}));
     globalThis.fetch = vi.fn(async (url, { body }) => {
         const request = JSON.parse(body);
@@ -212,8 +227,9 @@ async function selectBooks({ isVectorized = true } = {}) {
     };
     loadWorldInfo.mockClear();
     loadWorldInfo.mockImplementation(async bookName => {
-        if (!books[bookName]) throw new Error('no such lorebook');
-        return books[bookName];
+        const book = host.savedBooks[bookName] ?? books[bookName];
+        if (!book) throw new Error('no such lorebook');
+        return book;
     });
     stored[BOOK] = { 0: ['old keys'] };
     if (isVectorized) for (const key of [`${BOOK}/0`, `${BOOK}/1`, 'Desert Atlas/5']) host.vectorized.add(key);
@@ -791,6 +807,129 @@ describe("the Database Browser's rows", () => {
         await expect(storage.planImport(keysRowOf(), vectorsFileOf([]), QDRANT)).rejects.toThrow('This is not a LoreBase keys file.');
         await expect(storage.planImport(vectorsRowOf(), { type: 'vectfox-lorebase-keys', entries: [] }, QDRANT)).rejects.toThrow('This is not a LoreBase vectors file.');
         expect(routeCalls.some(call => call.url.endsWith('/write'))).toBe(false);
+    });
+
+    it('exports a book as one lorebook file: its lorebook, keys, the vectors of its tenant here, and its selections with no locks', async () => {
+        const { readTenantPoints } = await import('../src/features/lorebase/lorebase-vectors.js');
+        const { extension_settings } = await import('../src/sillytavern/settings.js');
+        await selectBooks();
+        host.worldNames.push(BOOK);
+        extension_settings.vectfox.lorebase_books[BOOK].selections[0].lockedToChatIds = ['Harbor - chat 1'];
+        host.listing = {
+            keys: [{ book: BOOK, entryCount: 1 }],
+            vectors: [
+                { book: BOOK, collection: 'vectfox_main', tenant: 'harbor-elsewhere', pointCount: 9 },
+                { book: BOOK, collection: 'vf_lorebase_heron', tenant: 'harbor-here', pointCount: 1 },
+            ],
+        };
+        host.tenantPoints = [{ hash: 11, text: 'Lighthouse\nThe lamp.', vector: [0.1, 0.2], metadata: { entryUid: '0', partNumber: 0, embeddingSource: 'openrouter', embeddingModel: 'baai/bge-m3' } }];
+
+        const exported = await storage.exportLoreBook(BOOK, QDRANT);
+        expect(readTenantPoints).toHaveBeenCalledWith('harbor-here', 'vf_lorebase_heron', QDRANT);
+        expect(exported.file).toMatchObject({ version: '1.0.0', generator: 'VectFox', type: 'vectfox-lorebase-lorebook', book: { name: BOOK } });
+        expect(Object.keys(exported.file.worldInfo.entries)).toEqual(['0', '1', '2', '3']);
+        expect(exported.file.keys).toEqual({ type: 'vectfox-lorebase-keys', book: { name: BOOK }, entries: [{ uid: '0', title: 'Lighthouse', keys: ['old keys'] }] });
+        expect(exported.file.vectors.points).toEqual([{ hash: 11, uid: '0', partNumber: 0, text: 'Lighthouse\nThe lamp.', vector: [0.1, 0.2] }]);
+        expect(exported.file.selections).toEqual([{ name: 'First', entries: ['0', '1', '2'] }]);
+        expect([exported.entryCount, exported.keys, exported.vectors, exported.selectionCount])
+            .toEqual([4, { count: 1, leftOutCount: 0 }, { count: 1, leftOutCount: 0 }, 1]);
+
+        host.listing.vectors = [{ book: BOOK, collection: 'vectfox_main', tenant: 'harbor-elsewhere', pointCount: 9 }];
+        await storage.exportLoreBook(BOOK, QDRANT);
+        expect(readTenantPoints).toHaveBeenLastCalledWith('harbor-elsewhere', 'vectfox_main', QDRANT);
+        await expect(storage.exportLoreBook('Lost Atlas', QDRANT)).rejects.toThrow('SillyTavern has no lorebook named "Lost Atlas" to export.');
+    });
+
+    describe("a lorebook file's import", () => {
+        // The file's lorebook: the book's entry 0 changed, 1 the same, 3 added; the book's 2 and 3 it lacks are removed.
+        const fileBook = () => ({ entries: {
+            0: entry(0, 'Lighthouse beacon'), 1: entry(1, 'Tidewardens'), 4: entry(4, 'Harbor gate'),
+        } });
+        const lorebookFile = async ({ vectorPoints = [] } = {}) => ({
+            type: 'vectfox-lorebase-lorebook', book: { name: BOOK }, exportDate: '2026-12-02T08:00:00.000Z',
+            worldInfo: fileBook(),
+            keys: { type: 'vectfox-lorebase-keys', book: { name: BOOK }, entries: [
+                { uid: '0', title: 'Lighthouse beacon', keys: ['beacon'] }, { uid: '4', title: 'Harbor gate', keys: ['gate'] },
+                { uid: '1', title: 'Old title', keys: ['stale'] },
+            ] },
+            vectors: vectorsFileOf(vectorPoints),
+            selections: [{ name: 'First', entries: ['0', '4', '99'] }, { name: '', entries: ['1'] }],
+        });
+
+        it('plans the lorebook written over the one of its name, then its keys, vectors and selections against the file\'s lorebook', async () => {
+            const vectorsModule = await import('../src/features/lorebase/lorebase-vectors.js');
+            await selectBooks({ isVectorized: false });
+            host.worldNames.push(BOOK);
+            const [beacon, gate] = vectorsModule.entriesWithPoints(BOOK, [entry(0, 'Lighthouse beacon'), entry(4, 'Harbor gate')]);
+            const plan = await storage.planLoreBookImport(await lorebookFile({ vectorPoints: [
+                { uid: '0', partNumber: 0, text: beacon.points[0].text, vector: [0.1, 0.2] },
+                { uid: '4', partNumber: 0, text: gate.points[0].text, vector: [0.3, 0.4] },
+            ] }), OPENROUTER);
+            expect(plan.bookName).toBe(BOOK);
+            expect(plan.book).toEqual({ isNew: false, entryCount: 3, changedCount: 1, addedCount: 1, removedCount: 2, sameCount: 1 });
+            expect([plan.keysPlan.writes.map(write => write.uid), plan.keysPlan.replaceCount, plan.keysPlan.unmatchedCount]).toEqual([['0', '4'], 1, 1]);
+            expect([plan.vectorsPlan.writes.length, plan.vectorsPlan.unselectedCount, plan.vectorsPlan.needsEmbedding]).toEqual([2, 0, false]);
+            expect(plan.selections).toEqual([{ name: 'First 2', entries: ['0', '4'] }]);
+            expect(plan.selectionsHereCount).toBe(1);
+            expect(host.savedBooks).toEqual({});
+            expect(routeCalls.some(call => call.url.endsWith('/write'))).toBe(false);
+        });
+
+        it('makes a new lorebook when SillyTavern has none of its name, and refuses off Qdrant or another kind of file', async () => {
+            await selectBooks();
+            const plan = await storage.planLoreBookImport({ ...(await lorebookFile()), book: { name: 'Lantern Atlas' } }, QDRANT);
+            expect([plan.bookName, plan.book.isNew, plan.book.entryCount, plan.selectionsHereCount]).toEqual(['Lantern Atlas', true, 3, 0]);
+            expect(plan.selections).toEqual([{ name: 'First', entries: ['0', '4'] }]);
+            await expect(storage.planLoreBookImport(await lorebookFile(), { vector_backend: 'standard' }))
+                .rejects.toThrow("LoreBase keeps each entry's keys and vectors in Qdrant. Choose Qdrant as the vector backend on the Core page.");
+            await expect(storage.planLoreBookImport(vectorsFileOf([]), QDRANT))
+                .rejects.toThrow("This is not a LoreBase lorebook file. Export on a lorebook's row in the Database Browser makes one.");
+        });
+
+        it('writes the lorebook first, held from refreshes, then its selections locked nowhere, its keys and its vectors', async () => {
+            const vectorsModule = await import('../src/features/lorebase/lorebase-vectors.js');
+            const { saveWholeLorebook } = await import('../src/sillytavern/world-info.js');
+            const { extension_settings } = await import('../src/sillytavern/settings.js');
+            saveWholeLorebook.mockClear();
+            await selectBooks({ isVectorized: false });
+            host.worldNames.push(BOOK);
+            const [beacon] = vectorsModule.entriesWithPoints(BOOK, [entry(0, 'Lighthouse beacon')]);
+            const plan = await storage.planLoreBookImport(await lorebookFile({ vectorPoints: [
+                { uid: '0', partNumber: 0, text: beacon.points[0].text, vector: [0.1, 0.2] },
+            ] }), OPENROUTER);
+
+            const outcome = await storage.writeLoreBookImport(plan, OPENROUTER);
+            expect(host.heldBooks).toEqual([BOOK]);
+            expect(saveWholeLorebook).toHaveBeenCalledWith(BOOK, fileBook());
+            expect(saveWholeLorebook.mock.calls[0][1]).not.toBe(plan.worldInfo);
+            expect(saveWholeLorebook.mock.invocationCallOrder[0]).toBeLessThan(vectorsModule.importBookPoints.mock.invocationCallOrder[0]);
+            expect(extension_settings.vectfox.lorebase_books[BOOK].selections.map(selection => [selection.name, selection.selectedEntries, selection.lockedToChatIds]))
+                .toEqual([['First', ['0-2'], []], ['First 2', ['0', '4'], []]]);
+            expect(stored[BOOK]).toEqual({ 0: ['beacon'], 4: ['gate'] });
+            expect(vectorsModule.importBookPoints).toHaveBeenCalledWith(BOOK, [expect.objectContaining({ vector: [0.1, 0.2] })], OPENROUTER, expect.any(Function));
+            expect(outcome).toEqual({
+                bookName: BOOK, book: plan.book, selectionCount: 1,
+                keys: { written: 2, failed: 0, isEmbedded: false }, vectors: { written: 1, failed: 0, isEmbedded: false },
+            });
+            expect(host.ask).not.toHaveBeenCalled();
+        });
+
+        it('writes nothing while LoreBase writes', async () => {
+            const { saveWholeLorebook } = await import('../src/sillytavern/world-info.js');
+            saveWholeLorebook.mockClear();
+            await selectBooks();
+            const plan = await storage.planLoreBookImport(await lorebookFile(), QDRANT);
+            let answer;
+            host.ask = vi.fn(() => new Promise(resolve => { answer = resolve; }));
+            const writing = keysModule.writeKeys(BOOK, [entry(1, 'Tidewardens')], QDRANT);
+            await vi.waitFor(() => expect(host.ask).toHaveBeenCalled());
+
+            await expect(storage.writeLoreBookImport(plan, QDRANT)).rejects.toThrow(STILL_WRITING);
+            expect(saveWholeLorebook).not.toHaveBeenCalled();
+            expect(host.heldBooks).toEqual([]);
+            answer(answerWith(['tidewardens']));
+            await writing;
+        });
     });
 
     it("deletes a row's keys alone, or one tenant in the collection its row names", async () => {

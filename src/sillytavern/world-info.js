@@ -4,7 +4,8 @@
 // (`world_info_include_names`, a live binding), and the World Info settings. And adding a book to a character's
 // Additional Lorebooks, and taking one out of them, the way SillyTavern's own controls do; taking one off a chat as its
 // Chat Lorebook, as its Chat Lore button does, and out of the global list every chat loads; creating a book, adding an
-// entry to one, saving one entry's title, text and keys, and deleting one entry, the way its World Info commands do.
+// entry to one, saving one entry's title, text and keys, and deleting one entry, the way its World Info commands do;
+// and saving a whole book over the one of its name, or as a new one, as a LoreBase lorebook file's import does.
 // The rest of VectFox imports these here, never from SillyTavern (tools/check-host-imports.mjs).
 import {
     METADATA_KEY, charSetAuxWorlds, charUpdateAddAuxWorld, createWorldInfoEntry, deleteWorldInfoEntry, getWorldInfoSettings, loadWorldInfo,
@@ -110,6 +111,34 @@ export async function createLorebook(bookName) {
     await updateWorldInfoList();
     if (!world_names.includes(name)) throw new Error(`SillyTavern did not save the lorebook "${name}".`);
     return name;
+}
+
+/**
+ * The name a lorebook is saved under: its own when SillyTavern has a lorebook of that name, else the file name
+ * SillyTavern makes of it, as its own import names a book after its file.
+ * @param {string} bookName
+ * @returns {Promise<string>}
+ * @throws {Error} When the name cannot be made a file name (SillyTavern's own toast says why)
+ */
+export async function lorebookNameFor(bookName) {
+    return world_names.includes(bookName) ? bookName : getSanitizedFilename(bookName);
+}
+
+/**
+ * Save a whole lorebook, every entry and field, under its name: over SillyTavern's lorebook of that name, which keeps
+ * its links to characters, chats, a persona and the global list, as it is saved over and never deleted first; or as a
+ * new one. Then SillyTavern's list is read again, and its World Info editor drawn again when it shows that book, so the
+ * editor never saves its older copy over this one. SillyTavern tells its listeners the book was updated.
+ * @param {string} bookName - From lorebookNameFor
+ * @param {{entries: object}} book - Kept by SillyTavern as its loaded copy, so the caller passes one of its own
+ * @returns {Promise<void>}
+ * @throws {Error} When SillyTavern's list lacks the book once saved, as its save does not read the server's answer
+ */
+export async function saveWholeLorebook(bookName, book) {
+    await saveWorldInfo(bookName, book, true);
+    await updateWorldInfoList();
+    reloadEditor(bookName);
+    if (!world_names.includes(bookName)) throw new Error(`SillyTavern did not save the lorebook "${bookName}".`);
 }
 
 const noSuchBook = bookName => `SillyTavern has no lorebook named "${bookName}".`;

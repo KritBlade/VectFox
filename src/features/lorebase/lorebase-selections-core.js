@@ -9,7 +9,24 @@
  * (lorebase-uid-runs-core.js); selectedUidsOf reads them out. Pure: no settings, no host.
  */
 
+import { numberedName } from '../../shared/new-group-member.js';
 import { uidRunsOf, uidsOfRuns } from './lorebase-uid-runs-core.js';
+
+/**
+ * The names selections added to a book take, in order: each its own, unless one of the book's selections or one added
+ * before it has it, when it is numbered (numberedName), as "Harbor Atlas 2".
+ * @param {Iterable<string>} namesHere - The names of the book's selections now
+ * @param {string[]} names - The names the added selections ask for
+ * @returns {string[]}
+ */
+export function addedSelectionNames(namesHere, names) {
+    const taken = [...namesHere];
+    return names.map(name => {
+        const given = taken.includes(name) ? numberedName(name, taken) : name;
+        taken.push(given);
+        return given;
+    });
+}
 
 /**
  * @typedef {object} LoreSelection

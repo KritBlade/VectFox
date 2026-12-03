@@ -6,7 +6,8 @@
  * deleted; a wrong embedding setup fails the rest of a run at once; a stop leaves the batches not yet sent; the points
  * of entries no longer selected deleted; Delete all; what the session knew of one book's vectors and failures
  * forgotten once Remove from LoreBase deletes them; an edit SillyTavern saves written again in the background, after the
- * keys of the entries the book no longer holds are deleted (pruneBookKeys, tests/lorebase-keys.test.js); and,
+ * keys of the entries the book no longer holds are deleted (pruneBookKeys, tests/lorebase-keys.test.js), but not while a
+ * lorebook file's import holds the book, which brings it up to date once after, failed or not; and,
  * for the Database Browser's rows, a book tenant read whole with its dense vectors in the collection named, a vectors
  * file's points stored with their vectors, and a tenant deleted; a reply's search, both texts over every book taking
  * part in the collection LoreBase reads now. The vector API is a stand-in holding points in memory, routed by the real
@@ -446,6 +447,37 @@ describe('an edit SillyTavern saves', () => {
         await vi.advanceTimersByTimeAsync(1000);
         await saveEdit([{ ...buoy, content: 'Two red buoys mark the reef.' }]);
         expect(inserted()).toHaveLength(1);
+    });
+
+    it("starts no refresh from a lorebook file's import while it holds the book, then brings the book up to date once", async () => {
+        vi.useFakeTimers();
+        Object.assign(host.settings.vectfox, SETTINGS);
+        selectEntries([lighthouse, buoy]);
+        vectors.followEditedBooks();
+        await vectors.writeBookVectors(BOOK, [lighthouse, buoy], [lighthouse, buoy], host.settings.vectfox);
+        host.calls = [];
+        const answer = await vectors.withBookEditsHeld(BOOK, async () => {
+            await saveEdit([lighthouse]);
+            expect(host.calls).toEqual([]);
+            return 'written';
+        });
+        expect(answer).toBe('written');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(host.calls.filter(call => call.action === 'prune keys')).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(host.calls.filter(call => call.action === 'prune keys')).toHaveLength(1);
+    });
+
+    it('brings a held book up to date even when the import fails', async () => {
+        vi.useFakeTimers();
+        Object.assign(host.settings.vectfox, SETTINGS);
+        selectEntries([buoy]);
+        vectors.followEditedBooks();
+        host.calls = [];
+        await expect(vectors.withBookEditsHeld(BOOK, async () => { throw new Error('Similharity could not store them'); }))
+            .rejects.toThrow('Similharity could not store them');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(host.calls.filter(call => call.action === 'prune keys')).toHaveLength(1);
     });
 
     it('writes nothing while LoreBase is off: turning it on finds what changed', async () => {
