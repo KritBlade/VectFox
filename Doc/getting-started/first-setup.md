@@ -94,7 +94,7 @@ To make each one, open **API Connections**, pick **Chat Completion** and **Custo
 
 ## The old manual connections
 
-The **OpenRouter** and **vLLM** choices in the **Provider** dropdowns still work like before, with their own key boxes. But they retire 3 months after the VectFox v4 release that brought SillyTavern profiles. If you still use one, VectFox tells you once, and lists every dropdown to move to a profile.
+The **OpenRouter** and **vLLM** choices in the **Provider** dropdowns still work like before, with their own key boxes. But **they retire 3 months** after the VectFox v4 release that brought SillyTavern profiles. If you still use one, VectFox tells you once, and lists every dropdown to move to a profile.
 
 If you set NanoGPT up on the vLLM slot before, it keeps working until manual vLLM goes away. Move it to the 2 profiles above before then.
 
