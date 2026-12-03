@@ -40,22 +40,19 @@ It still works on a short chat. But for those, there are a lot of awesome altern
 
 VectFox started as a branch of VectHare, an awesome extension. Back then I needed a vector extension that works in non-English stories. Today it's close to half a rewrite.
 
-So why vectors? SillyTavern's context is limited. Any memory extension that tries to stuff a 2000+ message story into it has to compress its summary one way or another, and you lose the details you wanted to keep. With vectors, every single message goes into storage, and the memory comes back on demand, based on your reply and where the story is. The catch: when that storage is full of chit-chat, it may not find what you are looking for.
-
+So why vectors? SillyTavern's context is limited. Any memory extension that tries to stuff a 2000+ message story into it has to compress its summary one way or another, and you lose the details you wanted to keep. With vectors, every single message goes into storage, and the memory comes back on demand, based on your reply and where the story is. The catch: when that storage is full of chit-chat, it may not find what you are looking for.  Vectfox use Eventbase to counter this problem.  Vectfox now also make use of [Jev](https://typesafe.ai/) on Lorebase.
 
 ## For people who upgrade to v4 from previous version
 
-Read section SillyTavern connection profiles below, that is the only thing you need to change.  And turn on Auto-sync, summerizer and ghosting and use the default setting.  You shouldn't need to re-vectorize your Eventbase collection again, but rev-vectorize will retire older tags in the DB, which is no harm.  Remember to restart the Sillytavern server so that it will upgrade to the newest server plugin.  The server plugin is now mandatory. Of course any new features, you can enable it if you would like.
+Read section SillyTavern connection profiles below, that is the only thing you need to change.  And turn on Auto-sync, summerizer and ghosting and use the default setting.  You shouldn't need to re-vectorize your Eventbase collection again, but re-vectorize will retire older tags in the DB, which is no harm.  Remember to restart the Sillytavern server so that it will upgrade to the newest server plugin.  The server plugin is now mandatory. Of course any new features, you can enable it if you would like.
 
 - **StoryArc**, on the **StoryArc** page: turn on **Enable StoryArc mode**, pick a link model, and press **Regenerate links** once for a chat you already have. [StoryArc](Doc/features/story-arc.md).   (It allows Vectfox to hand you back a complete event chain on memory recall)
 - **LoreBase**, on the **WorldInfo** page: set up the **LoreBase model** card, press **Choose entries**, and turn on **Use LoreBase**. [LoreBase](Doc/features/lorebase.md).   (It allows Vectfox to inject your lorebook entry based on current story status)
 - **Entity-Lore**, on the **WorldInfo** page's **Entity-Lore** tab, once StoryArc and LoreBase both run. [Entity-Lore](Doc/features/entity-lore.md).  (It allows Vectfox to automatically create lorebook entry for new NPC)
 
-
 ## Too long didn't read
 
 If you don't care what VectFox does and just want to run it, head to [Install](Doc/getting-started/install.md) and then [First setup](Doc/getting-started/first-setup.md).
-
 
 ## Types of memory in SillyTavern
 
@@ -67,7 +64,6 @@ Do you always have memory issues in your story? First you need to understand how
 4. **A character's dynamic information**: anything that changes all the time, like a character's mood, today's outfit, where they are right now, or their stats in an RPG adventure. This is handled by a tracker extension.
 
 VectFox handles #1 and #3. A character card made with [mvu-helper](https://github.com/KritBlade/mvu-helper) handles #4, and so do most tracker extensions. For #2, you have to write the lorebook entries yourself. For a more detailed explanation, please read [Types of memory in SillyTavern](Doc/getting-started/types-of-memory.md).
-
 
 ## Less is more: EventBase
 
@@ -132,7 +128,6 @@ The prose actually showed me the following story.  You know the story below is n
 
 ![story-arc-example](image/story-arc-example.jpg)
 
-
 The catch? The longer the chain, the more it sends. A chain across 500+ replies can send 8,000+ tokens. On a story of 2,500+ messages that's tiny, but it's not free. And it's definitely better than a rolling summary style. A 20k token verbatim window can't physically hold a 2,500+ message story, let alone all the details of each event.
 
 StoryArc needs Qdrant, and its link model adds 1 small LLM call per message. [StoryArc](Doc/features/story-arc.md) has the details.
@@ -147,7 +142,7 @@ LoreBase picks the lorebook entries each reply needs, instead of letting their k
 
 In stock SillyTavern, a key only knows a word. Say your book has a 1,500-token entry, Lighthouse of Vell, keyed "lighthouse". Every time someone says "lighthouse", SillyTavern puts all 1,500 tokens in, even when Wren only says "I can see the lighthouse from here". LoreBase looks at what the scene is about instead, and sends that entry only when the scene actually needs it.
 
-I built it from the ground up, so if you used the lorebook vectors of VectHare or an older VectFox, they don't carry over. Before I built it, I read how a lot of other extensions and products pick lore, and other off the shelf product like Obsidian, Graphiti, Hindsight, etc, and I needed a fair way to score them against mine. So I used a benchmark from another extension called WorldsApart, and ran 40+ tests on 3 lorebooks of 300+, 400+ and 1000+ entries. LoreBase sends fewer entries that make way more sense, for less money, in as low as 1 second a reply.  Extensive technical benchmark can be found [here](Doc/technical/benchmarking.md).
+I built it from the ground up, so if you used the lorebook vectors of VectHare or an older VectFox, they don't carry over. Before I built it, I read how a lot of other extensions and products pick lore, and other off the shelf product like Obsidian, Graphiti, Hindsight, etc, and I needed a fair way to score them against mine. So I used a benchmark from another extension called WorldsApart, and ran 40+ tests on 3 lorebooks of 300+, 400+ and 1000+ entries. LoreBase sends fewer entries that giving same or better relevant results, for less money, in as low as 1 second a reply.  Extensive technical benchmark can be found [here](Doc/technical/benchmarking.md).
 
 There are 2 ways it picks:
 
@@ -202,7 +197,6 @@ Plain search can only look for what you literally typed. Agent Mode adds a small
 
 It needs Qdrant, and it doesn't run while StoryArc mode is on, since StoryArc does that job better. [The search](Doc/features/search.md#agent-mode) has the details.  Please note that you **do not** need Agent mode enable if you are using Story-Arc.  Story-Arc is a step up of Agent mode.
 
-
 ### True multi-language support
 
 Pretty much every other vector extension and even Sillytavern like app hardcodes English somewhere, a trigger word here, a regex there. VectFox does NOT. A lot of languages work completely differently from English, so a search built with English in mind has a very high chance to break in them. That's why I made VectFox in the first place.
@@ -242,7 +236,9 @@ The GUI is completely overhauled to match mvu-helper, on the same design protoco
 You need 3 things:
 
 1. **Qdrant.** The free cloud version at [qdrant.tech](https://qdrant.tech/) is the easiest: register, and paste its URL and key into VectFox. Or run it on your own computer, which is faster: [Qdrant on your own computer](Doc/getting-started/qdrant-local.md).
+
 2. **The extension.** In SillyTavern's **Extensions** panel, press **Install Extension** and paste `https://github.com/KritBlade/VectFox`.
+
 3. **The Similharity plugin.** VectFox needs it, whatever backend and embedding profile you pick:
 
    ```bash
