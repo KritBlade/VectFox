@@ -13,6 +13,8 @@ This is the full record of how I compared LoreBase's 2 ways of picking lore with
 - [How every number is computed](#how-every-number-is-computed)
 - [Every arm](#every-arm)
 - [Scene against scene](#scene-against-scene)
+- [Asking for every kind, on a second book](#asking-for-every-kind-on-a-second-book)
+- [DeepLore on the second book](#deeplore-on-the-second-book)
 - [Model calls and what they cost](#model-calls-and-what-they-cost)
 - [What a new reply costs in all](#what-a-new-reply-costs-in-all)
 - [The raw data, scene by scene](#the-raw-data-scene-by-scene)
@@ -67,10 +69,10 @@ I didn't write the judge, the scoring script or the capture of the other tools. 
 - **A separate judge.** The judge is Claude Sonnet 5.5. LoreBase's High Accuracy and DeepLore both pick with GPT-6 Luna, and Fast and Cheap with Jev, so no picker's own model grades its picks.
 - **A blind judge.** Each grading job holds one scene's text and a batch of entries, each its title and text. It never says which tool sent an entry. An entry two tools sent is graded once, and that grade counts for both.
 - **The same spend.** A picker that sends more tokens keeps more lore, so I raised DeepLore's budget from its default 3,072 to 6,447, the tokens Fast and Cheap sent at its default in T41, and capped WorldsApart at 6,000 from its default 20,000. Both defaults are in the table too.
-- **The same input.** Every tool saw the same 14 scenes, cut from the same chat file, and the same 320 entries: DeepLore got them through its own import, the same titles, keys and content.
+- **The same input.** Every tool saw the same 14 scenes, cut from the same chat file, and the same 320 entries: DeepLore got them through its own import, the same titles, keys and content. On the second book, DeepLore got the 83 entries LoreBase decides the same way, and in T60 I added a trigger word to 2 of them that have none, so its keywords could pass them to its AI as High Accuracy can pick them ([DeepLore on the second book](#deeplore-on-the-second-book)).
 - **The same counting.** Every tool's tokens were counted by SillyTavern on the same page. The book's always-on entries count in every tool's tokens and in no tool's precision or recall.
 - **Runs to measure chance.** DeepLore at its default ran 3 times, Fast and Cheap at 3,000 twice, High Accuracy's final call twice, beside its control asked twice, then twice more in another test (T53), and Fast and Cheap as it ships twice, beside its fill before (T55). The difference between 2 runs of the same setting shows how much any number moves by chance ([Scene against scene](#scene-against-scene)).
-- **No setting saved.** Every run used a copy of the settings in the page and saved no setting. Where I checked, the settings file's hash was the same before and after. The only thing a test wrote was T53's keys and descriptions, by VectFox's own Regenerate keys, which is what it tested.
+- **No setting saved.** Every run used a copy of the settings in the page and saved no setting. Where I checked, the settings file's hash was the same before and after. The only things a test wrote were T53's keys and descriptions, by VectFox's own Regenerate keys, which is what it tested, and T60's trigger word on 2 entries of DeepLore's copy of the second book, taken out after.
 - **The losses stay in.** Fast and Cheap is a little less precise than DeepLore and High Accuracy, and keeps a little less recall. High Accuracy sends more tokens than DeepLore and costs more than Fast and Cheap at every chat model price. WorldsApart at its default keeps more recall. All of it is on this page.
 
 ## The setup
@@ -113,6 +115,9 @@ Fast and Cheap's 1.0 seconds is T55's median, its search and Jev through SillyTa
 | T54 | 2026-12-01 | Jev asked about all 313 entries on the keys VectFox 4.0.0 writes, and on those with Jev told the reply also needs the characters in the scene, beside the keys before, each asked twice, every rating kept. Then the same ratings replayed with no model call, stopping at the first entry that doesn't fit, within 4,000 and 5,000 |
 | T55 | 2026-12-01 | Fast and Cheap as VectFox 4.0.0 ran it then, the search's 100 then Jev, asked twice, every rating and the search's ranks kept. Then its ratings replayed with no model call, stopping at the first entry that doesn't fit, ties in the book's order and in the search's. The last is the fill VectFox 4.0.0 ships with |
 | T56 | 2026-12-02 | High Accuracy's pick as it ships, asked twice, beside the same pick with its characters line asking for every kind of entry instead, twice naming no kinds and twice naming them. Run on the keys and descriptions VectFox 4.0.0 wrote, its rule fixed before the run |
+| T57 | 2026-12-02 | T56's 3 lines, each asked twice, on a second chat and book of mine, in Chinese: 14 scenes, the 83 entries LoreBase decides in the book, their keys and descriptions written by VectFox 4.0.0's call, its rule fixed before the run. Scored on T58's grades ([Asking for every kind, on a second book](#asking-for-every-kind-on-a-second-book)) |
+| T58 | 2026-12-03 | T57's prompts asked again, each line twice, on the same scenes, keys and descriptions, its rule fixed before the run. Then the judge graded every one of the book's 83 entries on every scene, so recall counts every entry a scene needs |
+| T60 | 2026-12-03 | DeepLore on the second book, its control asked twice, then with a trigger word added to the 2 style rules the book gives none, at its default and at High Accuracy's spend, each asked twice. Scored on T58's grades, its rule fixed before the run ([DeepLore on the second book](#deeplore-on-the-second-book)) |
 
 ## The judge
 
@@ -146,7 +151,7 @@ These are the exact rules of WorldsApart's `eval/versus-score.mjs`, which scored
 
 ## Every arm
 
-Every arm of T41 to T56, on the final grades. T51 ran no arm. The bundles also hold 2 early captures of T41, `lorebase-fast` and `lorebase-high-swiped`, which no comparison uses.
+Every arm of T41 to T56, on the final grades. T51 ran no arm. T57's and T58's ran on a second book, and their arms are in [Asking for every kind, on a second book](#asking-for-every-kind-on-a-second-book). The bundles also hold 2 early captures of T41, `lorebase-fast` and `lorebase-high-swiped`, which no comparison uses.
 
 | Trial | Arm in the bundles | What it is | Tokens a reply | Entries a reply | Precision | Recall | F2 | Wait, median of 14 |
 |---|---|---|---|---|---|---|---|---|
@@ -282,6 +287,499 @@ Each cell: the mean difference of the 14 scene values, then the scenes where the
 | Noise: Fast and Cheap [Jev] before T55's fill, asked twice in one window (T55) | -0.018 (3-5, 6 tied, p 0.727) | -0.030 (0-2, 12 tied, p 0.500) | -0.034 (2-6, 6 tied, p 0.289) |
 | Noise: Fast and Cheap [Jev] as it ships, its 2 runs (T55) | +0.008 (1-2, 11 tied, p 1.000) | -0.006 (0-1, 13 tied, p 1.000) | -0.007 (1-2, 11 tied, p 1.000) |
 | Noise: High Accuracy before descriptions, the same call in two windows (T46 against T45) | +0.040 (6-2, 6 tied, p 0.289) | +0.017 (2-3, 9 tied, p 1.000) | +0.011 (6-3, 5 tied, p 0.508) |
+
+## Asking for every kind, on a second book
+
+High Accuracy's pick asks for the characters in the scene: "Also pick the characters in the scene now." In T56 I tried 2 lines in its place that ask for every kind of entry alike, and on this page's chat the one naming no kinds came out a little ahead, within chance (F2 +0.035, 9 scenes to 2, p 0.065, [Scene against scene](#scene-against-scene)). Both lines were worded after results on those same 14 scenes, so in T57 and T58 I ran them on a second chat and book of mine, which played no part in writing them. **There both lines lost, in both tests.** High Accuracy as it ships asks for the characters.
+
+### The second chat and book
+
+- **The chat:** another real roleplay chat of mine, in Chinese, 2,624 messages long. It's private too.
+- **The scenes:** the chat cut at 14 of my messages, evenly spaced from message 101 to message 2,622. Each scene is the last 6 messages up to and including that one, the text High Accuracy's pick reads.
+- **The book:** 123 entries, 83 of them decided by LoreBase. The others are always-on or turned off. Its titles carry no mark of their kind. Read from their titles by hand, the 83 are 33 places and regions, 17 characters, 10 groups and guilds, 9 nations, 5 races, 4 entries of lore, and 5 style rules for the writer, which say how to write rather than what's in the world.
+- **The keys and descriptions:** written by the call VectFox 4.0.0's Regenerate keys makes, 1 call an entry, in the book's language. The test kept them in the page's memory and stored none in VectFox.
+- **The pick:** VectFox 4.0.0's prompt, run by the test script on GPT-6 Luna, its picks sent whole within the 6,000-token Lore budget. In each test, each line was asked twice, beside the characters line asked twice in the same window. T58 asked T57's prompts again, on the same scenes, keys and descriptions.
+
+### How the second book was graded
+
+The same judge, WorldsApart's `scene-relevance` as Claude Sonnet 5.5, graded every one of the 83 entries on every scene, 1,162 pairs, against the scene's 6 messages as the pick reads them. So recall here counts every entry a scene needs: 46 over the 14 scenes, 1 to 6 a scene. On this page's chat the judge graded the entries the tools sent, every arm of T41 to T56, much of the book but not all of it, so recall there counts the needed entries among them. With only the 6 arms of one test, that isn't enough: graded only on what its 6 arms sent, recall on this book read 0.95 to 1.00.
+
+Everything else is scored as on this page's chat ([How every number is computed](#how-every-number-is-computed)), except the tokens: here they count the picks alone, by the same SillyTavern tokenizer, since SillyTavern sends the book's always-on entries whatever the picker.
+
+My rule, fixed before T57 and again before T58 ran: a line passes when, over its 2 asks against the characters line's 2 in the same window, neither its precision nor its recall falls by more than 0.05, neither loses beyond chance scene by scene (p 0.05 or less), and it sends at least 90% as many needed characters.
+
+### Every arm on the second book
+
+| Trial | Arm | What it is | Tokens a reply | Entries a reply | Precision | Recall | F2 | Wait, median of 14 |
+|---|---|---|---|---|---|---|---|---|
+| T57 | `lorebase-high-t57-characters` | High Accuracy's pick as it ships: "Also pick the characters in the scene now." (control) | 5,525 | 3.8 | 0.614 | 0.660 | 0.628 | 4.36 s |
+| T57 | `lorebase-high-t57-characters-repeat` | The same, asked again (control) | 5,481 | 3.6 | 0.677 | 0.683 | 0.667 | 4.29 s |
+| T57 | `lorebase-high-t57-any-kind` | The same pick, its characters line replaced by "Also pick whoever and whatever the scene now involves, of any kind, not a place it only happens in." | 5,067 | 3.8 | 0.560 | 0.689 | 0.636 | 4.59 s |
+| T57 | `lorebase-high-t57-any-kind-repeat` | The same, asked again | 4,963 | 3.6 | 0.583 | 0.695 | 0.647 | 4.29 s |
+| T57 | `lorebase-high-t57-any-kind-listed` | The same line naming the kinds: "(a character, creature, group, nation, place, title, item, idea)" | 5,101 | 3.8 | 0.565 | 0.665 | 0.622 | 4.49 s |
+| T57 | `lorebase-high-t57-any-kind-listed-repeat` | The same, asked again | 5,250 | 3.9 | 0.545 | 0.677 | 0.611 | 4.38 s |
+| T58 | `lorebase-high-t58-characters` | High Accuracy's pick as it ships: "Also pick the characters in the scene now." (control) | 5,564 | 3.8 | 0.639 | 0.707 | 0.681 | 4.02 s |
+| T58 | `lorebase-high-t58-characters-repeat` | The same, asked again (control) | 5,621 | 3.8 | 0.630 | 0.725 | 0.683 | 3.77 s |
+| T58 | `lorebase-high-t58-any-kind` | The same pick, its characters line replaced by "Also pick whoever and whatever the scene now involves, of any kind, not a place it only happens in." | 5,044 | 3.9 | 0.565 | 0.671 | 0.622 | 4.07 s |
+| T58 | `lorebase-high-t58-any-kind-repeat` | The same, asked again | 4,815 | 3.4 | 0.590 | 0.648 | 0.610 | 3.56 s |
+| T58 | `lorebase-high-t58-any-kind-listed` | The same line naming the kinds: "(a character, creature, group, nation, place, title, item, idea)" | 5,490 | 3.9 | 0.593 | 0.701 | 0.650 | 3.90 s |
+| T58 | `lorebase-high-t58-any-kind-listed-repeat` | The same, asked again | 5,249 | 3.7 | 0.567 | 0.671 | 0.623 | 3.97 s |
+
+### Scene against scene on the second book
+
+Each cell: the mean difference of the 14 scene values, then the scenes where the first arm scored higher and lower, the ties, and the sign test's p.
+
+| Comparison (first arm minus second) | Precision | Recall | F2 |
+|---|---|---|---|
+| The line asking for every kind, naming none, against the characters line, same window (T58), each the mean of its 2 runs | -0.057 (1-7, 6 tied, p 0.070) | -0.057 (0-4, 10 tied, p 0.125) | -0.066 (0-8, 6 tied, p 0.008) |
+| The same line naming the kinds against the characters line, same window (T58), each the mean of its 2 runs | -0.054 (2-8, 4 tied, p 0.109) | -0.030 (0-2, 12 tied, p 0.500) | -0.045 (1-9, 4 tied, p 0.021) |
+| Naming the kinds against naming none, same window (T58), each the mean of its 2 runs | +0.002 (4-5, 5 tied, p 1.000) | +0.027 (3-0, 11 tied, p 0.250) | +0.021 (5-4, 5 tied, p 1.000) |
+| The line asking for every kind, naming none, against the characters line, same window (T57), each the mean of its 2 runs | -0.074 (3-7, 4 tied, p 0.344) | +0.021 (2-1, 11 tied, p 1.000) | -0.006 (4-6, 4 tied, p 0.754) |
+| The same line naming the kinds against the characters line, same window (T57), each the mean of its 2 runs | -0.091 (2-7, 5 tied, p 0.180) | +0.000 (0-0, 14 tied, p 1.000) | -0.032 (2-7, 5 tied, p 0.180) |
+| Naming the kinds against naming none, same window (T57), each the mean of its 2 runs | -0.016 (2-6, 6 tied, p 0.289) | -0.021 (1-2, 11 tied, p 1.000) | -0.026 (2-6, 6 tied, p 0.289) |
+| Noise: the characters line, asked twice in one window (T58) | +0.010 (5-4, 5 tied, p 1.000) | -0.018 (1-2, 11 tied, p 1.000) | -0.002 (4-5, 5 tied, p 1.000) |
+| Noise: the characters line, asked twice in one window (T57) | -0.063 (0-6, 8 tied, p 0.031) | -0.024 (0-1, 13 tied, p 1.000) | -0.039 (0-6, 8 tied, p 0.031) |
+| Noise: the characters line in two windows (T58 against T57), each the mean of its 2 runs | -0.011 (4-6, 4 tied, p 0.754) | +0.045 (3-1, 10 tied, p 0.625) | +0.034 (6-4, 4 tied, p 0.754) |
+
+**Neither line passes, in either test.** Naming no kinds, precision fell by 0.057 in T58 and 0.074 in T57, and in T58 recall fell by 0.057 too, its F2 lower on 8 scenes and higher on none (p 0.008). Naming the kinds, precision fell by 0.054 and 0.091, and in T58 its F2 was lower on 9 scenes and higher on 1 (p 0.021). Both kept the needed characters within the rule: naming no kinds sent 33 against the characters line's 35 in T58, and 34 against 36 in T57. The characters line, asked twice, moved precision by 0.010 in T58 and by 0.063 in T57.
+
+### What asking for every kind changed
+
+Over its 2 asks in T58, against the characters line's 2, the line naming no kinds sent:
+
+- **More style rules for the writer:** 27 against 22, every one graded 0. The judge asks only whether an entry is about the scene's topic, so a style rule never is. Whether a reply needs them, it can't say.
+- **Fewer of the characters a scene only touches,** the ones graded 2.
+- **Needed entries less often:** on 4 scenes it sent a needed entry fewer times than the characters line did, 2 characters, a thieves' guild, a city and a nation, and on no scene more often. It sent 33 needed characters against 35.
+
+Replayed with no model call, with the 5 style rules taken out of every arm's sends, the line naming no kinds scores precision 0.877 against the characters line's 0.861 (+0.016, 3 scenes to 5). So its loss in precision comes from the style rules. Its recall stays 0.660 against 0.716.
+
+**What it costs.** Every line's pick bills the same: $0.00115 to $0.00118 a new reply, or about $0.0021 with nothing cached yet (T58), and it waits a median 3.6 to 4.6 seconds. Its prompt is about 14,600 tokens, against about 23,600 on this page's chat, since it lists 83 entries where this page's lists 313.
+
+### Scene by scene on the second book
+
+<details><summary>T58: 6 arms, scene by scene</summary>
+
+**`lorebase-high-t58-characters`**: High Accuracy's pick as it ships: "Also pick the characters in the scene now." (control)
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 3 | 3 | 3 | 3 / 3 | 1.000 | 1.000 | 1.000 | 3,533 | 3.50 |
+| 295 | 5 | 5 | 4 | 4 / 4 | 0.800 | 1.000 | 0.952 | 6,639 | 4.43 |
+| 490 | 2 | 2 | 1.5 | 1 / 1 | 0.750 | 1.000 | 0.938 | 3,987 | 3.80 |
+| 684 | 5 | 5 | 3 | 2 / 5 | 0.600 | 0.400 | 0.429 | 6,862 | 4.60 |
+| 876 | 3 | 3 | 2 | 2 / 4 | 0.667 | 0.500 | 0.526 | 6,024 | 3.89 |
+| 1070 | 5 | 5 | 3 | 3 / 3 | 0.600 | 1.000 | 0.882 | 5,586 | 4.49 |
+| 1264 | 6 | 6 | 4.5 | 4 / 4 | 0.750 | 1.000 | 0.938 | 6,197 | 6.25 |
+| 1458 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,864 | 2.25 |
+| 1652 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,648 | 3.00 |
+| 1845 | 5 | 5 | 3.5 | 2 / 2 | 0.700 | 1.000 | 0.921 | 6,165 | 4.44 |
+| 2037 | 4 | 4 | 3 | 2 / 3 | 0.750 | 0.667 | 0.682 | 5,999 | 4.03 |
+| 2235 | 3 | 3 | 1 | 1 / 2 | 0.333 | 0.500 | 0.455 | 6,476 | 4.01 |
+| 2428 | 3 | 3 | 2 | 1 / 1 | 0.667 | 1.000 | 0.909 | 6,625 | 4.58 |
+| 2622 | 3 | 3 | 2 | 2 / 6 | 0.667 | 0.333 | 0.370 | 4,297 | 3.56 |
+| Mean | 3.8 | | | | 0.639 | 0.707 | 0.681 | 5,564 | median 4.02 |
+
+**`lorebase-high-t58-characters-repeat`**: The same, asked again (control)
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 4 | 4 | 3 | 3 / 3 | 0.750 | 1.000 | 0.938 | 3,970 | 3.37 |
+| 295 | 5 | 5 | 3.5 | 3 / 4 | 0.700 | 0.750 | 0.739 | 6,677 | 4.45 |
+| 490 | 4 | 4 | 1.5 | 1 / 1 | 0.375 | 1.000 | 0.750 | 5,278 | 3.16 |
+| 684 | 5 | 5 | 3 | 2 / 5 | 0.600 | 0.400 | 0.429 | 6,862 | 5.64 |
+| 876 | 3 | 3 | 2 | 2 / 4 | 0.667 | 0.500 | 0.526 | 6,024 | 3.96 |
+| 1070 | 4 | 4 | 3.5 | 3 / 3 | 0.875 | 1.000 | 0.972 | 6,572 | 4.13 |
+| 1264 | 5 | 5 | 4.5 | 4 / 4 | 0.900 | 1.000 | 0.978 | 5,760 | 4.16 |
+| 1458 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,864 | 2.18 |
+| 1652 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,648 | 3.47 |
+| 1845 | 4 | 4 | 3 | 2 / 2 | 0.750 | 1.000 | 0.938 | 6,152 | 5.59 |
+| 2037 | 5 | 5 | 3.5 | 3 / 3 | 0.700 | 1.000 | 0.921 | 6,658 | 4.79 |
+| 2235 | 3 | 3 | 1 | 1 / 2 | 0.333 | 0.500 | 0.455 | 6,476 | 3.50 |
+| 2428 | 2 | 2 | 1 | 1 / 1 | 0.500 | 1.000 | 0.833 | 2,883 | 3.17 |
+| 2622 | 3 | 3 | 3 | 3 / 6 | 1.000 | 0.500 | 0.556 | 5,866 | 3.59 |
+| Mean | 3.8 | | | | 0.630 | 0.725 | 0.683 | 5,621 | median 3.77 |
+
+**`lorebase-high-t58-any-kind`**: The same pick, its characters line replaced by "Also pick whoever and whatever the scene now involves, of any kind, not a place it only happens in."
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 3 | 3 | 3 | 3 / 3 | 1.000 | 1.000 | 1.000 | 3,533 | 3.96 |
+| 295 | 4 | 4 | 3 | 3 / 4 | 0.750 | 0.750 | 0.750 | 4,546 | 4.19 |
+| 490 | 3 | 3 | 1 | 1 / 1 | 0.333 | 1.000 | 0.714 | 4,864 | 3.36 |
+| 684 | 5 | 5 | 3 | 2 / 5 | 0.600 | 0.400 | 0.429 | 6,862 | 5.61 |
+| 876 | 3 | 3 | 2 | 2 / 4 | 0.667 | 0.500 | 0.526 | 6,024 | 4.64 |
+| 1070 | 5 | 5 | 3 | 3 / 3 | 0.600 | 1.000 | 0.882 | 5,586 | 5.44 |
+| 1264 | 5 | 5 | 3.5 | 3 / 4 | 0.700 | 0.750 | 0.739 | 5,651 | 3.75 |
+| 1458 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,864 | 2.46 |
+| 1652 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,648 | 3.81 |
+| 1845 | 7 | 7 | 3.5 | 2 / 2 | 0.500 | 1.000 | 0.833 | 6,174 | 5.79 |
+| 2037 | 5 | 5 | 3 | 2 / 3 | 0.600 | 0.667 | 0.652 | 6,529 | 4.28 |
+| 2235 | 3 | 3 | 1 | 1 / 2 | 0.333 | 0.500 | 0.455 | 4,156 | 3.26 |
+| 2428 | 2 | 2 | 1 | 1 / 1 | 0.500 | 1.000 | 0.833 | 2,883 | 3.40 |
+| 2622 | 3 | 3 | 2 | 2 / 6 | 0.667 | 0.333 | 0.370 | 4,297 | 4.27 |
+| Mean | 3.9 | | | | 0.565 | 0.671 | 0.622 | 5,044 | median 4.07 |
+
+**`lorebase-high-t58-any-kind-repeat`**: The same, asked again
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 4 | 4 | 3 | 3 / 3 | 0.750 | 1.000 | 0.938 | 3,970 | 3.28 |
+| 295 | 3 | 3 | 3 | 3 / 4 | 1.000 | 0.750 | 0.789 | 5,348 | 6.22 |
+| 490 | 3 | 3 | 1 | 1 / 1 | 0.333 | 1.000 | 0.714 | 4,864 | 3.35 |
+| 684 | 5 | 5 | 3 | 2 / 5 | 0.600 | 0.400 | 0.429 | 6,862 | 5.20 |
+| 876 | 3 | 3 | 2 | 2 / 4 | 0.667 | 0.500 | 0.526 | 6,024 | 4.34 |
+| 1070 | 4 | 4 | 3 | 3 / 3 | 0.750 | 1.000 | 0.938 | 5,149 | 4.36 |
+| 1264 | 4 | 4 | 3.5 | 3 / 4 | 0.875 | 0.750 | 0.772 | 5,214 | 3.52 |
+| 1458 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,864 | 2.47 |
+| 1652 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,648 | 2.96 |
+| 1845 | 4 | 4 | 2.5 | 2 / 2 | 0.625 | 1.000 | 0.893 | 4,234 | 3.60 |
+| 2037 | 3 | 3 | 1.5 | 1 / 3 | 0.500 | 0.333 | 0.357 | 4,890 | 5.86 |
+| 2235 | 3 | 3 | 1 | 1 / 2 | 0.333 | 0.500 | 0.455 | 4,156 | 2.86 |
+| 2428 | 2 | 2 | 1 | 1 / 1 | 0.500 | 1.000 | 0.833 | 2,883 | 2.34 |
+| 2622 | 3 | 3 | 2 | 2 / 6 | 0.667 | 0.333 | 0.370 | 4,297 | 3.90 |
+| Mean | 3.4 | | | | 0.590 | 0.648 | 0.610 | 4,815 | median 3.56 |
+
+**`lorebase-high-t58-any-kind-listed`**: The same line naming the kinds: "(a character, creature, group, nation, place, title, item, idea)"
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 4 | 4 | 3 | 3 / 3 | 0.750 | 1.000 | 0.938 | 3,970 | 3.88 |
+| 295 | 5 | 5 | 4 | 4 / 4 | 0.800 | 1.000 | 0.952 | 6,639 | 4.46 |
+| 490 | 4 | 4 | 1 | 1 / 1 | 0.250 | 1.000 | 0.625 | 5,718 | 3.35 |
+| 684 | 5 | 5 | 3 | 2 / 5 | 0.600 | 0.400 | 0.429 | 6,862 | 5.21 |
+| 876 | 3 | 3 | 2 | 2 / 4 | 0.667 | 0.500 | 0.526 | 6,441 | 4.48 |
+| 1070 | 5 | 5 | 3.5 | 3 / 3 | 0.700 | 1.000 | 0.921 | 5,907 | 4.77 |
+| 1264 | 4 | 4 | 3.5 | 3 / 4 | 0.875 | 0.750 | 0.772 | 5,214 | 3.60 |
+| 1458 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,864 | 2.77 |
+| 1652 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,648 | 2.60 |
+| 1845 | 4 | 4 | 3 | 2 / 2 | 0.750 | 1.000 | 0.938 | 6,441 | 5.68 |
+| 2037 | 4 | 4 | 3 | 2 / 3 | 0.750 | 0.667 | 0.682 | 5,999 | 4.49 |
+| 2235 | 4 | 4 | 1 | 1 / 2 | 0.250 | 0.500 | 0.417 | 5,010 | 3.25 |
+| 2428 | 2 | 2 | 1 | 1 / 1 | 0.500 | 1.000 | 0.833 | 2,883 | 3.18 |
+| 2622 | 4 | 4 | 3 | 3 / 6 | 0.750 | 0.500 | 0.536 | 6,264 | 3.93 |
+| Mean | 3.9 | | | | 0.593 | 0.701 | 0.650 | 5,490 | median 3.90 |
+
+**`lorebase-high-t58-any-kind-listed-repeat`**: The same, asked again
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 4 | 4 | 3 | 3 / 3 | 0.750 | 1.000 | 0.938 | 3,970 | 4.12 |
+| 295 | 4 | 4 | 3 | 3 / 4 | 0.750 | 0.750 | 0.750 | 5,785 | 4.06 |
+| 490 | 3 | 3 | 1 | 1 / 1 | 0.333 | 1.000 | 0.714 | 4,864 | 3.70 |
+| 684 | 5 | 5 | 3 | 2 / 5 | 0.600 | 0.400 | 0.429 | 6,862 | 5.34 |
+| 876 | 3 | 3 | 2 | 2 / 4 | 0.667 | 0.500 | 0.526 | 6,024 | 4.24 |
+| 1070 | 5 | 5 | 3 | 3 / 3 | 0.600 | 1.000 | 0.882 | 5,586 | 4.53 |
+| 1264 | 4 | 4 | 3.5 | 3 / 4 | 0.875 | 0.750 | 0.772 | 5,214 | 3.38 |
+| 1458 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,864 | 3.00 |
+| 1652 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,648 | 2.76 |
+| 1845 | 5 | 5 | 3 | 2 / 2 | 0.600 | 1.000 | 0.882 | 5,480 | 5.66 |
+| 2037 | 5 | 5 | 3 | 2 / 3 | 0.600 | 0.667 | 0.652 | 6,529 | 5.04 |
+| 2235 | 3 | 3 | 1 | 1 / 2 | 0.333 | 0.500 | 0.455 | 6,476 | 3.28 |
+| 2428 | 2 | 2 | 1 | 1 / 1 | 0.500 | 1.000 | 0.833 | 2,883 | 3.21 |
+| 2622 | 3 | 3 | 2 | 2 / 6 | 0.667 | 0.333 | 0.370 | 4,297 | 3.88 |
+| Mean | 3.7 | | | | 0.567 | 0.671 | 0.623 | 5,249 | median 3.97 |
+
+</details>
+
+<details><summary>T57: 6 arms, scene by scene</summary>
+
+**`lorebase-high-t57-characters`**: High Accuracy's pick as it ships: "Also pick the characters in the scene now." (control)
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 3 | 3 | 3 | 3 / 3 | 1.000 | 1.000 | 1.000 | 3,533 | 3.71 |
+| 295 | 4 | 4 | 3.5 | 3 / 4 | 0.875 | 0.750 | 0.772 | 5,948 | 6.02 |
+| 490 | 4 | 4 | 1.5 | 1 / 1 | 0.375 | 1.000 | 0.750 | 5,278 | 3.56 |
+| 684 | 5 | 5 | 3 | 2 / 5 | 0.600 | 0.400 | 0.429 | 6,862 | 5.98 |
+| 876 | 3 | 3 | 2 | 2 / 4 | 0.667 | 0.500 | 0.526 | 6,024 | 5.09 |
+| 1070 | 4 | 4 | 3.5 | 3 / 3 | 0.875 | 1.000 | 0.972 | 6,572 | 5.87 |
+| 1264 | 4 | 4 | 3.5 | 3 / 4 | 0.875 | 0.750 | 0.772 | 5,214 | 3.37 |
+| 1458 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,864 | 2.82 |
+| 1652 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,648 | 3.47 |
+| 1845 | 5 | 5 | 2.5 | 2 / 2 | 0.500 | 1.000 | 0.833 | 4,985 | 5.76 |
+| 2037 | 4 | 4 | 2 | 1 / 3 | 0.500 | 0.333 | 0.357 | 5,490 | 5.92 |
+| 2235 | 4 | 4 | 1 | 1 / 2 | 0.250 | 0.500 | 0.417 | 5,010 | 3.62 |
+| 2428 | 3 | 3 | 2 | 1 / 1 | 0.667 | 1.000 | 0.909 | 6,625 | 4.55 |
+| 2622 | 4 | 4 | 3 | 3 / 6 | 0.750 | 0.500 | 0.536 | 6,303 | 4.17 |
+| Mean | 3.8 | | | | 0.614 | 0.660 | 0.628 | 5,525 | median 4.36 |
+
+**`lorebase-high-t57-characters-repeat`**: The same, asked again (control)
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 3 | 3 | 3 | 3 / 3 | 1.000 | 1.000 | 1.000 | 3,533 | 3.33 |
+| 295 | 3 | 3 | 3 | 3 / 4 | 1.000 | 0.750 | 0.789 | 5,348 | 3.28 |
+| 490 | 3 | 3 | 1.5 | 1 / 1 | 0.500 | 1.000 | 0.833 | 4,424 | 3.21 |
+| 684 | 5 | 5 | 3 | 2 / 5 | 0.600 | 0.400 | 0.429 | 6,862 | 5.76 |
+| 876 | 3 | 3 | 2 | 2 / 4 | 0.667 | 0.500 | 0.526 | 6,024 | 4.44 |
+| 1070 | 4 | 4 | 3.5 | 3 / 3 | 0.875 | 1.000 | 0.972 | 6,572 | 4.75 |
+| 1264 | 4 | 4 | 3.5 | 3 / 4 | 0.875 | 0.750 | 0.772 | 5,214 | 5.58 |
+| 1458 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,864 | 2.88 |
+| 1652 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,648 | 3.60 |
+| 1845 | 5 | 5 | 3.5 | 2 / 2 | 0.700 | 1.000 | 0.921 | 6,165 | 7.37 |
+| 2037 | 5 | 5 | 3 | 2 / 3 | 0.600 | 0.667 | 0.652 | 6,436 | 5.91 |
+| 2235 | 3 | 3 | 1 | 1 / 2 | 0.333 | 0.500 | 0.455 | 4,156 | 3.11 |
+| 2428 | 3 | 3 | 2 | 1 / 1 | 0.667 | 1.000 | 0.909 | 6,625 | 4.13 |
+| 2622 | 3 | 3 | 3 | 3 / 6 | 1.000 | 0.500 | 0.556 | 5,866 | 4.72 |
+| Mean | 3.6 | | | | 0.677 | 0.683 | 0.667 | 5,481 | median 4.29 |
+
+**`lorebase-high-t57-any-kind`**: The same pick, its characters line replaced by "Also pick whoever and whatever the scene now involves, of any kind, not a place it only happens in."
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 4 | 4 | 3 | 3 / 3 | 0.750 | 1.000 | 0.938 | 3,970 | 4.79 |
+| 295 | 5 | 5 | 4 | 4 / 4 | 0.800 | 1.000 | 0.952 | 6,639 | 4.98 |
+| 490 | 3 | 3 | 1 | 1 / 1 | 0.333 | 1.000 | 0.714 | 4,864 | 3.57 |
+| 684 | 5 | 5 | 3 | 2 / 5 | 0.600 | 0.400 | 0.429 | 6,862 | 5.38 |
+| 876 | 3 | 3 | 2 | 2 / 4 | 0.667 | 0.500 | 0.526 | 6,024 | 4.78 |
+| 1070 | 5 | 5 | 3 | 3 / 3 | 0.600 | 1.000 | 0.882 | 5,586 | 5.95 |
+| 1264 | 5 | 5 | 3.5 | 3 / 4 | 0.700 | 0.750 | 0.739 | 5,651 | 4.40 |
+| 1458 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,864 | 2.67 |
+| 1652 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,648 | 2.86 |
+| 1845 | 4 | 4 | 2.5 | 2 / 2 | 0.625 | 1.000 | 0.893 | 4,280 | 4.96 |
+| 2037 | 5 | 5 | 3 | 2 / 3 | 0.600 | 0.667 | 0.652 | 6,219 | 5.43 |
+| 2235 | 3 | 3 | 1 | 1 / 2 | 0.333 | 0.500 | 0.455 | 4,156 | 3.68 |
+| 2428 | 2 | 2 | 1 | 1 / 1 | 0.500 | 1.000 | 0.833 | 2,883 | 3.51 |
+| 2622 | 3 | 3 | 2 | 2 / 6 | 0.667 | 0.333 | 0.370 | 4,297 | 3.86 |
+| Mean | 3.8 | | | | 0.560 | 0.689 | 0.636 | 5,067 | median 4.59 |
+
+**`lorebase-high-t57-any-kind-repeat`**: The same, asked again
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 4 | 4 | 3 | 3 / 3 | 0.750 | 1.000 | 0.938 | 3,970 | 4.61 |
+| 295 | 4 | 4 | 3 | 3 / 4 | 0.750 | 0.750 | 0.750 | 5,785 | 4.61 |
+| 490 | 4 | 4 | 1.5 | 1 / 1 | 0.375 | 1.000 | 0.750 | 6,542 | 4.13 |
+| 684 | 5 | 5 | 3 | 2 / 5 | 0.600 | 0.400 | 0.429 | 6,862 | 4.90 |
+| 876 | 3 | 3 | 2 | 2 / 4 | 0.667 | 0.500 | 0.526 | 6,024 | 4.80 |
+| 1070 | 5 | 5 | 3 | 3 / 3 | 0.600 | 1.000 | 0.882 | 5,586 | 4.64 |
+| 1264 | 4 | 4 | 3.5 | 3 / 4 | 0.875 | 0.750 | 0.772 | 5,214 | 3.74 |
+| 1458 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,864 | 2.49 |
+| 1652 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,648 | 2.82 |
+| 1845 | 4 | 4 | 2.5 | 2 / 2 | 0.625 | 1.000 | 0.893 | 4,234 | 4.46 |
+| 2037 | 4 | 4 | 3 | 3 / 3 | 0.750 | 1.000 | 0.938 | 4,421 | 6.38 |
+| 2235 | 3 | 3 | 1 | 1 / 2 | 0.333 | 0.500 | 0.455 | 4,156 | 3.05 |
+| 2428 | 2 | 2 | 1 | 1 / 1 | 0.500 | 1.000 | 0.833 | 2,883 | 3.12 |
+| 2622 | 3 | 3 | 2 | 2 / 6 | 0.667 | 0.333 | 0.370 | 4,297 | 3.90 |
+| Mean | 3.6 | | | | 0.583 | 0.695 | 0.647 | 4,963 | median 4.29 |
+
+**`lorebase-high-t57-any-kind-listed`**: The same line naming the kinds: "(a character, creature, group, nation, place, title, item, idea)"
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 4 | 4 | 3 | 3 / 3 | 0.750 | 1.000 | 0.938 | 3,970 | 5.69 |
+| 295 | 5 | 5 | 2.5 | 2 / 4 | 0.500 | 0.500 | 0.500 | 5,021 | 4.60 |
+| 490 | 2 | 2 | 1 | 1 / 1 | 0.500 | 1.000 | 0.833 | 4,427 | 4.08 |
+| 684 | 5 | 5 | 3 | 2 / 5 | 0.600 | 0.400 | 0.429 | 6,862 | 5.38 |
+| 876 | 3 | 3 | 2 | 2 / 4 | 0.667 | 0.500 | 0.526 | 6,024 | 3.84 |
+| 1070 | 5 | 5 | 3 | 3 / 3 | 0.600 | 1.000 | 0.882 | 5,586 | 5.30 |
+| 1264 | 5 | 5 | 3.5 | 3 / 4 | 0.700 | 0.750 | 0.739 | 5,651 | 4.48 |
+| 1458 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,864 | 2.83 |
+| 1652 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,648 | 2.70 |
+| 1845 | 5 | 5 | 2.5 | 2 / 2 | 0.500 | 1.000 | 0.833 | 4,985 | 4.71 |
+| 2037 | 5 | 5 | 3 | 2 / 3 | 0.600 | 0.667 | 0.652 | 6,473 | 6.30 |
+| 2235 | 3 | 3 | 1 | 1 / 2 | 0.333 | 0.500 | 0.455 | 4,156 | 4.12 |
+| 2428 | 2 | 2 | 1 | 1 / 1 | 0.500 | 1.000 | 0.833 | 2,883 | 2.67 |
+| 2622 | 3 | 3 | 3 | 3 / 6 | 1.000 | 0.500 | 0.556 | 5,866 | 4.50 |
+| Mean | 3.8 | | | | 0.565 | 0.665 | 0.622 | 5,101 | median 4.49 |
+
+**`lorebase-high-t57-any-kind-listed-repeat`**: The same, asked again
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 5 | 5 | 3 | 3 / 3 | 0.600 | 1.000 | 0.882 | 4,859 | 4.32 |
+| 295 | 4 | 4 | 4 | 4 / 4 | 1.000 | 1.000 | 1.000 | 6,202 | 4.55 |
+| 490 | 3 | 3 | 1 | 1 / 1 | 0.333 | 1.000 | 0.714 | 4,864 | 3.64 |
+| 684 | 5 | 5 | 3 | 2 / 5 | 0.600 | 0.400 | 0.429 | 6,862 | 5.03 |
+| 876 | 3 | 3 | 2 | 2 / 4 | 0.667 | 0.500 | 0.526 | 6,024 | 4.83 |
+| 1070 | 5 | 5 | 3 | 3 / 3 | 0.600 | 1.000 | 0.882 | 5,586 | 4.40 |
+| 1264 | 5 | 5 | 3.5 | 3 / 4 | 0.700 | 0.750 | 0.739 | 5,651 | 4.88 |
+| 1458 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,864 | 6.10 |
+| 1652 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 4,648 | 3.59 |
+| 1845 | 6 | 6 | 2.5 | 2 / 2 | 0.417 | 1.000 | 0.781 | 5,422 | 5.17 |
+| 2037 | 2 | 2 | 1 | 1 / 3 | 0.500 | 0.333 | 0.357 | 2,746 | 4.20 |
+| 2235 | 3 | 3 | 1 | 1 / 2 | 0.333 | 0.500 | 0.455 | 4,156 | 3.68 |
+| 2428 | 3 | 3 | 1 | 1 / 1 | 0.333 | 1.000 | 0.714 | 5,001 | 4.35 |
+| 2622 | 4 | 4 | 3.5 | 3 / 6 | 0.875 | 0.500 | 0.547 | 6,617 | 4.24 |
+| Mean | 3.9 | | | | 0.545 | 0.677 | 0.611 | 5,250 | median 4.38 |
+
+</details>
+
+## DeepLore on the second book
+
+On the second book High Accuracy sends the book's style rules for the writer, which the judge grades 0 ([What asking for every kind changed](#what-asking-for-every-kind-changed)). So in T60 I ran DeepLore on the same 14 scenes, scored on the same grades. **Once 2 entries the book gives no trigger words could reach it, DeepLore is level with High Accuracy.** WorldsApart hasn't run on this book yet.
+
+> **A note on trigger words: for this test I added one to 2 entries of the book that have none.** DeepLore passes its AI only the entries whose keys show up in the last 4 messages, so an entry with no keys never reaches it. Two of the book's 5 style rules have no keys, and they aren't always-on or vectorized either, so SillyTavern itself never sends them. High Accuracy reads every entry, with the keys and description VectFox writes for it, so it can pick them. To give both pickers the same chance, I gave the 2 entries 1 trigger word each in DeepLore's copy of the book: the world's name, which every scene's last 4 messages carry, since the narrator is named for the world. DeepLore's AI never sees an entry's keys, only its title, size and summary, so the word can't steer what it picks. The book itself is unchanged, and I took the word out of DeepLore's copy after the test. Without it, DeepLore reads ahead of High Accuracy on precision, because it never sees the style rule High Accuracy sends most.
+
+### How DeepLore ran on the second book
+
+- **DeepLore 2.6.2 at its defaults:** its AI search in 2 stages, its keywords over the last 4 messages, then GPT-6 Luna picking among their summaries, through the same route as High Accuracy. It ran as on the first chat: its own pipeline, then its stages in its generation hook's order, its AI cache emptied before each run.
+- **Its copy of the book:** the 83 entries LoreBase decides, through DeepLore's own import, with the same titles, keys and content, and their summaries written once by DeepLore's own summary step (83 calls to GPT-6 Luna, $0.021). The book's always-on entries stayed out, since SillyTavern sends them whatever the picker and DeepLore's budget would count them first.
+- **Its budget, in its own units:** DeepLore counts an entry's tokens with SillyTavern's tokenizer and, where that call fails, as its characters divided by 4. On the SillyTavern it ran on, the call failed for the chat model set there, so it counted characters / 4, which reads Chinese at about 0.4 of the tokenizer's count. So its default of 3,072 sent about 5,650 tokens a reply here, by this page's count. High Accuracy's spend, its sends counted DeepLore's way, is 2,775, the second budget I ran.
+- **What its keywords passed:** 7 to 27 of the 83 entries a scene, the same on every run, and with the trigger words the 2 style rules too. 4 of the 46 needed entries never reached its AI.
+- **The runs:** its control first, the book's keys as they are, at its default, asked twice. Then the trigger words went in, and it ran at its default and at High Accuracy's spend, each asked twice, all in one window. No setting was saved, and the settings file's hash was the same before and after.
+
+My rule, fixed before T60 ran: DeepLore is level with High Accuracy as it ships (T58's 2 runs, [Every arm on the second book](#every-arm-on-the-second-book)) when neither its precision nor its recall differs by more than 0.05 and neither differs beyond chance scene by scene (p 0.05 or less); ahead or behind on each measure that does.
+
+### Every DeepLore arm on the second book
+
+| Trial | Arm | What it is | Tokens a reply | Entries a reply | Precision | Recall | F2 | Wait, median of 14 |
+|---|---|---|---|---|---|---|---|---|
+| T60 | `deeplore-t60-control` | DeepLore at its default budget, 3,072 in its units, on the book's keys as they are (control) | 5,663 | 3.9 | 0.714 | 0.775 | 0.733 | 3.84 s |
+| T60 | `deeplore-t60-control-repeat` | The same, asked again (control) | 5,683 | 3.9 | 0.717 | 0.755 | 0.717 | 3.77 s |
+| T60 | `deeplore-t60-keys` | DeepLore at 3,072, with a trigger word added to the 2 style rules the book gives none | 5,833 | 4.2 | 0.604 | 0.743 | 0.686 | 3.96 s |
+| T60 | `deeplore-t60-keys-repeat` | The same, asked again | 5,472 | 3.6 | 0.661 | 0.725 | 0.687 | 4.01 s |
+| T60 | `deeplore-t60-keys-2775` | The same at 2,775 in its units, High Accuracy's spend | 5,057 | 3.7 | 0.599 | 0.689 | 0.648 | 3.92 s |
+| T60 | `deeplore-t60-keys-2775-repeat` | The same, asked again | 5,325 | 3.8 | 0.618 | 0.725 | 0.678 | 3.76 s |
+
+The tokens count the picks alone, by the same tokenizer as High Accuracy's, so the two read side by side.
+
+### DeepLore against High Accuracy, scene against scene
+
+Each cell: the mean difference of the 14 scene values, then the scenes where the first arm scored higher and lower, the ties, and the sign test's p.
+
+| Comparison (first arm minus second) | Precision | Recall | F2 |
+|---|---|---|---|
+| DeepLore at 3,072 with the trigger words against High Accuracy as it ships (T58), each the mean of its 2 runs | -0.002 (8-6, 0 tied, p 0.791) | +0.018 (3-4, 7 tied, p 1.000) | +0.005 (7-7, 0 tied, p 1.000) |
+| DeepLore at 2,775, High Accuracy's spend, with the trigger words against High Accuracy as it ships (T58), each the mean of its 2 runs | -0.026 (6-8, 0 tied, p 0.791) | -0.009 (3-5, 6 tied, p 0.727) | -0.018 (6-8, 0 tied, p 0.791) |
+| DeepLore at 3,072 without the trigger words (control) against High Accuracy as it ships (T58), each the mean of its 2 runs | +0.081 (7-6, 1 tied, p 1.000) | +0.049 (3-2, 9 tied, p 1.000) | +0.043 (6-7, 1 tied, p 1.000) |
+| DeepLore at 3,072, with the trigger words against without, same window, each the mean of its 2 runs | -0.083 (3-6, 5 tied, p 0.508) | -0.031 (1-3, 10 tied, p 0.625) | -0.038 (2-7, 5 tied, p 0.180) |
+| Noise: DeepLore at 3,072 with the trigger words, asked twice in one window | -0.057 (2-4, 8 tied, p 0.688) | +0.018 (1-1, 12 tied, p 1.000) | -0.001 (2-4, 8 tied, p 0.688) |
+| Noise: DeepLore at 3,072 without them (control), asked twice in one window | -0.003 (4-3, 7 tied, p 1.000) | +0.020 (2-1, 11 tied, p 1.000) | +0.016 (4-4, 6 tied, p 1.000) |
+
+**With the trigger words, DeepLore is level with High Accuracy.** At its default, precision 0.632 against 0.635 and recall 0.734 against 0.716. At High Accuracy's spend, 0.609 and 0.707. No difference is over 0.05 or beyond chance.
+
+**Its AI picks the style rule too.** The 2 style rules reached it on all 56 runs with the trigger words. It picked the one High Accuracy sends most 21 times, always at medium confidence, on 7 scenes, and sent it 15 times, its budget cutting the rest. High Accuracy picked it in 18 of its 28 runs and sent it in 14, on 10 scenes. Neither ever sent the other one. So DeepLore's prompt takes the rule less often, in 38% of runs against 64%, but it takes it. Its sends cost DeepLore 0.043 of its precision directly: 0.675 with the rule taken out of what it sent, against 0.632. The rest of its fall from 0.715 is within the 0.057 its own 2 runs differed by.
+
+**Without the trigger words, DeepLore reads ahead on precision,** 0.715 against 0.635 (+0.081, 7 scenes to 6, within chance), and an earlier run of the same setting, T59, read 0.727. That lead came from the book's keys, not from DeepLore's pick.
+
+**What it costs.** DeepLore makes 1 GPT-6 Luna call a new reply: here $0.0015 to $0.0016 with nothing cached, about 1.3 times High Accuracy's pick in play on this book, from a prompt of about 7,000 to 19,000 tokens, since it lists only the entries its keywords pass. It waits a median 3.8 to 4.0 seconds, as High Accuracy's line as it ships does on this book. The 84 runs billed $0.059.
+
+### DeepLore scene by scene on the second book
+
+<details><summary>T60: 6 DeepLore arms, scene by scene</summary>
+
+**`deeplore-t60-control`**: DeepLore at its default budget, 3,072 in its units, on the book's keys as they are (control)
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 4 | 4 | 3 | 3 / 3 | 0.750 | 1.000 | 0.938 | 4,381 | 3.34 |
+| 295 | 3 | 3 | 3 | 3 / 4 | 1.000 | 0.750 | 0.789 | 4,096 | 3.93 |
+| 490 | 3 | 3 | 1 | 1 / 1 | 0.333 | 1.000 | 0.714 | 4,039 | 3.35 |
+| 684 | 5 | 5 | 3 | 3 / 5 | 0.600 | 0.600 | 0.600 | 6,897 | 4.38 |
+| 876 | 4 | 4 | 2.5 | 2 / 4 | 0.625 | 0.500 | 0.521 | 7,523 | 3.15 |
+| 1070 | 4 | 4 | 3 | 2 / 3 | 0.750 | 0.667 | 0.682 | 6,663 | 3.27 |
+| 1264 | 5 | 5 | 4 | 3 / 4 | 0.800 | 0.750 | 0.759 | 5,674 | 4.26 |
+| 1458 | 1 | 1 | 1 | 1 / 4 | 1.000 | 0.250 | 0.294 | 2,296 | 3.04 |
+| 1652 | 5 | 5 | 4 | 4 / 4 | 0.800 | 1.000 | 0.952 | 6,267 | 3.63 |
+| 1845 | 6 | 6 | 4 | 2 / 2 | 0.667 | 1.000 | 0.909 | 7,292 | 4.26 |
+| 2037 | 6 | 6 | 4 | 3 / 3 | 0.667 | 1.000 | 0.909 | 7,470 | 5.74 |
+| 2235 | 2 | 2 | 1 | 1 / 2 | 0.500 | 0.500 | 0.500 | 2,455 | 4.60 |
+| 2428 | 2 | 2 | 1 | 1 / 1 | 0.500 | 1.000 | 0.833 | 5,480 | 3.75 |
+| 2622 | 5 | 5 | 5 | 5 / 6 | 1.000 | 0.833 | 0.862 | 8,744 | 4.29 |
+| Mean | 3.9 | | | | 0.714 | 0.775 | 0.733 | 5,663 | median 3.84 |
+
+**`deeplore-t60-control-repeat`**: The same, asked again (control)
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 3 | 3 | 3 | 3 / 3 | 1.000 | 1.000 | 1.000 | 3,492 | 2.79 |
+| 295 | 4 | 4 | 4 | 4 / 4 | 1.000 | 1.000 | 1.000 | 6,149 | 2.96 |
+| 490 | 3 | 3 | 1 | 1 / 1 | 0.333 | 1.000 | 0.714 | 4,039 | 3.71 |
+| 684 | 5 | 5 | 2.5 | 2 / 5 | 0.500 | 0.400 | 0.417 | 5,883 | 5.02 |
+| 876 | 4 | 4 | 2.5 | 2 / 4 | 0.625 | 0.500 | 0.521 | 7,523 | 3.82 |
+| 1070 | 4 | 4 | 3 | 2 / 3 | 0.750 | 0.667 | 0.682 | 6,663 | 3.16 |
+| 1264 | 4 | 4 | 3.5 | 3 / 4 | 0.875 | 0.750 | 0.772 | 5,212 | 3.58 |
+| 1458 | 1 | 1 | 1 | 1 / 4 | 1.000 | 0.250 | 0.294 | 2,296 | 2.57 |
+| 1652 | 4 | 4 | 4 | 4 / 4 | 1.000 | 1.000 | 1.000 | 5,604 | 3.46 |
+| 1845 | 8 | 8 | 4 | 2 / 2 | 0.500 | 1.000 | 0.833 | 8,063 | 6.52 |
+| 2037 | 4 | 4 | 2.5 | 2 / 3 | 0.625 | 0.667 | 0.658 | 4,626 | 5.22 |
+| 2235 | 3 | 3 | 1 | 1 / 2 | 0.333 | 0.500 | 0.455 | 5,782 | 4.22 |
+| 2428 | 2 | 2 | 1 | 1 / 1 | 0.500 | 1.000 | 0.833 | 5,480 | 4.63 |
+| 2622 | 5 | 5 | 5 | 5 / 6 | 1.000 | 0.833 | 0.862 | 8,744 | 4.70 |
+| Mean | 3.9 | | | | 0.717 | 0.755 | 0.717 | 5,683 | median 3.77 |
+
+**`deeplore-t60-keys`**: DeepLore at 3,072, with a trigger word added to the 2 style rules the book gives none
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 5 | 5 | 3 | 3 / 3 | 0.600 | 1.000 | 0.882 | 4,822 | 3.19 |
+| 295 | 4 | 4 | 3 | 3 / 4 | 0.750 | 0.750 | 0.750 | 4,537 | 2.87 |
+| 490 | 3 | 3 | 1 | 1 / 1 | 0.333 | 1.000 | 0.714 | 3,591 | 3.38 |
+| 684 | 5 | 5 | 2.5 | 2 / 5 | 0.500 | 0.400 | 0.417 | 5,883 | 5.37 |
+| 876 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 5,821 | 3.68 |
+| 1070 | 4 | 4 | 3 | 2 / 3 | 0.750 | 0.667 | 0.682 | 6,663 | 3.47 |
+| 1264 | 4 | 4 | 3.5 | 3 / 4 | 0.875 | 0.750 | 0.772 | 5,212 | 4.04 |
+| 1458 | 2 | 2 | 1 | 1 / 4 | 0.500 | 0.250 | 0.278 | 4,106 | 3.13 |
+| 1652 | 6 | 6 | 4 | 4 / 4 | 0.667 | 1.000 | 0.909 | 7,708 | 4.50 |
+| 1845 | 8 | 8 | 4.5 | 2 / 2 | 0.563 | 1.000 | 0.865 | 7,734 | 6.39 |
+| 2037 | 6 | 6 | 3.5 | 3 / 3 | 0.583 | 1.000 | 0.875 | 5,796 | 5.48 |
+| 2235 | 2 | 2 | 1 | 1 / 2 | 0.500 | 0.500 | 0.500 | 5,559 | 4.25 |
+| 2428 | 2 | 2 | 1 | 1 / 1 | 0.500 | 1.000 | 0.833 | 5,480 | 3.89 |
+| 2622 | 5 | 5 | 5 | 5 / 6 | 1.000 | 0.833 | 0.862 | 8,744 | 5.26 |
+| Mean | 4.2 | | | | 0.604 | 0.743 | 0.686 | 5,833 | median 3.96 |
+
+**`deeplore-t60-keys-repeat`**: The same, asked again
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 5 | 5 | 3 | 3 / 3 | 0.600 | 1.000 | 0.882 | 4,822 | 3.53 |
+| 295 | 5 | 5 | 4 | 4 / 4 | 0.800 | 1.000 | 0.952 | 6,590 | 3.74 |
+| 490 | 3 | 3 | 1 | 1 / 1 | 0.333 | 1.000 | 0.714 | 3,591 | 2.92 |
+| 684 | 3 | 3 | 2.5 | 2 / 5 | 0.833 | 0.400 | 0.446 | 4,131 | 4.12 |
+| 876 | 3 | 3 | 1 | 1 / 4 | 0.333 | 0.250 | 0.263 | 5,821 | 3.97 |
+| 1070 | 4 | 4 | 3 | 2 / 3 | 0.750 | 0.667 | 0.682 | 6,663 | 3.83 |
+| 1264 | 5 | 5 | 4 | 3 / 4 | 0.800 | 0.750 | 0.759 | 5,674 | 4.67 |
+| 1458 | 2 | 2 | 1 | 1 / 4 | 0.500 | 0.250 | 0.278 | 4,106 | 3.16 |
+| 1652 | 4 | 4 | 4 | 4 / 4 | 1.000 | 1.000 | 1.000 | 5,604 | 4.78 |
+| 1845 | 3 | 3 | 1.5 | 1 / 2 | 0.500 | 0.500 | 0.500 | 5,990 | 6.16 |
+| 2037 | 5 | 5 | 4 | 3 / 3 | 0.800 | 1.000 | 0.952 | 6,940 | 4.30 |
+| 2235 | 2 | 2 | 1 | 1 / 2 | 0.500 | 0.500 | 0.500 | 2,455 | 4.13 |
+| 2428 | 2 | 2 | 1 | 1 / 1 | 0.500 | 1.000 | 0.833 | 5,480 | 3.09 |
+| 2622 | 5 | 5 | 5 | 5 / 6 | 1.000 | 0.833 | 0.862 | 8,744 | 4.05 |
+| Mean | 3.6 | | | | 0.661 | 0.725 | 0.687 | 5,472 | median 4.01 |
+
+**`deeplore-t60-keys-2775`**: The same at 2,775 in its units, High Accuracy's spend
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 4 | 4 | 3 | 3 / 3 | 0.750 | 1.000 | 0.938 | 3,933 | 3.66 |
+| 295 | 4 | 4 | 3 | 3 / 4 | 0.750 | 0.750 | 0.750 | 4,537 | 3.75 |
+| 490 | 3 | 3 | 1 | 1 / 1 | 0.333 | 1.000 | 0.714 | 3,591 | 3.82 |
+| 684 | 4 | 4 | 2.5 | 2 / 5 | 0.625 | 0.400 | 0.431 | 4,985 | 4.54 |
+| 876 | 2 | 2 | 0 | 0 / 4 | 0.000 | 0.000 | 0.000 | 5,199 | 4.23 |
+| 1070 | 4 | 4 | 3 | 2 / 3 | 0.750 | 0.667 | 0.682 | 6,663 | 3.54 |
+| 1264 | 5 | 5 | 3.5 | 3 / 4 | 0.700 | 0.750 | 0.739 | 5,653 | 3.74 |
+| 1458 | 2 | 2 | 1 | 1 / 4 | 0.500 | 0.250 | 0.278 | 3,805 | 2.87 |
+| 1652 | 4 | 4 | 4 | 4 / 4 | 1.000 | 1.000 | 1.000 | 5,604 | 4.01 |
+| 1845 | 5 | 5 | 2 | 1 / 2 | 0.400 | 0.500 | 0.476 | 5,879 | 6.69 |
+| 2037 | 6 | 6 | 3.5 | 3 / 3 | 0.583 | 1.000 | 0.875 | 5,796 | 4.77 |
+| 2235 | 2 | 2 | 1 | 1 / 2 | 0.500 | 0.500 | 0.500 | 2,455 | 4.35 |
+| 2428 | 2 | 2 | 1 | 1 / 1 | 0.500 | 1.000 | 0.833 | 4,908 | 3.79 |
+| 2622 | 5 | 5 | 5 | 5 / 6 | 1.000 | 0.833 | 0.862 | 7,792 | 4.33 |
+| Mean | 3.7 | | | | 0.599 | 0.689 | 0.648 | 5,057 | median 3.92 |
+
+**`deeplore-t60-keys-2775-repeat`**: The same, asked again
+
+| Scene | Entries sent | Graded | Credit | Needed sent / needed | Precision | Recall | F2 | Tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| 101 | 4 | 4 | 3 | 3 / 3 | 0.750 | 1.000 | 0.938 | 3,933 | 3.62 |
+| 295 | 5 | 5 | 3 | 3 / 4 | 0.600 | 0.750 | 0.714 | 5,067 | 3.38 |
+| 490 | 3 | 3 | 1 | 1 / 1 | 0.333 | 1.000 | 0.714 | 3,591 | 2.88 |
+| 684 | 4 | 4 | 2.5 | 2 / 5 | 0.625 | 0.400 | 0.431 | 5,029 | 4.79 |
+| 876 | 2 | 2 | 0 | 0 / 4 | 0.000 | 0.000 | 0.000 | 5,199 | 3.89 |
+| 1070 | 4 | 4 | 3 | 2 / 3 | 0.750 | 0.667 | 0.682 | 6,663 | 3.71 |
+| 1264 | 5 | 5 | 4 | 3 / 4 | 0.800 | 0.750 | 0.759 | 5,674 | 3.87 |
+| 1458 | 2 | 2 | 1 | 1 / 4 | 0.500 | 0.250 | 0.278 | 3,805 | 3.13 |
+| 1652 | 4 | 4 | 4 | 4 / 4 | 1.000 | 1.000 | 1.000 | 5,604 | 3.70 |
+| 1845 | 6 | 6 | 3 | 2 / 2 | 0.500 | 1.000 | 0.833 | 7,241 | 6.20 |
+| 2037 | 5 | 5 | 4 | 3 / 3 | 0.800 | 1.000 | 0.952 | 6,940 | 5.25 |
+| 2235 | 2 | 2 | 1 | 1 / 2 | 0.500 | 0.500 | 0.500 | 3,110 | 3.63 |
+| 2428 | 2 | 2 | 1 | 1 / 1 | 0.500 | 1.000 | 0.833 | 4,908 | 4.35 |
+| 2622 | 5 | 5 | 5 | 5 / 6 | 1.000 | 0.833 | 0.862 | 7,792 | 3.81 |
+| Mean | 3.8 | | | | 0.618 | 0.725 | 0.678 | 5,325 | median 3.76 |
+
+</details>
 
 ## Model calls and what they cost
 
@@ -2350,7 +2848,7 @@ Everything above can be recomputed from the tables on this page:
 3. Check the top table's High Accuracy and Fast and Cheap rows: each the mean of its 2 runs. A sign test against an arm run twice uses each scene's mean of the 2 runs.
 4. Redo a sign test from 2 arms' scene rows: count the scenes each wins, drop the ties, and take the exact two-sided binomial p.
 5. Redo a bill from its tokens and the prices in [How every number is computed](#how-every-number-is-computed).
-6. Add up the needed entries of the 14 scenes: 94.
+6. Add up the needed entries of the 14 scenes: 94, and 46 on the second book.
 
 What this page can't let you check is the grades themselves, since they need the chat's text, and the chat is private. But every tool of the method is public, so you can run the whole test again on your own chat, your own book and your own extension. The next section is how.
 
@@ -2423,17 +2921,18 @@ It prints every scene's precision, recall and F2 for every arm, then a sign test
 
 - Run every tool at its own default, then at the same spend: set each budget so the tools send about the same tokens a reply, and report both.
 - Give every tool the same book. If your extension keeps its own copy, check that every entry's title, keys and content match.
+- If a tool sees only the entries whose keys fire, look for entries with no keys that the other tools can still pick, and give them a trigger word in that tool's copy, as I did for DeepLore in T60.
 - Use a judge that is no picker's own model.
 - Time the whole selection, from asking to having the picks, on the route a user's reply takes.
 - Bill each model call from its usage at your provider's real prices, a new reply and a swipe apart, since some tools reuse their answer on a swipe and some pick again.
 
 ## What these numbers can't tell you
 
-- **One chat, one book, 14 scenes.** It shows how the tools compare on that ground, not on every book. With 14 scenes, only a large gap is beyond chance.
+- **One chat, one book, 14 scenes.** It shows how the tools compare on that ground, not on every book. With 14 scenes, only a large gap is beyond chance. A change can gain on one book and lose on another: the line asking for every kind came out ahead here and lost on a second book ([Asking for every kind, on a second book](#asking-for-every-kind-on-a-second-book)).
 - **One judge.** It grades topical relevance, not whether an entry makes the reply better. A more lenient judge favours a picker that sends more. In an earlier test of mine on 13 scenes of the same chat (T35), a second judge, Claude Haiku 5.5, put WorldsApart at its default ahead of LoreBase on F2, where the first judge had put it behind.
-- **DeepLore at its defaults and 1 more budget.** Its summaries were written by GPT-6 Luna, and Luna picked from them. A user's own summaries or another model could do better or worse.
+- **DeepLore at its defaults and 1 more budget.** Its summaries were written by GPT-6 Luna, and Luna picked from them. A user's own summaries or another model could do better or worse. And its AI sees only the entries the book's keys let through: on the second book, 2 style rules with no keys never reached it until I added a trigger word, and 4 of the 46 needed entries never did. A book with better or worse keys moves it.
 - **One model call varies.** The same High Accuracy call scored precision 0.706 and 0.769 over 2 runs in one window, VectFox itself 0.678 and 0.726 in T53, and the pick before descriptions 0.671 to 0.780 over 3 runs.
-- **Choices were made on these scenes.** T44's cut of 0.45 was chosen on the same 14 scenes it scores, and High Accuracy's line asking for the characters in the scene was worded after T48's results on them, as were T56's lines asking for every kind, which keep T48's finding that the place a scene happens in is not its subject. Fast and Cheap's fill, stopping at the first entry that doesn't fit, was found on T54's ratings of these scenes, then checked on T55's with its rule fixed before. Putting ties in the search's order changed 5 of T55's 28 scene runs and sent 1 more needed entry.
+- **Choices were made on these scenes.** T44's cut of 0.45 was chosen on the same 14 scenes it scores, and High Accuracy's line asking for the characters in the scene was worded after T48's results on them, as were T56's lines asking for every kind, which keep T48's finding that the place a scene happens in is not its subject. On a second book, which played no part in writing them, both lines lost (T57, T58). Fast and Cheap's fill, stopping at the first entry that doesn't fit, was found on T54's ratings of these scenes, then checked on T55's with its rule fixed before. Putting ties in the search's order changed 5 of T55's 28 scene runs and sent 1 more needed entry.
 - **Prices and waits are a snapshot.** The prices are OpenRouter's for GPT-6 Luna on 2026-11-28 and Jev's bills on 2026-12-01, and the waits were measured through OpenRouter from one home connection. A provider with no cache bills High Accuracy as cold every time, $0.00319 a reply.
 - **The recall shown is on the final grades.** A late grade, in T44, made a sixth entry needed in scene 29. So T41's to T43's recalls read 0.002 to 0.012 lower here than on the grades their tests had when they ran.
 
