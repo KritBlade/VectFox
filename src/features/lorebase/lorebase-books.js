@@ -11,7 +11,8 @@
  * them every LoreBase page shows (decidedCountOf). The public API lists every book's record with its selections
  * (loreBookRecords) and changes them through the setters here. Every save of a book's selections notes the book as
  * changed (noteLoreBookChanged), the seen entries alone left out, as no reader of that notification reads them. A
- * LoreBase lorebook file's import adds the selections it carries, locked nowhere (addLoreSelections). Clean up
+ * LoreBase lorebook file's import adds the selections it carries, locked nowhere (addLoreSelections), then locks one to
+ * the open chat when it may (writeLoreBookImport in lorebase-storage.js). Clean up
  * locks, on the Action page, drops the locks on chats and characters that no longer exist, and Remove from LoreBase
  * deletes a book's record once its keys and vectors are deleted.
  */

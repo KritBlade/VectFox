@@ -13,7 +13,8 @@
  * written, a vectors file of another model embedded again for the selected entries; a row deleted; and an import or a
  * delete refused while LoreBase writes. A book as one lorebook file, its vectors from its tenant here; that file's
  * import planned against its own lorebook, then written with the book held from refreshes: the lorebook first, then its
- * selections locked nowhere, its keys and vectors; refused off Qdrant, for another kind of file, and while LoreBase writes. Remove from LoreBase (§3.6): what a book holds read for its confirm, then its
+ * selections locked nowhere, but its one selection locked to the open chat that loads the book and uses none of it, then
+ * its keys and vectors; refused off Qdrant, for another kind of file, and while LoreBase writes. Remove from LoreBase (§3.6): what a book holds read for its confirm, then its
  * vectors deleted in every collection, its keys, then its record, every other book left as it was; refused while
  * LoreBase writes and off Qdrant, and its record kept when a delete fails. The entry editor's save (saveEntryWithVectors): the entry saved through
  * SillyTavern, then its vectors alone written when LoreBase decides it, LoreBase on or off; an entry it does not decide
@@ -82,6 +83,7 @@ vi.mock('../src/features/lorebase/lorebase-jev.js', () => ({ resolveJevConnectio
 // Where a run locks, and a lock that takes every book it is given: lorebase-chat-books.test.js holds which books lock.
 vi.mock('../src/features/lorebase/lorebase-chat-books.js', () => ({
     keyRunLockPlace: vi.fn(() => host.lockPlace),
+    importLockPlace: vi.fn(() => host.importLockPlace),
     lockKeyedBooks: vi.fn((place, keyedBookNames) => (place && keyedBookNames.length ? { chatId: place.chatId, bookNames: keyedBookNames } : null)),
 }));
 // An entry has its vectors once host.vectorized holds "book/uid"; writing adds it, and an entry in host.vectorFailures fails.
@@ -195,6 +197,7 @@ beforeEach(async () => {
     });
     host.connection = { ok: true };
     host.lockPlace = null;
+    host.importLockPlace = null;
     host.vectorized = new Set();
     host.vectorFailures = new Set();
     host.panel = {
@@ -893,6 +896,7 @@ describe("the Database Browser's rows", () => {
             expect([plan.vectorsPlan.writes.length, plan.vectorsPlan.unselectedCount, plan.vectorsPlan.needsEmbedding]).toEqual([2, 0, false]);
             expect(plan.selections).toEqual([{ name: 'First 2', entries: ['0', '4'] }]);
             expect(plan.selectionsHereCount).toBe(1);
+            expect(plan.chatLock).toBeNull();
             expect(host.savedBooks).toEqual({});
             expect(routeCalls.some(call => call.url.endsWith('/write'))).toBe(false);
         });
@@ -930,10 +934,43 @@ describe("the Database Browser's rows", () => {
             expect(stored[BOOK]).toEqual({ 0: ['beacon'], 4: ['gate'] });
             expect(vectorsModule.importBookPoints).toHaveBeenCalledWith(BOOK, [expect.objectContaining({ vector: [0.1, 0.2] })], OPENROUTER, expect.any(Function));
             expect(outcome).toEqual({
-                bookName: BOOK, book: plan.book, selectionCount: 1,
+                bookName: BOOK, book: plan.book, selectionCount: 1, isLockedHere: false,
                 keys: { written: 2, failed: 0, isEmbedded: false }, vectors: { written: 1, failed: 0, isEmbedded: false },
             });
             expect(host.ask).not.toHaveBeenCalled();
+        });
+
+        it("locks the file's one selection to the open chat that loads the book and uses none of it, and its own selections keep their locks", async () => {
+            const { extension_settings } = await import('../src/sillytavern/settings.js');
+            await selectBooks();
+            host.worldNames.push(BOOK);
+            host.importLockPlace = { chatId: 'chat-harbor', selectionInUseName: null };
+            const plan = await storage.planLoreBookImport(await lorebookFile(), QDRANT);
+            expect(plan.chatLock).toEqual({ chatId: 'chat-harbor', selectionInUseName: null, isLocking: true });
+
+            const outcome = await storage.writeLoreBookImport(plan, QDRANT);
+            expect(extension_settings.vectfox.lorebase_books[BOOK].selections.map(selection => [selection.name, selection.lockedToChatIds]))
+                .toEqual([['First', []], ['First 2', ['chat-harbor']]]);
+            expect(outcome.isLockedHere).toBe(true);
+        });
+
+        it('locks nothing where the open chat uses a selection of the book already, or the file holds several', async () => {
+            const { extension_settings } = await import('../src/sillytavern/settings.js');
+            await selectBooks();
+            host.worldNames.push(BOOK);
+            host.importLockPlace = { chatId: 'chat-harbor', selectionInUseName: 'First' };
+            const keeping = await storage.planLoreBookImport(await lorebookFile(), QDRANT);
+            expect(keeping.chatLock).toEqual({ chatId: 'chat-harbor', selectionInUseName: 'First', isLocking: false });
+
+            host.importLockPlace = { chatId: 'chat-harbor', selectionInUseName: null };
+            const several = await storage.planLoreBookImport({
+                ...(await lorebookFile()), selections: [{ name: 'Coast', entries: ['0'] }, { name: 'Gate', entries: ['4'] }],
+            }, QDRANT);
+            expect(several.chatLock.isLocking).toBe(false);
+            const outcome = await storage.writeLoreBookImport(several, QDRANT);
+            expect(extension_settings.vectfox.lorebase_books[BOOK].selections.map(selection => [selection.name, selection.lockedToChatIds]))
+                .toEqual([['First', []], ['Coast', []], ['Gate', []]]);
+            expect(outcome.isLockedHere).toBe(false);
         });
 
         it('writes nothing while LoreBase writes', async () => {

@@ -5,8 +5,9 @@
  * selection can be locked to there: the open chat and its character (plan §5.2, §5.8 and D11 of
  * InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md). The reply, the selection screen and the
  * WorldInfo page read them, each book through the selection in use here (§3.7 of InternalProject/Vectfox/plans/
- * executed/vectfox-multi-collection-per-chat.md), which the page's switcher changes or makes anew; and a key run locks the books
- * it writes keys for to the chat it started in (§6.1 of InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md). Add a
+ * executed/vectfox-multi-collection-per-chat.md), which the page's switcher changes or makes anew; a key run locks the books
+ * it writes keys for to the chat it started in (§6.1 of InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md); and a
+ * lorebook file's import reads where it may lock the one selection it adds (importLockPlace, §3.3). Add a
  * lorebook adds a book the chat does not load, to this chat on LoreBase's own list of the chat's books, which holds any
  * number, or to its character's Additional Lorebooks through SillyTavern's own place, and locks it where it was added
  * (§6 of lorebook-multi-vector.md); the WorldInfo page's Unlink takes a book out of those again, and out of SillyTavern's
@@ -245,6 +246,20 @@ export function lockKeyedBooks(place, keyedBookNames) {
         && loreSelectionsOf(bookName).length === 1 && !selectionInUse(bookName, place.whereByBook.get(bookName)));
     for (const bookName of bookNames) setLoreSelectionLock(bookName, loreSelectionsOf(bookName)[0].id, { chatId: place.chatId }, true);
     return bookNames.length ? { chatId: place.chatId, bookNames } : null;
+}
+
+/**
+ * Where a lorebook file's import may put the selection it adds in use (§3.3 of vectfox-multi-collection-per-chat.md):
+ * the open chat, when one of its places names the book, which SillyTavern may not have until the import makes it; with
+ * the name of the book's selection in use there now (whereFor), which keeps its lock. Null with no chat open, or when
+ * the chat loads no book of that name.
+ * @param {string} bookName
+ * @returns {{chatId: string, selectionInUseName: string|null}|null}
+ */
+export function importLockPlace(bookName) {
+    const { chatId } = lockTarget();
+    if (!chatId || !placesLoading(bookName).length) return null;
+    return { chatId, selectionInUseName: selectionInUse(bookName, whereFor(bookName))?.name ?? null };
 }
 
 // Where Add a lorebook adds a book (§6 and Q1 of lorebook-multi-vector.md, L1 of entity-lore.md): the open chat, on

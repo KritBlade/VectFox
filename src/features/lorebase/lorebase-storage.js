@@ -17,8 +17,9 @@
  * (saveEntryWithVectors), and Entity-Lore adds a name to an entry's keys or takes it off them (setNamesInLoreBaseKeys).
  * One guard refuses a run, an import, a delete, a removal, an entry's save or a change of its keys while LoreBase
  * writes. A run that writes missing keys locks each book it wrote keys for to the chat it started in (§6.1 of
- * InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md); a run of vectors alone, Regenerate keys and an import lock
- * nothing. The keys and vectors themselves are written, read and kept for the session by lorebase-keys.js and
+ * InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md), and a lorebook file's import the one selection it adds to
+ * the open chat, when that chat loads the book and uses none of its selections; a run of vectors alone, Regenerate keys
+ * and a keys or vectors file's import lock nothing. The keys and vectors themselves are written, read and kept for the session by lorebase-keys.js and
  * lorebase-vectors.js.
  */
 import { log } from '../../sillytavern/log.js';
@@ -31,9 +32,9 @@ import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
 import {
     addLoreSelections, decidedCountOf, deleteLoreBookRecord, getLoreBook, getLoreSelection, hasSillyTavernBook, loadBookEntries,
-    loadDecidableEntries, loadDecidedEntries, loreBookRecordCounts, loreSelectionsOf, selectedLoreBookNames, setLoreBookSelection,
+    loadDecidableEntries, loadDecidedEntries, loreBookRecordCounts, loreSelectionsOf, selectedLoreBookNames, setLoreBookSelection, setLoreSelectionLock,
 } from './lorebase-books.js';
-import { keyRunLockPlace, lockKeyedBooks } from './lorebase-chat-books.js';
+import { importLockPlace, keyRunLockPlace, lockKeyedBooks } from './lorebase-chat-books.js';
 import {
     keysFileOf, lorebookFileOf, planKeysImport, planLorebookWrite, planVectorsImport, readLorebookFile, vectorsFileOf,
 } from './lorebase-files-core.js';
@@ -722,10 +723,13 @@ export async function exportLoreBook(bookName, settings) {
  * or a new one; then its keys onto the entries whose number and title match, and its vectors onto the parts of the
  * entries LoreBase would decide, each read against the file's lorebook, as the import writes it first; and the
  * selections it adds, under the names they will take (addedSelectionNames). A part is counted selected when a selection
- * here or in the file holds its entry.
+ * here or in the file holds its entry. When the open chat loads the book (importLockPlace), its chatLock says so, with
+ * the book's selection in use there, which keeps its lock, and whether the import locks the one selection the file
+ * holds to that chat, as it does when the chat uses none: a file holding several locks none.
  * @param {unknown} fileData - Parsed JSON
  * @param {object} settings - VectFox settings
- * @returns {Promise<object>} What writeLoreBookImport takes and describeLorebookImport words
+ * @returns {Promise<object>} What writeLoreBookImport takes and describeLorebookImport words; its chatLock:
+ *   {chatId, selectionInUseName, isLocking}, or null with no chat open or one that loads no book of the name
  * @throws {Error} Off Qdrant, when it is not a lorebook file, or the lorebook, its keys or its vectors cannot be read
  */
 export async function planLoreBookImport(fileData, settings) {
@@ -751,19 +755,26 @@ export async function planLoreBookImport(fileData, settings) {
     }
     const names = addedSelectionNames(selectionsHere.map(selection => selection.name), read.selections.map(selection => selection.name));
     const selections = read.selections.map((selection, index) => ({ ...selection, name: names[index] }));
-    return { ...read, bookName, book, keysPlan, vectorsPlan, selections, selectionsHereCount: selectionsHere.length, exportDate: fileData.exportDate };
+    const lockPlace = importLockPlace(bookName);
+    const chatLock = lockPlace && {
+        ...lockPlace, isLocking: selections.length === 1 && !lockPlace.selectionInUseName,
+    };
+    return {
+        ...read, bookName, book, keysPlan, vectorsPlan, selections, selectionsHereCount: selectionsHere.length, chatLock, exportDate: fileData.exportDate,
+    };
 }
 
 /**
  * Write a lorebook file's import (§3.3), behind the guard, with the book's saves starting no refresh until it ends
  * (withBookEditsHeld): SillyTavern's lorebook first, saved over the one of its name, so its links stay; then the
- * selections it carries, locked nowhere; then its keys and its vectors, each planned again against the book as written
- * and written as their own imports write them (writeImport). Then the book is brought up to date once, which deletes
- * the keys and vectors of the entries it removed. It locks nothing.
+ * selections it carries, locked nowhere, but the one the plan locks to the open chat (its chatLock); then its keys and
+ * its vectors, each planned again against the book as written and written as their own imports write them
+ * (writeImport). Then the book is brought up to date once, which deletes the keys and vectors of the entries it removed.
  * @param {object} plan - From planLoreBookImport
  * @param {object} settings - VectFox settings
- * @returns {Promise<{bookName: string, book: object, selectionCount: number, keys: object|null, vectors: object|null}>}
- *   keys and vectors: as writeImport returns them, null when the file holds none
+ * @returns {Promise<{bookName: string, book: object, selectionCount: number, isLockedHere: boolean, keys: object|null,
+ *   vectors: object|null}>} isLockedHere: whether its selection was locked to the open chat; keys and vectors: as
+ *   writeImport returns them, null when the file holds none
  * @throws {Error} While LoreBase writes already, or when SillyTavern or Similharity cannot store them
  */
 export async function writeLoreBookImport(plan, settings) {
@@ -772,10 +783,12 @@ export async function writeLoreBookImport(plan, settings) {
     return withBookEditsHeld(bookName, async () => {
         await saveWholeLorebook(bookName, structuredClone(plan.worldInfo));
         const selections = addLoreSelections(bookName, plan.selections);
+        const isLockedHere = Boolean(plan.chatLock?.isLocking && selections.length === 1);
+        if (isLockedHere) setLoreSelectionLock(bookName, selections[0].id, { chatId: plan.chatLock.chatId }, true);
         const keys = await writeFileOntoBook(KEYS, bookName, plan.keys, settings);
         const vectors = await writeFileOntoBook(VECTORS, bookName, plan.vectors, settings);
-        log.lifecycle(`LoreBase: imported lorebook "${bookName}" from a lorebook file`);
-        return { bookName, book: plan.book, selectionCount: selections.length, keys, vectors };
+        log.lifecycle(`LoreBase: imported lorebook "${bookName}" from a lorebook file${isLockedHere ? ', its selection locked to the open chat' : ''}`);
+        return { bookName, book: plan.book, selectionCount: selections.length, isLockedHere, keys, vectors };
     });
 }
 

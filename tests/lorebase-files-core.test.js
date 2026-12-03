@@ -429,6 +429,29 @@ describe('a lorebook file', () => {
         ]);
     });
 
+    it("words where its selections are in use when a chat open loads the book: the one locked to it, the one it keeps using, or none of several", () => {
+        const plan = {
+            bookName: BOOK, book: { isNew: false, entryCount: 1, changedCount: 0, addedCount: 0, removedCount: 0, sameCount: 1 },
+            keysPlan: null, vectorsPlan: null, selections: [{ name: 'A', entries: ['0'] }], selectionsHereCount: 1,
+        };
+        const selectionSentences = chatLock => files.describeLorebookImport({ ...plan, chatLock }, {}).at(-1).sentences;
+        expect(selectionSentences({ chatId: 'chat-harbor', selectionInUseName: null, isLocking: true })).toEqual([
+            "It adds 1 selection, locked to this chat, so LoreBase uses it here: A (1 entry). The lorebook's own selection and its locks stay.",
+        ]);
+        expect(selectionSentences({ chatId: 'chat-harbor', selectionInUseName: 'Harbor Atlas', isLocking: false })).toEqual([
+            "It adds 1 selection, locked nowhere: A (1 entry). The lorebook's own selection and its locks stay.",
+            'This chat keeps using its selection "Harbor Atlas".',
+            'Lock one to a chat or a character on the WorldInfo page to use it there.',
+        ]);
+        expect(files.describeLorebookImport({
+            ...plan, selections: [{ name: 'A', entries: ['0'] }, { name: 'B', entries: ['0'] }], chatLock: { chatId: 'chat-harbor', selectionInUseName: null, isLocking: false },
+        }, {}).at(-1).sentences).toEqual([
+            "It adds 2 selections, locked nowhere: A (1 entry), B (1 entry). The lorebook's own selection and its locks stay.",
+            'The file holds 2 selections, so none is put in use in this chat.',
+            'Lock one to a chat or a character on the WorldInfo page to use it there.',
+        ]);
+    });
+
     it("words what its import wrote, the entries embedded again with your model, and what was not written", () => {
         const book = { isNew: true, entryCount: 3 };
         expect(files.describeLorebookImported({
@@ -438,5 +461,7 @@ describe('a lorebook file', () => {
             bookName: BOOK, book: { ...book, isNew: false }, selectionCount: 0, keys: null, vectors: { written: 1, failed: 2, isEmbedded: true },
         })).toBe('Imported lorebook Harbor Atlas: wrote its 3 entries, the vectors of 1 entry, embedded again with your model, 0 selections locked nowhere; '
             + '2 entries were not written, as the other toast says');
+        expect(files.describeLorebookImported({ bookName: BOOK, book, selectionCount: 1, isLockedHere: true, keys: null, vectors: null }))
+            .toBe('Imported lorebook Harbor Atlas: made it with 3 entries, 1 selection locked to this chat');
     });
 });

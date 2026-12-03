@@ -437,48 +437,58 @@ function lorebookWriteSentences(bookName, book) {
     ].filter(Boolean);
 }
 
-/** What a lorebook file's selections become here, in sentences for the import's confirm. */
-function lorebookSelectionSentences(selections, selectionsHereCount) {
+const LOCK_ON_WORLDINFO_PAGE = 'Lock one to a chat or a character on the WorldInfo page to use it there.';
+
+/**
+ * What a lorebook file's selections become here, in sentences for the import's confirm: the one locked to the open chat
+ * when the import locks it, else each locked nowhere, with why the open chat that loads the book gets none: the
+ * selection it uses, which stays, or the file's several.
+ */
+function lorebookSelectionSentences(selections, selectionsHereCount, chatLock) {
     if (!selections.length) return ['The file holds no selection.'];
     const named = selections.map(selection => `${selection.name} (${counted(selection.entries.length, 'entry', 'entries')})`).join(', ');
     const kept = selectionsHereCount === 1 ? " The lorebook's own selection and its locks stay." : '';
-    return [
-        `It adds ${counted(selections.length, 'selection')}, locked nowhere: ${named}.`
-            + (selectionsHereCount > 1 ? ` The lorebook's own ${selectionsHereCount} selections and their locks stay.` : kept),
-        'Lock one to a chat or a character on the WorldInfo page to use it there.',
-    ];
+    const ownKept = selectionsHereCount > 1 ? ` The lorebook's own ${selectionsHereCount} selections and their locks stay.` : kept;
+    if (chatLock?.isLocking) return [`It adds 1 selection, locked to this chat, so LoreBase uses it here: ${named}.${ownKept}`];
+    const added = `It adds ${counted(selections.length, 'selection')}, locked nowhere: ${named}.${ownKept}`;
+    if (chatLock?.selectionInUseName) return [added, `This chat keeps using its selection "${chatLock.selectionInUseName}".`, LOCK_ON_WORLDINFO_PAGE];
+    if (chatLock) return [added, `The file holds ${selections.length} selections, so none is put in use in this chat.`, LOCK_ON_WORLDINFO_PAGE];
+    return [added, LOCK_ON_WORLDINFO_PAGE];
 }
 
 /**
  * What a lorebook import would write, in lines for its confirm: SillyTavern's lorebook made, or its entries replaced
  * with how many change, are added, removed and stay the same, and what stays; then the keys and the vectors, as their
- * own imports say (describeImport), or that the file holds none; then the selections it adds, locked nowhere.
+ * own imports say (describeImport), or that the file holds none; then the selections it adds, one locked to the open
+ * chat or each locked nowhere (lorebookSelectionSentences).
  * @param {{bookName: string, book: ReturnType<typeof planLorebookWrite>, keysPlan: object|null, vectorsPlan: object|null,
- *   selections: Array<{name: string, entries: string[]}>, selectionsHereCount: number}} plan - From planLoreBookImport
+ *   selections: Array<{name: string, entries: string[]}>, selectionsHereCount: number,
+ *   chatLock: {selectionInUseName: string|null, isLocking: boolean}|null}} plan - From planLoreBookImport
  * @param {{source: string, model: string}} current - The embedding model set now
  * @returns {Array<{heading: string, sentences: string[]}>}
  */
-export function describeLorebookImport({ bookName, book, keysPlan, vectorsPlan, selections, selectionsHereCount }, current) {
+export function describeLorebookImport({ bookName, book, keysPlan, vectorsPlan, selections, selectionsHereCount, chatLock = null }, current) {
     return [
         { heading: 'Lorebook', sentences: lorebookWriteSentences(bookName, book) },
         { heading: 'Keys', sentences: keysPlan ? describeImport(KEYS, keysPlan) : ['The file holds no keys.'] },
         { heading: 'Vectors', sentences: vectorsPlan ? describeImport(VECTORS, vectorsPlan, current) : ['The file holds no vectors.'] },
-        { heading: 'Selections', sentences: lorebookSelectionSentences(selections, selectionsHereCount) },
+        { heading: 'Selections', sentences: lorebookSelectionSentences(selections, selectionsHereCount, chatLock) },
     ];
 }
 
 /**
  * What a lorebook import wrote, in a line for its toast.
  * @param {{bookName: string, book: ReturnType<typeof planLorebookWrite>, keys: object|null, vectors: object|null,
- *   selectionCount: number}} outcome - From writeLoreBookImport; keys and vectors as writeImport returns them, null for none
+ *   selectionCount: number, isLockedHere?: boolean}} outcome - From writeLoreBookImport; keys and vectors as writeImport
+ *   returns them, null for none
  * @returns {string}
  */
-export function describeLorebookImported({ bookName, book, keys, vectors, selectionCount }) {
+export function describeLorebookImported({ bookName, book, keys, vectors, selectionCount, isLockedHere = false }) {
     const parts = [
         `${book.isNew ? 'made it with' : 'wrote its'} ${counted(book.entryCount, 'entry', 'entries')}`,
         keys ? `the keys of ${counted(keys.written, 'entry', 'entries')}` : '',
         vectors ? `the vectors of ${counted(vectors.written, vectors.isEmbedded ? 'entry' : 'part', vectors.isEmbedded ? 'entries' : undefined)}${vectors.isEmbedded ? ', embedded again with your model' : ''}` : '',
-        `${counted(selectionCount, 'selection')} locked nowhere`,
+        isLockedHere ? '1 selection locked to this chat' : `${counted(selectionCount, 'selection')} locked nowhere`,
     ].filter(Boolean);
     const failed = (keys?.failed ?? 0) + (vectors?.failed ?? 0);
     return `Imported lorebook ${bookName}: ${parts.join(', ')}${failed ? `; ${counted(failed, 'entry was', 'entries were')} not written, as the other toast says` : ''}`;

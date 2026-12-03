@@ -8,7 +8,8 @@
  * list Unlink takes books out of loads it. And the entries of a book LoreBase decides in the open chat, by the
  * selection in use here (decidedUidsHere, which Entity-Lore's links read). And the lock a key run
  * makes (§6.1 of InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md): where, read as the run starts, and which of
- * the books it wrote keys for lock to that chat. And Add a lorebook (§6 of lorebook-multi-vector.md, L1 of
+ * the books it wrote keys for lock to that chat. And where a lorebook file's import may lock the selection it adds: the
+ * open chat when it names the book, SillyTavern's or not yet, with the selection in use there. And Add a lorebook (§6 of lorebook-multi-vector.md, L1 of
  * InternalProject/Vectfox/plans/entity-lore.md): the books the chat does not load, each added to this chat's own books,
  * any number of them, SillyTavern's Chat Lorebook left as it is, or to the character through SillyTavern's own place,
  * and locked where it went, or refused, linking and locking nothing. The chat's added books: kept in its metadata, read
@@ -79,7 +80,7 @@ const {
 } = await import('../src/sillytavern/world-info.js');
 const {
     ADD_TO_CHARACTER, ADD_TO_CHAT, addLoreBookToChat, addedChatBookNames, booksToAdd, chatBookLinks, chatBookLocks, chatBookNames,
-    decidedUidsHere, keyRunLockPlace, lockKeyedBooks, newLoreSelectionHere, unlinkLoreBookFromChat, useLoreSelectionHere,
+    decidedUidsHere, importLockPlace, keyRunLockPlace, lockKeyedBooks, newLoreSelectionHere, unlinkLoreBookFromChat, useLoreSelectionHere,
 } = await import('../src/features/lorebase/lorebase-chat-books.js');
 const { loreBaseBooksMarkup } = await import('../src/features/settings-panel/worldinfo-page-markup.js');
 const { oneSelectionRecord } = await import('./lorebase-book-record.js');
@@ -269,6 +270,32 @@ describe('the lock a key run makes', () => {
         expect(place).toEqual({ chatId: 'group-harbor', whereByBook: new Map([['Tide Tables', { chatId: 'group-harbor', characterAvatar: null, characterName: '' }]]) });
         expect(lockKeyedBooks(place, ['Tide Tables'])).toEqual({ chatId: 'group-harbor', bookNames: ['Tide Tables'] });
         expect(firstOf('Tide Tables').lockedToChatIds).toEqual(['group-harbor']);
+    });
+});
+
+describe("where a lorebook file's import may lock the selection it adds (importLockPlace)", () => {
+    it('is the open chat when it loads the book, with the selection in use there, by its chat lock or its character lock', () => {
+        host.settings.vectfox.lorebase_books = {
+            'Harbor Atlas': recordOf({ selected: ['0'], chats: ['chat-harbor'] }),
+            'Keeper Notes': recordOf({ selected: ['7'], characters: ['keeper-orrin.png'] }),
+            // Locked to another chat only.
+            'Tide Tables': recordOf({ selected: ['2'], chats: ['chat-other'] }),
+        };
+        expect(importLockPlace('Harbor Atlas')).toEqual({ chatId: 'chat-harbor', selectionInUseName: 'First' });
+        expect(importLockPlace('Keeper Notes')).toEqual({ chatId: 'chat-harbor', selectionInUseName: 'First' });
+        expect(importLockPlace('Tide Tables')).toEqual({ chatId: 'chat-harbor', selectionInUseName: null });
+    });
+
+    it('counts a book the chat names that SillyTavern does not have yet, as the import makes it', () => {
+        host.context.chatMetadata = { world_info: 'Coral Index', [ADDED_KEY]: ['Wreck Survey'] };
+        expect(importLockPlace('Coral Index')).toEqual({ chatId: 'chat-harbor', selectionInUseName: null });
+        expect(importLockPlace('Wreck Survey')).toEqual({ chatId: 'chat-harbor', selectionInUseName: null });
+    });
+
+    it('is null for a book the chat does not load, and with no chat open', () => {
+        expect(importLockPlace('Voyage Log')).toBeNull();
+        host.chatId = undefined;
+        expect(importLockPlace('Harbor Atlas')).toBeNull();
     });
 });
 
