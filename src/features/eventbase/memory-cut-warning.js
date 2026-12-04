@@ -1,8 +1,10 @@
 // memory-cut-warning.js — A yellow toast when SillyTavern left VectFox's memory block or Summarizer Injection block out
 // of the prompt it built, giving the Context Size to set. A block placed In chat travels in the chat history, and
 // SillyTavern drops the chat history that does not fit the context without a word, so the AI would answer without the
-// memory, and with Ghosting on without the older messages too. Checked on every generation that sends a prompt, never
-// on a dry run (a token count).
+// memory, and with Ghosting on without the older messages too. Checked once on every generation that sends a prompt,
+// by the data it sends (GENERATE_AFTER_DATA), never on a dry run (a token count). Not by the prompt-ready events:
+// another extension's own call through generateRaw sends them too, with a prompt of its own that never holds the
+// memory.
 
 import { EVENTBASE_PROMPT_TAG, SUMMARIZER_PROMPT_TAG } from '../../shared/constants.js';
 import { amount_gen, max_context, oai_settings } from '../../sillytavern/connection-settings.js';
@@ -16,10 +18,6 @@ const BLOCKS = [
     { tag: EVENTBASE_PROMPT_TAG, name: 'the memory block' },
     { tag: SUMMARIZER_PROMPT_TAG, name: 'the Summarizer Injection block' },
 ];
-
-// SillyTavern hands over one generation's prompt twice, once built and once before it goes out, so a generation warns
-// once.
-let hasWarnedThisGeneration = false;
 
 /**
  * The token counts the warning needs. A Chat Completion prompt's count is the prompt manager's, the one SillyTavern
@@ -49,11 +47,10 @@ function countsOf(prompt, leftOutText) {
  * leave the blocks empty (clearInterceptorPrompts), so they never warn.
  */
 async function warnOfBlocksLeftOut(prompt, isDryRun) {
-    if (isDryRun || hasWarnedThisGeneration) return;
+    if (isDryRun) return;
     const blocks = BLOCKS.map(block => ({ name: block.name, text: String(extension_prompts[block.tag]?.value ?? '') }));
     const leftOut = blocksLeftOut(blocks, promptTextOf(prompt));
     if (!leftOut.length) return;
-    hasWarnedThisGeneration = true;
     const leftOutText = blocks.filter(block => leftOut.includes(block.name)).map(block => block.text.trim()).join('\n');
     const counts = countsOf(prompt, leftOutText);
     const [promptTokens, leftOutTokens] = await Promise.all([counts.promptTokens, counts.leftOutTokens]);
@@ -68,11 +65,10 @@ function checkPrompt(prompt, isDryRun) {
     warnOfBlocksLeftOut(prompt, isDryRun).catch(error => log.warn('VectFox: checking whether the prompt holds the memory failed:', error));
 }
 
-/** Listen for the prompts SillyTavern builds: Chat Completion's list of messages and Text Completion's string. */
+/**
+ * Listen for the data each generation sends: its prompt is Chat Completion's list of messages or a Text Completion
+ * string, under `prompt`, or under `input` for NovelAI.
+ */
 export function setMemoryCutWarning() {
-    eventSource.on(event_types.GENERATION_STARTED, (type, options, isDryRun) => {
-        if (!isDryRun) hasWarnedThisGeneration = false;
-    });
-    eventSource.on(event_types.CHAT_COMPLETION_PROMPT_READY, data => checkPrompt(data?.chat, data?.dryRun));
-    eventSource.on(event_types.GENERATE_AFTER_COMBINE_PROMPTS, data => checkPrompt(data?.prompt, data?.dryRun));
+    eventSource.on(event_types.GENERATE_AFTER_DATA, (data, isDryRun) => checkPrompt(data?.prompt ?? data?.input, isDryRun));
 }

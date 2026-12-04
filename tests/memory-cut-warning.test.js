@@ -3,8 +3,8 @@
  * its core): a block counts as sent when its start, middle or end is in the prompt; an empty block never warns; the
  * warning gives the Context Size to set, the prompt SillyTavern counted plus the blocks left out plus Response length,
  * with 10,000 tokens of headroom rounded up to 10,000, or says the context had room; a Chat Completion prompt is
- * counted by the prompt manager's count and a Text Completion prompt by its text; a generation warns once although
- * SillyTavern hands its prompt over twice, and a dry run never warns.
+ * counted by the prompt manager's count and a Text Completion prompt by its text; only the data a generation sends is
+ * checked, never the prompt-ready events another extension's generateRaw call sends too, and a dry run never warns.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,7 +20,7 @@ const host = vi.hoisted(() => ({
 vi.mock('../src/sillytavern/events.js', () => ({
     eventSource: { on: vi.fn((event, listener) => { (host.listeners[event] ??= []).push(listener); }) },
     event_types: {
-        GENERATION_STARTED: 'generation_started',
+        GENERATE_AFTER_DATA: 'generate_after_data',
         CHAT_COMPLETION_PROMPT_READY: 'chat_completion_prompt_ready',
         GENERATE_AFTER_COMBINE_PROMPTS: 'generate_after_combine_prompts',
     },
@@ -50,9 +50,8 @@ const RECAP = `<VectFoxSummarizer>\n${'The class voted on the festival stall aft
 
 const emit = (event, ...args) => host.listeners[event]?.forEach(listener => listener(...args));
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
-const startGeneration = (isDryRun = false) => emit('generation_started', 'normal', {}, isDryRun);
-const chatReady = async (chat, dryRun = false) => { emit('chat_completion_prompt_ready', { chat, dryRun }); await settle(); };
-const textReady = async (prompt, dryRun = false) => { emit('generate_after_combine_prompts', { prompt, dryRun }); await settle(); };
+const send = async (data, isDryRun = false) => { emit('generate_after_data', data, isDryRun); await settle(); };
+const sendChat = (chat, isDryRun = false) => send({ prompt: chat }, isDryRun);
 const setBlocks = ({ memory = MEMORY, recap = RECAP } = {}) => {
     host.prompts['3_vectfox_eventbase'] = { value: memory, position: 1, depth: 2, role: 0, scan: false };
     host.prompts['3_vectfox_summarizer'] = { value: recap, position: 1, depth: 2, role: 0, scan: false };
@@ -67,7 +66,6 @@ beforeEach(() => {
     host.prompts = {};
     host.promptManager = { tokenUsage: 77139 };
     setBlocks();
-    startGeneration();
 });
 
 describe('blocksLeftOut', () => {
@@ -132,15 +130,13 @@ describe('describeBlocksLeftOut', () => {
 
 describe('the warning on a generation', () => {
     it('stays quiet when the prompt holds both blocks', async () => {
-        await chatReady([{ role: 'system', content: `${MEMORY}\n${RECAP}` }, { role: 'user', content: 'hi' }]);
+        await sendChat([{ role: 'system', content: `${MEMORY}\n${RECAP}` }, { role: 'user', content: 'hi' }]);
         expect(toastr.warning).not.toHaveBeenCalled();
     });
 
-    it('warns once in yellow, by the prompt manager\'s count, though SillyTavern hands the prompt over twice', async () => {
-        const chat = [{ role: 'assistant', content: 'last reply' }, { role: 'user', content: 'hi' }];
+    it('warns in yellow, by the prompt manager\'s count', async () => {
         host.promptManager = { tokenUsage: 150000 - 65535 };
-        await chatReady(chat);
-        await chatReady(chat);
+        await sendChat([{ role: 'assistant', content: 'last reply' }, { role: 'user', content: 'hi' }]);
         expect(toastr.warning).toHaveBeenCalledTimes(1);
         expect(toastr.warning.mock.calls[0][1]).toBe('VectFox: memory left out');
         // The prompt filled the room, so what is needed is the blocks' characters above 150,000, plus 10,000.
@@ -150,33 +146,43 @@ describe('the warning on a generation', () => {
         expect(log.warn.mock.calls[0][0]).toContain('left the memory block and the Summarizer Injection block out of this prompt');
     });
 
-    it('warns again on the next generation', async () => {
-        await chatReady([{ role: 'user', content: 'hi' }]);
-        startGeneration();
-        await chatReady([{ role: 'user', content: 'hi again' }]);
+    it('warns on each generation that leaves the blocks out', async () => {
+        await sendChat([{ role: 'user', content: 'hi' }]);
+        await sendChat([{ role: 'user', content: 'hi again' }]);
         expect(toastr.warning).toHaveBeenCalledTimes(2);
     });
 
-    it('never warns on a dry run, and a dry run does not start a new generation', async () => {
-        await chatReady([{ role: 'user', content: 'hi' }], true);
+    it('never warns on a dry run', async () => {
+        await sendChat([{ role: 'user', content: 'hi' }], true);
         expect(toastr.warning).not.toHaveBeenCalled();
-        await chatReady([{ role: 'user', content: 'hi' }]);
-        startGeneration(true);
-        await chatReady([{ role: 'user', content: 'hi' }]);
-        expect(toastr.warning).toHaveBeenCalledTimes(1);
+    });
+
+    it('never reads the prompt-ready events, which another extension\'s generateRaw call sends with its own prompt', async () => {
+        expect(Object.keys(host.listeners)).toEqual(['generate_after_data']);
+        emit('chat_completion_prompt_ready', { chat: [{ role: 'user', content: 'pick a reply option' }], dryRun: false });
+        emit('generate_after_combine_prompts', { prompt: 'pick a reply option', dryRun: false });
+        await settle();
+        expect(toastr.warning).not.toHaveBeenCalled();
     });
 
     it('stays quiet when VectFox set no block, as on a quiet prompt', async () => {
         setBlocks({ memory: '', recap: '' });
-        await chatReady([{ role: 'user', content: 'hi' }]);
+        await sendChat([{ role: 'user', content: 'hi' }]);
         expect(toastr.warning).not.toHaveBeenCalled();
     });
 
     it('counts a Text Completion prompt by its text, with its own Context Size and Response length', async () => {
         setBlocks({ recap: '' });
-        await textReady('x'.repeat(7680));
+        await send({ prompt: 'x'.repeat(7680) });
         // 7,680 + the memory block's characters + 512, plus 10,000, rounded up.
         const toSet = Math.ceil((7680 + MEMORY.trim().length + 512 + 10000) / 10000) * 10000;
         expect(toastText()).toBe(`Context Size 8,192 tokens is not enough for VectFox's memory. Set Context Size to ${toSet.toLocaleString('en')} tokens, then regenerate.`);
+    });
+
+    it('reads NovelAI\'s prompt, which it sends as input', async () => {
+        await send({ input: `story\n${MEMORY}\n${RECAP}\nchat` });
+        expect(toastr.warning).not.toHaveBeenCalled();
+        await send({ input: 'story\nchat' });
+        expect(toastr.warning).toHaveBeenCalledTimes(1);
     });
 });
