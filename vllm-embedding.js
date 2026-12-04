@@ -4,18 +4,21 @@
 // given one text. VectFox sends no key, so its requests go this way. A key in the request, which VectFox sent only
 // from 13 to 25 May 2026, is sent in place of the saved one.
 //
-// A refusal passes on its status and a fixed hint, never the server's reply, which can quote the key it refused.
+// A refusal passes on its status and a fixed hint, never the server's reply, which can quote the key it refused. With
+// the request's key, a redirect is followed only on the server's own host and never from https to http
+// (fetchOnSameHost).
 
 import { OPENAI_STYLE_BATCH_LIMIT } from './openai-style-embedding.js';
 import { errorFreeOfServerReply, errorWithoutServerReply, serverFailureText } from './server-failure-text.js';
-import { assertSendableHeaders } from './request-safety.js';
+import { assertSendableHeaders, fetchOnSameHost } from './request-safety.js';
 
 /** One batch with the key the request gives, on the route getVllmBatchVector uses, in the order of the texts. */
 async function embedWithRequestKey(input, { apiUrl, model, apiKey }, host) {
     const url = new URL(host.urlJoin(host.trimV1(apiUrl), '/v1/embeddings'));
     const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` };
     assertSendableHeaders(headers, 'vLLM');
-    const response = await host.fetch(url, { method: 'POST', headers, body: JSON.stringify({ input, model }) });
+    // The key header would follow a redirect to another host, so only a redirect on this host is followed.
+    const response = await fetchOnSameHost(host.fetch, url, { method: 'POST', headers, body: JSON.stringify({ input, model }) });
     if (!response.ok) {
         const failure = serverFailureText({ status: response.status, statusText: response.statusText, reply: await response.text() });
         throw errorFreeOfServerReply(`VLLM: Failed to get vector for text: ${failure}`);

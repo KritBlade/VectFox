@@ -1,6 +1,6 @@
 // Tests embedding on llama.cpp, KoboldCPP and Custom: the key a request sends is the one its ID names, or none, and
-// never SillyTavern's active key; the URL, model and batches each server gets; and the errors before and after a
-// request. SillyTavern is stubbed as its 1.19.0 code behaves: a key lookup with no ID reads the active key, one with
+// never SillyTavern's active key; the URL, model and batches each server gets; a redirect to another host refused, so
+// the key reaches no other host; and the errors before and after a request. SillyTavern is stubbed as its 1.19.0 code behaves: a key lookup with no ID reads the active key, one with
 // an ID reads that key or nothing, and llama.cpp's and KoboldCPP's headers come from that lookup.
 //
 //   node --test tests/
@@ -156,6 +156,18 @@ test('a refusal throws with the status and a fixed hint, never the server\'s rep
     const { host } = stubSillyTavern({ reply: refusal });
     await assert.rejects(embed('custom', ['a harbor at dusk'], {}, host), { message: 'Custom embedding: 401 Unauthorized (the server refused the API key)' });
 });
+
+for (const source of SOURCES) {
+    test(`${source}: a redirect to another host is refused, and the profile's key reaches no other host`, async () => {
+        const away = () => ({
+            ok: false, status: 307, statusText: 'Temporary Redirect', headers: new Headers({ location: 'https://elsewhere.example/v1/embeddings' }), text: async () => '',
+        });
+        const { host, requests } = stubSillyTavern({ reply: away });
+        await assert.rejects(embed(source, ['a harbor at dusk'], { secretId: PROFILE_KEY_ID }, host), /redirect to https:\/\/elsewhere\.example, another host/);
+        assert.equal(requests.length, 1);
+        assert.equal(new URL(requests[0].url).hostname, new URL(URL_OF[source]).hostname);
+    });
+}
 
 test('a key holding a line break is refused before any request, by the header\'s name only', async () => {
     const { host, requests } = stubSillyTavern();

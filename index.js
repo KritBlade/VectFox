@@ -57,7 +57,7 @@ import { getOpenAiStyleEmbeddings, isOpenAiStyleEmbeddingSource } from './openai
 import { getVllmEmbeddings } from './vllm-embedding.js';
 import { loadSillyTavernRequestHost, loadVllmRequestHost } from './sillytavern-request-host.js';
 import { errorFreeOfServerReply, errorWithoutServerReply, redactKeyMaterial, serverFailureText } from './server-failure-text.js';
-import { assertSendableHeaders } from './request-safety.js';
+import { assertSendableHeaders, fetchOnSameHost } from './request-safety.js';
 import { moveTopLevelTransformersIndexes, vectraIndexFolder, vectraModelFolder } from './vectra-folders.js';
 
 const pluginName = 'similharity';
@@ -1818,7 +1818,8 @@ async function getEmbeddingFromSillyTavernSource(source, text, model, directorie
             const ollamaUrl = new URL('/api/embeddings', apiUrl.replace(/\/$/, ''));
             const ollamaHeaders = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` };
             assertSendableHeaders(ollamaHeaders, 'Ollama');
-            const ollamaResp = await fetch(ollamaUrl, {
+            // The key header would follow a redirect to another host, so only a redirect on this host is followed.
+            const ollamaResp = await fetchOnSameHost(fetch, ollamaUrl, {
                 method: 'POST',
                 headers: ollamaHeaders,
                 body: JSON.stringify({ model, prompt: text, keep_alive: keep ? -1 : undefined }),

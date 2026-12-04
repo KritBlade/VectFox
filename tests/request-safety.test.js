@@ -1,6 +1,6 @@
 // Tests the guards on a request that carries a key: a header value holding a control character is refused before
 // Node can quote it, by the header's name only; and a redirect is followed only on the host the request was sent to,
-// so Qdrant's api-key header never reaches another host.
+// so Qdrant's api-key header never reaches another host, and never from https to http.
 //
 //   node --test tests/
 
@@ -71,6 +71,16 @@ test('a redirect to another host is refused before anything is sent there, namin
     await assert.rejects(fetchOnSameHost(fetchImpl, 'http://10.0.1.249:6333/collections', { method: 'GET', headers: { 'api-key': MADE_UP_KEY } }), (error) => {
         assert.match(error.message, /redirect to https:\/\/elsewhere\.example:8443, another host/);
         assert.equal(error.message.includes('steal'), false);
+        return true;
+    });
+    assert.equal(calls.length, 1);
+});
+
+test('a redirect from https to http on the same host is refused before anything is sent there', async () => {
+    const { calls, fetchImpl } = scriptedFetch([{ status: 301, headers: { location: 'http://embed.lan/v1/embeddings' } }]);
+    await assert.rejects(fetchOnSameHost(fetchImpl, new URL('https://embed.lan/v1/embeddings'), { method: 'POST', headers: { Authorization: `Bearer ${MADE_UP_KEY}` } }), (error) => {
+        assert.match(error.message, /redirect from https to http, which would send the key unencrypted/);
+        assert.equal(error.message.includes(MADE_UP_KEY), false);
         return true;
     });
     assert.equal(calls.length, 1);

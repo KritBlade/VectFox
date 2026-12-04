@@ -1,7 +1,7 @@
 // Tests embedding on vLLM: the texts go at most 32 to a request, and the embeddings come back in the order of the
 // texts. With no key in the request each batch goes through SillyTavern's own getVllmBatchVector, which sends the saved
-// vLLM key, and a key the request gives is sent in its place. A refusal says what one text's refusal says. SillyTavern
-// is stubbed as its 1.19.0 code behaves.
+// vLLM key, and a key the request gives is sent in its place, following a redirect only on the server's own host. A
+// refusal says what one text's refusal says. SillyTavern is stubbed as its 1.19.0 code behaves.
 //
 //   node --test tests/
 
@@ -93,6 +93,15 @@ test('a key in the request is sent in its batches on /v1/embeddings, and the sav
         assert.equal(request.body.model, MODEL);
     }
     assert.deepEqual(embeddings, texts.map(embeddingOf));
+});
+
+test('a redirect to another host is refused, and the request\'s key reaches no other host', async () => {
+    const away = () => ({
+        ok: false, status: 302, statusText: 'Found', headers: new Headers({ location: 'https://elsewhere.example/v1/embeddings' }), text: async () => '',
+    });
+    const { host, requests } = stubSillyTavern({ reply: away });
+    await assert.rejects(embed(['lantern'], { apiKey: REQUEST_KEY }, host), /redirect to https:\/\/elsewhere\.example, another host/);
+    assert.deepEqual(requests.map(request => request.url), ['https://embed.example.test/v1/embeddings']);
 });
 
 test('a refusal through the saved key says what one text\'s refusal says, never the server\'s reply', async () => {

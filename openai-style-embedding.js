@@ -10,10 +10,11 @@
 // A request with no ID sends no key. SillyTavern's lookups read the active key when given no ID, which would send it
 // to this request's server, so an ID no secret has goes in its place.
 //
-// A refusal passes on its status and a fixed hint, never the server's reply, which can quote the key it refused.
+// A refusal passes on its status and a fixed hint, never the server's reply, which can quote the key it refused. A
+// redirect is followed only on the server's own host and never from https to http (fetchOnSameHost).
 
 import { errorFreeOfServerReply, serverFailureText } from './server-failure-text.js';
-import { assertSendableHeaders } from './request-safety.js';
+import { assertSendableHeaders, fetchOnSameHost } from './request-safety.js';
 
 const NO_KEY_SECRET_ID = 'similharity-no-key';
 
@@ -109,7 +110,8 @@ export async function getOpenAiStyleEmbeddings(source, texts, { apiUrl, model, s
     const embeddings = [];
     for (let start = 0; start < texts.length; start += OPENAI_STYLE_BATCH_LIMIT) {
         const input = texts.slice(start, start + OPENAI_STYLE_BATCH_LIMIT);
-        const response = await host.fetch(endpoint, {
+        // The key header would follow a redirect to another host, so only a redirect on this host is followed.
+        const response = await fetchOnSameHost(host.fetch, endpoint, {
             method: 'POST',
             headers,
             body: JSON.stringify(model ? { input, model } : { input }),
