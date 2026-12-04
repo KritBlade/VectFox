@@ -6,7 +6,10 @@
  *
  * Pipeline:
  *  1. Dual vector query — user's last message + full context (Promise.all), each without the
- *     events below the similarity threshold (eventbase-search.js); merge by max score
+ *     events below the similarity threshold (eventbase-search.js); merge by max score. Each
+ *     embedding and each collection's search is a step of the search's timed run
+ *     (src/shared/timed-run.js), whose signal cancels its requests: a failure in the chat's
+ *     own collection ends the run, as the turn needs both texts' events or none
  *  2. Filter by minimum importance
  *  3. Re-rank using weighted formula: cosine + importance + persist + recency
  *  4. Suppress near-duplicate events (same type + high character overlap)
@@ -15,12 +18,13 @@
  */
 
 import { getQueryVector, getBackendForCollection, getBackend } from '../vector-backend/index.js';
-import { searchPieces } from '../embedding/index.js';
+import { embeddingProviderLabel, searchPieces } from '../embedding/index.js';
 import { parseRegistryKey } from '../../shared/collection-ids.js';
 import { parseEmbedText } from './eventbase-schema.js';
-import { eventSearchSettings, eventSimilarityOf, keepRerankedEventsAtThreshold, searchEventCollection } from './eventbase-search.js';
+import { eventSearchSettings, eventSimilarityOf, keepRerankedEventsAtThreshold, searchEventCollection, vectorDatabaseOf } from './eventbase-search.js';
 import { checkPluginAvailable } from '../../shared/similharity-plugin.js';
 import { isInvalidModelConfigError } from '../../shared/model-config-notifier.js';
+import { ON_STEP_FAILURE, STEP_KINDS } from '../../shared/timed-run.js';
 import { log } from '../../sillytavern/log.js';
 
 // ---------------------------------------------------------------------------
@@ -135,13 +139,15 @@ function _jsFinalScore(meta, weights, chatLength, anchorText, anchorAmount) {
  * JS path in parallel for observability — its results never escape this helper.
  * Every path, including each fallback, reuses `queryVector` — the query text's
  * embedding, computed once by retrieveEvents — so nothing here re-embeds the text.
+ * Every request takes `signal`, its step's in the search's timed run, and once it
+ * fires no fallback runs.
  *
  * @returns {Promise<Array<object>>} candidate metadata array (each tagged with _hash)
  */
 async function _runOneLiveQuery({
     colId, queryText, queryVector, topK, ebSettings, settings,
     useNativeRerank, rerankParams, compareMode, comparisonLog,
-    chatLength, anchorText, anchorBoostAmount, rerankWeights,
+    chatLength, anchorText, anchorBoostAmount, rerankWeights, signal,
 }) {
     // Decide if native rerank is feasible for this specific collection. Even
     // when the global flag is on, an archive collection routed through Vectra
@@ -162,7 +168,7 @@ async function _runOneLiveQuery({
                 let jsCompletedAt = null;
                 const jsQueryPromise = compareMode
                     ? Promise.race([
-                        searchEventCollection(colId, queryText, topK, settings, { queryVector }),
+                        searchEventCollection(colId, queryText, topK, settings, { queryVector, signal }),
                         new Promise((_, reject) =>
                             setTimeout(() => reject(new Error(`JS compare timed out after ${JS_COMPARE_TIMEOUT_MS}ms`)), JS_COMPARE_TIMEOUT_MS)
                         ),
@@ -175,11 +181,11 @@ async function _runOneLiveQuery({
                 const prefetchLimit = topK * 4;
                 const threshold = ebSettings.score_threshold;
                 const similaritySearch = threshold > 0
-                    ? backend.queryCollection(colId, queryText, prefetchLimit, ebSettings, queryVector).catch(error => ({ searchError: error }))
+                    ? backend.queryCollection(colId, queryText, prefetchLimit, ebSettings, queryVector, { signal }).catch(error => ({ searchError: error }))
                     : null;
 
                 const { hashes, metadata } = await backend.hybridQueryWithRerank(
-                    colId, queryText, topK, ebSettings, rerankParams, { prefetchLimit }, queryVector
+                    colId, queryText, topK, ebSettings, rerankParams, { prefetchLimit }, queryVector, { signal }
                 );
                 const nativeMs = (performance.now() - tStart).toFixed(1);
                 let nativeResults = (hashes || []).map((h, i) => ({
@@ -228,12 +234,13 @@ async function _runOneLiveQuery({
             }
             // backendType !== qdrant or no method → fall through to the plain path
         } catch (err) {
+            if (signal?.aborted) throw err;
             log.warn(`[EventBase] Native rerank failed for ${colId}, so the plain search runs:`, err.message);
         }
     }
 
     // Plain path: the EventBase search (vector-only or hybrid, depending on settings).
-    const { hashes, metadata } = await searchEventCollection(colId, queryText, topK, settings, { queryVector });
+    const { hashes, metadata } = await searchEventCollection(colId, queryText, topK, settings, { queryVector, signal });
     if (!hashes?.length) return [];
     return metadata.map((m, i) => {
         const base = { ...m, _hash: hashes[i] };
@@ -292,33 +299,59 @@ export function dedupeEventsByIdentity(events) {
     return [...map.values()];
 }
 
+/** A search that found nothing, which a failed archive search step gives. */
+const NO_HITS = Object.freeze({ hashes: [], metadata: [] });
+
+/** What an archive search's embedding step gives when it failed, so its piece is searched in no archive. */
+const ARCHIVE_EMBEDDING_FAILED = Symbol('archive search piece not embedded');
+
 /**
  * The events each archive event collection holds closest to the search text, searched beside the live collections.
  * Archive events are stored with the same schema as live EventBase events, so they are searched the same way. A text
- * over the embedding provider's piece size is searched in pieces, and each archive keeps an event once, at its best
- * score, as the live search does. A failed archive search is logged and counts as no events.
+ * over the embedding provider's piece size is searched in pieces, each embedded once for every archive, as the live
+ * search embeds each of its texts once, and each archive keeps an event once, at its best score. Each embedding and
+ * each archive's search is a step of the search's run. An archive's events only add to the chat's, so a step that
+ * fails is logged and the run continues: an embedding that fails costs its piece, a search its archive's piece.
  *
  * @param {Array<{registryKey: string, collectionId: string}>} archiveCollections
  * @param {string} searchText
  * @param {number} topK - Per archive and piece
  * @param {object} settings - VectFox settings
+ * @param {import('../../shared/timed-run.js').TimedRun} run - The search's run
  * @returns {Promise<object[]>} The events, each with its `_hash`, and its archive in `_sortFrame`, so the injector
  *     groups by conversation before the chronological sort (source_window_end compares only within one conversation)
  */
-export async function searchArchiveEvents(archiveCollections, searchText, topK, settings) {
+export async function searchArchiveEvents(archiveCollections, searchText, topK, settings, run) {
+    if (archiveCollections.length === 0) return [];
     const pieces = searchPieces(searchText, settings);
+    const pieceVectors = await Promise.all(pieces.map(piece => run.step({
+        kind: STEP_KINDS.embedding,
+        label: 'embedding the search text for the archives',
+        detail: embeddingProviderLabel(settings),
+        onFailure: error => {
+            log.error('[EventBase] Embedding the search text for the archives failed, so they are searched without that piece:', error);
+            return ON_STEP_FAILURE.continueRun;
+        },
+        fallback: ARCHIVE_EMBEDDING_FAILED,
+    }, signal => getBackend(settings).then(backend => getQueryVector(backend, piece, settings, { signal })))));
     const perArchive = await Promise.all(archiveCollections.map(async ({ registryKey, collectionId }) => {
-        try {
-            // Canonical routing (Doc/technical/collection_helper.md): the registry-key form
-            // searches each archive on the backend it was created with.
-            const pieceResults = await Promise.all(pieces.map(piece => searchEventCollection(registryKey, piece, topK, settings)));
-            return dedupeEventsByIdentity(pieceResults.flatMap(({ hashes, metadata }) => (hashes?.length
-                ? metadata.map((meta, i) => ({ ...meta, _hash: hashes[i], _sortFrame: collectionId }))
-                : [])));
-        } catch (err) {
-            log.error(`[EventBase] Archive event collection query failed (${collectionId}):`, err);
-            return [];
-        }
+        // Canonical routing (Doc/technical/collection_helper.md): the registry-key form
+        // searches each archive on the backend it was created with.
+        const pieceResults = await Promise.all(pieces.map((piece, index) => (pieceVectors[index] === ARCHIVE_EMBEDDING_FAILED
+            ? NO_HITS
+            : run.step({
+                kind: STEP_KINDS.databaseSearch,
+                label: 'searching an archive',
+                detail: vectorDatabaseOf(registryKey, settings),
+                onFailure: error => {
+                    log.error(`[EventBase] Archive event collection query failed (${collectionId}):`, error);
+                    return ON_STEP_FAILURE.continueRun;
+                },
+                fallback: NO_HITS,
+            }, signal => searchEventCollection(registryKey, piece, topK, settings, { queryVector: pieceVectors[index], signal })))));
+        return dedupeEventsByIdentity(pieceResults.flatMap(({ hashes, metadata }) => (hashes?.length
+            ? metadata.map((meta, i) => ({ ...meta, _hash: hashes[i], _sortFrame: collectionId }))
+            : [])));
     }));
     return perArchive.flat();
 }
@@ -525,7 +558,25 @@ function _tagFrame(events, frame) {
     return events.map(e => (e && typeof e === 'object') ? { ...e, _sortFrame: frame } : e);
 }
 
-export async function retrieveEvents({ searchText, keywordQuery, chatLength, settings, liveCollectionIds, additionalCandidates, skipLiveQuery, skipContextDedup = false }) {
+/**
+ * The events a turn's search finds: each search text searched in each live collection, merged with the archive
+ * search's, then filtered, re-ranked, de-duplicated and trimmed (see the pipeline in this file's header).
+ * @param {object} params
+ * @param {string} params.searchText - The recent messages (buildSearchQuery)
+ * @param {string|null} params.keywordQuery - The user's last message
+ * @param {number} params.chatLength
+ * @param {object} params.settings - VectFox settings
+ * @param {string[]} params.liveCollectionIds - The live collections' registry keys
+ * @param {string|null} [params.ownCollectionKey] - The chat's own collection in use among them, whose search needs
+ *   both texts; the rest are other chats' collections locked here
+ * @param {object[]} [params.additionalCandidates] - The archive search's events
+ * @param {boolean} [params.skipLiveQuery]
+ * @param {boolean} [params.skipContextDedup]
+ * @param {import('../../shared/timed-run.js').TimedRun} params.run - The search's run: each embedding and each
+ *   collection's search is a step of it
+ * @returns {Promise<{events: object[], poolEvents: object[], debug: object}>}
+ */
+export async function retrieveEvents({ searchText, keywordQuery, chatLength, settings, liveCollectionIds, ownCollectionKey = null, additionalCandidates, skipLiveQuery, skipContextDedup = false, run }) {
     const topK = (settings.eventbase_retrieval_top_k || 8) * 2; // overfetch for re-rank
     const minImportance = settings.eventbase_retrieval_min_importance || 1;
 
@@ -600,7 +651,8 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
     //    query text, and the merge below keeps each event once, at its best score, as it does for the two texts.
     //    Skipped entirely when no live collection is available.
     let rawCandidates = [];
-    // Live queries that failed, one per collection and query text, an embedding that still failed after its retry included.
+    // The searches of other chats' collections that failed, one per collection and query text: a failure in the chat's
+    // own collection, or of an embedding, ends the run instead.
     const failedSearches = [];
     const searchedTexts = [keywordQuery, searchText]
         .filter(q => q && String(q).trim())
@@ -618,41 +670,54 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
     if (skipLiveQuery || !liveCollectionIds?.length) {
         log.verbose('[EventBase] Live query skipped (no locked collection or paused)');
     } else {
-        // Embed each query text ONCE for every collection and every fallback inside
-        // _runOneLiveQuery (see getQueryVector). If a text's embedding still fails
-        // after its retry, each of its queries fails into the per-query catch below.
-        const queryVectorByText = new Map(queryTexts.map(text => [
-            text,
-            getBackend(settings).then(backend => getQueryVector(backend, text, ebSettings)),
-        ]));
+        // Each query text is embedded ONCE, for every collection and every fallback inside _runOneLiveQuery (see
+        // getQueryVector), as a step of the run. The turn's memory needs both texts (D3 of
+        // InternalProject/Vectfox/plans/reply-search-steps-and-cancel.md), so an embedding that still fails after its
+        // retry ends the run, and the steps behind it never start.
+        const embeddingDetail = embeddingProviderLabel(settings);
+        const queryVectorByText = new Map(queryTexts.map(text => [text, run.step({
+            kind: STEP_KINDS.embedding,
+            label: 'embedding the search text',
+            detail: embeddingDetail,
+            onFailure: ON_STEP_FAILURE.endRun,
+        }, signal => getBackend(settings).then(backend => getQueryVector(backend, text, ebSettings, { signal })))]));
         const promises = [];
         for (const colId of liveCollectionIds) {
+            const isOwnCollection = colId === ownCollectionKey;
             for (const queryText of queryTexts) {
-                promises.push(
-                    queryVectorByText.get(queryText)
-                        .then(queryVector => _runOneLiveQuery({
-                            colId,
-                            queryText,
-                            queryVector,
-                            topK,
-                            ebSettings,
-                            settings,
-                            useNativeRerank,
-                            rerankParams,
-                            compareMode,
-                            comparisonLog,
-                            chatLength,
-                            anchorText: (keywordQuery || '').toLowerCase(),
-                            anchorBoostAmount: _resolveAnchorBoostAmount(settings),
-                            rerankWeights,
-                        }))
-                        .then(evts => _tagFrame(evts, colId))
-                        .catch(err => {
-                            log.error(`[EventBase] Live query failed (${colId}):`, err);
-                            failedSearches.push(err);
-                            return [];
-                        })
-                );
+                promises.push(queryVectorByText.get(queryText)
+                    .then(queryVector => run.step({
+                        kind: STEP_KINDS.databaseSearch,
+                        label: isOwnCollection ? 'searching the chat\'s events' : 'searching another chat\'s events',
+                        detail: vectorDatabaseOf(colId, settings),
+                        // A failed search of the chat's own events ends the run, as the turn needs both texts. Another
+                        // chat's collection locked here only adds to them: its failure costs its events, and the
+                        // turn says its memory is incomplete.
+                        onFailure: error => {
+                            if (isOwnCollection) return ON_STEP_FAILURE.endRun;
+                            log.error(`[EventBase] Live query failed (${colId}):`, error);
+                            failedSearches.push(error);
+                            return ON_STEP_FAILURE.continueRun;
+                        },
+                        fallback: [],
+                    }, signal => _runOneLiveQuery({
+                        colId,
+                        queryText,
+                        queryVector,
+                        topK,
+                        ebSettings,
+                        settings,
+                        useNativeRerank,
+                        rerankParams,
+                        compareMode,
+                        comparisonLog,
+                        chatLength,
+                        anchorText: (keywordQuery || '').toLowerCase(),
+                        anchorBoostAmount: _resolveAnchorBoostAmount(settings),
+                        rerankWeights,
+                        signal,
+                    })))
+                    .then(evts => _tagFrame(evts, colId)));
             }
         }
 

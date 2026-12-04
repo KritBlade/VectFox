@@ -51,7 +51,7 @@ export { windowsReadForExport } from './eventbase-window-record-core.js';
 export {
     getAutoSyncWindowSize,
     getChatAutoSyncStatus,
-    runEventBaseRetrieval,
+    previewEventBaseRetrieval,
 } from './eventbase-workflow.js';
 export { formatStoryLine } from './eventbase-injection.js';
 export { setMemoryCutWarning } from './memory-cut-warning.js';

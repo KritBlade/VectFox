@@ -7,7 +7,8 @@
  *
  * Exported:
  *   runEventBaseIngestion({ messages, chatUUID, settings, abortSignal })
- *   runEventBaseRetrieval({ chat, searchText, settings })
+ *   runEventBaseRetrieval({ chat, searchText, settings, run })
+ *   previewEventBaseRetrieval({ chat, searchText, settings, testMessage, isQuiet })
  * ============================================================================
  */
 
@@ -16,7 +17,7 @@ import { getCurrentChatId, substituteParams } from '../../sillytavern/chat.js';
 import { storyMessages } from '../../shared/chat-messages.js';
 import { getChatUUID, COLLECTION_PREFIXES, buildRegistryKey } from '../../shared/collection-ids.js';
 import { collectionNameOf, isCollectionEnabled } from '../collections/index.js';
-import { getSavedHashes, UNBOUNDED_RUN } from '../vector-backend/index.js';
+import { getSavedHashes } from '../vector-backend/index.js';
 import { searchArchiveEvents } from './eventbase-retrieval.js';
 import { EVENTBASE_PROMPT_TAG } from '../../shared/constants.js';
 import { EventBaseFatalError, EventBaseExtractionError } from './eventbase-schema.js';
@@ -32,8 +33,12 @@ import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from './
 import { progressTracker } from '../../shared/progress-tracker.js';
 import { waitUnlessAborted } from '../../shared/abortable-wait.js';
 import { isInvalidModelConfigError, notifyInvalidModel, notifyMemoryNotInjected } from '../../shared/model-config-notifier.js';
+import { RunEndedError, describeRunEnd, startTimedRun } from '../../shared/timed-run.js';
 import { log } from '../../sillytavern/log.js';
 import { announceRunEnded } from './eventbase-announcements.js';
+
+/** The run a turn's EventBase search goes in, as its messages name it. */
+export const EVENTBASE_SEARCH_RUN_NAME = 'EventBase search';
 
 // The wait before each extra pass over the windows that failed in a run, one entry
 // per pass. A window therefore gets three sends in the run where it first fails.
@@ -1150,9 +1155,10 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
  * @param {string}  [params.chatUUID]  - Override chat UUID
  * @param {object}  [params.inUse]     - The chat's collection in use (collectionInUse), as the reply step resolved it
  *   for the whole reply; resolved here without it
- * @param {{isCurrent: () => boolean}} [params.boundedRun] - The reply step's bounded run (runBoundedRetrieval): once
- *   its bound has passed the reply has gone without this retrieval, so it searches no further and publishes nothing,
- *   no block and no toast of what it found. A preview has none.
+ * @param {import('../../shared/timed-run.js').TimedRun} params.run - The search's run: the reply step's, under its
+ *   time limit (runWithinTimeLimit), or a preview's (previewEventBaseRetrieval). Every embedding and database search
+ *   is a step of it. Once it has ended the reply has gone without this search, so it publishes nothing, no block and
+ *   no toast of what it found; the reply step says why, and a preview answers with why
  * @param {boolean} [params.dryRun] - A preview: it injects nothing and answers what it would inject
  * @param {string|null} [params.testMessage] - A preview's text, searched with and read for keywords in place of the
  *   chat's
@@ -1163,7 +1169,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
  *   block, null when there is none; the events it holds, in the order the search ranked them; why a search failed, ''
  *   when none did; and how many collections it searched
  */
-export async function runEventBaseRetrieval({ chat, searchText, settings, chatUUID, dryRun = false, testMessage = null, isQuiet = false, inUse = null, boundedRun = UNBOUNDED_RUN }) {
+export async function runEventBaseRetrieval({ chat, searchText, settings, chatUUID, dryRun = false, testMessage = null, isQuiet = false, inUse = null, run }) {
     const uuid = chatUUID || getChatUUID();
     const currentChatId = getCurrentChatId();
 
@@ -1220,49 +1226,69 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
 
     // --- Query archive event collections in parallel ---
     const topK = (settings.eventbase_retrieval_top_k || 8) * 2;
-    const additionalCandidates = await searchArchiveEvents(archiveCollections, effectiveSearchText, topK, settings);
+    let turnSearch;
+    try {
+        const additionalCandidates = await searchArchiveEvents(archiveCollections, effectiveSearchText, topK, settings, run);
 
-    if (additionalCandidates.length > 0) {
-        log.verbose(`[EventBase] Queried ${archiveCollections.length} archive event collection(s) → ${additionalCandidates.length} event(s)`);
+        if (additionalCandidates.length > 0) {
+            log.verbose(`[EventBase] Queried ${archiveCollections.length} archive event collection(s) → ${additionalCandidates.length} event(s)`);
+        }
+
+        // Agent Mode's planner and StoryArc's router are not steps of the run, so a run that ended during the archive
+        // search must not start them: they would cost a model call for a reply that went without it.
+        if (!run.isCurrent()) {
+            log.lifecycle('[EventBase] The search\'s run ended during the archive search: the reply went without it, so nothing more is searched');
+            return dryRun ? previewOf({ failureMessage: describeRunEnd(run) }) : undefined;
+        }
+
+        // Another chat's collection locked here: its source_window_end values belong to a different conversation and
+        // cannot be compared to the current chat length, so the context-dedup step is skipped.
+        const isCrossChat = otherChatsCollections.length > 0;
+
+        // retrieveEventsForTurn decides the turn's path: StoryArc mode, Agent Mode, or the plain search.
+        turnSearch = await retrieveEventsForTurn({
+            searchText: effectiveSearchText,
+            keywordQuery,
+            // The story's length, in the message numbers the events' windows hold, for recency and "already in context".
+            chatLength: storyMessages().length,
+            settings,
+            // Canonical routing (Doc/technical/collection_helper.md): the registry-key form
+            // ("backend:id") searches each locked collection on the backend it was
+            // created with, so a Standard and a Qdrant EventBase can be locked together.
+            liveCollectionIds: lockedLiveCollections.map(c => c.registryKey),
+            // The chat's own events need both search texts, so a failed search of them ends the run.
+            ownCollectionKey: ownCollection?.registryKey ?? null,
+            // StoryArc reads the collection in use alone, its events and their links (D18).
+            storyArcCollectionKey: ownCollection?.registryKey ?? null,
+            additionalCandidates,
+            skipLiveQuery: !queryEventbase,
+            skipContextDedup: isCrossChat,
+            run,
+        });
+    } catch (error) {
+        // An error while the run goes on is a fault of the search itself, for the reply step or the preview's caller.
+        if (run.isCurrent()) throw error;
+        // The run ended, past its time limit or by a step's failure: the reply step's runWithinTimeLimit says why. A
+        // preview answers with it, and a step that failed on its setup gets its sticky popup, as on a reply.
+        const failure = run.endReason().error;
+        if (!(error instanceof RunEndedError) && error !== failure) log.warn('[EventBase] The search failed after its run ended:', error);
+        log.lifecycle(`[EventBase] The search's run ended (${run.endReason().kind}), so nothing is injected or shown`);
+        if (!dryRun) return;
+        if (isInvalidModelConfigError(failure)) notifyInvalidModel(failure.message);
+        return previewOf({ failureMessage: describeRunEnd(run) });
     }
-
-    if (!boundedRun.isCurrent()) {
-        log.lifecycle('[EventBase] The retrieval\'s bound passed during the archive search: the reply went without it, so nothing more is searched');
-        return;
-    }
-
-    // Another chat's collection locked here: its source_window_end values belong to a different conversation and
-    // cannot be compared to the current chat length, so the context-dedup step is skipped.
-    const isCrossChat = otherChatsCollections.length > 0;
-
-    // retrieveEventsForTurn decides the turn's path: StoryArc mode, Agent Mode, or the plain search.
-    const { events, debug, storyArcShape, storyArcEntityNames } = await retrieveEventsForTurn({
-        searchText: effectiveSearchText,
-        keywordQuery,
-        // The story's length, in the message numbers the events' windows hold, for recency and "already in context".
-        chatLength: storyMessages().length,
-        settings,
-        // Canonical routing (Doc/technical/collection_helper.md): the registry-key form
-        // ("backend:id") searches each locked collection on the backend it was
-        // created with, so a Standard and a Qdrant EventBase can be locked together.
-        liveCollectionIds: lockedLiveCollections.map(c => c.registryKey),
-        // StoryArc reads the collection in use alone, its events and their links (D18).
-        storyArcCollectionKey: ownCollection?.registryKey ?? null,
-        additionalCandidates,
-        skipLiveQuery: !queryEventbase,
-        skipContextDedup: isCrossChat,
-    });
+    const { events, debug, storyArcShape, storyArcEntityNames } = turnSearch;
 
     log.trace('[EventBase] Retrieval debug:', debug);
     // A search that failed on its setup, such as a deleted embedding profile, fails every turn until the user fixes it,
-    // so it is said even past the bound.
+    // so it is said even past the run's end.
     if (debug?.setupFailureMessage) notifyInvalidModel(debug.setupFailureMessage);
 
-    // Nothing below awaits, so this one check keeps a retrieval that settled past its bound from publishing: no block,
-    // and no toast of what it found, for a reply that went without it.
-    if (!boundedRun.isCurrent()) {
-        log.lifecycle(`[EventBase] The retrieval settled past its bound with ${events?.length ?? 0} event(s): the reply went without them, so nothing is injected or shown`);
-        return;
+    // Nothing below awaits, so this one check keeps a search that settled after its run ended from publishing: no
+    // block, and no toast of what it found, for a reply that went without it.
+    if (!run.isCurrent()) {
+        log.lifecycle(`[EventBase] The search settled after its run ended with ${events?.length ?? 0} event(s): the reply went without them, so nothing is injected or shown`);
+        return dryRun ? previewOf({ failureMessage: describeRunEnd(run) }) : undefined;
     }
     const hasFailedSearch = Boolean(debug?.setupFailureMessage) || debug?.failedSearchCount > 0;
     const failureMessage = hasFailedSearch ? (debug?.setupFailureMessage || debug?.searchFailureMessage || 'a memory search failed') : '';
@@ -1335,6 +1361,23 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
         log.domain('injection', 'trace', '[EventBase] Injection preview:', injectionText.slice(0, 300));
     }
 
+}
+
+/**
+ * A preview of the EventBase search a reply runs (runEventBaseRetrieval with dryRun), in a run of its own with no time
+ * limit, which ends with it, so a step it left running is cancelled. The Query Tester and the searches outside a
+ * reply (searchEventBaseAsReply) run it.
+ * @param {object} params - runEventBaseRetrieval's, without dryRun and run
+ * @returns {Promise<{injectionText: string|null, eventCount: number, events: object[], failureMessage: string,
+ *   lockedCollectionsCount: number, archiveCollectionsCount: number, storyArc?: object|null}>}
+ */
+export async function previewEventBaseRetrieval(params) {
+    const run = startTimedRun({ name: EVENTBASE_SEARCH_RUN_NAME, timeLimitMs: null });
+    try {
+        return await runEventBaseRetrieval({ ...params, dryRun: true, run });
+    } finally {
+        run.end();
+    }
 }
 
 // ---------------------------------------------------------------------------

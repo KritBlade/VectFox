@@ -146,7 +146,8 @@ export const storedValue = value => (value === undefined || value === null || va
 export const storedUrl = value => redactKeyMaterial(storedValue(value)).replace(/([?&][^=&#]+=)[^&#]*/g, '$1[removed]');
 
 /**
- * What the Query Tester's EventBase retrieval shows: the text it would inject with a count, or why it has none.
+ * What the Query Tester's EventBase retrieval shows: the text it would inject with a count, or why it has none, a
+ * search that failed included.
  *
  * @param {object|null} result - The retrieval's dry run
  * @param {{eventBaseThreshold: number}} settings
@@ -154,6 +155,7 @@ export const storedUrl = value => redactKeyMaterial(storedValue(value)).replace(
  */
 export function queryOutcome(result, { eventBaseThreshold }) {
     if (result?.injectionText) return { count: `${result.eventCount ?? '?'} events`, text: result.injectionText, reason: '' };
+    if (result?.failureMessage) return { count: '', text: '', reason: `A search failed, so nothing was found: ${result.failureMessage}` };
     const searched = (result?.lockedCollectionsCount ?? 0) + (result?.archiveCollectionsCount ?? 0);
     if (searched === 0) return { count: '', text: '', reason: 'No EventBase collection is locked to this chat.' };
     const lower = eventBaseThreshold > 0 ? ', or lower the Similarity threshold on the ChatHistory page' : '';

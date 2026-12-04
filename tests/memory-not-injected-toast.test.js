@@ -1,9 +1,9 @@
 /**
- * When a memory search fails, a query embedding included after its retry, the player
- * is told with a yellow toast, so they can regenerate: no memory, or incomplete memory
- * when the other searches still found some. A search that failed on its setup, such as
- * a deleted embedding profile, fails the same way on every turn, so it gets the sticky
- * configuration toast instead.
+ * When a memory search the turn goes on without fails, such as another chat's collection locked here, or an Agent Mode
+ * or StoryArc search, the player is told with a yellow toast, so they can regenerate: no memory, or incomplete memory
+ * when the other searches still found some. A search that failed on its setup, such as a deleted embedding profile,
+ * fails the same way on every turn, so it gets the sticky configuration toast instead. A failed search of the chat's
+ * own events ends the search's run instead, which the reply step reports (tests/timed-run.test.js).
  *
  * Drives the real runEventBaseRetrieval with retrieveEventsForTurn stubbed, and the
  * real notifier against a stubbed toastr.
@@ -66,9 +66,15 @@ vi.mock('../../../../textgen-settings.js', () => ({}));
 vi.mock('../../../../utils.js', () => ({}));
 
 const { runEventBaseRetrieval } = await import('../src/features/eventbase/eventbase-workflow.js');
+const { startTimedRun } = await import('../src/shared/timed-run.js');
 
 const EMBEDDING_ERROR = "Query embedding via 'openrouter' failed: 500 - {\"error\":\"API request failed\"}";
-const runTurn = () => runEventBaseRetrieval({ chat: [{ is_user: true, mes: 'who won the duel' }], searchText: 'who won the duel', settings: {} });
+const runTurn = () => runEventBaseRetrieval({
+    chat: [{ is_user: true, mes: 'who won the duel' }],
+    searchText: 'who won the duel',
+    settings: {},
+    run: startTimedRun({ name: 'EventBase search', timeLimitMs: null }),
+});
 
 beforeEach(() => {
     globalThis.toastr = { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn() };

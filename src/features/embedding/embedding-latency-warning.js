@@ -24,11 +24,11 @@
  * retrieval is a coin flip with no feedback. Hence: log it, and name the provider + model.
  *
  * LOG ONLY — no toast. A slow-but-SUCCESSFUL embed costs the user nothing: the
- * results arrive. The case that actually costs them memory is the retrieval
- * timing out, and src/features/vector-backend/bounded-retrieval.js already raises a red error toast for
- * exactly that, naming this same provider via describeEmbeddingTimeoutCause().
- * An orange toast on the success path as well would only teach users to dismiss
- * popups (GitHub issue #12).
+ * results arrive. The case that actually costs them memory is the search running
+ * past its time limit, and its timed run (src/shared/timed-run.js) already raises
+ * a red error toast for exactly that, naming the embedding step still running and
+ * this same provider (embeddingProviderLabel). An orange toast on the success path
+ * as well would only teach users to dismiss popups (GitHub issue #12).
  * ============================================================================
  */
 
@@ -55,9 +55,10 @@ export function slowEmbeddingWarnMs(settings) {
 
 /**
  * Name the configured embedding provider the way the user configured it, e.g.
- * `openrouter (qwen/qwen3-embedding-8b)`, for this file's log lines and
- * Diagnostics' Backend Responsiveness check. The provider alone when the
- * provider has no model field (transformers) or the lookup throws.
+ * `openrouter (qwen/qwen3-embedding-8b)`, for this file's log lines, Diagnostics'
+ * Backend Responsiveness check, and the embedding steps of a search's timed run.
+ * The provider alone when the provider has no model field (transformers) or the
+ * lookup throws.
  *
  * @param {object} settings - VectFox settings
  * @returns {string}
@@ -69,24 +70,6 @@ export function embeddingProviderLabel(settings) {
         model = getModelFromSettings(settings) || '';
     } catch (_) { /* provider without a model field — name it by provider alone */ }
     return model ? `${provider} (${model})` : provider;
-}
-
-/**
- * The "why did this time out?" sentence, for a retrieval that never came back.
- *
- * A timeout has no timings to report — the request is still in flight when we
- * give up — so warnIfEmbeddingSlow() below can never fire for it, and the user
- * is left with a bare "retrieval timed out" that names nothing they can act on.
- * This supplies the attribution from configuration instead of measurement, on
- * the same evidence as the module header: the vector DB answers in ~20ms, so
- * everything else in the budget is the embedding call.
- *
- * @param {object} settings - VectFox settings
- * @returns {string} sentence naming the likely culprit and the fix
- */
-export function describeEmbeddingTimeoutCause(settings) {
-    return `Almost always the embedding provider — ${embeddingProviderLabel(settings)} — `
-        + `not the vector database, which answers in ~20ms. Try a faster embedding model.`;
 }
 
 /**

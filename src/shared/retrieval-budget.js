@@ -16,11 +16,11 @@
  *
  * It lives in its own module for two reasons:
  *
- * 1. TWO CONSUMERS THAT CANNOT IMPORT EACH OTHER. src/features/vector-backend/bounded-retrieval.js
- *    enforces the budget; src/features/embedding/embedding-latency-warning.js warns while
- *    APPROACHING it (its threshold is two thirds of the budget) — and
- *    bounded-retrieval already imports the warning module for its "why did this
- *    time out?" sentence. Putting the resolver in either one makes a cycle.
+ * 1. CONSUMERS IN SEVERAL FEATURES. The reply step (src/features/eventbase/eventbase-reply.js)
+ *    gives each read's timed run (src/shared/timed-run.js) the budget as its time limit;
+ *    src/features/embedding/embedding-latency-warning.js warns while APPROACHING it (its
+ *    threshold is two thirds of the budget); the settings pages clamp to the same bounds.
+ *    Putting the resolver in any one of them makes the others import that feature.
  *
  * 2. THE BUDGET IS NOT ONE NUMBER ANYMORE. Agent Mode runs a planner LLM call
  *    and a query fanout INSIDE the retrieval it is bounded by, each with its own

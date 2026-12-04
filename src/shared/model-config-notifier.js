@@ -202,9 +202,9 @@ export function notifyRetrievalFailure(contextLabel, sourceName, detail) {
     try {
         toastr.error(
             `Couldn't search "${sourceName}" this turn, so none of its content was injected. `
-            // 320, not 200: a timeout now carries an explanation of the likely
-            // cause (see src/features/vector-backend/bounded-retrieval.js) and 200 clipped it mid-sentence.
-            + `The message still sent. Details: ${message.slice(0, 320)}`,
+            // 480: a run's end names each request still running and what to change for
+            // each kind (describeRunEnd in src/shared/timed-run.js), and 320 clipped two kinds.
+            + `The message still sent. Details: ${message.slice(0, 480)}`,
             `VectFox — ${contextLabel} retrieval failed`,
             { timeOut: 12000, extendedTimeOut: 4000 },
         );

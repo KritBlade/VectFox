@@ -7,7 +7,9 @@
  * the vector to every route and fallback it tries, so no request re-embeds the
  * same text server-side. Both backends call this from embedQuery(); each passes
  * its own provider params (apiUrl for URL-based sources, and a profile's key ID),
- * which the two backends build differently.
+ * which the two backends build differently. A query's request takes the signal of
+ * its step in a timed run (src/shared/timed-run.js), so the browser cancels it when
+ * the run ends.
  *
  * A text over the provider's piece size is still embedded, with a console warning naming its size: every search that
  * embeds a person's or a chat's text cuts it with searchPieces first, so the warning names one that did not.
@@ -29,15 +31,17 @@ import { searchPieceTokensOf } from './search-pieces.js';
  * @param {object} texts - The body's text field: {text} or {texts}
  * @param {object} settings - VectFox settings (embedding provider and model)
  * @param {object} providerParams - Provider-specific body params from the calling backend
+ * @param {AbortSignal|null} signal - Cancels the request: its timed run's step signal (src/shared/timed-run.js)
  * @returns {Promise<object>} The answer, parsed
  * @throws {Error} When the request fails; a wrong setup with `code: 'invalid_model_config'`
  */
-async function postEmbeddingRequest(route, texts, settings, providerParams) {
+async function postEmbeddingRequest(route, texts, settings, providerParams, signal) {
     const source = settings.embedding_provider || 'transformers';
     const response = await fetch(`/api/plugins/similharity/${route}`, {
         method: 'POST',
         headers: getRequestHeaders(),
         body: JSON.stringify({ ...texts, source, model: getModelFromSettings(settings), ...providerParams }),
+        signal,
     });
     if (!response.ok) {
         const errorBody = await readErrorBody(response, '(no body)');
@@ -51,9 +55,10 @@ async function postEmbeddingRequest(route, texts, settings, providerParams) {
  * @param {string} searchText - Query text to embed
  * @param {object} settings - VectFox settings (embedding provider and model)
  * @param {object} providerParams - Provider-specific body params from the calling backend
+ * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
  * @returns {Promise<number[]>} The query vector
  */
-export async function fetchQueryEmbedding(searchText, settings, providerParams) {
+export async function fetchQueryEmbedding(searchText, settings, providerParams, { signal = null } = {}) {
     const source = settings.embedding_provider || 'transformers';
     const pieceTokens = searchPieceTokensOf(settings);
     const textTokens = searchTokens(String(searchText ?? ''));
@@ -61,7 +66,7 @@ export async function fetchQueryEmbedding(searchText, settings, providerParams) 
         log.warn(`VectFox: a search text of about ${Math.round(textTokens)} tokens reached '${source}' whole, over its piece size of ${pieceTokens}; the search that sent it does not cut it with searchPieces`);
     }
     const tStart = performance.now();
-    const data = await postEmbeddingRequest('get-embedding', { text: searchText }, settings, providerParams);
+    const data = await postEmbeddingRequest('get-embedding', { text: searchText }, settings, providerParams, signal);
     if (!Array.isArray(data.embedding) || data.embedding.length === 0) {
         throw new Error(`Query embedding via '${source}' failed: plugin returned no embedding vector`);
     }
@@ -82,7 +87,7 @@ export async function fetchQueryEmbedding(searchText, settings, providerParams) 
 export async function fetchQueryEmbeddings(searchTexts, settings, providerParams) {
     const source = settings.embedding_provider || 'transformers';
     const tStart = performance.now();
-    const data = await postEmbeddingRequest('batch-embeddings', { texts: searchTexts }, settings, providerParams);
+    const data = await postEmbeddingRequest('batch-embeddings', { texts: searchTexts }, settings, providerParams, null);
     const embeddings = Array.isArray(data.embeddings) ? data.embeddings : [];
     if (embeddings.length !== searchTexts.length || embeddings.some(vector => !Array.isArray(vector) || vector.length === 0)) {
         throw new Error(`Query embedding via '${source}' failed: the plugin returned ${embeddings.length} vectors for ${searchTexts.length} texts`);

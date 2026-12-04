@@ -19,13 +19,13 @@ export async function runQueryTest(testMessage) {
     const [
         { extension_settings },
         { chatMessages },
-        { runEventBaseRetrieval },
+        { previewEventBaseRetrieval },
     ] = await Promise.all([
         import('../../sillytavern/settings.js'),
         import('../../shared/chat-messages.js'),
         import('../eventbase/index.js'),
     ]);
     const settings = extension_settings.vectfox;
-    const eventBase = await runEventBaseRetrieval({ chat: chatMessages(), searchText: testMessage, settings, dryRun: true, testMessage });
+    const eventBase = await previewEventBaseRetrieval({ chat: chatMessages(), searchText: testMessage, settings, testMessage });
     return { eventBase, eventBaseThreshold: Number(settings.eventbase_score_threshold) || 0 };
 }

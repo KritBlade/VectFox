@@ -42,9 +42,20 @@ export function eventSimilarityOf(hit) {
     return typeof hit.score === 'number' ? hit.score : 0;
 }
 
-/** Whether VectFox drops this collection's hits below the threshold itself: Qdrant's query keeps every score. */
-function shouldApplyThresholdAfterSearch(collectionId, settings) {
+/** Whether a collection is searched on Qdrant: its registry key's backend, else the one the settings pick. */
+function isSearchedOnQdrant(collectionId, settings) {
     return (resolveBackendForCollection(collectionId).backend || settings.vector_backend || 'standard') === 'qdrant';
+}
+
+/**
+ * The vector database a collection is searched on, in the user's words, for the message of a timed run's step that
+ * searches or lists it (src/shared/timed-run.js).
+ * @param {string} collectionId - Registry key or bare ID
+ * @param {object} settings - VectFox settings
+ * @returns {string}
+ */
+export function vectorDatabaseOf(collectionId, settings) {
+    return isSearchedOnQdrant(collectionId, settings) ? 'Qdrant' : 'Standard';
 }
 
 /**
@@ -57,13 +68,15 @@ function shouldApplyThresholdAfterSearch(collectionId, settings) {
  * @param {object} [options]
  * @param {number[]|null} [options.queryVector] - The query's embedding, when the caller has it
  * @param {number} [options.threshold] - The similarity threshold, the ChatHistory page's when absent
+ * @param {AbortSignal|null} [options.signal] - Cancels the search's requests: its step's signal in a timed run
  * @returns {Promise<{hashes: number[], metadata: object[]}>}
  */
-export async function searchEventCollection(collectionId, queryText, topK, settings, { queryVector = null, threshold } = {}) {
+export async function searchEventCollection(collectionId, queryText, topK, settings, { queryVector = null, threshold, signal = null } = {}) {
     const searchSettings = eventSearchSettings(settings, threshold);
-    const result = await queryCollection(collectionId, queryText, topK, searchSettings, queryVector);
+    const result = await queryCollection(collectionId, queryText, topK, searchSettings, queryVector, { signal });
     const floor = searchSettings.score_threshold;
-    if (!(floor > 0) || !shouldApplyThresholdAfterSearch(collectionId, settings)) return result;
+    // Qdrant's query keeps every score, so its hits below the threshold are dropped here.
+    if (!(floor > 0) || !isSearchedOnQdrant(collectionId, settings)) return result;
     const hits = (result.hashes || []).map((hash, i) => ({ hash, hit: result.metadata?.[i] || {} }));
     const kept = hits.filter(({ hit }) => eventSimilarityOf(hit) >= floor);
     if (kept.length < hits.length) {

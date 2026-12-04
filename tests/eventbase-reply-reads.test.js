@@ -74,13 +74,20 @@ vi.mock('../../../../textgen-settings.js', () => ({}));
 vi.mock('../../../../utils.js', () => ({}));
 
 const { runEventBaseRetrieval } = await import('../src/features/eventbase/eventbase-workflow.js');
+const { startTimedRun } = await import('../src/shared/timed-run.js');
 
 const lockedIn = (registryKey, isPaused = false) => ({ registryKey, collectionId: registryKey.slice(7), isPaused });
 const IN_USE = lockedIn('qdrant:vf_eventbase_harbor');
 const OTHER_CHAT = lockedIn('qdrant:vf_eventbase_tides');
 const ARCHIVE = lockedIn('qdrant:vf_archiveevent_harbor');
 const inUseOf = collection => ({ collection, reason: collection ? null : 'none-in-use', collections: [IN_USE], lockedElsewhere: [] });
-const turn = (params = {}) => runEventBaseRetrieval({ chat: [{ is_user: true, mes: 'who won the duel' }], searchText: 'who won the duel', settings: {}, ...params });
+const turn = (params = {}) => runEventBaseRetrieval({
+    chat: [{ is_user: true, mes: 'who won the duel' }],
+    searchText: 'who won the duel',
+    settings: {},
+    run: startTimedRun({ name: 'EventBase search', timeLimitMs: null }),
+    ...params,
+});
 const handed = () => state.retrieveEventsForTurn.mock.calls[0][0];
 
 beforeEach(() => {
@@ -96,6 +103,7 @@ describe("what a reply's EventBase retrieval reads", () => {
         await turn();
         expect(handed()).toMatchObject({
             liveCollectionIds: [IN_USE.registryKey, OTHER_CHAT.registryKey],
+            ownCollectionKey: IN_USE.registryKey,
             storyArcCollectionKey: IN_USE.registryKey,
             skipLiveQuery: false,
             skipContextDedup: true,
@@ -114,7 +122,7 @@ describe("what a reply's EventBase retrieval reads", () => {
         state.inUse = inUseOf(null);
         state.shared = { otherChats: [OTHER_CHAT], archives: [] };
         await turn();
-        expect(handed()).toMatchObject({ liveCollectionIds: [OTHER_CHAT.registryKey], storyArcCollectionKey: null });
+        expect(handed()).toMatchObject({ liveCollectionIds: [OTHER_CHAT.registryKey], ownCollectionKey: null, storyArcCollectionKey: null });
     });
 
     it('skips a paused collection, the one in use included, with nothing else to read searching nothing', async () => {

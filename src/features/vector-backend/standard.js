@@ -171,8 +171,11 @@ export class StandardBackend extends VectorBackend {
     /**
      * Get saved hashes for a collection
      * Uses native ST API
+     * @param {string} collectionId
+     * @param {object} settings - VectFox settings
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
      */
-    async getSavedHashes(collectionId, settings) {
+    async getSavedHashes(collectionId, settings, { signal = null } = {}) {
         const providerParams = await getProviderSpecificParams(settings, false);
         const model = getModelFromSettings(settings);
 
@@ -185,6 +188,7 @@ export class StandardBackend extends VectorBackend {
                 model: model,
                 ...providerParams,
             }),
+            signal,
         });
 
         if (!response.ok) {
@@ -470,18 +474,26 @@ export class StandardBackend extends VectorBackend {
      * itself, per request.
      * @param {string} searchText
      * @param {object} settings - VectFox settings
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
      * @returns {Promise<number[]|null>}
      */
-    async embedQuery(searchText, settings) {
+    async embedQuery(searchText, settings, { signal = null } = {}) {
         if (!this.pluginAvailable) return null;
-        return fetchQueryEmbedding(searchText, settings, await getProviderSpecificParams(settings, true));
+        return fetchQueryEmbedding(searchText, settings, await getProviderSpecificParams(settings, true), { signal });
     }
 
     /**
      * Query a collection for similar vectors — through the Similharity plugin when
      * it is available, otherwise ST's native /api/vector/query.
+     * @param {string} collectionId
+     * @param {string} searchText
+     * @param {number} topK
+     * @param {object} settings - VectFox settings
+     * @param {number[]|null} [queryVector] - The query's embedding; without it the text is embedded server-side
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
+     * @returns {Promise<{hashes: number[], metadata: object[]}>}
      */
-    async queryCollection(collectionId, searchText, topK, settings, queryVector = null) {
+    async queryCollection(collectionId, searchText, topK, settings, queryVector = null, { signal = null } = {}) {
         const model = getModelFromSettings(settings);
         const source = settings.embedding_provider || 'transformers';
         const threshold = settings.score_threshold || 0.0;
@@ -529,6 +541,7 @@ export class StandardBackend extends VectorBackend {
                 method: 'POST',
                 headers: getRequestHeaders(),
                 body: JSON.stringify(pluginBody),
+                signal,
             });
 
             log.verbose(`[VectFox] plugin query response: status=${response.status} ok=${response.ok}`);
@@ -580,6 +593,7 @@ export class StandardBackend extends VectorBackend {
             method: 'POST',
             headers: getRequestHeaders(),
             body: JSON.stringify(requestBody),
+            signal,
         });
 
         if (!response.ok) {
@@ -837,9 +851,14 @@ export class StandardBackend extends VectorBackend {
 
     /**
      * List chunks with pagination (plugin-only feature)
-     * Falls back to basic hash list if plugin unavailable
+     * Falls back to basic hash list if plugin unavailable, unless the listing was cancelled
+     * @param {string} collectionId
+     * @param {object} settings - VectFox settings
+     * @param {{offset?: number, limit?: number, includeVectors?: boolean, signal?: AbortSignal|null}} [options] -
+     *   signal: cancels the request
      */
     async listChunks(collectionId, settings, options = {}) {
+        const signal = options.signal ?? null;
         if (this.pluginAvailable) {
             try {
                 const response = await fetch('/api/plugins/similharity/chunks/list', {
@@ -854,6 +873,7 @@ export class StandardBackend extends VectorBackend {
                         limit: options.limit || 100,
                         includeVectors: options.includeVectors || false,
                     }),
+                    signal,
                 });
 
                 if (response.ok) {
@@ -876,16 +896,17 @@ export class StandardBackend extends VectorBackend {
                 }
                 log.warn(`VectFox: Plugin listChunks returned ${response.status} ${response.statusText} — falling back to native (hashes only). Body: ${errBody.slice(0, 200)}`);
             } catch (e) {
-                // Re-throw the 4xx error we raised above; only swallow real
-                // network/transport failures (fetch reject, timeout, etc.)
-                // which match the "transient outage" graceful-degrade case.
-                if (e?.message?.startsWith('Plugin listChunks 4')) throw e;
+                // Re-throw the 4xx error we raised above, and a listing its signal
+                // cancelled; only swallow real network/transport failures (fetch
+                // reject, timeout, etc.) which match the "transient outage"
+                // graceful-degrade case.
+                if (e?.message?.startsWith('Plugin listChunks 4') || signal?.aborted) throw e;
                 log.warn('VectFox: Plugin listChunks threw, using native fallback:', e.message);
             }
         }
 
         // Fallback: use native list (hashes only)
-        const hashes = await this.getSavedHashes(collectionId, settings);
+        const hashes = await this.getSavedHashes(collectionId, settings, { signal });
         return {
             items: hashes.map(hash => ({ hash, text: '', metadata: {} })),
             total: hashes.length,

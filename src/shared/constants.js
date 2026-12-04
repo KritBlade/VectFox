@@ -35,18 +35,18 @@ export const VECTOR_LIST_LIMIT = 10000;
  * effective value. Always read the effective budget through
  * resolveRetrievalTimeoutMs() in src/shared/retrieval-budget.js.
  *
- * Bounds every retrieval during generation -- EventBase's and the summarizer's;
- * EventBase adds its Agent Mode budget on top -- so a hung
+ * Bounds every retrieval during generation -- EventBase's, the Summarizer's and
+ * Ghosting's; EventBase adds its Agent Mode budget on top -- so a hung
  * embedding/query cannot freeze the whole conversation. On timeout the turn
- * proceeds WITHOUT that memory: runBoundedRetrieval() (src/features/vector-backend/bounded-retrieval.js)
- * races the retrieval softly, the retrieval publishes nothing when it settles
- * later, and the orphaned fetch is reaped by ST's server-side timeout (read
- * fetches carry no client AbortSignal). Matches the
- * write-side hedge threshold (vector_hedge_after_ms = 15000) for one consistent
- * "too slow" number. Unlike the write path, a stalled read is neither hedged
- * nor retried -- it fails soft (one turn without memory, self-corrects next
- * message), so a single bounded attempt is the right tradeoff. See
- * "Embedding calls that don't get stuck" in Doc/technical/dev_helper.md.
+ * proceeds WITHOUT that memory: runWithinTimeLimit() (src/shared/timed-run.js)
+ * runs each read in a timed run, whose signal cancels the read's requests when
+ * the limit passes, the read publishes nothing when it settles later, and the
+ * toast names the request still running. Matches the write-side hedge threshold
+ * (vector_hedge_after_ms = 15000) for one consistent "too slow" number. Unlike
+ * the write path, a stalled read is neither hedged nor retried -- it fails soft
+ * (one turn without memory, self-corrects next message), so a single bounded
+ * attempt is the right tradeoff. See "Embedding calls that don't get stuck" in
+ * Doc/technical/dev_helper.md.
  */
 export const RETRIEVAL_TIMEOUT_DEFAULT_MS = 15000;
 
