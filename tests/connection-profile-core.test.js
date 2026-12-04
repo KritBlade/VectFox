@@ -190,4 +190,16 @@ describe('what a failed profile call means', () => {
             message: 'EventBase: profile "Harbor chat" rejected the request — Forbidden',
         });
     });
+
+    // A provider can quote the key it refused, masked, and the detail reaches a toast, the log and /vf-search.
+    it('10: a key the error quotes is removed from the detail and the message', () => {
+        const quoted = 'Blocked for sk-ab****wxyz until tomorrow';
+        for (const result of [
+            classifyConnectionProfileFailure(failed(causeOf(quoted)), context),
+            classifyConnectionProfileFailure(new Error(quoted), context),
+        ]) {
+            expect(result.detail).toBe('Blocked for [key removed] until tomorrow');
+            expect(result.message).not.toContain('wxyz');
+        }
+    });
 });

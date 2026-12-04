@@ -3,6 +3,8 @@
  * they count, the report Copy report writes, and what the Query Tester's retrieval says.
  */
 
+import { redactKeyMaterial } from '../../shared/server-error-text.js';
+
 /** The check categories in the order they show, with their icons. */
 export const CHECK_CATEGORIES = Object.freeze([
     { id: 'infrastructure', title: 'Infrastructure', icon: 'fa-server' },
@@ -133,6 +135,15 @@ export function diagnosticsReportText({ results, filter, settingLines, generated
  * @returns {string}
  */
 export const storedValue = value => (value === undefined || value === null || value === '' ? 'not set' : String(value));
+
+/**
+ * A URL as the report prints it, the way storedValue prints a value, with the user and password written into it and
+ * the values of its query parameters removed, as a provider can take its key in either.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export const storedUrl = value => redactKeyMaterial(storedValue(value)).replace(/([?&][^=&#]+=)[^&#]*/g, '$1[removed]');
 
 /**
  * What the Query Tester's EventBase retrieval shows: the text it would inject with a count, or why it has none.

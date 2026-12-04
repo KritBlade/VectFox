@@ -18,7 +18,7 @@ import { bindGeneBehaviours, scrollPageToTop, setShown } from '../../shared/gui-
 import { getModelField, getModelFromSettings, getProviderConfig, resolveEmbeddingProfile, resolveProviderApiUrl } from '../embedding/index.js';
 import { backendHealthView, probeCurrentBackend } from './backend-health.js';
 import { runQueryTest } from './query-tester.js';
-import { dialogResults, diagnosticsReportText, queryOutcome, storedValue } from './diagnostics-dialog-core.js';
+import { dialogResults, diagnosticsReportText, queryOutcome, storedUrl, storedValue } from './diagnostics-dialog-core.js';
 import {
     DIAGNOSTICS_IDS,
     DIAGNOSTICS_PAGES,
@@ -193,9 +193,9 @@ function reportSettingLines(settings) {
     const isModelTheProvidersChoice = onProfile ? !model && !getProviderConfig(provider)?.requiresModel : !getModelField(provider);
     lines.push(['Model', isModelTheProvidersChoice ? 'chosen by the provider' : storedValue(model)]);
     if (onProfile || provider === 'ollama' || provider === 'vllm') {
-        lines.push(['Provider URL', storedValue(onProfile ? onProfile.url : resolveProviderApiUrl(settings, provider))]);
+        lines.push(['Provider URL', storedUrl(onProfile ? onProfile.url : resolveProviderApiUrl(settings, provider))]);
     }
-    if (settings.vector_backend === 'qdrant') lines.push(['Qdrant URL', storedValue(settings.qdrant_mode === 'cloud' ? settings.qdrant_cloud_url : settings.qdrant_url)]);
+    if (settings.vector_backend === 'qdrant') lines.push(['Qdrant URL', storedUrl(settings.qdrant_mode === 'cloud' ? settings.qdrant_cloud_url : settings.qdrant_url)]);
     lines.push(
         ['Query depth', storedValue(settings.query)],
         ['EventBase similarity threshold', storedValue(settings.eventbase_score_threshold)],

@@ -50,7 +50,7 @@ vi.mock('../src/features/diagnostics/diagnostics-runner.js', () => ({
 vi.mock('../src/features/diagnostics/query-tester.js', () => ({ runQueryTest: vi.fn(async () => host.query) }));
 
 const { openDiagnostics } = await import('../src/features/diagnostics/diagnostics-dialog.js');
-const { diagnosticsReportText, dialogResults, storedValue } = await import('../src/features/diagnostics/diagnostics-dialog-core.js');
+const { diagnosticsReportText, dialogResults, storedUrl, storedValue } = await import('../src/features/diagnostics/diagnostics-dialog-core.js');
 const { runDiagnostics } = await import('../src/features/diagnostics/diagnostics-runner.js');
 const { probeBackendHealth } = await import('../src/features/vector-backend/index.js');
 
@@ -258,6 +258,11 @@ describe('the report and the results', () => {
         expect(results.overall).toBe('warnings');
         expect(storedValue(undefined)).toBe('not set');
         expect(storedValue(0)).toBe('0');
+        // A provider can take its key in the URL, so the report prints a URL without its password or query values.
+        expect(storedUrl('http://10.0.0.5:6333')).toBe('http://10.0.0.5:6333');
+        expect(storedUrl('https://wren:harbor@qdrant.example:6333/v1')).toBe('https://[key removed]@qdrant.example:6333/v1');
+        expect(storedUrl('https://embed.example/v1?key=lantern42&model=bge')).toBe('https://embed.example/v1?key=[removed]&model=[removed]');
+        expect(storedUrl('')).toBe('not set');
 
         const report = diagnosticsReportText({ results, filter: 'warning', settingLines: [['Query depth', '2']], generatedAt: 'now' });
         expect(report).toContain('Filter: WARNINGS ONLY (1 of 3 checks)');

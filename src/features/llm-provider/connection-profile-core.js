@@ -10,6 +10,7 @@ import { connectionProfileKeyMessage, namesKeyProblem } from '../../shared/conne
 import { CONNECTION_PROFILE_PROVIDER } from '../../shared/constants.js';
 import { getModelConfigErrorMessage } from '../../shared/model-http-errors.js';
 import { isConnectionError } from '../../shared/model-config-notifier.js';
+import { redactKeyMaterial } from '../../shared/server-error-text.js';
 import { resolveInheritedConnection } from './inherited-connection.js';
 
 const textOf = value => String(value ?? '').trim();
@@ -163,12 +164,13 @@ export function isProviderServerFailure(detail) {
 export function classifyConnectionProfileFailure(error, { feature, profileName, model, storesKey }) {
     const cause = error?.cause;
     if (error?.message !== 'API request failed' || !cause) {
-        const detail = textOf(error?.message) || String(error);
+        const detail = redactKeyMaterial(textOf(error?.message) || String(error));
         return { kind: 'model_config', message: `${feature}: profile "${profileName}" could not be used: ${detail}`, detail };
     }
     if (cause.name === 'TimeoutError' || cause.name === 'AbortError') return { kind: 'rethrow', cause };
 
-    const detail = (textOf(cause.message) || String(cause)).replace(/\s+/g, ' ').slice(0, 300);
+    // SillyTavern's error carries the provider's reply, which can quote the key it refused.
+    const detail = redactKeyMaterial(textOf(cause.message) || String(cause)).replace(/\s+/g, ' ').slice(0, 300);
     if (detail === 'Response not OK') {
         return {
             kind: 'model_config',

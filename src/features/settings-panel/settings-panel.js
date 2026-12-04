@@ -49,6 +49,7 @@ import { worldInfoPageMarkup } from './worldinfo-page-markup.js';
 import { bindNumberSetting } from './number-setting.js';
 import { wireConnectionRows } from './connection-rows.js';
 import { wireActionPage } from './action-page.js';
+import { redactKeyMaterial } from '../../shared/server-error-text.js';
 import { checkPluginAvailable } from '../../shared/similharity-plugin.js';
 import {
     CJK_TOKENIZER_MODES,
@@ -634,12 +635,14 @@ function bindSettingsEvents(settings, callbacks) {
                 // ST's /status returns `{ error: true, data: <upstreamBody> }`
                 // when the upstream endpoint rejects the request (auth, bad
                 // URL, etc.). Surface the upstream detail so the user can act
-                // on it — generic "fetch failed" hides which side broke.
+                // on it — generic "fetch failed" hides which side broke. A
+                // provider can quote the key it refused, so the detail is
+                // logged and shown with anything key-shaped removed.
                 if (data?.error === true) {
                     const detail = data.data
-                        ? (typeof data.data === 'string' ? data.data : JSON.stringify(data.data))
+                        ? redactKeyMaterial(typeof data.data === 'string' ? data.data : JSON.stringify(data.data))
                         : '(no detail returned)';
-                    log.warn('[VectFox] Upstream rejected model-list request:', data.data);
+                    log.warn('[VectFox] Upstream rejected model-list request:', detail);
                     // Common cause is the endpoint not exposing /v1/models at all
                     // (siliconflow, some hosted vLLM-compatible providers do this
                     // even when /v1/chat/completions and /v1/embeddings work fine
