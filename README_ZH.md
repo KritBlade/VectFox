@@ -36,17 +36,17 @@ VectFox 是給 SillyTavern 用的記憶擴充功能，專門為長篇故事打�
 
 ## VectFox 是什麼？
 
-VectFox 是專門給長篇故事用的記憶擴充功能。少於 300 則訊息的故事，對 VectFox 來說都很短。它最適合 300 到 5000+ 則訊息的故事。
+VectFox 是專門為超長篇故事打造的記憶擴充功能。少於 300 則訊息的故事，對 VectFox 來說都很短。**它最適合 300 到 5000+ 則訊息的故事。**
 
-短的聊天也能用。不過短篇的話，外面有很多很棒的替代方案，不需要另外裝向量資料庫。VectFox 需要：它要 Qdrant。沒有 Qdrant 的話，它會改用 SillyTavern 自己的向量儲存，但大部分的進階功能就沒有了。而且你不一定要自己架 Qdrant，它有免費的雲端版本（請看[安裝](#安裝)）。
+短的聊天也能用。不過短篇的話，外面有很多很棒的替代方案，不需要另外裝向量資料庫。VectFox 需要：它要 Qdrant。沒有 Qdrant 的話，它還是能改用 SillyTavern 自己的向量儲存來跑，但大部分的進階功能就沒有了。而且你不一定要自己架 Qdrant，它有免費的雲端版本（請看[安裝](#安裝)）。
 
-VectFox 原本是從 VectHare 分支出來的，那是一個很棒的擴充功能。當時我需要一個在非英文故事裡也能用的向量擴充功能。到現在，它差不多已經重寫了一半。
+VectFox 原本是從 VectHare 分支出來的，那是一個很棒的擴充功能。當時我需要一個在非英文故事裡也能用的向量擴充功能。那時幾乎沒有任何擴充功能，能在非英文故事裡正確地用稀疏向量和稠密向量搜尋。到現在，它差不多已經重寫了一半。當然，它在英文故事裡也完全沒問題。
 
-那為什麼要用向量？SillyTavern 的 context 是有限的。任何想把 2000+ 則訊息的故事硬塞進去的記憶擴充功能，遲早都得壓縮它的摘要，然後你想保留的細節就不見了。用向量的話，每一則訊息都會存起來，記憶會依照你的回覆和故事的進度，在需要的時候被找回來。問題是：如果儲存裡塞滿了閒聊，它就可能找不到你要的東西。
+那為什麼要用向量？SillyTavern 的 context 是有限的。任何想把 2000+ 則訊息的故事硬塞進去的記憶擴充功能，遲早都得壓縮它的摘要，然後你想保留的細節就不見了。用向量的話，每一則訊息都會存起來，記憶會依照你的回覆和故事的進度，在需要的時候被找回來。問題是：如果儲存裡塞滿了閒聊，它就可能找不到你要的東西。VectFox 用 EventBase 來解決這個問題。現在 VectFox 的 LoreBase 也用上了 [Jev](https://typesafe.ai/)。
 
 ## 從舊版升級到 v4 的人
 
-請讀下面的 [SillyTavern 連線設定檔](#sillytavern-連線設定檔)，那是你唯一需要改的地方。然後打開 Auto-sync、Summarizer 和 Ghosting，用預設的設定就好。你應該不需要重新向量化你的 EventBase collection，不過重新向量化會把資料庫裡舊的標籤汰換掉，也沒有壞處。記得重新啟動 SillyTavern 伺服器，讓它更新到最新的伺服器外掛。伺服器外掛現在是必裝的。當然，任何新功能你想開都可以開。
+請讀下面的 [SillyTavern 連線設定檔](#sillytavern-連線設定檔)，那是你唯一需要改的地方。[世界書](Doc/features/lorebase.md)要重新向量化一次，因為這部分改動很大。然後打開 Auto-sync、Summarizer 和 Ghosting，用預設的設定就好。你應該不需要重新向量化你的 EventBase collection，不過重新向量化會把資料庫裡舊的標籤汰換掉，也沒有壞處。記得重新啟動 SillyTavern 伺服器，讓它更新到最新的伺服器外掛。伺服器外掛現在是必裝的。當然，任何新功能你想開都可以開。
 
 - **StoryArc**，在 **StoryArc** 頁面：打開 **Enable StoryArc mode**，選一個連結模型，之前就有的聊天按一次 **Regenerate links**。[StoryArc](Doc/features/story-arc.md)。（它讓 VectFox 在回想記憶時，交回一條完整的事件鏈）
 - **LoreBase**，在 **WorldInfo** 頁面：設定好 **LoreBase model** 卡片，按 **Choose entries**，再打開 **Use LoreBase**。[LoreBase](Doc/features/lorebase.md)。（它讓 VectFox 依照目前的故事狀況，送出你的世界書條目）
@@ -71,7 +71,7 @@ VectFox 負責 #1 和 #3。用 [mvu-helper](https://github.com/KritBlade/mvu-hel
 
 VectFox 不會摘要你的聊天。它只會從每一則回覆裡抓出重要的事件，然後只存這些。這就是 EventBase。
 
-想想一則 600 字的回覆。在大部分的故事裡，超過 500 字都是閒聊，對回想記憶一點幫助都沒有。而你存進去的東西，總有一天都會在回想時被找回來。所以你存越多垃圾，找回來的垃圾就越多。
+想想一則 600 字的回覆。在大部分的故事裡，超過 500 字都是閒聊，對回想記憶一點幫助都沒有。而你存進去的東西，總有一天都會在回想時被找回來。所以你存越多垃圾，找回來的垃圾就越多。最好的向量摘要 collection，是用**最少的條目**，同時留住所有值得留下的事件。
 
 就像寫日記一樣。你不會把晚餐時說的每一句話都寫下來。你會寫「跟 Mira 吃了晚餐。她星期五要離開 Vell。」這就是一個事件，而 EventBase 只留這個。
 
@@ -144,7 +144,7 @@ LoreBase 會挑出每則回覆需要的世界書條目，而不是讓它們的�
 
 在原版 SillyTavern 裡，關鍵字只認得一個詞。假設你的世界書有一個 1,500 tokens 的條目 Lighthouse of Vell，關鍵字是「lighthouse」。每次有人提到「lighthouse」，SillyTavern 就會把整整 1,500 tokens 塞進去，就算 Wren 只是說「I can see the lighthouse from here」。LoreBase 則是看場景在講什麼，只在場景真的需要時才送這個條目。
 
-我是從零開始打造它的，所以如果你用過 VectHare 或舊版 VectFox 的世界書向量，它們不會沿用過來。在做之前，我研究了很多其他擴充功能和產品是怎麼挑世界書的，也看了 Obsidian、Graphiti、Hindsight 等現成的產品，而且我需要一個公平的方式來跟我的比較。所以我用了另一個叫 WorldsApart 的擴充功能的基準測試，在 300+、400+ 和 1000+ 條目的 3 本世界書上跑了 40+ 次測試。LoreBase 送出的條目更少、更合理、更便宜，每則回覆最快只要 1 秒。詳細的技術基準測試在[這裡](Doc/technical/benchmarking.md)。
+我是從零開始打造它的，所以如果你用過 VectHare 或舊版 VectFox 的世界書向量，它們不會沿用過來。在做之前，我研究了很多其他擴充功能和產品是怎麼挑世界書的，也看了 Obsidian、Graphiti、Hindsight 等現成的產品，而且我需要一個公平的方式來跟我的比較。所以我用了另一個叫 WorldsApart 的擴充功能的基準測試，在 300+、400+ 和 1000+ 條目的 3 本世界書上跑了 40+ 次測試。LoreBase 送出的條目更少，相關性卻一樣好或更好，而且更便宜，每則回覆最快只要 1 秒。詳細的技術基準測試在[這裡](Doc/technical/benchmarking.md)。
 
 它有 2 種挑法：
 
@@ -238,7 +238,9 @@ VectFox 用 SillyTavern 自己的連線設定檔（connection profile）連到�
 你需要 3 樣東西：
 
 1. **Qdrant。** 最簡單的是 [qdrant.tech](https://qdrant.tech/) 的免費雲端版本：註冊之後，把它的 URL 和金鑰貼進 VectFox。或是在你自己的電腦上跑，速度更快：[Qdrant on your own computer](Doc/getting-started/qdrant-local.md)。
+
 2. **擴充功能。** 在 SillyTavern 的 **Extensions** 面板按 **Install Extension**，貼上 `https://github.com/KritBlade/VectFox`。
+
 3. **Similharity 外掛。** 不管你選哪個後端和嵌入設定檔，VectFox 都需要它：
 
    ```bash
