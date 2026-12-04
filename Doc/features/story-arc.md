@@ -81,8 +81,16 @@ Each line ends with when and where it happened, as far as the event says, like `
 
 ## What it costs
 
-- **Every message:** the router, about $0.0001 on GPT-6 Luna.
-- **A question about the past:** the cut and the thread pick, about $0.005 together.
+Most of the time, a reply costs about $0.0005 on GPT-6 Luna. Almost all of your prose and replies are just playing, the `scene` shape, and those make no AI call after the router, except linking the new event. A question about the past costs more, and how much depends on its shape:
+
+| Your message | AI calls | Cost per reply |
+| --- | --- | --- |
+| Just playing (`scene`), or where things stand now (`current`) | The router, and the link model for the new event | about $0.0005 |
+| The first or last time something happened (`first_time`, `last_time`) | The same, plus the cut | about $0.0028 |
+| How, why, or a bigger plot (`chain`, `why`, `bigger_plot`) | The same, plus the thread pick before the cut | about $0.0052 |
+
+Each call on its own: the router about $0.0001, linking a new event about $0.0004 (Regenerate links cost $0.70 for 1,822 events), the cut about $0.0023, and the thread pick about $0.0024.
+
 - **The wait:** a question about the past waits about 13 to 20 seconds on my chat, 17 on average. A normal turn waits about 2 seconds more than without StoryArc.
 - **The tokens:** the longer the thread, the more goes into the prompt. A thread across 500+ replies can send 8,000+ tokens. On a story of 2,500+ messages, that's tiny next to the story, but it's not free.
 
