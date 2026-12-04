@@ -128,18 +128,21 @@ VectFox sends Jev its questions at `/systemone`, so the URL can end in it, like 
 
 ### NanoGPT
 
-NanoGPT needs a different URL for embedding and for chat, so you make 2 Custom profiles. These settings are courtesy of Reddit user [u/aturbofrog](https://www.reddit.com/user/aturbofrog/):
+NanoGPT takes 2 Custom profiles, 1 for embedding and 1 for the EventBase model, since a profile holds 1 model. These settings are courtesy of Reddit user [u/aturbofrog](https://www.reddit.com/user/aturbofrog/):
 
 | Profile | URL | Model |
 | --- | --- | --- |
-| Embedding | `https://nano-gpt.com/api/v1/embeddings`, the full path, since the base URL alone fails | `Qwen/Qwen3-Embedding-8B` |
-| EventBase model | `https://nano-gpt.com/api/v1`, the base, since SillyTavern adds `/chat/completions` itself | `nvidia/nemotron-3-ultra-550b-a55b`, or any chat model you like |
+| Embedding | `https://nano-gpt.com/api/v1` | `qwen/qwen3-embedding-8b` |
+| EventBase model | `https://nano-gpt.com/api/v1` | `nvidia/nemotron-3-ultra-550b-a55b`, or any chat model you like |
+
+Both get the same base URL. SillyTavern adds `/chat/completions` for chat, and Similharity adds `/embeddings` for embedding. An embedding URL that already ends in `/embeddings` works too.
 
 To make each one, open **API Connections**, pick **Chat Completion** and **Custom (OpenAI-compatible)**, paste the URL and your NanoGPT key, and type the model ID. Then save it under **Connection Profile**.
 
-2 things trip people up:
+3 things trip people up:
 
 - **Turn on "Enable paid models on API"** in your NanoGPT account settings, or the embedding tests fail.
+- **GLM 5.3 always thinks.** While **Turn off model thinking** on the Core page is on, NanoGPT refuses every call to GLM 5.3 with Bad Request, so turn it off for that model. Keep it on for nemotron: with it off, nemotron thinks, and can spend the reply's whole token limit on it and answer nothing.
 - **Zero output tokens is normal.** NanoGPT's usage page shows zero output tokens for every embedding run, because embedding writes no tokens. Nothing is broken.
 
 ## The old manual connections
