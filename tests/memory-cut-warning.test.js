@@ -56,7 +56,7 @@ const setBlocks = ({ memory = MEMORY, recap = RECAP } = {}) => {
     host.prompts['3_vectfox_eventbase'] = { value: memory, position: 1, depth: 2, role: 0, scan: false };
     host.prompts['3_vectfox_summarizer'] = { value: recap, position: 1, depth: 2, role: 0, scan: false };
 };
-const toastText = () => toastr.warning.mock.calls.at(-1)?.[0];
+const toastText = () => globalThis.toastr.warning.mock.calls.at(-1)?.[0];
 
 setMemoryCutWarning();
 
@@ -131,14 +131,14 @@ describe('describeBlocksLeftOut', () => {
 describe('the warning on a generation', () => {
     it('stays quiet when the prompt holds both blocks', async () => {
         await sendChat([{ role: 'system', content: `${MEMORY}\n${RECAP}` }, { role: 'user', content: 'hi' }]);
-        expect(toastr.warning).not.toHaveBeenCalled();
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
     });
 
     it('warns in yellow, by the prompt manager\'s count', async () => {
         host.promptManager = { tokenUsage: 150000 - 65535 };
         await sendChat([{ role: 'assistant', content: 'last reply' }, { role: 'user', content: 'hi' }]);
-        expect(toastr.warning).toHaveBeenCalledTimes(1);
-        expect(toastr.warning.mock.calls[0][1]).toBe('VectFox: memory left out');
+        expect(globalThis.toastr.warning).toHaveBeenCalledTimes(1);
+        expect(globalThis.toastr.warning.mock.calls[0][1]).toBe('VectFox: memory left out');
         // The prompt filled the room, so what is needed is the blocks' characters above 150,000, plus 10,000.
         const blocksLength = `${MEMORY.trim()}\n${RECAP.trim()}`.length;
         const toSet = Math.ceil((150000 + blocksLength + 10000) / 10000) * 10000;
@@ -149,12 +149,12 @@ describe('the warning on a generation', () => {
     it('warns on each generation that leaves the blocks out', async () => {
         await sendChat([{ role: 'user', content: 'hi' }]);
         await sendChat([{ role: 'user', content: 'hi again' }]);
-        expect(toastr.warning).toHaveBeenCalledTimes(2);
+        expect(globalThis.toastr.warning).toHaveBeenCalledTimes(2);
     });
 
     it('never warns on a dry run', async () => {
         await sendChat([{ role: 'user', content: 'hi' }], true);
-        expect(toastr.warning).not.toHaveBeenCalled();
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
     });
 
     it('never reads the prompt-ready events, which another extension\'s generateRaw call sends with its own prompt', async () => {
@@ -162,13 +162,13 @@ describe('the warning on a generation', () => {
         emit('chat_completion_prompt_ready', { chat: [{ role: 'user', content: 'pick a reply option' }], dryRun: false });
         emit('generate_after_combine_prompts', { prompt: 'pick a reply option', dryRun: false });
         await settle();
-        expect(toastr.warning).not.toHaveBeenCalled();
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
     });
 
     it('stays quiet when VectFox set no block, as on a quiet prompt', async () => {
         setBlocks({ memory: '', recap: '' });
         await sendChat([{ role: 'user', content: 'hi' }]);
-        expect(toastr.warning).not.toHaveBeenCalled();
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
     });
 
     it('counts a Text Completion prompt by its text, with its own Context Size and Response length', async () => {
@@ -181,8 +181,8 @@ describe('the warning on a generation', () => {
 
     it('reads NovelAI\'s prompt, which it sends as input', async () => {
         await send({ input: `story\n${MEMORY}\n${RECAP}\nchat` });
-        expect(toastr.warning).not.toHaveBeenCalled();
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
         await send({ input: 'story\nchat' });
-        expect(toastr.warning).toHaveBeenCalledTimes(1);
+        expect(globalThis.toastr.warning).toHaveBeenCalledTimes(1);
     });
 });
