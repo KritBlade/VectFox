@@ -1,19 +1,21 @@
 /**
  * Unit tests for callWithHedge — the embedding/insert retry race in
- * core/core-vector-api.js.
+ * src/features/vector-backend/vector-api.js.
  *
- * The hedge was built for attempts that HANG (connection-level routing stalls on
+ * The hedge targets attempts that HANG (connection-level routing stalls on
  * multi-upstream providers), so it fires duplicates on a fixed clock. A fast
- * FAILURE is a different animal, and the clock was the wrong instrument for it:
- * observed 2026-08-04, an insert that 500'd after 0.7s left the batch idle for
- * 14.3s waiting for its t=15s slot, while the log claimed "primary still slow"
- * about an attempt that had already died.
+ * FAILURE is different: on the clock alone, an insert that 500'd after 0.7s would
+ * leave the batch idle for 14.3s waiting for its t=15s slot, while the log called an
+ * attempt that had already died "primary still slow".
  *
  * These tests pin both behaviours at once — the schedule still governs slowness,
  * failures short-circuit it — plus the invariants that keeps: no slot fires twice,
- * and the attempt count stays at maxHedges + 1.
+ * and the attempt count stays at maxHedges + 1. They also pin what reaches the
+ * caller's retries, which wait between attempts: a rate limit at once, attempts that
+ * all failed within the first slot as the last error, and hedge-fatal only from a race
+ * that ran past it.
  *
- * Isolation: core-vector-api.js reaches ST modules that don't resolve under
+ * Isolation: vector-api.js reaches ST modules that don't resolve under
  * vitest, so the whole import graph is stubbed. callWithHedge touches none of it.
  */
 
@@ -24,18 +26,16 @@ vi.mock('../../../../extensions.js', () => ({ extension_settings: { vectfox: {} 
 vi.mock('../../../../secrets.js', () => ({ secret_state: {}, SECRET_KEYS: {}, findSecret: vi.fn(), writeSecret: vi.fn() }));
 vi.mock('../../../../textgen-settings.js', () => ({ textgen_types: {}, textgenerationwebui_settings: {} }));
 vi.mock('../../../../openai.js', () => ({ oai_settings: {} }));
-vi.mock('../../../shared.js', () => ({ isWebLlmSupported: () => false }));
-vi.mock('../providers/webllm.js', () => ({ getWebLlmProvider: vi.fn() }));
-vi.mock('../backends/backend-manager.js', () => ({
+vi.mock('../src/features/vector-backend/backend-registry.js', () => ({
     getBackend: vi.fn(), getBackendForCollection: vi.fn(), invalidateBackendHealth: vi.fn(),
     recordQuery: vi.fn(), recordInsert: vi.fn(), recordDelete: vi.fn(), recordError: vi.fn(),
 }));
 const { warnSpy } = vi.hoisted(() => ({ warnSpy: vi.fn() }));
-vi.mock('../core/log.js', () => ({
+vi.mock('../src/sillytavern/log.js', () => ({
     log: new Proxy({}, { get: (_target, level) => (level === 'warn' ? warnSpy : () => {}) }),
 }));
 
-const { callWithHedge } = await import('../core/core-vector-api.js');
+const { callWithHedge } = await import('../src/features/vector-backend/vector-api.js');
 
 const THRESHOLD = 15000;
 const MAX_HEDGES = 3;
@@ -128,12 +128,14 @@ describe('callWithHedge — a failure short-circuits the clock', () => {
         expect(calls).toHaveLength(MAX_HEDGES + 1);
     });
 
-    // Previously this waited out the full 60s cutoff with nothing in flight.
-    it('reports hedge-fatal as soon as the last attempt fails, not at the cutoff', async () => {
+    // With nothing left in flight, the cutoff at 60s could only add dead time.
+    it('reports hedge-fatal as soon as the last attempt fails past the first slot, not at the cutoff', async () => {
         const { fn, calls } = deferredQueue();
         const race = callWithHedge(fn, THRESHOLD, MAX_HEDGES, ctx);
         const outcome = race.then(() => 'resolved', (e) => e);
 
+        // The primary hangs until hedge 1 fires on the clock; then every attempt fails.
+        await vi.advanceTimersByTimeAsync(THRESHOLD);
         for (let i = 0; i < MAX_HEDGES + 1; i++) {
             calls[i].rejectIt(new Error(`fail ${i}`));
             await vi.advanceTimersByTimeAsync(0);
@@ -145,6 +147,37 @@ describe('callWithHedge — a failure short-circuits the clock', () => {
         expect(err.name).toBe('HedgeFatalError');
         expect(err.isHedgeFatal).toBe(true);
         expect(err.message).toMatch(/fail 3/); // carries the last error
+    });
+
+    it('says how long the attempts took, not the longest they could have', async () => {
+        const { fn, calls } = deferredQueue();
+        const race = callWithHedge(fn, THRESHOLD, MAX_HEDGES, ctx);
+        const outcome = race.then(() => 'resolved', (e) => e);
+
+        await vi.advanceTimersByTimeAsync(THRESHOLD);
+        for (let i = 0; i < MAX_HEDGES + 1; i++) {
+            await vi.advanceTimersByTimeAsync(500);
+            calls[i].rejectIt(new Error(`fail ${i}`));
+            await vi.advanceTimersByTimeAsync(0);
+        }
+
+        expect((await outcome).message).toBe('Hedge fatal: 4 attempts via openrouter failed in 17.0s — last error: Error: fail 3');
+    });
+
+    it('ends with the last error, not hedge-fatal, when every attempt fails within the first slot', async () => {
+        const { fn, calls } = deferredQueue();
+        const race = callWithHedge(fn, THRESHOLD, MAX_HEDGES, ctx);
+        const outcome = race.then(() => 'resolved', (e) => e);
+
+        for (let i = 0; i < MAX_HEDGES + 1; i++) {
+            await vi.advanceTimersByTimeAsync(500);
+            calls[i].rejectIt(new Error(`500 Internal Server Error - Unexpected end of JSON input (${i})`));
+            await vi.advanceTimersByTimeAsync(0);
+        }
+
+        const err = await outcome;
+        expect(err.message).toBe('500 Internal Server Error - Unexpected end of JSON input (3)');
+        expect(err.isHedgeFatal).toBeUndefined();
     });
 
     // A late failure must not cancel a hedge that is still running and may yet win.
@@ -191,6 +224,40 @@ describe('callWithHedge — the WON warning says why a hedge was needed', () => 
         await race;
 
         expect(warnSpy.mock.calls[0][0]).toMatch(/hedge 1\/3 WON .*\(previous attempt still running at t=15s\)/);
+    });
+});
+
+describe('callWithHedge — a configuration error', () => {
+    // A collection made with another CJK tokenizer refused the same insert four times in 2.4s.
+    it('ends the race at once with that error, as a fresh connection cannot change it', async () => {
+        const { fn, calls } = deferredQueue();
+        const race = callWithHedge(fn, THRESHOLD, MAX_HEDGES, ctx);
+        const outcome = race.then(() => 'resolved', (e) => e);
+
+        const configError = Object.assign(new Error('Keyword search: this collection was made with another CJK tokenizer'), { code: 'invalid_model_config' });
+        calls[0].rejectIt(configError);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(await outcome).toBe(configError);
+        await vi.advanceTimersByTimeAsync(THRESHOLD * (MAX_HEDGES + 1));
+        expect(calls).toHaveLength(1);
+    });
+});
+
+describe('callWithHedge — a rate limit', () => {
+    // Similharity carries the embedding provider's 429 inside a 500.
+    it('ends the race at once with that error, as an attempt fired now meets the same limit', async () => {
+        const { fn, calls } = deferredQueue();
+        const race = callWithHedge(fn, THRESHOLD, MAX_HEDGES, ctx);
+        const outcome = race.then(() => 'resolved', (e) => e);
+
+        const rateLimit = new Error('[Qdrant] Failed to insert 2 vectors into c: 500 Internal Server Error - {"error":"Custom embedding: 429 Too Many Requests (the server is busy or hit a rate limit)"}');
+        calls[0].rejectIt(rateLimit);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(await outcome).toBe(rateLimit);
+        await vi.advanceTimersByTimeAsync(THRESHOLD * (MAX_HEDGES + 1));
+        expect(calls).toHaveLength(1);
     });
 });
 

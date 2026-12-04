@@ -6,7 +6,7 @@
  *   success:true and qdrantScanned:false → discovery pruned every qdrant
  *   registry entry as "stale" → the next DB-browser refresh fed the shrunken
  *   list to cleanupOrphanedMeta → the qdrant collections' metadata (chat and
- *   character LOCKS, triggers, scope, names) was deleted and persisted. The
+ *   character LOCKS, scope, names) was deleted and persisted. The
  *   collection reappeared on the next healthy scan, but its lock did not.
  *
  * Three guards, one contract: absence is only proof of deletion when the
@@ -31,22 +31,29 @@ vi.mock('../../../../../script.js', () => ({
     getCurrentChatId: vi.fn(() => 'chat-1'),
 }));
 
-vi.mock('../core/core-vector-api.js', () => ({
+vi.mock('../src/features/vector-backend/vector-api.js', () => ({
     getSavedHashes: vi.fn(),
     queryCollection: vi.fn(),
     purgeVectorIndex: vi.fn(),
 }));
 
-vi.mock('../core/log.js', () => ({
+vi.mock('../src/sillytavern/log.js', () => ({
     log: { lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn(), warn: vi.fn(), error: vi.fn(), enabled: () => false },
 }));
 
+// SillyTavern modules the feature barrels reach; nothing this test runs uses them. SECRET_KEYS is
+// read when embedding/providers.js loads.
+vi.mock('../../../../openai.js', () => ({}));
+vi.mock('../../../../secrets.js', () => ({ SECRET_KEYS: {} }));
+vi.mock('../../../../textgen-settings.js', () => ({}));
+
 import { extension_settings } from '../../../../extensions.js';
 import { saveSettingsDebounced } from '../../../../../script.js';
-import { getSavedHashes } from '../core/core-vector-api.js';
-import { log } from '../core/log.js';
-import { discoverExistingCollections, getCollectionRegistry, resetPluginAvailableCache } from '../core/collection-loader.js';
-import { cleanupOrphanedMeta } from '../core/collection-metadata.js';
+import { getSavedHashes } from '../src/features/vector-backend/vector-api.js';
+import { log } from '../src/sillytavern/log.js';
+import { discoverExistingCollections, getCollectionFilterReason, getCollectionRegistry, registerCollection } from '../src/features/collections/collection-loader.js';
+import { resetPluginAvailableCache } from '../src/shared/similharity-plugin.js';
+import { cleanupOrphanedMeta } from '../src/features/collections/collection-metadata.js';
 
 const QDRANT_KEY = 'qdrant:vf_lorebook_qdrant_testpersona_worldlore_1750000000000';
 const VECTRA_KEY = 'standard:transformers:vf_lorebook_testpersona_oldbook_1740000000000';
@@ -116,12 +123,54 @@ describe('discoverViaPlugin × qdrantScanned', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Guard 1b — with "One shared collection" on, discovery never measures VectFox's collections against Qdrant's
+// physical names (issue #30): they all live in vectfox_main, so only a plugin that lists its tenants can prune.
+// ---------------------------------------------------------------------------
+describe('discoverViaPlugin × the shared Qdrant collection', () => {
+    const SHARED_SETTINGS = { vector_backend: 'qdrant', qdrant_multitenancy: true };
+    const QDRANT_ID = QDRANT_KEY.slice('qdrant:'.length);
+    const GONE_KEY = 'qdrant:vf_eventbase_qdrant_testpersona_deleted_chat';
+
+    it('keeps every qdrant entry when the plugin lists the shared collection by its physical name only', async () => {
+        seedRegistry([QDRANT_KEY]);
+        // A plugin before 3.4.8: it reached Qdrant, but reports vectfox_main itself, not its tenants.
+        mockPluginFetch({
+            success: true,
+            qdrantScanned: true,
+            collections: [VECTRA_LIVE, { id: 'vectfox_main', backend: 'qdrant', source: 'custom', chunkCount: 300 }],
+        });
+
+        await discoverExistingCollections(SHARED_SETTINGS);
+
+        expect(getCollectionRegistry()).toContain(QDRANT_KEY);
+        expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('the tenants of the shared Qdrant collection were not listed'));
+    });
+
+    it('registers the tenants the plugin lists, and prunes an entry no tenant answers for', async () => {
+        seedRegistry([QDRANT_KEY, GONE_KEY]);
+        mockPluginFetch({
+            success: true,
+            qdrantScanned: true,
+            qdrantTenantsScanned: true,
+            collections: [VECTRA_LIVE, { id: QDRANT_ID, backend: 'qdrant', source: 'custom', chunkCount: 40, sharedCollection: 'vectfox_main' }],
+        });
+
+        await discoverExistingCollections(SHARED_SETTINGS);
+
+        const registry = getCollectionRegistry();
+        expect(registry).toContain(QDRANT_KEY);
+        expect(registry).not.toContain(GONE_KEY);
+        expect(registry).not.toContain('qdrant:vectfox_main');
+    });
+});
+
+// ---------------------------------------------------------------------------
 // Guard 2 — cleanupOrphanedMeta refuses the mass wipe
 // ---------------------------------------------------------------------------
 describe('cleanupOrphanedMeta outage refusal', () => {
     it('refuses to delete anything when discovery returned zero collections', () => {
         extension_settings.vectfox.collections = {
-            [QDRANT_KEY]: { lockedToChatIds: ['chat-1'], triggers: ['dragon'] },
+            [QDRANT_KEY]: { lockedToChatIds: ['chat-1'] },
             [VECTRA_KEY]: { lockedToCharacterIds: ['2'] },
         };
 
@@ -136,20 +185,25 @@ describe('cleanupOrphanedMeta outage refusal', () => {
         expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('refused'));
     });
 
-    it('still prunes a real orphan when survivors exist, and names it in the log', () => {
+    it('still prunes a real orphan when survivors exist, its chat lock index entries with it, and names it in the log', () => {
         extension_settings.vectfox.collections = {
             [QDRANT_KEY]: { lockedToChatIds: ['chat-1'] },
-            'standard:vf_document_gone_123': { name: 'deleted doc' },
+            'standard:vf_eventbase_gone_123': { name: 'deleted chat', lockedToChatIds: ['chat-1', 'chat-2'] },
+        };
+        extension_settings.vectfox.chat_lock_index = {
+            'chat-1': [QDRANT_KEY, 'standard:vf_eventbase_gone_123'],
+            'chat-2': ['standard:vf_eventbase_gone_123'],
         };
 
         const result = cleanupOrphanedMeta([QDRANT_KEY]);
 
         expect(result.refused).toBe(false);
         expect(result.removed).toBe(1);
-        expect(result.orphanedIds).toEqual(['standard:vf_document_gone_123']);
+        expect(result.orphanedIds).toEqual(['standard:vf_eventbase_gone_123']);
         expect(extension_settings.vectfox.collections[QDRANT_KEY]).toBeDefined();
-        expect(extension_settings.vectfox.collections['standard:vf_document_gone_123']).toBeUndefined();
-        expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('standard:vf_document_gone_123'));
+        expect(extension_settings.vectfox.collections['standard:vf_eventbase_gone_123']).toBeUndefined();
+        expect(extension_settings.vectfox.chat_lock_index).toEqual({ 'chat-1': [QDRANT_KEY] });
+        expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('standard:vf_eventbase_gone_123'));
     });
 
     it('no-ops cleanly when nothing is orphaned', () => {
@@ -198,5 +252,33 @@ describe('discoverViaFallback outage handling', () => {
         await discoverExistingCollections(SETTINGS);
 
         expect(getCollectionRegistry()).not.toContain(VECTRA_KEY);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// LoreBase's vectors (§4.2 of InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md) are LoreBase's tab's to keep: a
+// book's tenant and the account's own collection never enter the registry, so the Database Browser never lists them.
+// ---------------------------------------------------------------------------
+describe("LoreBase's vectors and the registry", () => {
+    const BOOK_ID = 'vf_lorebase_qdrant_testpersona_harbor_atlas_1x2y';
+
+    it("discovery skips every vf_lorebase_ collection, a book inside vectfox_main and the account's own alike", async () => {
+        mockPluginFetch({
+            success: true, qdrantScanned: true, qdrantTenantsScanned: true,
+            collections: [VECTRA_LIVE, { id: BOOK_ID, backend: 'qdrant', source: 'openrouter', chunkCount: 40 },
+                { id: 'vf_lorebase_testpersona', backend: 'qdrant', source: 'openrouter', chunkCount: 40 }],
+        });
+
+        await discoverExistingCollections(SETTINGS);
+
+        expect(getCollectionRegistry().some(key => key.includes('vf_lorebase_'))).toBe(false);
+        expect(getCollectionFilterReason(BOOK_ID)).toBe('lorebase-vectors');
+    });
+
+    it('never registers a book a LoreBase insert wrote to, and registers any other collection', () => {
+        registerCollection(`qdrant:${BOOK_ID}`);
+        registerCollection('qdrant:vf_eventbase_qdrant_testpersona_harbor_chat');
+
+        expect(getCollectionRegistry()).toEqual(['qdrant:vf_eventbase_qdrant_testpersona_harbor_chat']);
     });
 });

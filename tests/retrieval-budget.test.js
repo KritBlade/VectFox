@@ -1,5 +1,5 @@
 /**
- * Tests for core/retrieval-budget.js — how many ms one turn may spend looking
+ * Tests for src/shared/retrieval-budget.js — how many ms one turn may spend looking
  * things up.
  *
  * The bug these pin (GitHub issue #16): Agent Mode's planner timeout defaulted
@@ -21,9 +21,10 @@ import {
     resolveAgenticPlannerTimeoutMs,
     resolveAgenticQueryTimeoutMs,
     resolveAgenticMaxTokens,
-    agenticRetrievalExtraBudgetMs,
+    resolveStoryArcMaxTokens,
+    retrievalModeExtraBudgetMs,
     resolveEventBaseRetrievalTimeoutMs,
-} from '../core/retrieval-budget.js';
+} from '../src/shared/retrieval-budget.js';
 import {
     RETRIEVAL_TIMEOUT_DEFAULT_MS,
     RETRIEVAL_TIMEOUT_MIN_MS,
@@ -35,7 +36,10 @@ import {
     AGENTIC_MAX_TOKENS_DEFAULT,
     AGENTIC_MAX_TOKENS_MIN,
     AGENTIC_MAX_TOKENS_MAX,
-} from '../core/constants.js';
+    STORY_ARC_MAX_TOKENS_DEFAULT,
+    STORY_ARC_MAX_TOKENS_MIN,
+    STORY_ARC_MAX_TOKENS_MAX,
+} from '../src/shared/constants.js';
 
 /** Agent mode active: enabled AND on the only backend that supports it. */
 const agentOn = { agentic_retrieval_enabled: true, vector_backend: 'qdrant' };
@@ -79,7 +83,7 @@ describe('agent mode timeouts', () => {
         expect(resolveAgenticQueryTimeoutMs({ agentic_retrieval_query_timeout_ms: 999_999 })).toBe(AGENTIC_TIMEOUT_MAX_MS);
     });
 
-    // Issue #18: this was a hardcoded 2000 inside _callPlanner with no setting
+    // Issue #18: this was a hardcoded 2000 inside callLlmForJson with no setting
     // and no UI, so a thinking planner — which spends the cap on reasoning before
     // emitting any JSON — could not be given more room.
     it('expose the planner token cap, defaulting to the literal it replaced', () => {
@@ -102,20 +106,49 @@ describe('agent mode timeouts', () => {
         }
     });
 
+    // Issue #38: StoryArc's caps were fixed in the code (8,200 tokens for links, 9,000 for the router, thread pick and
+    // block cut), so a link model that thinks long, as DeepSeek can, could not be given more room.
+    it('expose StoryArc\'s token cap at 9,000 tokens, and honor and clamp a configured one', () => {
+        expect(resolveStoryArcMaxTokens({})).toBe(STORY_ARC_MAX_TOKENS_DEFAULT);
+        expect(STORY_ARC_MAX_TOKENS_DEFAULT).toBe(9000);
+        expect(resolveStoryArcMaxTokens({ story_arc_max_tokens: '20000' })).toBe(20000);
+        expect(resolveStoryArcMaxTokens({ story_arc_max_tokens: 1 })).toBe(STORY_ARC_MAX_TOKENS_MIN);
+        expect(resolveStoryArcMaxTokens({ story_arc_max_tokens: 999_999 })).toBe(STORY_ARC_MAX_TOKENS_MAX);
+        for (const bad of [0, -1, null, NaN, '', 'lots']) {
+            expect(resolveStoryArcMaxTokens({ story_arc_max_tokens: bad }), String(bad)).toBe(STORY_ARC_MAX_TOKENS_DEFAULT);
+        }
+    });
+
     it('adds nothing when agent mode is off', () => {
-        expect(agenticRetrievalExtraBudgetMs({ vector_backend: 'qdrant' })).toBe(0);
-        expect(agenticRetrievalExtraBudgetMs(undefined)).toBe(0);
+        expect(retrievalModeExtraBudgetMs({ vector_backend: 'qdrant' })).toBe(0);
+        expect(retrievalModeExtraBudgetMs(undefined)).toBe(0);
     });
 
-    // Same gate as STAGE 2 of retrieveEventsWithAgent: the planner never runs on
-    // the standard backend, so paying for it would just make failures slower.
+    // Same gate as retrieveEventsForTurn: the planner never runs on the standard
+    // backend, so paying for it would just make failures slower.
     it('adds nothing on a backend that cannot run the planner', () => {
-        expect(agenticRetrievalExtraBudgetMs({ ...agentOn, vector_backend: 'standard' })).toBe(0);
+        expect(retrievalModeExtraBudgetMs({ ...agentOn, vector_backend: 'standard' })).toBe(0);
     });
 
-    it('adds planner + one per-query timeout when agent mode is live', () => {
-        expect(agenticRetrievalExtraBudgetMs(agentOn))
+    it('adds a Planner timeout and one Search timeout when agent mode is live', () => {
+        expect(retrievalModeExtraBudgetMs(agentOn))
             .toBe(AGENTIC_PLANNER_TIMEOUT_DEFAULT_MS + AGENTIC_QUERY_TIMEOUT_DEFAULT_MS);
+    });
+
+    // The StoryArc router can outlast the pre-search, and the thread pick and block cut run after the recipe's searches.
+    it('adds a planner timeout each for the StoryArc router, thread pick and block cut, and one Search timeout', () => {
+        expect(retrievalModeExtraBudgetMs({ vector_backend: 'qdrant', story_arc_mode_enabled: true }))
+            .toBe(3 * AGENTIC_PLANNER_TIMEOUT_DEFAULT_MS + AGENTIC_QUERY_TIMEOUT_DEFAULT_MS);
+    });
+
+    // The planner does not run under StoryArc mode, so agent mode's switch changes nothing there.
+    it('adds the same for StoryArc mode with agent mode on', () => {
+        expect(retrievalModeExtraBudgetMs({ ...agentOn, story_arc_mode_enabled: true }))
+            .toBe(3 * AGENTIC_PLANNER_TIMEOUT_DEFAULT_MS + AGENTIC_QUERY_TIMEOUT_DEFAULT_MS);
+    });
+
+    it('adds nothing for StoryArc mode on a backend it cannot run on', () => {
+        expect(retrievalModeExtraBudgetMs({ vector_backend: 'standard', story_arc_mode_enabled: true })).toBe(0);
     });
 });
 

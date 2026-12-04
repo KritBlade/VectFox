@@ -5,8 +5,8 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-// SillyTavern host modules transitively pulled in via core/hybrid-search.js
-// → core/collection-ids.js → ../../../../extensions.js, etc. Without these
+// SillyTavern host modules transitively pulled in via src/features/vector-backend/hybrid-search.js
+// → src/shared/collection-ids.js → ../../../../extensions.js, etc. Without these
 // mocks vite's import-analysis fails and the whole file refuses to load.
 vi.mock('../../../../extensions.js', () => ({
     extension_settings: { vectfox: {} },
@@ -20,17 +20,17 @@ vi.mock('../../../../../script.js', () => ({
 }));
 
 // Mock the backend-manager (both helpers — hybrid-search.js uses both)
-vi.mock('../backends/backend-manager.js', () => ({
+vi.mock('../src/features/vector-backend/backend-registry.js', () => ({
     getBackend: vi.fn(),
     getBackendForCollection: vi.fn(),
 }));
 
 // Mock the bm25-scorer - provide a working implementation
-vi.mock('../core/bm25-scorer.js', () => ({
+vi.mock('../src/features/keyword-search/bm25-scorer.js', () => ({
     // porterStemmer: identity function in tests (real one stems English Latin tokens).
     // hybrid-search.js calls it on every query token after extraction.
     porterStemmer: vi.fn((token) => token),
-    createBM25Scorer: vi.fn((documents, options) => {
+    createBM25Scorer: vi.fn((documents) => {
         // Simple mock BM25 scorer that scores based on query term overlap
         const docs = documents.map(d => {
             const text = (d.text || '').toLowerCase();
@@ -60,13 +60,13 @@ vi.mock('../core/bm25-scorer.js', () => ({
     }),
 }));
 
-import { getBackend } from '../backends/backend-manager.js';
+import { getBackend } from '../src/features/vector-backend/backend-registry.js';
 import {
     DEFAULT_RRF_K,
     hybridSearch,
     reciprocalRankFusion,
     weightedCombination,
-} from '../core/hybrid-search.js';
+} from '../src/features/vector-backend/hybrid-search.js';
 
 // ============================================================================
 // Constants Tests
@@ -588,6 +588,22 @@ describe('hybridSearch', () => {
         expect(results.hashes).toBeDefined();
     });
 
+    it('scores ChunkBase keywords, stored as objects, as the words they hold', async () => {
+        const { createBM25Scorer } = await import('../src/features/keyword-search/bm25-scorer.js');
+        mockBackend.queryCollection.mockResolvedValue({
+            hashes: [1, 2],
+            metadata: [
+                { text: 'The gate stood open.', score: 0.8, keywords: [{ text: 'lighthouse', weight: 1.5 }] },
+                { text: 'The tide came in.', score: 0.8, keywords: ['harbor'] },
+            ],
+        });
+
+        await hybridSearch('test-collection', 'lighthouse', 10, { hybrid_native_prefer: false });
+
+        const documents = createBM25Scorer.mock.calls.at(-1)[0];
+        expect(documents.map(document => document.tags)).toEqual([['lighthouse'], ['harbor']]);
+    });
+
     it('should use client-side fusion when native is not preferred', async () => {
         mockBackend.supportsHybridSearch.mockReturnValue(true);
         mockBackend.queryCollection.mockResolvedValue({
@@ -599,7 +615,7 @@ describe('hybridSearch', () => {
         });
 
         const settings = { hybrid_native_prefer: false };
-        const results = await hybridSearch('test-collection', 'dragon', 10, settings);
+        await hybridSearch('test-collection', 'dragon', 10, settings);
 
         expect(mockBackend.hybridQuery).not.toHaveBeenCalled();
         expect(mockBackend.queryCollection).toHaveBeenCalled();
@@ -616,7 +632,7 @@ describe('hybridSearch', () => {
         });
 
         const settings = {};
-        const results = await hybridSearch('test-collection', 'dragon', 10, settings);
+        await hybridSearch('test-collection', 'dragon', 10, settings);
 
         expect(mockBackend.hybridQuery).not.toHaveBeenCalled();
         expect(mockBackend.queryCollection).toHaveBeenCalled();
@@ -752,8 +768,7 @@ describe('hybridSearch', () => {
                 textWeight: 0.3,
                 rrfK: 40,
             }),
-            expect.any(Object), // 6th arg: filters (added after this test was written)
-            null,               // 7th arg: queryVector (none passed in options here)
+            null, // queryVector: none passed in options here
         );
     });
 
@@ -764,7 +779,7 @@ describe('hybridSearch', () => {
 
         await hybridSearch('test-collection', 'query', 10, { hybrid_native_prefer: true }, { queryVector });
 
-        expect(mockBackend.hybridQuery.mock.calls[0][6]).toBe(queryVector);
+        expect(mockBackend.hybridQuery.mock.calls[0][5]).toBe(queryVector);
     });
 
     it('should use settings for fusion parameters when not in options', async () => {
@@ -794,8 +809,7 @@ describe('hybridSearch', () => {
                 textWeight: 0.4,
                 rrfK: 50,
             }),
-            expect.any(Object), // 6th arg: filters (added after this test was written)
-            null,               // 7th arg: queryVector (none passed in options here)
+            null, // queryVector: none passed in options here
         );
     });
 

@@ -15,18 +15,15 @@ vi.mock('../../../../extensions.js', () => ({
 import {
     LANGUAGE_MODES,
     CJK_TOKENIZER_MODES,
-    DEFAULT_CJK_TOKENIZER_MODE,
     stopLocalesForMode,
-    tokenizerForMode,
-} from '../core/language-modes.js';
+} from '../src/features/keyword-search/language-modes.js';
 
 import {
     STOP_WORDS_BY_LOCALE,
     isStopWord,
-    buildStopSet,
-} from '../core/stop-words.js';
+} from '../src/features/keyword-search/stop-words.js';
 
-import { LATIN_TOKEN_RE, NON_WORD_RE, localeForSpan, getSegmenter, CJK_CHAR_RE } from '../core/script-segmentation.js';
+import { LATIN_TOKEN_RE, NON_WORD_RE, localeForSpan, getSegmenter, CJK_CHAR_RE } from '../src/features/keyword-search/script-segmentation.js';
 
 // ── §6.1–6.3: stopLocalesForMode returns correct locale arrays ────────────────
 
@@ -67,8 +64,7 @@ describe('isStopWord — cross-language isolation', () => {
 
     it('Korean stopword not filtered under [en, ja]', () => {
         // Use a token from KOREAN_STOP_WORDS that is not in EN or JA.
-        const koSet = buildStopSet(['ko']);
-        const koOnly = [...koSet].find(w => {
+        const koOnly = STOP_WORDS_BY_LOCALE.ko.find(w => {
             return !isStopWord(w, ['en']) && !isStopWord(w, ['ja']);
         });
         expect(koOnly).toBeDefined();
@@ -112,11 +108,13 @@ describe('Set memoization', () => {
         expect(isStopWord('the', ['en'])).toBe(true);
     });
 
-    it('buildStopSet for same locale twice produces equivalent sets', () => {
-        const s1 = buildStopSet(['ja']);
-        const s2 = buildStopSet(['ja']);
-        expect(s1.size).toBe(s2.size);
-        expect(s1.has('から')).toBe(s2.has('から'));
+    it('isStopWord reads every word of a locale\'s list, the same on each call', () => {
+        const japanese = STOP_WORDS_BY_LOCALE.ja;
+        const firstReading = japanese.map(word => isStopWord(word, ['ja']));
+        const secondReading = japanese.map(word => isStopWord(word, ['ja']));
+        expect(firstReading.every(Boolean)).toBe(true);
+        expect(secondReading).toEqual(firstReading);
+        expect(isStopWord('から', ['ja'])).toBe(true);
     });
 });
 
@@ -124,7 +122,7 @@ describe('Set memoization', () => {
 
 describe('Back-compat: extractQueryKeywords without mode', () => {
     it('filters English stop words and passes non-English CJK tokens', async () => {
-        const { extractQueryKeywords } = await import('../core/query-keyword-extractor.js');
+        const { extractQueryKeywords } = await import('../src/features/keyword-search/query-keyword-extractor.js');
         // "the" is an EN stop word, "dragon" is not; no mode = EN-only filter.
         const result = extractQueryKeywords('the dragon flew over the mountains', 50);
         expect(result).not.toContain('the');
@@ -136,11 +134,7 @@ describe('Back-compat: extractQueryKeywords without mode', () => {
 
 describe('English stop-word baseline in tokenize()', () => {
     it('world and within are still filtered in default (intl) mode', async () => {
-        vi.mock('../../../../extensions.js', () => ({
-            extension_settings: { vectfox: {} },
-            getContext: vi.fn(() => ({ chat: [], characterId: null })),
-        }));
-        const { tokenize } = await import('../core/bm25-scorer.js');
+        const { tokenize } = await import('../src/features/keyword-search/bm25-scorer.js');
         const tokens = tokenize('world within the system', { removeStopWords: true, stem: false });
         expect(tokens).not.toContain('world');
         expect(tokens).not.toContain('within');
@@ -280,8 +274,8 @@ describe('Language probe — undefined-in-dropdown languages fall back to a safe
 
 describe('Ingest/query stop-word parity', () => {
     it('same text + same mode → both paths drop the same English stop tokens', async () => {
-        const { tokenize, setCjkTokenizerMode } = await import('../core/bm25-scorer.js');
-        const { extractQueryKeywords } = await import('../core/query-keyword-extractor.js');
+        const { tokenize, setCjkTokenizerMode } = await import('../src/features/keyword-search/bm25-scorer.js');
+        const { extractQueryKeywords } = await import('../src/features/keyword-search/query-keyword-extractor.js');
 
         const mode = 'intl';
         setCjkTokenizerMode(mode); // ingest path reads the module-global locked mode
@@ -304,8 +298,8 @@ describe('Ingest/query stop-word parity', () => {
     });
 
     it('korean mode → a Japanese stop word survives on BOTH paths (per-mode parity)', async () => {
-        const { tokenize, setCjkTokenizerMode } = await import('../core/bm25-scorer.js');
-        const { extractQueryKeywords } = await import('../core/query-keyword-extractor.js');
+        const { tokenize, setCjkTokenizerMode } = await import('../src/features/keyword-search/bm25-scorer.js');
+        const { extractQueryKeywords } = await import('../src/features/keyword-search/query-keyword-extractor.js');
 
         const mode = 'korean';
         setCjkTokenizerMode(mode);

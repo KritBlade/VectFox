@@ -1,0 +1,13 @@
+/* vectfox.css — VectFox's stylesheet (manifest.json loads it): the GUI-DNA, generated from mvu-helper, then VectFox's
+ * own rules beside it. Every rule sits under .vfx-ui or a VectFox id, so none reaches SillyTavern's page or another
+ * extension. */
+
+@import url('./shared/gui-dna/palette.css');
+@import url('./shared/gui-dna/gui-dna.css');
+@import url('./shared/gui-dna/dialogs.css');
+@import url('./shared/gui-dna/workbench.css');
+@import url('./shared/gui-dna/pick-rows.css');
+@import url('./shared/progress-tracker.css');
+@import url('./features/settings-panel/panel-shell.css');
+@import url('./features/eventbase/story-arc-page.css');
+@import url('./features/database-browser/database-browser.css');

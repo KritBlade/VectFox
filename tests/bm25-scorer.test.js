@@ -11,7 +11,7 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-// bm25-scorer.js now imports core/log.js, which imports ../../../../extensions.js
+// bm25-scorer.js imports src/sillytavern/log.js, which imports ../../../../extensions.js
 // (a SillyTavern host path that doesn't resolve under vitest). Mock it so the
 // module graph loads. See tests/hybrid-search.test.js for the same pattern.
 vi.mock('../../../../extensions.js', () => ({
@@ -25,9 +25,7 @@ import {
     applyBM25Scoring,
     porterStemmer,
     tokenize,
-    tokenizeSimple,
-    STOP_WORDS
-} from '../core/bm25-scorer.js';
+} from '../src/features/keyword-search/bm25-scorer.js';
 
 // =============================================================================
 // PORTER STEMMER TESTS
@@ -127,7 +125,7 @@ describe('Tokenize', () => {
     describe('basic tokenization', () => {
         it('should split text into tokens', () => {
             // Note: avoid stopwords here — 'world' is in the English stopword set
-            // (core/stop-words.js) and would be filtered out by tokenize(). Use
+            // (src/features/keyword-search/stop-words.js) and would be filtered out by tokenize(). Use
             // content words so the split itself is what's under test.
             const tokens = tokenize('hello dragon test');
             expect(tokens).toContain('hello');
@@ -209,38 +207,9 @@ describe('Tokenize', () => {
     });
 });
 
-describe('TokenizeSimple', () => {
-    it('should tokenize without stemming or stop word removal', () => {
-        const tokens = tokenizeSimple('The quick brown fox');
-        expect(tokens).toContain('the');
-        expect(tokens).toContain('quick');
-        expect(tokens).toContain('brown');
-        expect(tokens).toContain('fox');
-    });
-});
-
 // =============================================================================
 // STOP WORDS TESTS
 // =============================================================================
-
-describe('Stop Words', () => {
-    it('should be a Set', () => {
-        expect(STOP_WORDS instanceof Set).toBe(true);
-    });
-
-    it('should contain common English stop words', () => {
-        expect(STOP_WORDS.has('the')).toBe(true);
-        expect(STOP_WORDS.has('and')).toBe(true);
-        expect(STOP_WORDS.has('is')).toBe(true);
-        expect(STOP_WORDS.has('are')).toBe(true);
-        expect(STOP_WORDS.has('was')).toBe(true);
-        expect(STOP_WORDS.has('were')).toBe(true);
-    });
-
-    it('should have at least 100 words', () => {
-        expect(STOP_WORDS.size).toBeGreaterThanOrEqual(100);
-    });
-});
 
 // =============================================================================
 // BM25 SCORER CLASS TESTS
@@ -406,7 +375,6 @@ describe('BM25Scorer', () => {
 describe('BM25Scorer with Field Boosting', () => {
     it('should boost title matches', () => {
         const boostScorer = new BM25Scorer({ fieldBoosting: true });
-        const noBoostScorer = new BM25Scorer({ fieldBoosting: false });
 
         const docs = [
             { text: 'A document about cats', title: 'Fox Story' },
@@ -414,10 +382,8 @@ describe('BM25Scorer with Field Boosting', () => {
         ];
 
         boostScorer.indexDocuments(docs);
-        noBoostScorer.indexDocuments(docs);
 
         const boostResults = boostScorer.search('fox', 2);
-        const noBoostResults = noBoostScorer.search('fox', 2);
 
         // With field boosting, doc with "fox" in title should score higher
         expect(boostResults[0].index).toBe(0);

@@ -1,0 +1,106 @@
+/* progress-tracker.css — the progress panel's own rules beside the GUI-DNA (progress-tracker-markup.js): a compact
+ * card floating in the page's corner, or on a touch screen centred over a backdrop that covers the page, where nothing
+ * of SillyTavern's can sit above it; its status line, the bar and the row of pills. Colours are the palette's. */
+
+.vfx-ui.vfx-progress {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 10000;
+    width: min(380px, calc(100vw - 24px));
+    line-height: 1.45;
+}
+
+.vfx-ui.vfx-progress.is-touch {
+    inset: 0;
+    z-index: 2147483647;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    padding: 12px;
+    background: var(--vfx-dialog-backdrop);
+}
+
+.vfx-ui .vfx-progress-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+    padding: 14px 16px;
+    border: 1px solid var(--vfx-border);
+    border-radius: var(--vfx-radius-card);
+    background: var(--vfx-surface-solid);
+    box-shadow: var(--vfx-dialog-shadow);
+}
+
+.vfx-ui.vfx-progress.is-touch .vfx-progress-card {
+    max-width: 420px;
+}
+
+.vfx-ui .vfx-progress-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.vfx-ui .vfx-progress-title {
+    flex: 1;
+    min-width: 0;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.vfx-ui .vfx-progress-status {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    color: var(--vfx-text-muted);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+/* The percent keeps its width, however long the status beside it. */
+.vfx-ui .vfx-progress-percent {
+    flex: none;
+}
+
+.vfx-ui.vfx-progress[data-progress-outcome="success"] .vfx-progress-status {
+    color: var(--vfx-success-ink);
+}
+
+.vfx-ui.vfx-progress[data-progress-outcome="failure"] .vfx-progress-status {
+    color: var(--vfx-danger-ink);
+}
+
+.vfx-ui .vfx-progress-bar {
+    appearance: none;
+    width: 100%;
+    height: 8px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--vfx-neutral-soft);
+    overflow: hidden;
+}
+
+.vfx-ui .vfx-progress-bar::-webkit-progress-bar {
+    border-radius: 999px;
+    background: var(--vfx-neutral-soft);
+}
+
+.vfx-ui .vfx-progress-bar::-webkit-progress-value {
+    border-radius: 999px;
+    background: var(--vfx-accent-fill);
+    transition: width var(--vfx-motion);
+}
+
+.vfx-ui .vfx-progress-bar::-moz-progress-bar {
+    border-radius: 999px;
+    background: var(--vfx-accent-fill);
+}
+
+.vfx-ui .vfx-progress-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}

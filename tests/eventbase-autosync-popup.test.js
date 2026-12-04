@@ -15,45 +15,64 @@ vi.mock('../../../../../script.js', () => ({
     saveSettingsDebounced: vi.fn(), getRequestHeaders: () => ({}),
 }));
 vi.mock('../../../../extensions.js', () => ({ extension_settings: state.extensionSettings, getContext: () => ({ chat: [] }) }));
-vi.mock('../core/collection-ids.js', () => ({
+vi.mock('../src/shared/collection-ids.js', () => ({
     getChatUUID: () => 'popup-uuid', parseRegistryKey: (k) => ({ collectionId: k }),
     COLLECTION_PREFIXES: { VECTFOX_ARCHIVE_EVENT: 'vf_archiveevent_', VECTFOX_EVENTBASE: 'vf_eventbase_' },
     buildRegistryKey: (id) => `qdrant:${id}`, buildEventBaseCollectionId: () => 'vf_eventbase_popup', getRegistryBackend: () => 'qdrant',
-    buildChatSearchPatterns: () => [], matchesPatterns: () => false,
 }));
-vi.mock('../core/collection-loader.js', () => ({ getCollectionRegistry: () => [], registerCollection: vi.fn(), getCollectionListing: vi.fn() }));
-vi.mock('../core/core-vector-api.js', () => ({
-    queryCollection: vi.fn(), insertVectorItems: vi.fn(), deleteVectorItems: vi.fn(), getAdditionalArgs: vi.fn(),
+vi.mock('../src/features/collections/collection-loader.js', () => ({ getCollectionRegistry: () => [], registerCollection: vi.fn(), getCollectionListing: vi.fn() }));
+vi.mock('../src/features/vector-backend/vector-api.js', () => ({
+    queryCollection: vi.fn(), insertVectorItems: vi.fn(), deleteVectorItems: vi.fn(),
     getSavedHashes: async () => state.points.map((_, i) => i),
 }));
-vi.mock('../core/constants.js', () => ({ EVENTBASE_PROMPT_TAG: '3_vectfox_eventbase' }));
-vi.mock('../core/eventbase-schema.js', () => ({
+vi.mock('../src/shared/constants.js', () => ({ EVENTBASE_PROMPT_TAG: '3_vectfox_eventbase' }));
+vi.mock('../src/features/eventbase/eventbase-schema.js', () => ({
     EventBaseFatalError: class extends Error {}, EventBaseExtractionError: class extends Error {}, buildEmbedText: (e) => e.summary,
 }));
-vi.mock('../core/eventbase-extractor.js', () => ({
+vi.mock('../src/features/eventbase/eventbase-extractor.js', () => ({
     extractEvents: vi.fn(async ({ messages, windowStart, windowEnd }) => [{
         importance: 5, summary: messages.map(m => m.mes).join(' | '), source_window_start: windowStart, source_window_end: windowEnd,
     }]),
 }));
-vi.mock('../core/generation-rate-limiter.js', () => ({ generationRateLimiter: { execute: (run) => run() }, generationRateLimitSettings: () => ({}) }));
-vi.mock('../core/eventbase-store.js', async (importOriginal) => ({
+vi.mock('../src/features/eventbase/generation-rate-limiter.js', () => ({ generationRateLimiter: { execute: (run) => run() }, generationRateLimitSettings: () => ({}) }));
+// The chat's collections: the run's collection is put in use in the chat (eventbase-collection-in-use.test.js holds the rule).
+vi.mock('../src/features/eventbase/eventbase-chat-collections.js', async () => {
+    const { setCollectionMeta } = await import('../src/features/collections/collection-metadata.js');
+    return {
+        collectionInUse: () => ({ collection: null, reason: 'no-collection', collections: [], lockedElsewhere: [] }),
+        noCollectionInUseText: () => null, resolveEventBaseRunTarget: () => null,
+        sharedCollectionsLockedHere: () => ({ otherChats: [], archives: [] }),
+        // In use in the chat: scoped to chats, as the real one leaves it.
+        useChatCollection: vi.fn(registryKey => setCollectionMeta(registryKey, { scope: 'chat' })),
+    };
+});
+vi.mock('../src/features/eventbase/eventbase-store.js', async (importOriginal) => ({
     ...(await importOriginal()),
     insertEvents: vi.fn(async (events) => { state.points.push(...events); }),
 }));
-vi.mock('../backends/backend-manager.js', () => ({
+vi.mock('../src/features/vector-backend/backend-registry.js', () => ({
     getBackend: async () => ({ listChunks: async () => ({ items: state.points.map(p => ({ metadata: { source_window_end: p.source_window_end } })) }) }),
 }));
-vi.mock('../core/eventbase-retrieval.js', () => ({ retrieveEvents: vi.fn() }));
-vi.mock('../core/agentic-retrieval.js', () => ({ retrieveEventsWithAgent: vi.fn() }));
-vi.mock('../core/eventbase-injection.js', () => ({ formatEventsForInjectionDetailed: vi.fn() }));
-vi.mock('../core/collection-metadata.js', () => ({
-    isCollectionEnabled: () => true, isCollectionActiveForContextAnyKey: () => true,
-    setCollectionLock: vi.fn(), setCollectionMeta: vi.fn(), getChatLockedCollections: () => [],
+vi.mock('../src/features/eventbase/eventbase-retrieval.js', () => ({ retrieveEvents: vi.fn() }));
+vi.mock('../src/features/eventbase/agentic-retrieval.js', () => ({ retrieveEventsForTurn: vi.fn() }));
+vi.mock('../src/features/eventbase/eventbase-injection.js', () => ({ formatEventsForInjectionDetailed: vi.fn() }));
+// The real records, where each collection keeps its pointer; locks and pauses are left out.
+vi.mock('../src/features/collections/collection-metadata.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    isCollectionEnabled: () => true, isCollectionActiveHere: () => true,
+    setCollectionLock: vi.fn(), getChatLockedCollections: () => [],
 }));
-vi.mock('../ui/progress-tracker.js', () => ({ progressTracker: new Proxy({}, { get: () => () => {} }) }));
-vi.mock('../core/log.js', () => ({ log: { lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn(), warn: vi.fn(), error: vi.fn(), enabled: () => false } }));
+vi.mock('../src/shared/progress-tracker.js', () => ({ progressTracker: new Proxy({}, { get: () => () => {} }) }));
+vi.mock('../src/sillytavern/log.js', () => ({ log: { lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn(), warn: vi.fn(), error: vi.fn(), enabled: () => false } }));
 
-const { runEventBaseIngestion, getAutoSyncWindowSize } = await import('../core/eventbase-workflow.js');
+// SillyTavern modules the feature barrels reach; nothing this test runs uses them. SECRET_KEYS is
+// read when embedding/providers.js loads.
+vi.mock('../../../../openai.js', () => ({}));
+vi.mock('../../../../secrets.js', () => ({ SECRET_KEYS: {} }));
+vi.mock('../../../../textgen-settings.js', () => ({}));
+vi.mock('../../../../utils.js', () => ({}));
+
+const { runEventBaseIngestion, getAutoSyncWindowSize } = await import('../src/features/eventbase/eventbase-workflow.js');
 
 const SETTINGS = { eventbase_autosync_window_turns: 1, eventbase_min_importance_store: 1, eventbase_autosync_popup: true };
 const POPUP_TEXT = 'Auto-Sync: extracting events...';
@@ -63,9 +82,10 @@ const buildChat = (count) => Array.from({ length: count }, (_, i) => ({
     name: i % 2 === 0 ? 'User' : 'Bot', is_user: i % 2 === 0, mes: `message ${i}`,
 }));
 
+// Each chat reads into its own collection, so no run sees another's pointer.
 const autoSync = (messages, chatUUID, { suppressAutoSyncPopup = false } = {}) => runEventBaseIngestion({
     messages, chatUUID, settings: SETTINGS, isAutoSync: true, suppressAutoSyncPopup,
-    collectionIdOverride: 'vf_eventbase_popup',
+    collectionIdOverride: `vf_eventbase_popup_${chatUUID}`,
     windowSizeOverride: getAutoSyncWindowSize(SETTINGS), windowOverlapOverride: 0,
 });
 
@@ -82,7 +102,7 @@ describe('auto-sync popup', () => {
     // (window 448-449 was never extracted, it predates the marker) but the marker
     // filter leaves nothing to do.
     it('stays hidden when the start-marker filter leaves no window to extract', async () => {
-        state.extensionSettings.vectfox.eventbase_autosync_start_marker = { 'marker-uuid': 450 };
+        state.extensionSettings.vectfox.collections = { 'qdrant:vf_eventbase_popup_marker-uuid': { eventbaseProgress: { autoSyncStartMarker: 450 } } };
 
         const result = await autoSync(buildChat(452), 'marker-uuid');
 

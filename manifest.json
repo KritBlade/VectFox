@@ -4,12 +4,13 @@
     "requires": [],
     "optional": ["embeddings"],
     "generate_interceptor": "vectfox_rearrangeChat",
-    "js": "index.js",
-    "css": "vectfox.css",
+    "js": "src/index.js",
+    "css": "src/vectfox.css",
     "author": "Kritbalde",
-    "version": "3.6.17",
+    "version": "4.0.0",
+    "similharity_minimum_version": "4.0.0",
     "homePage": "https://github.com/KritBlade/VectFox",
-    "description": "Advanced RAG system with temporal decay, importance weighting, and intelligent chunking",
+    "description": "Chat memory from EventBase events, with StoryArc, Agent Mode and LoreBase lorebook picks",
     "auto_update": true,
     "hooks": {
         "update": "onUpdate"

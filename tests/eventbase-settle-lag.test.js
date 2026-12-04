@@ -4,7 +4,7 @@
  * Covers the PURE boundary math (getCommitBoundary / getAutoSyncWindowSize) that
  * is the single source of truth shared by the window-builder, the quick-exit, and
  * the LED/counter. The end-to-end "swipe N times → 0 events, then supersede → 1
- * event" behavior lives in the Playwright suite (Eventbase-test.spec.js, TEST 016)
+ * event" behavior lives in the Playwright suite (Eventbase-test.spec.js, TEST 023)
  * because it needs a live ST session.
  *
  * Isolation: eventbase-workflow.js transitively imports ST modules (script.js,
@@ -12,7 +12,7 @@
  * graph with empty stubs — the functions under test use none of it. Same approach
  * as summarizer-injection.test.js.
  *
- * See plans/executed/autosync-settle-lag.md.
+ * See InternalProject/Vectfox/plans/executed/autosync-settle-lag.md.
  */
 import { describe, it, expect, vi } from 'vitest';
 
@@ -21,27 +21,34 @@ vi.mock('../../../../../script.js', () => ({
     setExtensionPrompt: vi.fn(), extension_prompts: {}, getCurrentChatId: vi.fn(), substituteParams: vi.fn(),
 }));
 vi.mock('../../../../extensions.js', () => ({ extension_settings: {}, getContext: vi.fn(() => ({ chat: [] })) }));
-vi.mock('../core/collection-ids.js', () => ({ getChatUUID: vi.fn(), parseRegistryKey: vi.fn(), COLLECTION_PREFIXES: {}, buildRegistryKey: vi.fn() }));
-vi.mock('../core/collection-loader.js', () => ({ getCollectionRegistry: vi.fn() }));
-vi.mock('../core/core-vector-api.js', () => ({ queryCollection: vi.fn(), getSavedHashes: vi.fn() }));
-vi.mock('../core/constants.js', () => ({ EVENTBASE_PROMPT_TAG: '3_vectfox_eventbase' }));
-vi.mock('../core/eventbase-schema.js', () => ({ EventBaseFatalError: class {}, EventBaseExtractionError: class {} }));
-vi.mock('../core/eventbase-extractor.js', () => ({ extractEvents: vi.fn() }));
-vi.mock('../core/generation-rate-limiter.js', () => ({ generationRateLimiter: {}, generationRateLimitSettings: {} }));
-vi.mock('../core/eventbase-store.js', () => ({
+vi.mock('../src/shared/collection-ids.js', () => ({ getChatUUID: vi.fn(), parseRegistryKey: vi.fn(), COLLECTION_PREFIXES: {}, buildRegistryKey: vi.fn() }));
+vi.mock('../src/features/collections/collection-loader.js', () => ({ getCollectionRegistry: vi.fn() }));
+vi.mock('../src/features/vector-backend/vector-api.js', () => ({ queryCollection: vi.fn(), getSavedHashes: vi.fn() }));
+vi.mock('../src/shared/constants.js', () => ({ EVENTBASE_PROMPT_TAG: '3_vectfox_eventbase' }));
+vi.mock('../src/features/eventbase/eventbase-schema.js', () => ({ EventBaseFatalError: class {}, EventBaseExtractionError: class {} }));
+vi.mock('../src/features/eventbase/eventbase-extractor.js', () => ({ extractEvents: vi.fn() }));
+vi.mock('../src/features/eventbase/generation-rate-limiter.js', () => ({ generationRateLimiter: {}, generationRateLimitSettings: {} }));
+vi.mock('../src/features/eventbase/eventbase-store.js', () => ({
     insertEvents: vi.fn(), isWindowAlreadyExtracted: vi.fn(), markWindowExtracted: vi.fn(),
-    clearExtractionCachesForChat: vi.fn(), buildEventBaseCollectionId: vi.fn(), isLastWindowExtracted: vi.fn(), getVectorizationTip: vi.fn(),
+    clearExtractionCaches: vi.fn(), isLastWindowExtracted: vi.fn(), getVectorizationTip: vi.fn(),
+    readEventBaseProgress: vi.fn(() => ({})), getAutoSyncMarker: vi.fn(),
     setVectorizationTip: vi.fn(), ensureVectorizationTip: vi.fn(), shouldUseTipFallback: vi.fn(),
-    resolveEventBaseWriteTarget: vi.fn(),
 }));
-vi.mock('../core/eventbase-retrieval.js', () => ({ retrieveEvents: vi.fn() }));
-vi.mock('../core/agentic-retrieval.js', () => ({ retrieveEventsWithAgent: vi.fn() }));
-vi.mock('../core/eventbase-injection.js', () => ({ formatEventsForInjectionDetailed: vi.fn() }));
-vi.mock('../core/collection-metadata.js', () => ({ isCollectionEnabled: vi.fn(), isCollectionLockedToChat: vi.fn(), setCollectionLock: vi.fn(), setCollectionMeta: vi.fn() }));
-vi.mock('../ui/progress-tracker.js', () => ({ progressTracker: {} }));
-vi.mock('../core/log.js', () => ({ log: { lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn(), warn: vi.fn(), error: vi.fn(), enabled: () => false } }));
+vi.mock('../src/features/eventbase/eventbase-retrieval.js', () => ({ retrieveEvents: vi.fn() }));
+vi.mock('../src/features/eventbase/agentic-retrieval.js', () => ({ retrieveEventsForTurn: vi.fn() }));
+vi.mock('../src/features/eventbase/eventbase-injection.js', () => ({ formatEventsForInjectionDetailed: vi.fn() }));
+vi.mock('../src/features/collections/collection-metadata.js', () => ({ isCollectionEnabled: vi.fn(), isCollectionLockedToChat: vi.fn(), setCollectionLock: vi.fn(), setCollectionMeta: vi.fn() }));
+vi.mock('../src/shared/progress-tracker.js', () => ({ progressTracker: {} }));
+vi.mock('../src/sillytavern/log.js', () => ({ log: { lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn(), warn: vi.fn(), error: vi.fn(), enabled: () => false } }));
 
-const { getCommitBoundary, getAutoSyncWindowSize } = await import('../core/eventbase-workflow.js');
+// SillyTavern modules the feature barrels reach; nothing this test runs uses them. SECRET_KEYS is
+// read when embedding/providers.js loads.
+vi.mock('../../../../openai.js', () => ({}));
+vi.mock('../../../../secrets.js', () => ({ SECRET_KEYS: {} }));
+vi.mock('../../../../textgen-settings.js', () => ({}));
+vi.mock('../../../../utils.js', () => ({}));
+
+const { getCommitBoundary, getAutoSyncWindowSize } = await import('../src/features/eventbase/eventbase-workflow.js');
 
 const msgs = (n) => Array.from({ length: n }, (_, i) => ({ mes: `m${i}`, name: i % 2 ? 'AI' : 'User' }));
 

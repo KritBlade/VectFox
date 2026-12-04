@@ -1,662 +1,310 @@
-# 🦊 VectFox — SillyTavern 進階 RAG 系統
+# VectFox
 
-> *為長篇角色扮演故事打造的持久記憶。*VectFox 能自動從對話中提取劇情事件，結合原生稀疏向量混合搜尋，並透過真正的向量資料庫帶來高速且可擴展的記憶系統。
+> 只有這一頁有翻譯，其他說明頁都是英文。
+
+VectFox 是給 SillyTavern 用的記憶擴充功能，專門為長篇故事打造。它會從每一則回覆裡抓出事件，把每一個事件都存進向量資料庫，再把你下一則回覆需要的那幾個交給 AI 模型。
 
 ![License](https://img.shields.io/badge/license-GPLv3-blue) ![Status](https://img.shields.io/badge/status-Active-brightgreen)
 
 **Languages:** [English](README.md) | **繁體中文** | [日本語](README_JP.md) | [한국어](README_KR.md)
 
-![](assets/20260514_163417_vectfox.jpg)
+![vectfox-banner](image/vectfox_banner.jpg)
 
----
+## 目錄
 
-## 🎯 VectFox 是什麼？
+- [VectFox 是什麼？](#vectfox-是什麼)
+- [SillyTavern 的記憶類型](#sillytavern-的記憶類型)
+- [少即是多：EventBase](#少即是多eventbase)
+- [VectFox 不是什麼](#vectfox-不是什麼)
+- [功能](#功能)
+  - [StoryArc](#storyarc)
+  - [LoreBase](#lorebase)
+  - [Entity-Lore，幫你寫好的 NPC 條目](#entity-lore幫你寫好的-npc-條目)
+  - [近期記憶與 Ghosting](#近期記憶與-ghosting)
+  - [Agent Mode](#agent-mode)
+  - [真正的多語言支援](#真正的多語言支援)
+  - [SillyTavern 連線設定檔](#sillytavern-連線設定檔)
+  - [斜線指令](#斜線指令)
+  - [Action 頁面上的工具](#action-頁面上的工具)
+  - [公開 API](#公開-api)
+  - [介面](#介面)
+- [安裝](#安裝)
+- [第一次設定](#第一次設定)
+- [常見問題與疑難排解](#常見問題與疑難排解)
+- [所有說明頁](#所有說明頁)
+- [致謝](#致謝)
 
-以優秀的 VectHare 為基礎打造，VectFox 是**專為 SillyTavern 設計的高效能長期記憶系統**。它遠遠超越了單純的多語言 fork — 所有智慧檢索邏輯皆在真實向量資料庫（Qdrant）的伺服器端執行，結構化的事件導向方式取代了原始的摘要分塊，大幅提升召回精準度。即使超過 2,000 則訊息，查詢結果仍可在 3 秒內返回。支援所有語言；英文、日文、韓文、繁體/簡體中文另有停用詞精調。
+## VectFox 是什麼？
 
-我之所以分支原本的 VectHare，是因為我自己的 [MVU Game Maker](https://github.com/KritBlade/MVU_Game_Maker) 專案有非常大規模的需求。這類專案的特性包括：
-- **極端規模：每篇故事 2,000+ 則回覆，每則回覆 1,000+ 字。摘要檢索的回應時間不到 3 秒**
-- 支援所有語言。英文、日文、韓文、繁體/簡體中文另附停用詞列表精調；西班牙文、德文、阿拉伯文、印地文等語言亦可直接使用。
-- 自動移除 [MVU Game Maker](https://github.com/KritBlade/MVU_Game_Maker) 的所有功能性標籤。
-- 真正可用的超長期記憶（2000+ 則訊息）
+VectFox 是專門為超長篇故事打造的記憶擴充功能。少於 300 則訊息的故事，對 VectFox 來說都很短。**它最適合 300 到 5000+ 則訊息的故事。**
 
-一般的 SillyTavern 記憶擴充元件在這種負載下會完全撐不住，尤其是故事裡含有大量 [MVU Game Maker](https://github.com/KritBlade/MVU_Game_Maker) 使用的功能性標籤時更是如此——這些標籤對記憶查詢沒有任何幫助。因此，我需要一套工具，能在大規模資料下清理這些標籤，同時仍然維持高速向量化。
+短的聊天也能用。不過短篇的話，外面有很多很棒的替代方案，不需要另外裝向量資料庫。VectFox 需要：它要 Qdrant。沒有 Qdrant 的話，它還是能改用 SillyTavern 自己的向量儲存來跑，但大部分的進階功能就沒有了。而且你不一定要自己架 Qdrant，它有免費的雲端版本（請看[安裝](#安裝)）。
 
-大多數記憶擴充元件都是為 100 則訊息以內的對話設計的，在那種規模下確實運作得不錯。但只要對話量超過這個門檻，它們就會被迫越來越激進地壓縮舊訊息。到最後，你會得到近期歷史的完整細節，再加上一團被壓得模糊不清的舊內容——而且這個問題基本上無法靠調整解決，因為你根本不可能把 100+ 則原始訊息塞進提示詞，或塞進自動建立的世界書條目裡。舊記憶**一定**會被壓縮，而這就代表細節一定會流失。
+VectFox 原本是從 VectHare 分支出來的，那是一個很棒的擴充功能。當時我需要一個在非英文故事裡也能用的向量擴充功能。那時幾乎沒有任何擴充功能，能在非英文故事裡正確地用稀疏向量和稠密向量搜尋。到現在，它差不多已經重寫了一半。當然，它在英文故事裡也完全沒問題。
 
-方輪汽車不管怎麼調校，都不會突然變好開。我需要的是適合這件事的正確工具。真正需要的，是一個專用的向量資料庫後端，能把所有記憶妥善保存下來。
+那為什麼要用向量？SillyTavern 的 context 是有限的。任何想把 2000+ 則訊息的故事硬塞進去的記憶擴充功能，遲早都得壓縮它的摘要，然後你想保留的細節就不見了。用向量的話，每一則訊息都會存起來，記憶會依照你的回覆和故事的進度，在需要的時候被找回來。問題是：如果儲存裡塞滿了閒聊，它就可能找不到你要的東西。VectFox 用 EventBase 來解決這個問題。現在 VectFox 的 LoreBase 也用上了 [Jev](https://typesafe.ai/)。
 
-***我決定為 SillyTavern 打造一個架構正確、接近生產環境設計的記憶系統。讓我們把記憶做到極致！***
+## 從舊版升級到 v4 的人
 
-因此，VectFox 使用專用向量資料庫來儲存聊天中的**每一個有意義的事件**。不管是第 1 則訊息，還是第 2,000 則訊息，每個有意義的事件都會保留在資料庫裡，讓 SillyTavern 隨時可以搜尋。我想做的是一套生產等級的 SillyTavern 記憶向量系統，能擴展到 10k+ 則訊息，並在數秒內完成完整往返搜尋。
+請讀下面的 [SillyTavern 連線設定檔](#sillytavern-連線設定檔)，那是你唯一需要改的地方。[世界書](Doc/features/lorebase.md)要重新向量化一次，因為這部分改動很大。然後打開 Auto-sync、Summarizer 和 Ghosting，用預設的設定就好。你應該不需要重新向量化你的 EventBase collection，不過重新向量化會把資料庫裡舊的標籤汰換掉，也沒有壞處。記得重新啟動 SillyTavern 伺服器，讓它更新到最新的伺服器外掛。伺服器外掛現在是必裝的。當然，任何新功能你想開都可以開。
 
-### 它解決了哪些問題
+- **StoryArc**，在 **StoryArc** 頁面：打開 **Enable StoryArc mode**，選一個連結模型，之前就有的聊天按一次 **Regenerate links**。[StoryArc](Doc/features/story-arc.md)。（它讓 VectFox 在回想記憶時，交回一條完整的事件鏈）
+- **LoreBase**，在 **WorldInfo** 頁面：設定好 **LoreBase model** 卡片，按 **Choose entries**，再打開 **Use LoreBase**。[LoreBase](Doc/features/lorebase.md)。（它讓 VectFox 依照目前的故事狀況，送出你的世界書條目）
+- **Entity-Lore**，在 **WorldInfo** 頁面的 **Entity-Lore** 分頁，要等 StoryArc 和 LoreBase 都在運作。[Entity-Lore](Doc/features/entity-lore.md)。（它讓 VectFox 自動幫新的 NPC 寫世界書條目）
 
-- 🧠 **原本的 VectHare 不會思考什麼值得記住。** VectFox 在上面加了一層由 LLM 驅動的 **EventBase** 萃取：AI 自己判斷哪些片段是「有意義的事件」，並為每個事件標上相關的人物、物品、地點與概念。
-- 🤖 **原本的 VectHare 不會推理你問了什麼**——它只做表面的文字相似度比對。VectFox 加入可選的 **Agent Mode**，用一個小型 LLM 規劃多角度搜尋，把你原本查詢字面上找不到的記憶也撈出來。
-- ⏳ **語意搜尋無法*保證* AI 記得剛剛發生的事。** 檢索是依相關性撈出舊事件——但最近幾輪的連貫性（誰在場、你正在進行的線索、兩則回覆前的承諾）應該*永遠*在場，而不是去爭一個檢索名額。VectFox 加入可選的 **Summarizer Injection（摘要注入）**，每一輪都把最近的 N 個已萃取事件依時間順序釘進提示詞——讓短期記憶有保證，而長期回憶仍由相關性驅動。
-- 😩 在記憶儲存前，移除 [MVU Game Maker](https://github.com/KritBlade/MVU_Game_Maker) 使用的所有功能性標籤。
-- 🧠 在 [MVU Game Maker](https://github.com/KritBlade/MVU_Game_Maker) 的角色記憶之上，加入以故事為基礎的記憶。
-- 💸 漫長對話會讓你的 token 預算被無關的歷史內容塞爆。
-- ✍️ 你不再需要手動編輯上下文來提醒角色記住關鍵事件。
-- 🎯 **垃圾進，垃圾出。** 將原始聊天摘要成非結構化的文字塊後向量化，會產生雜訊高、訊號低的檢索結果。EventBase 強制使用**嚴格的結構化格式**（`characters`、`items`、`locations`、`concepts`、`keywords`、`importance`、`DateTime`），並以向量資料庫的原生格式儲存——而不只是文字塊。Agent Mode 接著用**定向結構化查詢**（依角色、概念、地點篩選）來查詢這些高度結構化的資料，大幅提高命中率，遠勝於對非結構化摘要做單純的文字相似度比對。
+## 太長不看
 
-**VectFox 的解法：** 使用 **Qdrant** 作為專用向量資料庫，儲存聊天中的每個有意義事件，不管聊天長到什麼程度都能保留。對於還不想額外執行服務的使用者，**只使用 A1 與 A2 路徑的「輕量版」** 也可以直接跑在 SillyTavern 內建的向量儲存上，不需要安裝額外軟體——它與完整向量資料庫版本共用許多功能，只是可承載的規模較小。等你準備好建立真正的長期記憶系統時，再升級到使用 Qdrant 的 **A3 路徑**。
+如果你不在乎 VectFox 在做什麼，只想把它跑起來，請直接看 [Install](Doc/getting-started/install.md)，然後是 [First setup](Doc/getting-started/first-setup.md)。
 
-注意：Qdrant 是免費且開源的。
+## SillyTavern 的記憶類型
 
-### VectFox 不打算解決的問題
+你的故事總是有記憶問題嗎？首先你得了解 SillyTavern 的記憶是怎麼運作的。人類只有 1 套記憶，什麼都靠它。SillyTavern 則需要 4 種，才能做到同樣的事：
 
-VectFox 是一套**記憶系統**，不是追蹤系統。它不會追蹤任務進度、角色數值或即時世界狀態。對於這類需求，請搭配 [MVU Game Maker](https://github.com/KritBlade/MVU_Game_Maker) —— 它是一套以角色為中心的追蹤系統，內建 GUI 可管理任務、角色與數值。兩者一起運作大致能覆蓋長篇 SillyTavern 角色扮演中約 90% 的記憶與狀態問題。
+1. **整個故事的歷史**：故事裡發生了什麼、在什麼時候。這由記憶擴充功能負責。
+2. **地點與概念的資訊**：你的世界裡的地點和概念，以及它們的背景故事。這由世界書負責。
+3. **角色的靜態資訊與經歷**：靜態是指很少變、或根本不會變的東西，像是 NPC 的背景、經歷或個性。這由世界書負責。
+4. **角色的動態資訊**：任何一直在變的東西，像是角色的心情、今天的穿著、此刻在哪裡，或是在 RPG 冒險裡的數值。這由追蹤器擴充功能負責。
 
----
+VectFox 負責 #1 和 #3。用 [mvu-helper](https://github.com/KritBlade/mvu-helper) 做的角色卡負責 #4，大部分的追蹤器擴充功能也是。#2 的話，你得自己寫世界書條目。更詳細的說明請讀 [Types of memory in SillyTavern](Doc/getting-started/types-of-memory.md)。
 
-## 🧠 它是怎麼運作的
+## 少即是多：EventBase
 
-向量搜尋就像一個非常聰明的「尋找」功能。它不是比對一模一樣的字，而是比對**意思**——所以你輸入「我餓了」，也能找到「我們去吃午餐吧」這類訊息，因為兩者的*意思*接近。
+VectFox 不會摘要你的聊天。它只會從每一則回覆裡抓出重要的事件，然後只存這些。這就是 EventBase。
 
-VectFox 建立在兩個互相配合的核心概念上：
+想想一則 600 字的回覆。在大部分的故事裡，超過 500 字都是閒聊，對回想記憶一點幫助都沒有。而你存進去的東西，總有一天都會在回想時被找回來。所以你存越多垃圾，找回來的垃圾就越多。最好的向量摘要 collection，是用**最少的條目**，同時留住所有值得留下的事件。
 
-### 1. EventBase — 從時間窗萃取事件，而不是替每則回覆做摘要
+就像寫日記一樣。你不會把晚餐時說的每一句話都寫下來。你會寫「跟 Mira 吃了晚餐。她星期五要離開 Vell。」這就是一個事件，而 EventBase 只留這個。
 
-大多數記憶擴充元件會把每一則（或每幾則）AI 回覆摘要成一段文字。乍聽之下很合理，直到你仔細看回覆裡實際包含了什麼：
-
-- 一段 100 句的回覆可能包含**5 個有意義的事件**（一場戰鬥、一個發現、一個約定、一次物品交換、一個關係轉折），但它們埋在 95 句對白填充、場景描寫與閒聊裡。
-- 另一則回覆可能**完全沒有事件**——只是單純閒聊。
-- 第三則回覆可能用 1000 字只講了**1 個事件**。
-
-用「每則回覆做摘要」的方式，會把這三種情況全部壓平成「每則回覆一段摘要」——事件邊界會消失，重要轉折會跟填充內容混在一起，而且不管實際發生了什麼，最後都產出同一種形狀的資料。
-
-**EventBase 會檢視一段近期訊息形成的時間窗，根據實際發生的內容萃取出 0、1 或多個結構化事件。** 每個事件都是一筆獨立紀錄，並附帶豐富的後設資料（`characters`、`locations`、`items`、`concepts`、`importance`、`DateTime` 等）——它不只是一串描述文字。
-
-假設 Tav 與 Astarion 在另外 3 位隊員和背景故事雜訊之間，進行了一段長達 100 句的購物對話，EventBase 可能會從這堆文字中萃取出這樣一個事件：
-
-```
-{
-event_type:    item_acquired
-importance:    6
-text:          塔芙與阿斯特里昂在博德之門採購了盔甲。阿斯特里昂嘲諷了那些價格。
-               塔芙以80gp購買了一件皮革護胸。
-DateTime:      1492-08-15T14:00:00
-cause:         塔芙在夏爾試煉遠征前需要更好的盔甲
-result:        塔芙現在穿著皮革護胸；隊伍資金花費了80gp
-characters:    [塔芙, 阿斯特里昂]
-locations:     [博德之門, 魔法雜貨店地區]
-factions:      []
-items:         [皮革護胸, 80gp]
-concepts:      [盔甲採購, 隊伍經濟]
-keywords:      [盔甲, 皮革, 護胸, 金幣, 購物]
-open_threads:  [夏爾試煉的準備]
-
-}
-```
-
-之後當你提到「還記得那次購物之旅嗎？」時，VectFox 會檢索**這個事件**——不是 100 句原文，也不是把購物之旅和旁邊無關閒聊平均混成一團的模糊摘要。
-
-### 2. 為什麼專用向量資料庫是很自然的選擇
-
-如果你只是替每則回覆做摘要，其實**不需要**向量資料庫。你產出的資料大致就是每則回覆一段、形狀始終差不多，然後隨著聊天成長不斷遞迴重新摘要。這種情況用一個簡單文字檔就夠了——這也是為什麼許多舊式記憶擴充元件從來沒有認真使用真正資料庫的原因。
-
-但只要你採用 EventBase，情況就完全不同：
-
-- 2,000 則回覆 → 可能產生 **1,000–3,000 個結構化事件**（有些回覆會萃取出好幾個事件，有些則一個都沒有）
-- 每個事件都有豐富欄位：characters、locations、items、concepts、keywords、importance、timestamps
-- 你必須在使用者對話進行中，即時透過**意義 + 關鍵字 + 後設資料過濾**，找出最相關的 5–10 個事件
-
-這正是**Qdrant 這類專用向量資料庫原本就適合處理的工作負載**：大量帶有結構欄位的小型紀錄，同時支援密集向量相似度、稀疏關鍵字搜尋、後設資料過濾，以及跨完整語料的全域 BM25 權重。如果用一個扁平摘要檔案來做這件事，就會變成線性掃描、沒有關鍵字索引、沒有後設資料過濾，也無法擴展到幾百筆條目以上。
-
-EventBase 並沒有*強迫*你使用 Qdrant——A1/A2 輕量路徑可以跑在 SillyTavern 內建的 Vectra 上。但只要你的聊天事件超過數百個，Qdrant 才是真正符合這種資料形狀的儲存層。
-
-### 3. Agent Mode —— 讓 AI 幫你規劃搜尋（選用，僅限 Qdrant / A3）
-
-純粹的向量搜尋有個弱點：它只能搜尋你字面上輸入的東西。當你問 *「你記得我當時為甚麼為你贖身嗎?」*，搜尋會去找匹配這些字的事件。但真正的答案可能牽涉到綁架（贖身的前因）、贖金談判（金額怎麼來的）、以及你角色後續的情緒反應——這些都不在你字面提到的內容裡。
-
-**Agent Mode 加入一個小型「規劃師」LLM**，它會讀你最近的聊天紀錄和最佳語意命中結果，然後思考：*「我還應該從哪些角度搜尋，才能真正回答這個問題？」* 它會輸出 1–4 個後續搜尋查詢，平行送往 Qdrant。
-
-**實際範例。** 你輸入：
-> *我對 Mayla 説 "你記得我當時為甚麼為你贖身嗎?"*
-
-不開啟 Agent Mode 時，搜尋會找到：
-- ✓ 贖身付款事件本身（直接匹配「贖身」關鍵字）
-
-開啟 Agent Mode 時，規劃師會自動加入這些角度（實際從這個查詢產出的規劃師輸出）：
-
-```json
-{
-  "queries": [
-    "Critblade 贖身 Mayla 的原因",
-    "Mayla 恐懼被拋棄的過去",
-    "Critblade 承諾幫助 Mayla 找父親",
-    "Mayla 領導能力的挑戰"
-  ],
-  "filters": {
-    "characters_any": ["Critblade", "Mayla"],
-    "concepts_any": ["贖身", "恐懼拋棄", "領導力"]
-  }
-}
-```
-
-四個平行的 Qdrant 搜尋會回傳：
-- ✓ 贖身付款（直接）
-- ✓ Mayla 過去害怕被拋棄的情感背景
-- ✓ 承諾幫她找尋失蹤父親的時刻（規劃師從最近聊天上下文推論出的相關劇情）
-- ✓ 領導能力受到挑戰的橋段（規劃師拉進的相關線索）
-
-四組結果與原本的搜尋合併，再透過同一個 4 權重重新排序器計算最終分數。主回覆 LLM 因此能看到**完整的因果鏈與情緒背景**，而不只是付款的那一瞬間。
-
-**為什麼 Agent Mode 搭配 A3（Qdrant）**：
-- 每個規劃師查詢都是獨立的 Qdrant 呼叫。Qdrant 並行處理 4 個查詢只需 1–3 秒。
-- AgentMode 需要 Qdrant——在標準後端會完全跳過（記錄 `mode=SKIPPED reason=requires_qdrant_backend`）並直接返回預搜尋結果。沒有優雅退化，這是設計上的決定。
-- Qdrant 的 payload 過濾器（`characters_any`、`locations_any`、`factions_any`、`items_any`、`concepts_any`、`event_type_any`、`importance_gte`）讓規劃師能精準縮小每次搜尋範圍——標準後端沒這個功能。
-
-**成本與延遲**：使用 GPT-4o-mini 或 Haiku 等小模型作為規劃師，每輪約 $0.0002，並增加約 2–5 秒。它是**純加法**——絕不取代正常搜尋，且任何失敗都會乾淨地回退到標準流程。可在專屬的 **AgentMode** 頁籤設定；預設為關閉。
-
-> 💡 Agent Mode 最適合用在**反思型問題**（「為什麼……」「還記得……嗎？」）、**模糊回憶**（「那次關於我父親的事」），以及**因果鏈查詢**——也就是字面訊息不含搜尋錨點的情況。如果你的訊息本身已經帶有正確的關鍵字，標準預搜尋通常就足夠了，這時 Agent Mode 是錦上添花。
-
-### 4. Summarizer Injection（摘要注入）— 有保證的近期回合記憶（選用）
-
-語意檢索回答的是 *「哪個舊事件和這則訊息相關？」*。但每則回覆還需要回答第二個、完全不同的問題：*「最近這幾輪到底發生了什麼？」*——進行中的線索、誰在場、兩則回覆前談成的協議。那份連貫性不該為了被記住而去**贏得**一場相關性競賽；它應該永遠都在。
-
-**Summarizer Injection（摘要注入）** 正是做這件事。它每一輪都直接從 EventBase 集合撈出**最近的 N 個已萃取事件**（預設 20 個）——依訊息索引由新到舊——再依時間順序釘進提示詞，每一則都標上它距今多久：
-
-```
-<VectFoxSummarizer>
-(3 turns ago) Critblade 答應在破曉前護送 Mayla 到港口。
-(2 turns ago) 他們在巷子裡遭到伏擊；Mayla 手臂中刀。
-(latest turn) Critblade 把她抱進藥舖，要求找個治療師。
-</VectFoxSummarizer>
-```
-
-它獨立於語意檢索，並**疊加在語意檢索之上**（使用自己的提示詞插槽，所以兩者永遠不會互相覆蓋）。檢索照常依意義撈出相關的*舊*事件；摘要注入則保證*近期*事件無論分數高低都一定在場。開啟**完整細節**（預設開）時，每一行還會帶上該事件的結構化欄位（cause、result、characters、locations、items、time、concepts、keywords、open threads）——所以它實質上是一份每一輪都從資料庫重新建構、絕不遞迴再壓縮的「最近 N 個事件」回顧。
-
-由於「最近」只有在資料庫保持最新時才有意義，這個功能**需要自動同步**，並會在啟用時強制把自動同步視窗設為 1 turn，確保下一次注入前最新的回覆一定已被萃取。一個字元預算（預設 10,000）會限制整個區塊——若事件超出上限，會丟掉*最舊*的、永遠保留最新的，所以再長的回顧也不會撐爆模型的上下文。在 **AutoSync** 分頁設定；預設關閉。
-
-> 💡 把它想成滾動摘要擴充元件唯一真正有用的那件事——*「永遠提醒 AI 剛剛發生了什麼」*——只是改建在 EventBase 的結構化事件上，而不是一坨會遞迴失真的文字摘要。你得到有保證的近期上下文，**卻沒有**那種摧毀細節的反覆再摘要。
-
-#### 👻 幽靈化已向量化訊息 — 摘要注入帶來的省 Token 回報
-
-一旦摘要注入保證近期脈絡永遠都在提示詞裡，*較舊*訊息的原始文字就變得多餘了——那些回合早已存在 EventBase 裡，而上面的結構化回顧也已涵蓋近期的。**幽靈化**就把這份多餘變現：每一回合它保留最近的 N 則訊息原文，並**把所有較舊、已向量化的訊息從送出的提示詞中清空**，讓模型改靠 EventBase 記憶（上面的注入＋語意檢索），而不是為同一段歷史付兩次費。
-
-- **不會破壞任何東西。** 清空只發生在提示詞的拋棄式副本上——你的聊天介面與存檔**完全不受影響**，而且效果**每回合重置**（沒有東西需要還原，切換分支安全）。把滑桿調低，下一回合回顧只是往更早回溯而已。
-- **可擴展到任意聊天長度。**「保留最近 N 則原文」會自動縮放——一段 2,000 則的聊天送出的原文回合數，跟 200 則的差不多，更舊的全部由記憶供應。Token 成本不再隨聊天長度增長。
-- **召回率就是那個旋鈕。** 保留的原文回合越少，AI 就越依賴檢索品質——所以**調低滑桿時請留意你的召回品質**，停在模型仍能清楚跟上場景的位置。
-- **World Info 仍然安全。** 清空有下限保護，絕不會清掉 World Info 需要掃描的訊息；若 WI 可能掃描整段聊天則自動暫停——關鍵字觸發在任何滑桿值下都持續生效。
-
-由於它完全仰賴 EventBase 保持最新，幽靈化**需要開啟摘要注入**（後者又會把自動同步視窗強制設為 1，讓資料庫只落後即時聊天一回合）。在 **AutoSync** 分頁中、摘要注入正下方啟用；預設關閉。
-
-### 🧠 為什麼它比傳統記憶擴充元件更好
-
-大多數現有記憶擴充元件會採用以下兩種方法之一。而這兩種方法都會在聊天變長後失去細節。原因如下，也能看出 EventBase 是怎麼避開這個問題的：
-
-| 面向 | 📝 滾動摘要 <br>*（多數「記憶」擴充元件）* | ✂️ 原始切塊 <br>*（舊式向量 RAG）* | 🧬 EventBase <br>*（VectFox）* |
-|---|---|---|---|
-| **儲存什麼** | 一段不斷成長的摘要文字 | 把每則訊息切成原始片段 | 帶後設資料的結構化事件紀錄 |
-| **第 100 則訊息時** | 大致完整 | 完整 | 完整 |
-| **第 200 則訊息時** | 嚴重壓縮——名字、數字、一次性細節開始漂移或消失 | Token 預算爆掉——舊片段會依分數被修剪或丟棄 | **完整**——舊事件仍在 DB 中，相關時才浮現 |
-| **第 1,000+ 則訊息時** | 實際上已經變成一團模糊摘要 | DB 膨脹；檢索變得吵雜，因為原始片段訊號太低 | **完整**——只拉出與目前場景相關的少數事件 |
-| **「壓縮」做了什麼** | 把摘要再摘要，每次都流失資訊 | 沒有壓縮——但也沒有合成；原始文字檢索很吃運氣 | 一次性、語意式處理——萃取*有意義的事件*並丟掉填充內容。事件本身的細節會被保留下來。 |
-| **檢索訊號** | 無——整段摘要每一輪都會注入 | 對原始文字做向量相似度（能抓到同義改寫，但也很吵） | 對豐富欄位（`characters`、`items`、`locations`、`concepts`、`keywords` 加上密集語意）做向量 + BM25 混合搜尋 |
-| **細節去了哪裡** | 壓縮後就永遠流失 | 片段分數低於門檻就流失 | **哪裡都沒去**——事件保存在向量資料庫裡，相關時就浮現 |
-| **注入什麼** | 運作中的整段摘要（每一輪、每一次） | 幾則語意相近的原始訊息 | 只注入與當下訊息相關的事件 |
-
-**核心洞見：** 滾動摘要會失去細節，是因為它為了騰出空間而*丟棄*舊內容。原始切塊會失去細節，是因為*檢索在規模變大後會崩壞*。EventBase 會永久保留每個有意義的事件——再由向量 + 關鍵字搜尋決定當下哪 5–10 個事件值得展示給 AI。細節沒有被壓縮掉；**被過濾掉的是無關內容**。
-
-**Summarizer Injection 的定位：** 滾動摘要*唯一*做對的事，就是它永遠把近期上下文擺在 AI 面前。VectFox 可選的 **Summarizer Injection（摘要注入）** 在 EventBase 上重建了這個保證——它把最近的 N 個結構化事件釘進每一個提示詞——但沒有那種讓滾動摘要隨時間失去細節的遞迴再壓縮。於是你同時得到滾動摘要的*「永遠記得剛剛發生什麼」*與 EventBase 的*「絕不遺失任何舊細節」*，全來自同一個結構化儲存：近期回合一定被注入，較舊的回合則依相關性浮現。
-
-> 💡 **你的訊息措辭會大幅影響檢索結果。** 因為檢索是由你回覆的文字驅動，所以你選用的詞很重要。例如，*「Mayla，妳記得我為什麼付贖金嗎？」* 和 *「Mayla，妳記得我為什麼付了 2000 元嗎？」* 會回傳非常不同的事件——「贖金」會拉出所有與該故事線相關的事件（綁架、談判、交付），而「2000 元」主要只會匹配字面上提到 2000 這個數字的事件。若你想讓 AI 回想起特定場景，請用該場景中**有故事意義的字詞**來錨定你的訊息，而不是像精確數字這類附帶細節。
->
-> 在 1,500 個事件的對話中做側對側比較：A3（Qdrant）對措辭良好的查詢把贖金事件排在 **#1 / #2**，對純數字查詢仍然把它們排在前面。A1 / A2（標準後端）**確實也找到了**同樣的贖金事件，但排名較低（措辭良好時約在 **#3 / #5** 左右），常常落在實際注入提示詞的事件範圍之外。這個差異是結構性的——A3 透過稀疏關鍵字索引搜尋完整語料，而 A1 / A2 只對密集向量層恰好撈到的候選做評分（請參閱下方路徑比較）。錨定措辭在所有後端上都很重要；只是 A3 在你猜錯詞時更為寬容。
-
----
-
-## 🔍 混合搜尋：A1、A2 與 A3 路徑
-
-VectFox 會結合**兩種訊號**來找出最佳結果：
-
-- **訊號 1 - 向量相似度** — 根據意思匹配（「餓」可以匹配「去吃午餐」）
-- **訊號 2 - BM25 關鍵字分數** — 精確字詞匹配（「Astarion」匹配「Astarion」）
-
-依後端與設定不同，有**三條路徑**可以結合這兩種訊號：（從你的瀏覽器一路到 docker 上的專用向量資料庫）
-
-### A1 — 標準後端 + BM25
-VectFox 會先依「意義」找出大約 **100 個和你訊息*感覺*相關的事件**，再只針對這 100 個檢查你用到的確切字詞，最後把兩種分數合在一起。它輕量又快，適合較慢的電腦。
-
-**但要注意：** 如果擁有完美關鍵字的那個事件沒被選進最初這 100 個，它就完全不會被看到——關鍵字這一步對它是隱形的。
+所以 VectFox 只有 1 個原則：少即是多。記憶越少越乾淨，搜尋就越常找到你要的東西。
 
 <details>
-<summary>⚙️ 技術細節</summary>
+<summary>一個事件長什麼樣子</summary>
 
-瀏覽器先執行向量搜尋，取回前 ~100 個候選結果，然後只針對這些候選結果計算 BM25 關鍵字分數。最後使用簡單的加權總和：`α × vectorScore + β × bm25Score`。
+Wren 跟 Mira 逛街逛了 100 句，旁邊還有 3 個人在講話。EventBase 只留下 1 個事件：
+
+```
+event_type:     item_acquired
+importance:     6
+summary:        Wren 和 Mira 在 Vell 的港口市場買盔甲。Mira 一直嫌價錢太貴。
+                Wren 花 80 金幣買了一件皮革胸甲。
+DateTime:       1203-04-02T14:00:00
+cause:          Wren 出發去舊磨坊之前需要更好的盔甲
+result:         Wren 現在穿著皮革胸甲，隊伍的錢包少了 80 金幣
+characters:     [Wren, Mira]
+locations:      [Vell]
+items:          [皮革胸甲, 80 金幣]
+concepts:       []
+sub_tags:       {}
+keywords:       [盔甲, 皮革, 胸甲, 金幣, 購物]
+open_threads:   [前往舊磨坊]
+should_persist: false
+```
+
+300 則回覆之後，你問「還記得那次逛街嗎？」，搜尋就會找到這個事件。不是 100 句原文，也不是把整個晚上混在一起的模糊摘要。事件是用聊天本身的語言寫的，所以中文的故事就會寫出中文的事件。
 
 </details>
 
-### A2 — 標準後端 + Hybrid（推薦給不使用 A3 路徑的大多數使用者）
-第一步和 A1 一樣——抓出大約 100 個*感覺*相關的事件——但 A2 在**排序上更聰明**。它把同一批事件用兩種方式排名（一次看意義、一次看關鍵字），融合兩份列表，並對在*兩種*訊號上都表現好的事件給予加成。推薦給不走 A3 路徑的大多數使用者。
+[EventBase](Doc/features/eventbase.md) 說明事件是怎麼寫出來的，以及為什麼需要向量資料庫。[搜尋](Doc/features/search.md) 說明對的事件是怎麼被找回來的。
 
-**但要注意：** 問題和 A1 一樣。A2 只能對它已經抓到的那 100 個事件重新排序——仍然無法把第一步就漏掉的關鍵字命中補進來。（只有 A3 能解決這點。）
+## VectFox 不是什麼
 
-<details>
-<summary>⚙️ 技術細節</summary>
+VectFox 不是追蹤器。它不會追蹤一直在變的東西，像是數值、位置或服裝。它是故事層級的記憶系統。
 
-瀏覽器先執行向量搜尋取回前 ~100 個候選結果，然後對**同一個候選池**用兩種方式排名——一次用向量相似度，一次用 BM25——再用以下方式融合兩份排名列表：
-- **RRF（Reciprocal Rank Fusion，倒數排名融合）** — 根據每份列表內的*排名位置*而不是原始分數來融合結果
-- **雙訊號加成** — 同時出現在兩個列表中的結果最多可獲得 +8% 加成；只出現在單一列表中的結果則有小幅懲罰（僅向量 ×0.55 / 僅文字 ×0.60）
+追蹤是我的另一個專案 [mvu-helper](https://github.com/KritBlade/mvu-helper) 在做的。它在角色層級追蹤，還會自動生成圖片。
 
-> ⚠️ **A2 並不是獨立的稀疏檢索。** 兩份排名列表都從*同一個密集 ANN 候選池*中取出。BM25 可以對密集層已經回傳的候選做重新排序，但無法把密集 ANN 漏掉的「純關鍵字命中」浮現出來。只有 **A3** 會為每個事件儲存真正的稀疏向量，並對整個語料執行稀疏檢索。
+「少即是多」不是口號，是我設計的方式。VectFox 是設定好就可以不用管的工具，這是故意的。可以調的東西不多，因為我寧願玩 SillyTavern，也不想玩它的工具。
 
-**範例：** 搜尋「Astarion drinks blood.」時，如果密集 ANN 因為「吸血鬼/飢餓」在語意上很接近而回傳了一個提到 Astarion 與血的事件，兩份排名都會把它浮現，雙訊號加成再把它往上推。如果某個稀有的「純關鍵字」事件落在前 100 個候選的窗口之外，A2 就找不到——但 A3 找得到。
+## 功能
 
-**取捨（技術面）：** 在速度較快的電腦瀏覽器上能得到更好的融合效果，但召回仍然受限於密集 top-K（約 100 個候選）。
+### StoryArc
 
-</details>
+![LinkGraph 分頁，把聊天的每個事件畫成一個點，每條連結畫成一條線](image/story-arc-linkgraph.webp)
 
-### A3 — Qdrant 原生稀疏 + 伺服器端 RRF + 公式重排（準確度最佳）
-A3 是真正的大升級。它不再只先抓 ~100 個事件，而是讓 Qdrant **同時用兩種方式搜尋你的整個歷史**——一種看意義、一種看確切關鍵字——並在伺服器端用一次請求完成所有排名與過濾。所以即使是埋在 1,500 段對話之前某個事件裡的稀有字詞，也會被直接找到，而不會因為沒擠進第一批而被漏掉。
+一般的記憶搜尋，會找出看起來最接近你訊息的 10 個事件。StoryArc 則是跟著故事的線走。
 
-如果你使用 **AgentMode**，它還會更進一步：把你的問題拆成多個角度（*這是怎麼發生的？前因是什麼？還有誰參與？*），並在搜尋*之前*先用人物／地點／事物把範圍縮小，讓不相關的事件不會佔用名額。
+每個事件都會連到它所屬的、更早的事件。所以當搜尋找到 1 個事件時，StoryArc 可以沿著整條鏈走，從第 1 步一路走到現在。
 
-**取捨：** 準確度最好，在大規模資料下速度也最快。需要一個 Qdrant 實例（免費、開源）。→ [Qdrant 安裝指南](Doc/Qdrant_install.md)
+舉個例子，我輸入了：「我開始把薇拉和她父親『影翼』的整個故事從頭講起，從我們出發前往亞特蘭蒂斯的那時候開始。」
 
-<details>
-<summary>⚙️ 技術細節</summary>
+寫出來的內容就是下面這段故事。你知道下面的故事不是 AI 當場編的，因為以我打的那句話來說，它實在太詳細了；這些都是故事裡真的發生過的事件。我回覆的時候，下面這條事件鏈完全不在 context 裡。下面故事裡的細節，來自橫跨 500+ 則訊息、散落各處的單一事件，沒有 StoryArc 的舊版 VectFox，絕對不可能在一次記憶回想裡拿到這麼多細節。StoryArc 能精準找出整條事件鏈，從我出發前往亞特蘭蒂斯，一路到現在，橫跨 500+ 則訊息。
 
-A3 會把**整套流程在單一 API 呼叫中於 Qdrant 內部執行**。它相對於 A1 / A2 真正的結構性優勢不只是「更快」——而是 **A3 真的會用關鍵字搜尋整個完整語料**，而 A1 / A2 只用密集向量搜尋：
+![story-arc-example](image/story-arc-example.jpg)
 
-1. **針對「完整語料」的密集 + 稀疏混合檢索** — Qdrant 會在每個事件 upsert 時就在伺服器端建立一份稀疏關鍵字向量。查詢時，密集索引（意義）與稀疏索引（關鍵字）**會同時針對集合中的每一個事件平行搜尋**，再透過原生 RRF 融合兩份結果列表。這正是 A3 真正能夠規模化的關鍵：如果某個稀有關鍵字只出現在 1,500 段對話之前的一個冷門事件中，稀疏索引仍能直接找到它——完全不需要靠密集向量層恰好把它撈出來。（A1 / A2 只會對密集 ANN 撈出的 top-K 候選做評分，所以落在那扇窗外的事件不管關鍵字多匹配，仍然是看不見的。）BM25 IDF 也在伺服器端以全域方式計算，所以稀有字詞的評分一開始就是正確的。
+問題是？鏈越長，送出去的就越多。一條橫跨 500+ 則回覆的鏈，可能會送出 8,000+ tokens。在 2,500+ 則訊息的故事裡這不算多，但也不是免費的。而且這絕對比滾動摘要（rolling summary）的做法好。一個 20k tokens 的原文視窗，物理上根本裝不下 2,500+ 則訊息的故事，更別說每個事件的所有細節了。
 
-2. **伺服器端公式重排** — Qdrant 接著在同一呼叫中，對那些混合結果套用 4 權重的重排公式。每個 `w_X` 都是使用者可調的權重滑桿；它所乘的項目都已正規化，讓權重可以乾淨地組合：`w_cosine × RRF_score + w_importance × (importance/10) + w_persist × (1 if should_persist else 0) + w_recency × exp_decay(source_window_end → chatLength)`。最終排名後的列表已排序完畢後才回傳。沒有額外的往返，瀏覽器 JavaScript 也不再做評分。
+StoryArc 需要 Qdrant，它的連結模型每則訊息會多 1 次小的 LLM 呼叫。詳細內容在 [StoryArc](Doc/features/story-arc.md)。
 
-3. **伺服器端過濾** — 最低重要度門檻和上下文重複排除截止值（近期聊天中已可見的事件），在 Qdrant 內部就直接執行，而不是等結果到達後才處理。低於門檻的事件永遠不會離開伺服器。
+要開啟它，到 **StoryArc** 頁面打開 **Enable StoryArc mode**。之前就有的聊天，要按一次 **Regenerate links**，讓舊的事件也連結起來。開始前它會先告訴你費用。**Events at once** 是同時送給 AI 模型的 LLM 呼叫數量。如果你用的是 OpenRouter，可以一路拉到 8，加快產生連結的速度。如果你用的是本機模型，就應該調低到 1。
 
-4. **AgentMode 語意預過濾 + 多角度查詢** — AgentMode 會做兩件相互疊加的事。首先，規劃師 LLM 將使用者的問題分解為多個子查詢，從不同角度出發——不只是表面意思，還包括*這件事是怎麼發生的？*、*什麼導致了它？*、*後果是什麼？*、*還有誰參與其中？* 每個角度都作為獨立的向量搜尋執行。其次，規劃師會發出結構化的實體過濾器（`characters_any`、`locations_any`、`factions_any`、`items_any`、`concepts_any`、`event_type_any`、`importance_gte`），作為 Qdrant 有效負載子句在同一次呼叫中應用，在向量搜尋執行之前就縮小候選集合。這兩者的結合非常強大：多角度查詢透過語意撒下廣泛的網，而精確的過濾器則確保每次搜尋都鎖定在正確的實體範圍內——不相關的角色、地點或事件類型永遠不會佔用召回的名額。
+![StoryArc 頁面](image/story-arc.webp)
 
-瀏覽器只負責錨點加成（片語匹配）、成對去重，以及跨多個集合的最終合併。
+### LoreBase
 
-**範例：** 搜尋「I cast Fireball at the dragon.」時，Qdrant 同時搜尋密集（呪術/攻擊意義）與稀疏（字面上的「Fireball」+「dragon」），透過 RRF 融合，依 importance/recency 公式排名，過濾低重要度事件——最後在一次呼叫中回傳最終的注入就緒列表。
+LoreBase 會挑出每則回覆需要的世界書條目，而不是讓它們的關鍵字去觸發。哪些條目交給它，由你決定。其他條目還是 SillyTavern 的，照舊靠關鍵字觸發。
 
-**AgentMode 範例：** 詢問「我們和 Shadowheart 做了什麼交易？」規劃師會發出 `characters_any: ["Shadowheart"]`，並展開為多個子查詢：原始問題、*「涉及 Shadowheart 的協議或承諾」*、*「導致與 Shadowheart 交易的事件」*、*「Shadowheart 要求了什麼作為回報」*。每個子查詢都在已限縮於 Shadowheart 標籤事件的 Qdrant 候選集合中執行——廣泛的語意召回，零跨角色干擾。
+在原版 SillyTavern 裡，關鍵字只認得一個詞。假設你的世界書有一個 1,500 tokens 的條目 Lighthouse of Vell，關鍵字是「lighthouse」。每次有人提到「lighthouse」，SillyTavern 就會把整整 1,500 tokens 塞進去，就算 Wren 只是說「I can see the lighthouse from here」。LoreBase 則是看場景在講什麼，只在場景真的需要時才送這個條目。
 
-</details>
+我是從零開始打造它的，所以如果你用過 VectHare 或舊版 VectFox 的世界書向量，它們不會沿用過來。在做之前，我研究了很多其他擴充功能和產品是怎麼挑世界書的，也看了 Obsidian、Graphiti、Hindsight 等現成的產品，而且我需要一個公平的方式來跟我的比較。所以我用了另一個叫 WorldsApart 的擴充功能的基準測試，在 300+、400+ 和 1000+ 條目的 3 本世界書上跑了 40+ 次測試。LoreBase 送出的條目更少，相關性卻一樣好或更好，而且更便宜，每則回覆最快只要 1 秒。詳細的技術基準測試在[這裡](Doc/technical/benchmarking.md)。
 
-| 哪裡執行什麼 | A1 — 標準後端 + BM25 | A2 — 標準後端 + Hybrid | A3 — Qdrant 原生 |
-|---|---|---|---|
-| 需要 Qdrant | ❌ 不需要 | ❌ 不需要 | ✅ 需要（免費、開源） |
-| **關鍵字搜尋範圍** | 只對前 ~100 個密集候選做評分（`topK × 2`，上限 100） | 只對前 ~100 個密集候選做評分（`topK × 3`，上限 100） | **以稀疏索引搜尋集合中的每一個事件** |
-| BM25 IDF 權重 | 全域語料（預設開啟） | 全域語料（預設開啟） | 全域語料（伺服器端，永遠如此） |
-| 召回上限 | 受限於密集向量 top-K | 受限於密集向量 top-K | **密集 + 稀疏結果的聯集**——只靠關鍵字命中的事件仍會浮現 |
-| 向量 + BM25 分數融合 | 加權總和 `0.5·v + 0.5·bm25`，瀏覽器端 | RRF + 雙訊號加成（+0–8%）+ 單訊號懲罰（×0.55 / ×0.60），瀏覽器端 | **針對密集 + 稀疏向量的伺服器端原生 RRF，1 次呼叫** |
-| 重要度 / 新近性重排 | 瀏覽器 JS | 瀏覽器 JS | **伺服器端公式**（Qdrant ≥ 1.13） |
-| 最低重要度過濾 | 瀏覽器 JS | 瀏覽器 JS | **伺服器端** |
-| 上下文重複排除過濾 | 瀏覽器 JS | 瀏覽器 JS | **伺服器端** |
-| AgentMode 語意預過濾 | ❌ 不支援 | ❌ 不支援 | **伺服器端**（角色、地點、派系、概念、事件類型） |
-| 每次查詢的網路呼叫數 | 1 | 1 | **1**（混合 + 重排 + 過濾全部一次完成） |
-| 規模上限 | 數百個事件 (ANN top-K 上的 sub-second BM25) | 數百個事件 (ANN top-K 上的 sub-second BM25) | **數千+ 個事件** (稀疏索引，伺服器端重排) |
+它有 2 種挑法：
 
-| 後端設定 | 你會得到的路徑 |
-|---|---|
-| Standard（Vectra - SillyTavern 標準向量格式）+ BM25 | A1 |
-| Standard（Vectra - SillyTavern 標準向量格式）+ Hybrid | A2 |
-| Qdrant（專用向量資料庫） | A3 |
+- **Fast and Cheap [Jev]**，預設值。向量搜尋先把大本的世界書縮小到 100 個條目，再由 Jev（一個只回答是或否的小模型）幫每一個條目打分數。很快，而且真的很便宜。
+- **High Accuracy**。LoreBase 模型自己讀條目清單來挑，不用 Jev。比較慢，但挑得比較好。本機模型就用這個。
 
----
+不管哪一種，挑中的條目都會整個送進去，最需要的先送，直到 **Lore budget** 滿了為止。一個聊天可以用不只 1 本世界書，所以你可以在同一個聊天裡混搭不同的書。另外，SillyTavern 送出框旁邊魔杖選單裡的 **Last reply's lore**，會列出最新一則回覆用到的每一個條目。
 
-## ✨ 功能特性
+![SillyTavern 魔杖選單裡的 VectFox](image/wand-menu.webp)
 
-### 🧬 EventBase — 由 LLM 萃取的聊天記憶
-LLM 會把聊天摘要成結構化事件，並附上重要性/新近性/持續性權重。一個 4 權重重新排序器會決定哪些事件要被注入。內建去重機制會抑制已經在近期訊息中可見的事件。
+LoreBase 需要 Qdrant。[LoreBase](Doc/features/lorebase.md) 說明它怎麼挑、要花多少錢，還有每一個按鈕。
 
-每個事件都是一筆結構化紀錄，而不是原始文字。以下是 LLM 從 Astarion 購物時間窗產出的範例：
+設定方式：打開 VectFox 的 **WorldInfo** 頁面。在 **LoreBase model** 卡片的 **Accuracy** 選它怎麼挑：Fast and Cheap [Jev]（還需要一個 Jev 連線設定檔），或 High Accuracy。然後按 **Choose entries** 選出由 LoreBase 決定的條目，再打開 **Use LoreBase**。
 
-```
-{
-event_type:    item_acquired
-importance:    6
-text:          塔芙與阿斯特里昂在博德之門採購了盔甲。阿斯特里昂嘲諷了那些價格。
-               塔芙以80gp購買了一件皮革護胸。
-DateTime:      1492-08-15T14:00:00
-cause:         塔芙在夏爾試煉遠征前需要更好的盔甲
-result:        塔芙現在穿著皮革護胸；隊伍資金花費了80gp
-characters:    [塔芙, 阿斯特里昂]
-locations:     [博德之門, 魔法雜貨店地區]
-factions:      []
-items:         [皮革護胸, 80gp]
-concepts:      [盔甲採購, 隊伍經濟]
-keywords:      [盔甲, 皮革, 護胸, 金幣, 購物]
-open_threads:  [夏爾試煉的準備]
+![WorldInfo 頁面上的 LoreBase model 卡片](image/lorebase.webp)
 
-}
-```
+另外，似乎很多人不知道怎麼正確使用世界書，讓一張角色卡裡有不只一個角色。你**不需要**群組聊天，也能在一個聊天裡有好幾個角色。如果你想玩任何一部主角和配角加起來 10 個以上的大型動畫作品，用群組聊天會是一場惡夢。請讀 [Writing lorebook entries](Doc/getting-started/writing-lorebook-entries.md)，了解怎麼寫出正確的世界書，讓你的故事在記憶上更一致。下面的功能會有幫助，但你還是得了解它應該怎麼運作。
 
-兩種訊號（意義 + 關鍵字）都會在這組豐富欄位上運作，所以像「armor for the dungeon」這樣的查詢會透過 concepts/open_threads 命中，而「Astarion 80gp」則會透過 characters/items/keywords 命中。這種結構是 Qdrant 向量資料庫的原生格式，因此命中率會比任何其他記憶擴充元件高得多。
+### Entity-Lore，幫你寫好的 NPC 條目
 
-### 🧠 Summarizer Injection（摘要注入）— 有保證的近期回合記憶
+StoryArc 清楚知道每個角色出現在多少個事件裡。這讓我們可以順便拿到 NPC 的世界書條目。
 
-每一輪都把**最近的 N 個已萃取事件**（預設 20）依時間順序釘進提示詞，每一則都標上距今多久（`latest turn`、`3 turns ago`）。它獨立於語意檢索、並疊加在其上，所以短期連貫性*永遠*在場，而長期回憶仍由相關性驅動。開啟**完整細節**（預設開）時，每個事件都帶上結構化欄位（cause、result、characters、locations、items、time、concepts、keywords、open threads）；一個字元預算（預設 10,000）會限制整個區塊，超出時由最舊的開始丟棄，所以絕不會撐爆模型的上下文。
+當一個有名字的角色出現在 10 個事件裡，Entity-Lore 就會請 LoreBase 模型根據那些事件幫他寫一個條目。之後每多 30 個事件，就會把條目補上新的內容。假設你的旅店老闆 Mira 在她第 10 個事件左右拿到她的條目。300 則回覆之後，Wren 走回她的旅店，AI 還是記得他從來沒付過那間房的錢...
 
-它是滾動摘要中有用的那一半——*「永遠提醒 AI 剛剛發生什麼」*——只是改建在結構化事件上，而非一坨會遞迴失真的文字摘要，因此近期上下文有保證、卻不損失細節。需要自動同步（啟用時會強制把視窗設為 1 turn，以保持資料庫最新）。**Debug Summarizer** 按鈕（Action 分頁）可預覽實際將被注入的區塊——使用完全相同的程式路徑，只是不真的注入。在 **AutoSync** 分頁設定；預設關閉。在 Standard 後端上需要 Similharity 插件（它會讀取每個事件的元資料）；在 Qdrant 上原生可用。
+就像遊戲主持人替玩家遇過的每個 NPC 做的筆記。過了 3 次團，沒人記得旅店老闆叫什麼名字。但筆記記得。
 
-### 🤖 Agent Mode —— 由 LLM 規劃的多角度檢索（僅限 Qdrant / A3）
-一個小型規劃師 LLM 會讀你最近的聊天紀錄與前段預搜尋的候選結果，然後輸出 1–4 個後續 Qdrant 查詢，每個查詢都瞄準你問題的不同角度。結果並行擷取後合併，再透過同一個 4 權重重新排序器計算分數——**純加法，絕不取代正常搜尋**。任何失敗都會乾淨地回退到標準流程。最適合用在**反思型問題、模糊回憶、與因果鏈查詢**這些字面訊息不含搜尋錨點的場景。
+而且它還是不是追蹤器。條目只記錄角色不太會變的東西：他們是誰、個性、過去、故事的轉折點，以及跟誰有關係。不會記錄他們現在在哪、穿什麼、心情如何，或任何像數值和服裝這種會變動的東西。這樣 AI 就知道每個 NPC 該怎麼表現，以及他們該知道或不該知道什麼。
 
-- **提供者/模型繼承** —— AgentMode 頁籤的欄位若留空，就會自動繼承摘要器設定；也可以另外指定更便宜的模型（例如 Haiku 4.5、GPT-4o-mini）以節省規劃師成本。
-- **語言匹配的提示詞** —— 規劃師會以聊天語言輸出查詢（中文、日文、韓文、拉丁語系、英文皆可），同時保留專有名詞原始形式。不會跨語言污染。
-- **可調整滑桿** —— 送進規劃師的歷史輪數（1–10）、給規劃師看的候選數量（5–20）、最大查詢數（1–4）、逾時時間（1–60 秒）、除錯日誌。
-- **實際成本** —— 用小型快速模型約每輪 $0.0002，多花 2–5 秒延遲。預設關閉——需要長篇回憶能力時再開啟。
+Entity-Lore 在 StoryArc mode 和 LoreBase 都開啟時運作。詳細內容在 [Entity-Lore](Doc/features/entity-lore.md)。
 
-請參考設定中的 **AgentMode** 頁籤，或上方「它是怎麼運作的 → Agent Mode」章節了解完整架構。
+它在 VectFox **WorldInfo** 頁面的 **Entity-Lore** 分頁。**Use Entity-Lore** 會開啟它，而且是對你所有的聊天。**Write at** 是一個角色要出現在多少個事件裡，才會寫第一篇條目，預設 10；**Catch up every** 是再多幾個事件後，條目會補上新內容，預設 30。**Run now** 會馬上寫出所有該寫的條目，寫之前會先問你。
 
-### 🌏 多語言支援
+![Entity-Lore 分頁](image/entity-lore.webp)
 
-VectFox 可對任何語言進行分詞與索引——BM25/關鍵字處理完全語言中立。所有語言開箱即用，其中五種語言提供額外的停用詞精調。
+### 近期記憶與 Ghosting
 
-| 語言 | 分詞器 | 停用詞列表 | 備註 |
-|---|---|---|---|
-| **英文** | Intl.Segmenter | ✅ 667 詞 | 永久啟用的基準線，適用於所有模式 |
-| **日文** | TinySegmenter | ✅ 672 詞 | 去除「は・を・の…」等助詞 |
-| **韓文** | Intl.Segmenter | ✅ 679 詞 | 去除「의・은・는…」等助詞 |
-| **繁體中文** | Jieba WASM（TW 字典） | ✅ 899 詞 | 僅限 `jieba_tw` 模式，與簡體分開管理 |
-| **簡體中文** | Jieba WASM | ✅ 994 詞 | 僅限 `jieba` 模式，與繁體分開管理 |
-| **西班牙文、法文、德文、阿拉伯文、印地文…** | Intl.Segmenter | — | 可正常分詞與索引；無專屬列表，僅套用英文基準線 |
+**幾乎所有安裝，都應該用預設設定打開 Auto-sync、Summarizer 和 Ghosting。這會省下很多 token。**
 
-**停用詞列表採模式個別選擇，而非全語言聯集。** 韓文集合只參照英文＋韓文（約 1,346 詞），不再如過去那樣檢查 2,200 多個中文項目。這避免了漢韓共用漢字因意外符合中文助詞而被悄悄從索引中刪除的問題。
+搜尋回答的是「哪個舊事件跟這則訊息有關？」。但一則回覆也需要知道最近幾回合剛發生了什麼，而這不應該要贏過搜尋才進得來。
 
-**結合符號文字**（印度系：印地文、泰米爾文、孟加拉文等；阿拉伯文的哈拉卡特等）以完整單詞為單位分詞——母音符號與結尾符（`्`）會被保留，`युद्ध`（「戰爭」）不會被拆解成碎片，而是完整索引。
+所以 **Summarizer Injection** 會把最新的事件（預設 15 個）照故事順序放進每一次的 prompt。而它們一旦在裡面，舊訊息的原文就等於付了兩次錢。**Ghosting** 會把 EventBase 已經讀過的舊訊息從 prompt 裡拿掉，用它們的事件代替。你的聊天檔案完全不會被動到。
 
-**新增語言停用詞列表**只需一個 PR：加入單詞陣列 + 在 locale 登錄檔新增一行 + 在模式表新增一筆記錄。不需要修改其他任何地方。
+簡單說，一個 2,000 則訊息的故事，送出的原文訊息數量跟 200 則訊息的故事差不多。兩個都在 [Recent memory and ghosting](Doc/features/recent-memory.md) 裡說明。
 
-- CJK 分詞器模式會在 upsert 時**鎖定於每個 Qdrant 集合**——切換模式時會顯示警告對話框
+兩個都在 **AutoSync** 頁面上，預設都是關的。**Inject recent events** 開啟 Summarizer Injection，**Events to inject** 設定要放幾個事件，預設 15。**Ghost vectorized messages** 開啟 Ghosting（要先開 Summarizer Injection），**Messages kept verbatim** 設定最新的幾則訊息保留原文，預設 1。
 
-### 🛡️ 堅韌的向量化 — 無論如何都會跑完
+![AutoSync 頁面上的 Summarizer Injection 和 Ghosting](image/recent-memory.webp)
 
-長篇故事 × 糟糕的連線，正是樸素向量化工具陣亡的地方：一次卡住的嵌入呼叫、一次飄忽的逾時，就能讓 2,000 則訊息的匯入在半途崩潰。VectFox 的設計讓向量化**永遠向前推進、永遠能夠復原**——三道各自獨立的安全網，分別封住一種不同的故障模式。
+### Agent Mode
 
-- **請求對沖（hedge）** — 當一次嵌入呼叫超過門檻（預設 15 秒）仍無聲無息時，VectFox 不會傻等，而是在一條全新的連線上發出一份*複製*請求。最多 3 個對沖與原始請求賽跑，最先回應者勝出，落後者直接丟棄。單一卡住的 SiliconFlow 工作節點、或單一糟糕的 OpenRouter 路由決策，都不再凍結整個流程——新連線會直接繞過它。（本機 GPU 端點會跳過此機制，因為新連線仍會落到同一台伺服器上。）
+一般的搜尋只能找你字面上打的東西。Agent Mode 加了一個小的規劃模型，它會讀你最近的聊天，再從其他角度多寫幾個搜尋，像是事情是怎麼開始的，或當時還有誰在場。這些搜尋最多會補上 5 個一般搜尋漏掉的事件。
 
-- **並行拆分嵌入** — 不再用一個巨大的批次 POST（*單一*卡住的項目就能拖垮全部——我們實測到 555 秒的怪獸批次），VectFox 會把批次拆成單項目請求，以最多 16 個並行的波次發出。任何壞項目的波及範圍剛好就是那一個項目——它獨自重試的同時，其餘全部順利通過。
+它需要 Qdrant，而且 StoryArc mode 開著的時候它不會執行，因為 StoryArc 做這件事做得更好。詳細內容在 [The search](Doc/features/search.md#agent-mode)。請注意，如果你用 StoryArc，就**不需要**開 Agent Mode。StoryArc 是 Agent Mode 的進階版。
 
-- **管線化的抽取 → 插入（重疊）** — 批次 N 的向量插入與批次 N+1 的 LLM 抽取重疊進行，管線不會因為單一慢階段而閒置（長對話的實際耗時約縮短 35%）。抽取視窗彼此重疊，跨越視窗邊界的事件也不會漏掉；而能在 Chrome 重啟後存活的指紋快取，讓中途停下的工作不必從頭來過，直接從停下的地方續跑。
+### 真正的多語言支援
 
-這些機制會相互疊加：環境越差——故事越長、連線越不穩、供應商越慢——它們就越賣力。向量化會復原並跑完，而不是卡死在半路。
+幾乎所有其他的向量擴充功能，甚至連類似 SillyTavern 的應用程式，都在某個地方把英文寫死了，這裡一個觸發詞，那裡一個 regex。VectFox 沒有。很多語言的結構跟英文完全不一樣，所以以英文為前提做出來的搜尋，在這些語言裡很容易壞掉。這就是我一開始做 VectFox 的原因。
 
-### 🔍 原生稀疏向量混合搜尋（Qdrant）
-也就是上面提到的 A3 路徑——伺服器端 RRF 加上全域準確的 BM25 IDF。每次查詢只需要一次往返。
+就算程式在任何語言都能跑，也不代表結果是合理的。開發的時候我發現，AI 根本分不出搜尋結果合不合理。所以我自己親手看了非英文故事的搜尋結果，看了非常多。這就是為什麼 EventBase 的搜尋和 LoreBase 的挑選，在英文和結構完全不同的語言裡都一樣好用。
 
-### 📝 儲存前先摘要
-強制在向量儲存前先進行 LLM 摘要。支援 OpenRouter 與本地 vLLM 相容端點。提示詞範本可自行設定。
+**我帶來的是全新的東西。** 你可以用英文玩中文的世界書，反過來也可以。原版 SillyTavern 的關鍵字跨語言就觸發不了，LoreBase 不會。斷詞器和停用詞在 [Multi-language support](Doc/features/multi-language.md)。
 
-### ⏯️ 更好的向量化控制
-提供停止按鈕、暫停/恢復，以及即使 Chrome 在執行中重啟也能保留下來的指紋快取。
+### SillyTavern 連線設定檔
 
-### 🔒 以每個聊天為範圍的集合
-新集合會自動為目前聊天啟用。「為當前聊天啟用」核取方塊會控制聊天鎖定。資料庫瀏覽器中的鎖定按鈕會顯示鎖定是針對*這個*聊天，還是針對另一個聊天。
+VectFox 用 SillyTavern 自己的連線設定檔（connection profile）連到所有 AI 廠商和模型，包括任何相容 OpenAI 的自訂端點、Ollama、KoboldCpp 和 llama.cpp。你的金鑰留在 SillyTavern 裡，VectFox 只記得你選了哪個設定檔。
 
-### 📡 更聰明的狀態指示器
-Auto-Sync 卡片會顯示目前聊天是否已向量化，以及有多少事件。World Info 卡片會以名稱顯示已向量化的世界書。如果有缺漏，兩者都會連結到正確的向量化器。
+**舊的手動 OpenRouter 和 vLLM 連線，會在推出設定檔的那個版本之後 3 個月退役。** 如果你還在用，請改成設定檔。VectFox 會提醒你一次，並列出每個要改的下拉選單。[First setup](Doc/getting-started/first-setup.md) 有教怎麼做。
 
-### 🗂️ 分頁介面
-設定分為 **Core**（後端、嵌入、混合）、**EventBase**（聊天歷史/封存 .jsonl 聊天檔）、**ChunkBase**（世界書/文件/URL/wiki）、**Action**（診斷、開發工具）。
+### 斜線指令
 
-### ⚡ 平行視窗 — 加速向量化
-向量化一段長聊天時，通常會一次處理一個視窗：把視窗 1 送給 LLM → 等待 → 嵌入 → 送視窗 2 → 等待 → 嵌入 → …對於 2000 則訊息的聊天來說，這會產生大量串列等待時間。
+幾個 `/vf-` 指令，可以從 Quick Reply 或腳本做到 VectFox 按鈕做的事。大部分人最想要的是 `/vf-search`：它會針對你指定的任何文字，取得 EventBase 會給 AI 的記憶，放進一個變數，讓你放在任何地方，像是你的 Author's Note。每個指令和範例都在 [Slash commands](Doc/features/slash-commands.md)。
 
-**平行視窗**滑桿（Vectorize Content 內的 Chunking Strategy 區段）最多可以讓你同時啟動 **8 個 LLM 萃取 + 嵌入呼叫**。當視窗 1 正在萃取時，視窗 2–8 也能同時進行，大幅縮短總攝取時間。
+### Action 頁面上的工具
 
-| 滑桿值 | 行為 |
-|---|---|
-| **1（安全）** | 一次一個視窗。對供應商負載最低，沒有速率限制風險，但最慢。 |
-| **2–4** | 輕度平行。對多數供應商來說是很好的折衷。 |
-| **5–8（快速）** | 積極平行。最適合速率限制較高的雲端供應商（OpenRouter、OpenAI、vLLM）。可能觸發免費方案的速率限制。 |
+**Action** 頁面上有 4 個工具，讓你看看 VectFox 裡面。**Database Browser** 顯示它存了什麼，**Text Cleaning** 設定它從你的訊息裡清掉什麼，**Query Tester** 和 **Summarizer preview** 則顯示它會放進 prompt 的是什麼。每一個都在 [Tools on the Action page](Doc/features/action-page-tools.md) 裡有說明。
 
-如果你使用的是速率限制很嚴格的免費方案，或只有單一本地 GPU，請使用 **1**。如果你使用付費雲端供應商，並想把 2000 則訊息的聊天從一小時縮短到幾分鐘內攝取完成，請開到 **8**。
+### 公開 API
 
-### 🧹 多語言關鍵字品質
-CJK 的單字元過濾更完善，並針對高訊號的單字 RPG/日常生活/校園詞彙，提供依模式區分的例外規則。
+外面有不少 VectFox 的分支。為了省去它們的作者改 VectFox 程式碼的痛苦，VectFox 有一個公開 API，就跟 mvu-helper 一樣。其他擴充功能可以讀取 EventBase 和 LoreBase、做搜尋，不用 fork 就能跟 VectFox 合作。例如，像 InlineSummary 這種摘要工具，只要在它那邊加一小段程式碼，就能告訴 VectFox 它的摘要代表哪些訊息。
 
-### 🧹 大規模清理
-修復了許多混合後端搜尋與 handle ID 過濾方面的錯誤，也包含來自原始 VectHare 的其他改進。
+覺得 VectFox 列出 LoreBase 條目的方式不夠花俏？在 API 上面做你自己的清單就好。[VectFox for extension developers](Doc/developers/public-api.md) 什麼都有。
 
----
+### 介面
 
-## 🎭 啟用規則
+介面完全重新設計，跟 mvu-helper 一致，用的是同一套設計規範。因為這樣，程式碼的結構也從 VectHare 的結構換成類似 mvu-helper 的結構。如果你有 VectFox 的分支，可能要稍微調整一下，希望公開 API 能減輕你的痛苦。
 
-每個集合卡片都有一個啟用面板。優先順序如下：
+![VectFox 的設定面板](image/settings-panel.webp)
 
-1. **停用**（暫停按鈕）→ 永不查詢
-2. **觸發詞** → 關鍵字匹配近期訊息 → 啟用
-3. **進階條件** → 如果觸發詞為空/沒有匹配，就評估條件規則 → 啟用
-4. **為當前聊天啟用 / 角色鎖定** → 手動永遠啟用的後備方案
-5. **沒有匹配** → 不啟用
+## 安裝
 
-條件支援關鍵字/模式、發言者、出場角色、訊息/輪數計數、時段，以及組合式 AND/OR 規則。
+你需要 3 樣東西：
 
-> ⚠️ **舊有功能說明：** 觸發詞與條件式啟用功能**繼承自 VectHare**，保留於此僅為向後相容。由於 VectFox 的架構有重大變更，**使用者應該一律將集合設為「為當前聊天啟用」或使用角色鎖定**，而不要依賴觸發詞/條件。向量搜尋的重點就是讓搜尋引擎搜尋所有內容——基於關鍵字觸發詞的選擇性啟用會破壞這個目的。
-> 
-> **CJK 注意：** 觸發詞與條件式啟用是**語言中立**的——關鍵字/模式比對使用純粹的子字串搜尋，對中文/日文/韓文與英文一樣有效。（只有你自己撰寫、使用 ASCII `\b` 詞邊界的 regex 不會在 CJK 字元之間觸發——請改用純子字串，或使用 `\p{L}` 搭配 `u` 旗標。）
+1. **Qdrant。** 最簡單的是 [qdrant.tech](https://qdrant.tech/) 的免費雲端版本：註冊之後，把它的 URL 和金鑰貼進 VectFox。或是在你自己的電腦上跑，速度更快：[Qdrant on your own computer](Doc/getting-started/qdrant-local.md)。
 
----
+2. **擴充功能。** 在 SillyTavern 的 **Extensions** 面板按 **Install Extension**，貼上 `https://github.com/KritBlade/VectFox`。
 
-## 📦 後端
+3. **Similharity 外掛。** 不管你選哪個後端和嵌入設定檔，VectFox 都需要它：
 
-| 後端 | 適合 | 備註 |
-|---|---|---|
-| **Standard（Vectra - SillyTavern 預設向量格式）** | 小型資料集、多語言、入門使用 | 無依賴。僅限 A1/A2 混合。 |
-| **Qdrant** | 大型聊天、多語言、生產用途 | A3 混合（準確度最佳）。需要 Qdrant + Similharity 插件（安裝方式見下方）。 |
-
-任何需要超快且準確的開發場景，都建議使用 **Qdrant 向量資料庫**——A3 的準確度明顯高於 A1/A2，尤其是在 CJK 及多語言內容上，而且它免費又開源。資料庫中有 2000+ 個事件時，往返搜尋仍可在 3 秒內完成。
-
----
-
-## 💾 安裝
-
-### 步驟 1：安裝擴充元件
-
-1. 在瀏覽器中開啟 SillyTavern
-2. 前往 **Extensions** 面板（拼圖圖示）
-3. 點擊 **"Install Extension"**
-4. 貼上這個 URL：
-   ```
-   https://github.com/KritBlade/VectFox
-   ```
-5. 點擊 **Install**
-
-就這樣！VectFox 會自動下載並啟用。
-
-### 步驟 2：安裝 Similharity 插件（Qdrant 必要 — Standard 可選但建議安裝）
-
-**使用 Qdrant 後端時必須安裝。** 使用 Standard 後端時為可選，但安裝後即使在 Standard 上也能解鎖額外功能：
-
-| 功能 | Standard（無插件） | Standard（有插件） | **Qdrant（Cloud / Local）** ⭐ |
-|---|---|---|---|
-| 事件搜尋與注入 | ✅ 完整功能 | ✅ 完整功能 | ✅ 完整功能 |
-| Summarizer Injection（近期回合記憶） | ❌ 需要每事件元資料 | ✅ 支援 | ✅ 支援 |
-| 嵌入與向量化 | ✅ 正常運作 | ✅ 正常運作 | ✅ 正常運作 |
-| 關鍵字儲存於 DB（提升搜尋） | ❌ 僅儲存於本機設定 | ✅ 儲存於向量 DB | ✅ 儲存於向量 DB |
-| 事件重要性分數 | ❌ 遺失（原生 API 會捨棄元資料） | ⚠️ 已儲存，但未用於重新排序 | ✅ 已儲存並用於重新排序 |
-| 在資料庫瀏覽器中檢視區塊 | ❌ 不支援 | ✅ 支援 | ✅ 支援 |
-| 編輯個別區塊 | ❌ 不支援 | ✅ 支援 | ✅ 支援 |
-| 搜尋演算法 | A1/A2 混合 | A1/A2 混合 | **A3 混合（準確度最佳）** |
-| 擴展至大型資料集 | ⚠️ 長篇故事下效能下降 | ⚠️ 長篇故事下效能下降 | ✅ 1 萬+ 訊息仍保持快速 |
-| 安裝設定 | 無需 | 安裝插件 | 安裝插件 + 免費雲端帳號 **或** [本機安裝](Doc/Qdrant_install.md) |
-
-如果你使用 Standard 後端且未安裝插件，事件搜尋與注入仍可正常運作，只是無法進行區塊檢視或使用關鍵字元資料。若追求最佳的檢索品質，**強烈建議使用 Qdrant** —— https://qdrant.tech/ 的免費雲端方案完全不需要本機設定。
-
-#### 第一次在 Windows 上使用？請先安裝 Git 與 Node.js
-
-下面的安裝指令會用到 `git` 和 `npm`。在 Windows 上，你需要先安裝這兩者才能使用。（如果你已經以原始碼方式執行 SillyTavern，就已經有 Node.js/npm —— 可能只需要安裝 Git。）
-
-1. 按下 **Windows 鍵**，輸入 **`cmd`**，再按 **Enter**。會開啟一個黑色的命令提示字元視窗。
-2. 逐一輸入下列兩道指令，每輸入一道就按 **Enter** 並等它跑完：
-
-   ```bat
-   winget install Git.Git
-   winget install OpenJS.NodeJS.LTS
+   ```bash
+   cd SillyTavern/plugins
+   git clone -b Similharity-Plugin https://github.com/KritBlade/VectFox.git similharity
+   cd similharity
+   npm install
    ```
 
-   `Git.Git` 提供 `git` 指令；`OpenJS.NodeJS.LTS` 會安裝 Node.js，其中已包含 `npm`。`winget` 內建於 Windows 10/11，不需額外安裝。
-3. **關閉命令提示字元，再重新開啟一個新的**（重複步驟 1），讓新指令生效。
-4. 驗證：輸入 `git --version` 再輸入 `npm --version`，兩者都應該顯示版本號。
+   然後在 SillyTavern 的 `config.yaml` 裡設定 `enableServerPlugins: true`，再重新啟動 SillyTavern。
 
-> 在 **Linux/Mac** 上，請改用套件管理員安裝 Git 與 Node.js（例如 `sudo apt install git nodejs npm`，或 `brew install git node`）。
+每一個步驟都在 [Install](Doc/getting-started/install.md)，包括 Windows 上的 Git 和 Node.js，以及 VectFox 和外掛怎麼保持最新。
 
-#### 插件安裝說明：
+## 第一次設定
 
-開啟命令提示字元（Windows）/ 終端機（Linux/Mac）/ Console（Docker），然後執行：
+1. 在 SillyTavern 裡建立 2 個連線設定檔：一個給嵌入（embedding），一個給寫事件的模型。
+2. 打開 VectFox，在 **Core** 頁面選好後端、這 2 個設定檔，再在 **CJK tokenizer** 選你故事的語言。
+3. 打開你的聊天，在 **Action** 頁面按 **Vectorize content**，再按 **Vectorize**。這一步一定要做一次，才會建立第一個資料庫。
+4. 在 **AutoSync** 頁面打開 **Auto-sync this chat**，之後 VectFox 就會自己跟上聊天。
 
-```bash
-cd SillyTavern/plugins
-git clone -b Similharity-Plugin https://github.com/KritBlade/VectFox.git similharity
-cd similharity
-npm install
-```
+然後打開你想要的功能：StoryArc、LoreBase、Entity-Lore、Summarizer Injection。[First setup](Doc/getting-started/first-setup.md) 會一步一步帶你做，還有我推薦的模型。
 
-在 `config.yaml` 中搜尋以下鍵並改為 true：（Windows 通常會在 SillyTavern\config.yaml，而 Linux/Mac 應該在 SillyTavern\config\config.yaml）
-```yaml
-enableServerPlugins: true
-```
+第 3 步的 **Vectorize content** 在 **Action** 頁面的 **Memory** 卡片上。同一張卡片還有 **Sync chat**，讀 EventBase 還沒讀過的訊息；還有 **Database Browser** 和 **Text Cleaning**，在 [Tools on the Action page](Doc/features/action-page-tools.md) 裡有說明。
 
-> 📌 **用上面的 `git clone` 安裝，是插件能持續自動更新的前提。** 下載 ZIP 則無法自動更新，而在不知情的狀況下一直使用舊版插件，是最常見、也最難追查的問題來源。確認是否正常運作請見 [🔄 自動更新](#-自動更新)。
+![Action 頁面上的 Memory 卡片](image/action-page.webp)
 
-重啟 SillyTavern。
+## 常見問題與疑難排解
 
-### 步驟 3：設定 VectFox
-1. 開啟 **VectFox Settings**（擴充元件面板中的 Core 分頁）。
-2. 選擇你的向量儲存（Standard 或 Qdrant）。
-3. 選擇你的嵌入供應商 (Transformers, vLLM, Ollama, OpenRouter, etc.).
-   - 💡 **推薦：** 透過 **OpenRouter** 使用 `qwen/qwen3-embedding-8b`。這個模型非常便宜，多語支援優秀（CJK 與拉丁語系都好），對 VectFox 這種規模的語料庫能產出高品質的密集向量。你使用的嵌入模型越好，召回（recall）的結果就越好——這是最重要的一個模型，千萬不要為了省錢而用便宜的模型。
-4. 選擇你的摘要 LLM（OpenRouter 或 vLLM）—— 向量化時 EventBase 萃取會用到。
-   - 💡 **推薦的 OpenRouter 模型：** 如果想要便宜又快速的萃取路徑，使用 `openai/gpt-4o-mini` 或 `google/gemini-3.1-flash-lite`——兩者都能把成本與向量化延遲維持在低點。如果你想要更高的萃取品質且不介意多付一些費用，`x-ai/grok-4.3` 是更強但更貴的選擇。如果 OpenRouter 對較舊的模型 ID（例如 `x-ai/grok-4.1-fast`）回傳 404 或棄用錯誤，請避免使用它；模型可用性會隨時間改變，因此在長時間向量化之前，請先在 OpenRouter 確認確切的模型 ID。**Agent Mode LLM**（在 AgentMode 分頁另外設定）也適用同樣的推薦——如果你把 AgentMode 的模型欄位留空，它會自動繼承這個摘要器設定。
-5. 如果使用雲端供應商（OpenRouter / vLLM ），請設定 API 金鑰。
-6. 在 **Keyword Extraction** 中選擇你故事使用的語言。
-7. 大多數設定維持預設值即可，但你也可以依需求調整。
-8. 在 SillyTavern 中進入你的聊天，然後再次點擊 VectFox 擴充元件圖示。你**必須**點擊 "Vectorize Content"，並選擇 **Chat History** 來向量化你的第一個 DB。
-9. 如有需要，請在 **AutoSync** 分頁啟用 Auto-Sync；頻率則由 EventBase 分頁下的 *Extraction > Window Size* 控制。
-10. 如有需要，請在 **WorldInfo** 分頁向量化你的世界書/World Info。
-11. （選用）在其他設定都正常後，可以到 **AgentMode** 分頁開啟 **Agent Mode**。把 provider / model / API key 留空就會自動繼承你的摘要器設定，這樣步驟 4 中那個便宜快速的模型也會用來驅動規劃師。完整功能說明請見上方「它是怎麼運作的 → Agent Mode」章節。
+最常被問的 3 個：
 
+- **向量化之前就選好 CJK tokenizer 和嵌入模型，之後不要換。** 之後換其中任何一個，就得從頭重新向量化整個聊天。
+- **只在 VectFox 的 Database Browser 裡刪除 collection。** 在 Qdrant 自己的頁面刪掉，會留下 VectFox 的紀錄，之後會造成奇怪的錯誤。
+- **VectFox 是給你自己的電腦或信任的網路用的。** Qdrant 和 Similharity 外掛沒有分使用者的存取控制，所以不要跟別人共用。
 
----
+其他的在 [FAQ and troubleshooting](Doc/getting-started/faq.md)，包括向量化很慢，以及記憶找不回來時要檢查什麼。
 
-## 🔄 自動更新
+## 所有說明頁
 
-VectFox 由**兩個各自獨立更新的部分**組成：擴充功能（本儲存庫）與 Similharity 伺服器插件（上方步驟 2）。更新其中一邊並不會連帶更新另一邊；舊版插件搭配新版擴充功能是我們沒有測試過的組合，會造成難以追查的異常。請務必讓兩邊都保持最新。
+這些說明頁都是英文。
 
-### 擴充功能
+| 說明頁 | 內容 |
+| --- | --- |
+| [Install](Doc/getting-started/install.md) | Qdrant、擴充功能、Similharity 外掛，以及更新 |
+| [Qdrant on your own computer](Doc/getting-started/qdrant-local.md) | 在 Windows、Linux 或 macOS 上用 Docker 跑 Qdrant |
+| [First setup](Doc/getting-started/first-setup.md) | 設定檔、Core 頁面、第一次向量化，以及自動同步 |
+| [FAQ and troubleshooting](Doc/getting-started/faq.md) | 大家常問的問題，以及出問題時要檢查什麼 |
+| [Types of memory in SillyTavern](Doc/getting-started/types-of-memory.md) | 一個故事需要的 4 種記憶，以及各由什麼負責 |
+| [Writing lorebook entries](Doc/getting-started/writing-lorebook-entries.md) | 每個角色、地點和背景各寫 1 個條目，以及關鍵字條目怎麼進出 prompt |
+| [EventBase](Doc/features/eventbase.md) | 事件是怎麼寫出來的，以及為什麼需要向量資料庫 |
+| [The search](Doc/features/search.md) | 3 種搜尋路徑、後端，以及 Agent Mode |
+| [Recent memory and ghosting](Doc/features/recent-memory.md) | Summarizer Injection 和 Ghosting |
+| [Vectorizing a chat](Doc/features/vectorizing.md) | Vectorize Content、自動同步、重讀聊天的一部分，以及 collection |
+| [StoryArc](Doc/features/story-arc.md) | 故事線、連結，以及 StoryArc 怎麼回答關於過去的問題 |
+| [LoreBase](Doc/features/lorebase.md) | LoreBase 怎麼挑你的世界書條目，以及每一個按鈕 |
+| [Entity-Lore](Doc/features/entity-lore.md) | Entity-Lore 寫的 NPC 條目，以及它們怎麼保持最新 |
+| [Multi-language support](Doc/features/multi-language.md) | 每種語言的斷詞器和停用詞 |
+| [Slash commands](Doc/features/slash-commands.md) | 6 個 `/vf-` 指令，附範例 |
+| [Tools on the Action page](Doc/features/action-page-tools.md) | Database Browser、Text Cleaning、Query Tester 和 Summarizer preview |
+| [VectFox for extension developers](Doc/developers/public-api.md) | 公開 API、它的事件，以及怎麼呼叫 |
 
-VectFox 的 manifest 中設定了 `auto_update: true`。如果你是透過 `git clone` 安裝，SillyTavern 會自動檢查並套用更新。
+[Doc/technical](Doc/technical) 裡的說明頁，是給改 VectFox 程式碼的人看的筆記。
 
-請留意 Extensions 面板中的更新通知，或使用「Check for Updates」按鈕手動檢查。
+## 致謝
 
-### Similharity 插件
+VectFox 是從 VectHare 分支出來的，VectHare 的原作者是 **Coneja Chibi**。感謝 SillyTavern 社群的回饋和測試。
 
-**如果你是透過 `git clone` 安裝插件（上方步驟 2）**，每次重啟 SillyTavern 時它都會自動更新——SillyTavern 啟動時會對每個屬於 git 儲存庫的插件資料夾執行 `git pull`。此功能預設為開啟。
-
-
-**如果你是下載 ZIP 安裝插件**，因為沒有 `.git` 資料夾可供 SillyTavern 拉取，自動更新將**無法運作**。這是插件在你不知情的情況下停留在舊版本最常見的原因。修正方式：
-
-1. 刪除 `SillyTavern/plugins/similharity` 資料夾。
-2. 依照上方步驟 2 以 `git clone` 重新安裝。
-3. 你的設定與已向量化的資料存放在別處，不會受到影響。
-
-> ⚠️ **這兩個伺服器插件相關設定都請保持開啟。** `enableServerPlugins: true` 是 Qdrant 後端的必要設定，Standard 後端上任何需要插件的功能同樣需要它。`enableServerPluginsAutoUpdate` 是另一個設定，預設為 `true` — 請維持原樣。一旦關閉，擴充功能會繼續更新，插件卻會停留在你當初安裝的版本，而且不會有任何提示告訴你它已經過舊。你只會在日後才發現：某個你從未收到的插件更新導致了問題，而那時要追查真正的原因會非常困難。
-
----
-
-## ❓ 常見問題
-
-**為什麼底層有兩條獨立管線？**
-在內部，VectFox 會根據內容類型，把內容路由到兩條檢索路徑之一：
-
-| 管線 | 處理什麼 |
-|---|---|
-| **EventBase** | 你的聊天歷史（即時聊天 + 上傳的 `.jsonl` 封存） |
-| **Standard（Chunk）** | 其他所有內容：世界書、角色卡、URL、文件、wiki 頁面、YouTube 字幕 |
-
-它們永遠看不到彼此的內容——所以同一則聊天訊息不會被檢索兩次（一次作為事件，一次作為原始片段）。你通常不需要特別思考這件事；這代表 EventBase 負責聊天，而標準片段管線負責其他所有內容。
-
-**我可以在聊天中途更改 CJK 分詞器模式嗎？**
-不行——不要這樣做。CJK 分詞器模式會在 upsert 時透過哨兵點**鎖定於每個 Qdrant 集合**。如果你已經向量化內容後才切換模式，下一次查詢時就會觸發「分詞器不匹配」警告對話框。你真正能選的只有：
-1. **還原**到原始模式（保留現有向量），或
-2. **從頭重新向量化集合**（丟掉所有已萃取事件，從零開始）。
-
-請在開始向量化聊天**之前**就選好分詞器模式，並且之後都不要更改。這裡沒有原地遷移——稀疏向量是用原始模式分詞出來的，所以和不同分詞器的輸出不相容。也請在開始向量化聊天**之前**選好你的嵌入模型，並且之後固定使用同一個模型。
-
-**我可以在中文/日文/韓文聊天中使用觸發詞/條件嗎？**
-可以。關鍵字/模式比對使用純粹的子字串搜尋，對 CJK 與英文一樣有效。唯一的例外是你自己撰寫、使用 ASCII `\b` 詞邊界的 regex（不會在 CJK 字元之間觸發）——請改用純子字串，或使用 Unicode `\p{L}` 搭配 `u` 旗標。數值條件（Message Count / Turn Count）則永遠與語言無關。
-
-**為什麼找不到「scene」設定？原本的 VectHare 有這個功能**
-Scene 支援已被移除（那是基於切塊聊天時代的功能，而現在聊天會透過 EventBase 處理）。把事件硬聚合在一起不太合理，所以這個功能被移除了。
-
-**系統的說明聽起來太技術性了，我看不懂！**
-我同意。這個擴充元件對於一般 SillyTavern 聊天來說可能是殺雞用牛刀了。到底誰會聊到 10,000+ 則回復啊？但檢索品質確實很重要。
-
-**這個擴充元件適合多人使用或對外公開的部署環境嗎？**
-VectFox + Similharity 是為**個人使用設計的** — 適合在自己的機器或受信任的私人區域網路（LAN）上使用，並不適合公開網際網路或多使用者共用環境。主要原因有兩個：
-
-- **Qdrant** 在預設安裝下沒有使用者層級的存取控制。共用同一個 Qdrant 執行個體時，任何能連到該連接埠的人都可以讀寫所有集合。如果兩位使用者共用同一台 Qdrant 伺服器，他們就能互相讀寫對方的 VectFox 集合。
-- **Similharity 插件** 也沒有使用者層級的驗證機制。它將嵌入與查詢請求轉發到你的後端（OpenAI、Ollama、vLLM 等），不具備使用者層級的隔離。
-
-為 Qdrant 新增完整的 RBAC，以及為插件加入使用者層級的 ACL，已超出這個即插即用向量記憶體擴充元件的設計範疇。如果需要多使用者隔離，請為每位使用者分別執行獨立的 Qdrant 執行個體與 SillyTavern，或使用容器化部署方式。
-
-請注意：SillyTavern 本身支援透過 `enableUserAccounts = true` 達到使用者層級的資料隔離——這個功能會把 ST 自己的資料（聊天記錄、設定、角色）按使用者分開儲存，但並不延伸到共用的 Qdrant 伺服器。
-
-**向量化時總是遇到長時間逾時或「500」錯誤，怎麼辦？**
-試試**取消勾選「Group embedding calls（合併嵌入呼叫）」**（Core 分頁 → Embedding 區段）。
-
-預設情況下，VectFox 會把一整批文字打包成**一個**請求送給嵌入提供者——在一切正常時這樣更快也更省。但如果提供者或它前面的閘道（OpenRouter、雲端中繼等）狀態不佳，這一個大請求就可能卡住或回傳 `500`，於是**整批一起失敗**。
-
-取消勾選後，VectFox 會切換為**每筆一個請求**。這樣即使某一筆撞上卡住的伺服器工作程序，受影響的也只有那一筆，其餘的照常通過。這會多一點網路往返，但能**繞開**不穩定的上游，而不是和它一起沉沒。
-
-> 💡 平時請**保持勾選**。一旦開始出現整批逾時或 `500`，就**取消勾選**作為應急處理並重試。
-
-**「Hedge slow embedding calls（對慢速嵌入呼叫進行對沖）」是做什麼的？我需要它嗎？**
-它是針對**卡住**的嵌入請求的自動安全網。**預設開啟（15 秒）**，大多數人無需改動。
-
-它解決的問題是：有時候發給雲端嵌入提供者的請求並不會失敗——它只是**卡住**。連線被路由到一個卡死的工作程序上，什麼也不做地乾等著，往往要到 SillyTavern 大約 2 分鐘後最終放棄為止。這一個卡住的請求會無緣無故地拖住整個向量化流程。
-
-對沖（Hedge）解決了這個問題。如果一個請求在時限（15 秒）內沒有回應，VectFox 會在**不取消第一個請求**的前提下，悄悄用**一條新連線發出第二個完全相同的請求**。哪個先回傳就用哪個，輸的那個被丟棄。新連線通常會被路由到*健康*的工作程序，所以你能在幾秒內恢復，而不必乾等整個逾時。（把同一段文字發兩次是無害的——重複只會用相同的資料覆寫資料庫裡的同一筆記錄。）
-
-> 💡 保持開啟即可。它只在事情已經出問題時才會觸發，能大幅減輕不穩定雲端提供者帶來的痛苦。對於**本機**模型（Ollama、Transformers、llama.cpp、KoboldCpp）會自動跳過（新建連線也改變不了路由）。設為 `0` 可關閉。
-
-**要怎麼把 NanoGPT 設定為提供者？**
-首先把提供者選為 **vLLM**——那是相容於 OpenAI、會顯示 NanoGPT 所需自訂 URL 欄位的選項。接著嵌入端點與摘要端點需要*不同*的設定方式；同一個 base URL 無法同時用於兩者。以下設定由 Reddit 使用者 **[u/aturbofrog](https://www.reddit.com/user/aturbofrog/)** 提供：
-
-| 設定                | 值                                                                                              |
-| ------------------- | ---------------------------------------------------------------------------------------------- |
-| **嵌入 URL**        | `https://nano-gpt.com/api/v1/embeddings` — 必須使用完整路徑；單用 base URL 會失敗               |
-| **嵌入模型**        | `Qwen/Qwen3-Embedding-8B`                                                                       |
-| **摘要 URL**        | `https://nano-gpt.com/api/v1/` — 維持 base 即可；附加 `chat/completions` 反而會莫名測試失敗     |
-| **摘要模型**        | `nvidia/nemotron-3-ultra-550b-a55b`（或任何你偏好的聊天模型）                                    |
-
-兩個注意事項：
-
-- **啟用付費模型。** 為了讓嵌入通過 VectFox 的連線測試，請在你的 NanoGPT 帳號設定中開啟 **「Enable paid models on API」**。
-- **輸出 token 為零是正常的。** NanoGPT 用量頁面對每次嵌入執行都顯示**零輸出 token**——這是預期行為（嵌入不會產生輸出 token），並不代表有任何問題。
-
----
-
-## 🐛 疑難排解
-
-**"No embeddings available"** — 點擊Vectorize Content 圖標, 在 ST 主要設定中啟用 Vectors 擴充元件，選擇一個嵌入供應商，必要時加入 API 金鑰，然後執行 Diagnostics。
-
-**事件/片段沒有被檢索到** — 確保您已經在聊天室內，而不是在 Sillytavern 的大廳。
-點擊 Database Browser 圖示 → 點擊該聊天的 collection → 確認該 collection 已顯示為 "Active for current chat"。
-
-**「這條訊息 AI 到底會召回什麼？」** — 使用 Actions 分頁中的 **Debug Query** 按鈕進行「假設情境」測試。輸入任意文字即可直接查詢正式資料庫，看到哪些事件會被檢索到及其分數，無需發送真實的聊天訊息。非常適合用來調整門檻，以及確認重要事件是否已正確建立索引。
-
-**"Backend health check failed"** — 如果使用 Qdrant，請確認 Qdrant 伺服器正在執行，且已安裝 Similharity 插件。
-
-**效能緩慢** — 切換到 Qdrant + A3（單次往返、伺服器端融合）。降低 EventBase Top K。使用 API 嵌入供應商（可平行）而不是本地 GPU（通常是串列）。
-
-**大型聊天記錄的向量化速度緩慢** — VectFox 預設套用 API 速率限制（每 60 秒 60 次呼叫），以保護免費層後端。加快向量化速度：**設定 → Core 標籤 → Embedding → API Rate Limiting → 將「Max Calls」設為 0 以停用**。若要使用生產環境 Qdrant，可根據伺服器容量增加到 100+ 次呼叫/分鐘。
-
----
-
-## 🙏 致謝
-
-**VectFox** 是從 VectHare 分支而來，原作者為 **Coneja Chibi**。感謝 SillyTavern 社群提供回饋與測試。
-
-GPLv3 授權 — 請見 LICENSE。
-
----
-
-*"Let's make memory hardcore!"* 🦊✨
+GPLv3 授權，請看 LICENSE。

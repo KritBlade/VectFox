@@ -4,20 +4,36 @@
   "description": "Automated tests for VectFox RAG extension",
   "type": "module",
   "scripts": {
-    "test": "vitest run",
+    "lint": "eslint .",
+    "test": "eslint . && knip && knip --production && npm run check:duplicates && npm run check:imports && npm run check:profile-request-signal && vitest run",
+    "check:imports": "npm run check:import-graph && npm run check:named-exports && npm run check:host-imports",
+    "check:import-graph": "depcruise src/index.js --config .dependency-cruiser.cjs",
+    "check:named-exports": "node tools/check-named-exports.mjs",
+    "check:host-imports": "node tools/check-host-imports.mjs",
+    "check:profile-request-signal": "node tools/check-profile-request-signal.mjs",
+    "capture-endpoint": "node tools/capture-endpoint.mjs",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:ui": "vitest --ui",
     "test:e2e": "node scripts/run-e2e-logged.mjs",
     "test:e2e:no-log": "playwright test",
-    "test:e2e:report": "playwright show-report"
+    "test:e2e:report": "playwright show-report",
+    "check:duplicates": "jscpd src --format javascript --min-tokens 50 --ignore \"**/vendor/**\" --baseline .jscpd-baseline.json --fail-on-new-clones --silent",
+    "list:duplicates": "jscpd src --format javascript --min-tokens 50 --ignore \"**/vendor/**\""
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@playwright/test": "^1.60.0",
-    "@vitest/coverage-v8": "^3.2.7",
-    "@vitest/ui": "^3.2.7",
-    "jieba-wasm": "^2.4.0",
+    "@vitest/coverage-v8": "^4.1.10",
+    "@vitest/ui": "^4.1.10",
+    "acorn": "^8.19.0",
+    "dependency-cruiser": "^18.7.1",
+    "eslint": "^9.39.5",
+    "globals": "^17.7.0",
+    "jquery": "^3.7.1",
+    "jscpd": "^5.4.0",
     "jsdom": "^27.0.1",
-    "vitest": "^3.2.7"
+    "knip": "^6.41.0",
+    "vitest": "^4.1.10"
   }
 }

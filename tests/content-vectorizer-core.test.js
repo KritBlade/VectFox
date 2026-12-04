@@ -1,0 +1,175 @@
+/**
+ * Vectorize Content's rules (src/features/eventbase/content-vectorizer-core.js): the message a chat run starts from,
+ * the stretch for messages named by their IDs and the ID naming a message of story order; how an uploaded chat file
+ * becomes messages and whose chat it is; what the dialog does once an EventBase run ends, and how a read without the
+ * dialog answers; the question before a read, and Sync chat's answer for a chat that is up to date.
+ */
+
+import { describe, expect, it } from 'vitest';
+import {
+    CHAT_FILE_FORMATS,
+    READ_OUTCOME,
+    chatCharacterName,
+    eventBaseRunEnding,
+    syncUpToDateLines,
+    extractCharNameFromArchiveFilename,
+    fileExtension,
+    messageIdOfStoryNumber,
+    parseChatFile,
+    readOutcomeOf,
+    readQuestionOf,
+    startFromMessageOf,
+    stretchOfMessageIds,
+} from '../src/features/eventbase/content-vectorizer-core.js';
+
+describe('the message a run starts from', () => {
+    it('holds a start message to whole numbers from 1', () => {
+        expect([startFromMessageOf('2000'), startFromMessageOf('0'), startFromMessageOf(''), startFromMessageOf('-3')]).toEqual([2000, 1, 1, 1]);
+    });
+});
+
+describe('the stretch a run reads for messages named by their IDs', () => {
+    // Story order's places of a chat: #0 and #1 with words, #2 with none, #3 a summary standing for 3 messages, #4 with
+    // words.
+    const places = [{ start: 0, end: 1 }, { start: 1, end: 2 }, { start: 2, end: 2 }, { start: 2, end: 5 }, { start: 5, end: 6 }];
+
+    it("runs from the first ID's message to the last ID's, by their numbers in story order from 1", () => {
+        expect(stretchOfMessageIds(places, { startMessageId: 0, endMessageId: 1 })).toEqual({ startFromMessage: 1, endAtMessage: 2 });
+        expect(stretchOfMessageIds(places, { startMessageId: 4, endMessageId: 4 })).toEqual({ startFromMessage: 6, endAtMessage: 6 });
+    });
+
+    it('starts at the next message with words, ends at the last one before, and takes a summary as the messages it holds', () => {
+        expect(stretchOfMessageIds(places, { startMessageId: 2, endMessageId: 3 })).toEqual({ startFromMessage: 3, endAtMessage: 5 });
+        expect(stretchOfMessageIds(places, { startMessageId: 1, endMessageId: 2 })).toEqual({ startFromMessage: 2, endAtMessage: 2 });
+    });
+
+    it('holds no stretch when none of the messages named has words', () => {
+        expect(stretchOfMessageIds(places, { startMessageId: 2, endMessageId: 2 })).toBeNull();
+    });
+
+    it("names a message of story order by the ID of the chat message holding it, a summary's for those it stands for", () => {
+        expect([1, 2, 3, 4, 5, 6].map(storyNumber => messageIdOfStoryNumber(places, storyNumber))).toEqual([0, 1, 3, 3, 3, 4]);
+        expect(messageIdOfStoryNumber(places, 7)).toBe(-1);
+    });
+});
+
+describe('chat files', () => {
+    it('takes a .txt, .jsonl or .json file, read by its extension in any case', () => {
+        expect(CHAT_FILE_FORMATS).toEqual(['.txt', '.jsonl', '.json']);
+        expect([fileExtension('Harbor Keeper - 2026-04-14@15h56m11s.JSONL'), fileExtension('notes.txt')]).toEqual(['jsonl', 'txt']);
+    });
+
+    it('reads a SillyTavern .jsonl: its header, its messages and their reasoning, without system lines', () => {
+        const text = [
+            JSON.stringify({ user_name: 'Rin', character_name: 'Harbor Keeper', chat_metadata: { integrity: 'abc' } }),
+            JSON.stringify({ name: 'Rin', is_user: true, mes: 'Open the gate.' }),
+            JSON.stringify({ name: 'System', is_system: true, mes: 'Note' }),
+            JSON.stringify({ name: 'Harbor Keeper', mes: 'It opens.', extra: { reasoning: 'Evening, at the dock.' } }),
+        ].join('\n');
+        const { messages, metadata } = parseChatFile(text, 'jsonl');
+        expect(metadata.chat_metadata.integrity).toBe('abc');
+        expect(messages.map(message => message.mes)).toEqual(['Open the gate.', 'It opens.']);
+        expect(messages[1].reasoning).toBe('Evening, at the dock.');
+        expect(chatCharacterName(messages, metadata)).toBe('Harbor Keeper');
+    });
+
+    it('reads a .json export or array, and a .txt log of "Name: words" lines or one block', () => {
+        expect(parseChatFile(JSON.stringify({ chat: [{ name: 'A', mes: 'x' }] }), 'json').messages).toHaveLength(1);
+        expect(parseChatFile(JSON.stringify([{ name: 'A', mes: 'x' }, { mes: '' }]), 'json').messages).toHaveLength(1);
+        const log = parseChatFile('You: hello\nKeeper: welcome\nYou: thanks', 'txt');
+        expect(log.messages.map(message => message.is_user)).toEqual([true, false, true]);
+        expect(parseChatFile('Just one paragraph.', 'txt').messages).toEqual([{ mes: 'Just one paragraph.', name: 'Document', is_user: false }]);
+        expect(chatCharacterName(log.messages, null)).toBe('Keeper');
+    });
+
+    it('names an export\'s character from its file name', () => {
+        expect(extractCharNameFromArchiveFilename('Harbor Keeper - 2026-04-14@15h56m11s.jsonl')).toBe('Harbor Keeper');
+        expect(extractCharNameFromArchiveFilename('notes.txt')).toBe('notes');
+    });
+});
+
+describe('the end of an EventBase run', () => {
+    it('closes after a clean read of something new', () => {
+        expect(eventBaseRunEnding({ windowsProcessed: 4 }, { unfinishedWindowCount: 0 })).toEqual({ shouldClose: true, message: '', hasReadNothing: false, isStopped: false });
+    });
+
+    it('stays open saying so when nothing was new, a message short of a window included', () => {
+        const ending = eventBaseRunEnding({ windowsProcessed: 0 }, { unfinishedWindowCount: 0 });
+        expect(ending.shouldClose).toBe(false);
+        expect(ending.message).toBe('Nothing new to read. A message that does not fill a window waits for the next one.');
+        expect(ending.hasReadNothing).toBe(true);
+    });
+
+    it('stays open on a stop, with or without a result, pointing at Resume', () => {
+        expect(eventBaseRunEnding({ windowsProcessed: 2 }, { isStopped: true }).message).toContain('Resume');
+        expect(eventBaseRunEnding({ windowsProcessed: 2 }, { isStopped: true }).isStopped).toBe(true);
+        expect(eventBaseRunEnding({ windowsProcessed: 0 }, { isStopped: true }).hasReadNothing).toBe(false);
+        expect(eventBaseRunEnding(null, { isStopped: true }).shouldClose).toBe(false);
+    });
+
+    it('stays open quietly when windows were left, whose notice says the rest, or when the run never started', () => {
+        expect(eventBaseRunEnding({ windowsProcessed: 3 }, { unfinishedWindowCount: 1 })).toEqual({ shouldClose: false, message: '', hasReadNothing: false, isStopped: false });
+        expect(eventBaseRunEnding({ windowsProcessed: 0 }, { unfinishedWindowCount: 1 }).hasReadNothing).toBe(false);
+        expect(eventBaseRunEnding(null)).toEqual({ shouldClose: false, message: '', hasReadNothing: false, isStopped: false });
+    });
+});
+
+describe('how a read without the dialog answers', () => {
+    it('names each answer in the words a script reads', () => {
+        expect(Object.values(READ_OUTCOME)).toEqual(['read', 'up-to-date', 'cancelled', 'stopped', 'failed', 'busy', 'no-chat', 'no-collection', 'new-collection', 'no-model']);
+    });
+
+    it("reads a run's ending: a clean read, nothing new, a stop, and a run that left windows or never started", () => {
+        expect(readOutcomeOf(eventBaseRunEnding({ windowsProcessed: 4 }))).toBe('read');
+        expect(readOutcomeOf(eventBaseRunEnding({ windowsProcessed: 0 }))).toBe('up-to-date');
+        expect(readOutcomeOf(eventBaseRunEnding({ windowsProcessed: 2 }, { isStopped: true }))).toBe('stopped');
+        expect(readOutcomeOf(eventBaseRunEnding({ windowsProcessed: 3 }, { unfinishedWindowCount: 1 }))).toBe('failed');
+        expect(readOutcomeOf(null)).toBe('failed');
+    });
+
+    it('takes a stretch read again short of its verdict as failed', () => {
+        expect(readOutcomeOf({ ...eventBaseRunEnding({ windowsProcessed: 4 }), shouldClose: false })).toBe('failed');
+    });
+});
+
+describe('the question before a read', () => {
+    it('asks with the count, the windows that failed before, and what reading them takes, its button named for the read', () => {
+        const unreadLine = { icon: 'fa-rotate', text: 'Messages EventBase has not read:', name: '10' };
+        expect(readQuestionOf({ unreadLine, failedWindowCount: 2, readName: 'Sync' })).toEqual({
+            lines: [
+                unreadLine,
+                { text: 'Windows that failed before, read again:', name: '2' },
+                { text: 'Sync reads them on the EventBase model, with a progress bar you can stop.' },
+            ],
+            okButton: 'Sync',
+        });
+    });
+
+    it('leaves out the failed windows when none failed', () => {
+        expect(readQuestionOf({ unreadLine: { text: 'Messages EventBase has not read:', name: '3' }, failedWindowCount: 0, readName: 'Vectorize' }).lines).toEqual([
+            { text: 'Messages EventBase has not read:', name: '3' },
+            { text: 'Vectorize reads them on the EventBase model, with a progress bar you can stop.' },
+        ]);
+    });
+});
+
+describe('Sync chat\'s answer for a chat that is up to date', () => {
+    it('says how far EventBase has read, and why the rest waits', () => {
+        expect(syncUpToDateLines({ readCount: 12, messageCount: 13 })).toEqual([
+            { icon: 'fa-circle-check', text: 'This chat is up to date.' },
+            { parts: [{ text: 'EventBase has read ' }, { name: '12' }, { text: ' of its ' }, { name: '13' }, { text: ' messages.' }] },
+            { text: 'The rest wait until the chat goes on. EventBase reads a window only once it is full, and the latest turn only once it settles.' },
+        ]);
+    });
+
+    it('says nothing waits when every message is read, and never more read than the chat holds', () => {
+        expect(syncUpToDateLines({ readCount: 40, messageCount: 40 })).toHaveLength(2);
+        const lines = syncUpToDateLines({ readCount: 15, messageCount: 13 });
+        expect(lines).toHaveLength(2);
+        expect(lines[1].parts[1]).toEqual({ name: '13' });
+    });
+
+    it('gives no count when how far EventBase has read is not known', () => {
+        expect(syncUpToDateLines({ readCount: null, messageCount: 13 })).toEqual([{ icon: 'fa-circle-check', text: 'This chat is up to date.' }]);
+    });
+});

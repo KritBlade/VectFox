@@ -44,12 +44,12 @@ vi.mock('../../../../secrets.js', () => ({
 }));
 
 // Mock providers.js
-vi.mock('../core/providers.js', () => ({
+vi.mock('../src/features/embedding/providers.js', () => ({
     getModelField: vi.fn(() => null),
 }));
 
 // Mock constants.js
-vi.mock('../core/constants.js', () => ({
+vi.mock('../src/shared/constants.js', () => ({
     VECTOR_LIST_LIMIT: 10000,
     // Reached via backends -> embedding-latency-warning -> retrieval-budget,
     // which derives its slow-embed log threshold from the retrieval budget.
@@ -68,14 +68,13 @@ vi.mock('../core/constants.js', () => ({
 import {
     resetBackendHealth,
     invalidateBackendHealth,
-    getAvailableBackends,
     recordQuery,
     recordInsert,
     recordDelete,
     recordError,
     recordHealthCheck,
     getBackendMetrics,
-} from '../backends/backend-manager.js';
+} from '../src/features/vector-backend/backend-registry.js';
 
 // =============================================================================
 // BACKEND MANAGER TESTS
@@ -91,16 +90,6 @@ describe('Backend Manager', () => {
 
     afterEach(() => {
         vi.restoreAllMocks();
-    });
-
-    describe('getAvailableBackends', () => {
-        it('should return all registered backends', () => {
-            const backends = getAvailableBackends();
-
-            expect(backends).toContain('standard');
-            expect(backends).toContain('qdrant');
-            expect(backends).toHaveLength(2);
-        });
     });
 
     describe('resetBackendHealth', () => {
