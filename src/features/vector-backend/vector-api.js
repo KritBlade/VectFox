@@ -176,9 +176,14 @@ const isRateLimited = error => RATE_LIMIT_SIGNAL.test(String(error?.message ?? e
  * lands on a healthy upstream: an attempt that hung for 120s has succeeded in 1.1s when
  * the identical payload was resent.
  *
- * Safety: same input → deterministic embedding → same hash → Qdrant upsert idempotent on
- * point ID. Whichever attempt wins, the data is correct. Late-arriving losers harmlessly
- * upsert the same point with identical data.
+ * Safety: every attempt sends the same items, so whichever wins, the same points are stored.
+ * An attempt that did not win is not harmless, though: writing after the caller has moved
+ * on, it can bring back a point the caller has since deleted, or undo an edit (GitHub issue
+ * #25). So each attempt gets a signal that aborts once the race settles: an attempt still
+ * waiting to be sent, as Standard sends a collection's inserts one at a time, is never sent,
+ * and one in flight is cancelled in the browser. A server already embedding one may still
+ * write it, so Similharity orders a collection's writes: a delete, edit or purge that
+ * arrives after an insert takes the points it removes out of that insert.
  *
  * Two triggers, one ordered sequence of hedges:
  *   - the fixed schedule (t = i × thresholdMs) covers an attempt that hangs rather than
@@ -207,7 +212,8 @@ const isRateLimited = error => RATE_LIMIT_SIGNAL.test(String(error?.message ?? e
  * hedge-fatal, as a race that ran past a slot already spent its waiting; the user resumes
  * with Continue. See InternalProject/Vectfox/plans/executed/embedding-resilience-hedge-and-diagnostics.md §6.
  *
- * @param {Function} fn - Async function to call (each invocation must be safe to repeat)
+ * @param {(raceSignal: AbortSignal) => Promise<*>} fn - Async function to call (each invocation must be safe to
+ *   repeat), given a signal that aborts once the race settles
  * @param {number} thresholdMs - Time between attempts (e.g., 15000)
  * @param {number} maxHedges - Number of hedges to fire after primary (e.g., 3)
  * @param {object} ctx - { debugOn, batchIdx, totalBatches, provider } for logging
@@ -219,11 +225,14 @@ export async function callWithHedge(fn, thresholdMs, maxHedges, ctx) {
         const timers = [];
         const errors = [];
         const { debugOn, batchIdx, totalBatches, provider } = ctx || {};
+        // Every attempt's signal: aborted when the race settles, before the caller hears the outcome.
+        const raceEnd = new AbortController();
 
         const settle = (kind, val) => {
             if (settled) return;
             settled = true;
             for (const t of timers) clearTimeout(t);
+            raceEnd.abort();
             kind === 'ok' ? resolve(val) : reject(val);
         };
 
@@ -281,7 +290,7 @@ export async function callWithHedge(fn, thresholdMs, maxHedges, ctx) {
         const fire = (attemptIdx) => {
             const start = performance.now();
             attemptsInFlight++;
-            fn().then(
+            fn(raceEnd.signal).then(
                 (r) => {
                     attemptsInFlight--;
                     if (settled) return; // someone else already won
@@ -521,16 +530,18 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
                 );
                 try {
                     if (abortSignal?.aborted) throw Object.assign(new Error('Vectorization stopped by user'), { name: 'AbortError' });
-                    const insertCall = () => backend.insertVectorItems(collectionId, batch, settings, abortSignal);
+                    const insertCall = signal => backend.insertVectorItems(collectionId, batch, settings, signal);
                     if (hedgeEnabled) {
-                        await callWithHedge(insertCall, hedgeAfterMs, HEDGE_MAX_COUNT, {
+                        // Each attempt stops on the user's Stop or on the end of its race, whichever comes first.
+                        const hedgedInsertCall = raceSignal => insertCall(abortSignal ? AbortSignal.any([abortSignal, raceSignal]) : raceSignal);
+                        await callWithHedge(hedgedInsertCall, hedgeAfterMs, HEDGE_MAX_COUNT, {
                             debugOn,
                             batchIdx,
                             totalBatches: batches.length,
                             provider: settings.embedding_provider,
                         });
                     } else {
-                        await insertCall();
+                        await insertCall(abortSignal);
                     }
                     if (attemptCount > 1) {
                         const elapsed = ((performance.now() - attemptStart) / 1000).toFixed(1);

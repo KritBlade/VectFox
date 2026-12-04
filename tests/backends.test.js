@@ -370,6 +370,26 @@ describe('StandardBackend', () => {
             expect(calls.filter(call => call.collectionId === 'harbor-collection').map(call => call.hashes)).toEqual([[12345], [67890]]);
         });
 
+        // GitHub issue #25: sent after the caller moved on, the copy would write again, and on SillyTavern's own route
+        // bring back a point the caller deleted meanwhile.
+        it('never sends a call whose signal aborts as the call before it is answered, as the end of a hedge race does', async () => {
+            const answers = [];
+            fetchMock.mockImplementation(() => new Promise(resolve => answers.push(() => resolve(mockFetchResponse({})))));
+            const race = new AbortController();
+            const winner = backend.insertVectorItems('harbor-collection', [sampleItems[0]], defaultSettings, race.signal);
+            const copy = backend.insertVectorItems('harbor-collection', [sampleItems[0]], defaultSettings, race.signal);
+            const copyOutcome = copy.then(() => 'sent', error => error.name);
+            // The winner's caller ends the race when it hears the answer, as callWithHedge does.
+            winner.then(() => race.abort());
+
+            await vi.waitFor(() => expect(answers).toHaveLength(1));
+            answers[0]();
+            await winner;
+
+            expect(await copyOutcome).toBe('AbortError');
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+        });
+
         it('should throw on insert failure', async () => {
             fetchMock.mockResolvedValueOnce(mockFetchError(500, 'Insert failed'));
 

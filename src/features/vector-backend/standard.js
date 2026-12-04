@@ -99,21 +99,23 @@ async function getProviderSpecificParams(settings, isQuery = false) {
 const RELOAD_FOR_PLUGIN = 'The Standard backend started without finding Similharity, so reload the page to let it find the plugin.';
 
 // ----------------------------------------------------------------------------
-// One write at a time per collection, for the plugin's sake
+// One insert at a time per collection
 // ----------------------------------------------------------------------------
-// The similharity plugin's standard/Vectra path does NOT synchronize concurrent
-// writes to the same collection. Concurrent POSTs to /chunks/insert each load →
-// mutate → write the same JSON-backed index file, and they race. Under load the
-// client gets truncated-JSON 500s (`Unexpected non-whitespace character after
-// JSON at position X`, X varying with the file size at corruption time) and the
-// Vectra index on disk is corrupted.
+// A Vectra collection is one JSON index file. An insert loads it, embeds, then
+// writes the whole file back, so 2 inserts at once into 1 collection can lose
+// one's items or corrupt the file (truncated-JSON 500s, `Unexpected
+// non-whitespace character after JSON at position X`). Similharity runs a
+// collection's writes one at a time itself (3.4.17 and later); SillyTavern's own
+// /api/vector/insert does not.
 //
-// So every insert waits for the one in flight for its collection (_queuedInsert),
-// and the plugin only ever sees 1 write per collection at a time: a run's batches,
-// a hedge copy sent 15 s after the first call, and callers writing at once alike.
-// Different collections still run in parallel, as the queue is keyed by
-// collectionId. Callers of insertVectorItems never see it.
+// So every insert waits for the one before it in its collection (_queuedInsert):
+// a run's batches, a hedge copy and callers writing at once alike. Different
+// collections still run in parallel, as the queue is keyed by collectionId.
+// Callers of insertVectorItems never see it.
 const _vectraWriteQueues = new Map(); // collectionId → Promise (latest tail)
+
+/** Resolves in a later task, after every microtask queued before it has run. */
+const _oneTaskLater = () => new Promise(resolve => setTimeout(resolve, 0));
 
 export class StandardBackend extends VectorBackend {
     constructor() {
@@ -202,10 +204,9 @@ export class StandardBackend extends VectorBackend {
 
     /**
      * Inserts vector items, through the plugin when it is there (it keeps their metadata), else
-     * through SillyTavern's own route. Each call is its own POST, queued behind the one in flight for
-     * its collection (`_queuedInsert`), so the plugin's Vectra path takes one write per collection at a
-     * time, and inserts into different collections run in parallel. Abort is checked again when a
-     * call's turn comes.
+     * through SillyTavern's own route. Each call is its own POST, queued behind the one before it in
+     * its collection (`_queuedInsert`), so a collection takes one insert at a time, and inserts into
+     * different collections run in parallel. Abort is checked again when a call's turn comes.
      */
     async insertVectorItems(collectionId, items, settings, abortSignal = null) {
         if (items.length === 0) return;
@@ -213,22 +214,23 @@ export class StandardBackend extends VectorBackend {
     }
 
     /**
-     * Per-collection queue. Chains the next insert onto a promise tail so
-     * concurrent callers serialize at this layer — the plugin only ever sees
-     * one in-flight write per collection. Different collections proceed in
-     * parallel because the map is keyed by collectionId.
+     * Per-collection queue: chains each insert onto its collection's tail, so one runs at a time,
+     * and inserts into different collections run in parallel.
      *
-     * The queue is what keeps hedge-duplicates safe: a hedge fires 15s after
-     * the primary, but if the primary is still in flight the hedge's batched
-     * POST waits behind it rather than racing into a concurrent-write bug.
+     * A call behind another starts one task after that call ends, so that call's caller has acted
+     * on its answer first. When callWithHedge's attempt won there, its race has ended, and a copy of
+     * the same insert still waiting here finds its signal aborted and is never sent. Sent, it would
+     * write again after the caller moved on, and on SillyTavern's own route bring back a point the
+     * caller deleted meanwhile (GitHub issue #25).
      */
     async _queuedInsert(collectionId, items, settings, abortSignal) {
-        const prev = _vectraWriteQueues.get(collectionId) || Promise.resolve();
+        const prev = _vectraWriteQueues.get(collectionId);
         // .catch(() => {}) absorbs any prior failure so it doesn't propagate
         // to OUR caller — they only see their own result.
-        const myTurn = prev.catch(() => {}).then(async () => {
-            // Re-check abort after the wait. The user might have hit Stop
-            // while we were queued behind other inserts.
+        const turn = prev ? prev.catch(() => {}).then(_oneTaskLater) : Promise.resolve();
+        const myTurn = turn.then(async () => {
+            // Re-check abort after the wait: the user may have pressed Stop, or the hedge race
+            // this call belongs to may have ended, while it waited.
             if (abortSignal?.aborted) throw Object.assign(new Error('Vectorization stopped by user'), { name: 'AbortError' });
             return this._insertVectorItemsImpl(collectionId, items, settings, abortSignal);
         });
