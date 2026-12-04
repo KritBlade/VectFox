@@ -137,7 +137,7 @@ NanoGPT takes 2 Custom profiles, 1 for embedding and 1 for the EventBase model, 
 
 Both get the same base URL. SillyTavern adds `/chat/completions` for chat, and Similharity adds `/embeddings` for embedding. An embedding URL that already ends in `/embeddings` works too.
 
-To make each one, open **API Connections**, pick **Chat Completion** and **Custom (OpenAI-compatible)**, paste the URL and your NanoGPT key, and type the model ID. Then save it under **Connection Profile**.
+To make each one, open **API Connections**, pick **Chat Completion** and **Custom (OpenAI-compatible)**, paste the URL and your NanoGPT key, and type the model ID. Then save it under **Connection Profile**. Type the embedding model in **Enter a Model ID**: **Available Models** lists only NanoGPT's chat models, so it never shows it.
 
 3 things trip people up:
 
