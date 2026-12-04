@@ -188,9 +188,11 @@ describe('an EventBase search that settles after its time limit', () => {
         expect(state.prompts).toEqual({});
     });
 
-    it('starts no further search when its time limit passed during the archive search', async () => {
+    it('sends no request of the turn\'s path when its time limit passed during the archive search', async () => {
         const archiveSearch = held();
         state.archive = archiveSearch.promise;
+        const embeddingWork = vi.fn(async () => [0.1, 0.2, 0.3]);
+        state.turn = ({ run }) => run.step({ ...EMBEDDING, onFailure: 'end-run' }, embeddingWork);
         const { reply, retrieval } = startReplyRetrieval();
 
         await vi.advanceTimersByTimeAsync(TIME_LIMIT_MS);
@@ -198,7 +200,8 @@ describe('an EventBase search that settles after its time limit', () => {
         archiveSearch.settle([]);
         await retrieval();
 
-        expect(retrieveEventsForTurn).not.toHaveBeenCalled();
+        expect(retrieveEventsForTurn).toHaveBeenCalledTimes(1);
+        expect(embeddingWork).not.toHaveBeenCalled();
         expect(state.prompts).toEqual({});
     });
 

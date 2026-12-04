@@ -10,18 +10,24 @@
  *
  * Needs no plugin support beyond what VectFox already uses: a wide pool is a
  * larger query, and the links to walk come from listing the collection.
+ *
+ * A reply's recipe reads are steps of the turn's timed run (src/shared/timed-run.js),
+ * whose end cancels their requests: the listing, and each search's embedding and
+ * search, each read within the AgentMode page's Search timeout.
  * ============================================================================
  */
 
-import { listChunks } from '../vector-backend/index.js';
+import { getBackend, getQueryVector, listChunks } from '../vector-backend/index.js';
 import { dedupeEventsByIdentity, removeEventsVisibleInContext, searchFailureMessageOf, setupFailureMessageOf } from './eventbase-retrieval.js';
-import { eventSearchSettings, searchEventCollection } from './eventbase-search.js';
+import { eventSearchSettings, searchEventCollection, vectorDatabaseOf } from './eventbase-search.js';
 import { STORY_POOL_SIZE, STORY_ROUTE_RULE, cutBlockToSeats, hasRecipe, hasThreadPick, isBlockCutNeeded, selectStoryRecipeEvents, storyBlockLimits } from './story-arc-core.js';
 import { buildEntityNameWriter, entityNamesInMessage, entitySearchText, hasEntityMerges, withKeptEntityNames } from './story-arc-entity-core.js';
 import { readEntityMerges } from './story-arc-entities.js';
 import { inTimelineOrder, measureStoryLinkCoverage } from './story-arc-links-core.js';
+import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS, StepTimeLimitError } from '../../shared/timed-run.js';
+import { resolveAgenticQueryTimeoutMs } from '../../shared/retrieval-budget.js';
 import { log } from '../../sillytavern/log.js';
-import { searchPieces } from '../embedding/index.js';
+import { embeddingProviderLabel, searchPieces } from '../embedding/index.js';
 
 /** Lists the whole collection: a limit below its size would return an arbitrary sample. */
 const LIST_WHOLE_COLLECTION = { limit: 50000 };
@@ -29,22 +35,29 @@ const LIST_WHOLE_COLLECTION = { limit: 50000 };
 /** The hits a story web search marks as the closest, which a chain recipe walks from. */
 const STORY_WEB_CLOSEST_COUNT = 10;
 
+/** A search that found nothing, which a failed search gives. */
+const NO_HITS = Object.freeze({ hashes: [], metadata: [] });
+
+/** What a recipe search's embedding step gives when it failed, so its piece is searched nowhere. */
+const RECIPE_SEARCH_NOT_EMBEDDED = Symbol('recipe search piece not embedded');
+
 /**
  * One collection's hybrid hits, closest first. A search text over the embedding provider's
  * piece size is searched in pieces (searchPieces): their hits are merged by place, each event
- * kept once at its best place, and cut to poolSize, the size one search returns. A failed
- * query counts as no hits, so the other searches still count, and its error goes to `failedSearches`.
+ * kept once at its best place, and cut to poolSize, the size one search returns.
+ *
+ * @param {string} collectionId
+ * @param {string} queryText
+ * @param {number} poolSize
+ * @param {object} settings - The EventBase search's settings (eventSearchSettings)
+ * @param {(piece: string) => Promise<{hashes: number[], metadata: object[]}>} searchPiece - Searches one piece, with
+ *   no hits when that failed, so the other searches still count
+ * @returns {Promise<object[]>}
  */
-async function _queryPool(collectionId, queryText, poolSize, settings, boundQuery, failedSearches) {
+async function _queryPool(collectionId, queryText, poolSize, settings, searchPiece) {
     const pieceHits = await Promise.all(searchPieces(queryText, settings).map(async piece => {
-        try {
-            const { hashes, metadata } = await boundQuery(searchEventCollection(collectionId, piece, poolSize, settings));
-            return (hashes || []).map((hash, i) => ({ ...(metadata?.[i] || {}), _hash: Number(hash), _sortFrame: collectionId }));
-        } catch (err) {
-            log.warn(`[VectFox-StoryArc] Query failed (${collectionId}):`, err);
-            failedSearches.push(err);
-            return [];
-        }
+        const { hashes, metadata } = await searchPiece(piece);
+        return (hashes || []).map((hash, i) => ({ ...(metadata?.[i] || {}), _hash: Number(hash), _sortFrame: collectionId }));
     }));
     if (pieceHits.length === 1) return pieceHits[0];
     const seenHashes = new Set();
@@ -53,9 +66,64 @@ async function _queryPool(collectionId, queryText, poolSize, settings, boundQuer
         .slice(0, poolSize);
 }
 
-/** Every live collection's hybrid hits, closest first, one list per collection. */
-function _queryPools(collectionIds, queryText, settings, boundQuery, failedSearches) {
-    return Promise.all(collectionIds.map(collectionId => _queryPool(collectionId, queryText, STORY_POOL_SIZE, settings, boundQuery, failedSearches)));
+/**
+ * Every live collection's hybrid hits, closest first, one list per collection, each piece searched as steps of the
+ * turn's run (_searchPieceInRun).
+ *
+ * @param {string[]} collectionIds
+ * @param {string} queryText
+ * @param {object} settings - The EventBase search's settings (eventSearchSettings)
+ * @param {{run: import('../../shared/timed-run.js').TimedRun, failedSearches: unknown[], queryTimeoutMs: number}} reading
+ * @returns {Promise<object[][]>}
+ */
+function _queryPools(collectionIds, queryText, settings, reading) {
+    return Promise.all(collectionIds.map(collectionId => _queryPool(collectionId, queryText, STORY_POOL_SIZE, settings,
+        piece => _searchPieceInRun({ ...reading, collectionId, piece, poolSize: STORY_POOL_SIZE, settings }))));
+}
+
+/**
+ * One piece of a recipe's search, as two steps of the turn's run: its embedding, then its search, the two within one
+ * Search timeout through a deadline, which is the time the run's budget holds for a recipe read
+ * (retrievalModeExtraBudgetMs). A step that fails, or passes the deadline, has its request cancelled and gives no hits,
+ * its error going to `failedSearches`, so the other searches still count; one past the deadline is reported as past the
+ * Search timeout. The run's end throws RunEndedError.
+ *
+ * @param {object} reading
+ * @param {import('../../shared/timed-run.js').TimedRun} reading.run
+ * @param {unknown[]} reading.failedSearches
+ * @param {number} reading.queryTimeoutMs - The AgentMode page's Search timeout
+ * @param {string} reading.collectionId
+ * @param {string} reading.piece
+ * @param {number} reading.poolSize
+ * @param {object} reading.settings - The EventBase search's settings (eventSearchSettings)
+ * @returns {Promise<{hashes: number[], metadata: object[]}>}
+ */
+function _searchPieceInRun({ run, failedSearches, queryTimeoutMs, collectionId, piece, poolSize, settings }) {
+    const deadline = Date.now() + queryTimeoutMs;
+    const countFailure = error => {
+        const failure = error instanceof StepTimeLimitError
+            ? new Error(`StoryArc's search timed out after ${queryTimeoutMs} ms. Raise Search timeout on the AgentMode page if this repeats.`)
+            : error;
+        log.warn(`[VectFox-StoryArc] Query failed (${collectionId}):`, failure);
+        failedSearches.push(failure);
+        return ON_STEP_FAILURE.continueRun;
+    };
+    return run.step({
+        kind: STEP_KINDS.embedding,
+        label: 'embedding a search for StoryArc',
+        detail: embeddingProviderLabel(settings),
+        timeLimitMs: queryTimeoutMs,
+        onFailure: countFailure,
+        fallback: RECIPE_SEARCH_NOT_EMBEDDED,
+    }, signal => getBackend(settings).then(backend => getQueryVector(backend, piece, settings, { signal })))
+        .then(queryVector => (queryVector === RECIPE_SEARCH_NOT_EMBEDDED ? NO_HITS : run.step({
+            kind: STEP_KINDS.databaseSearch,
+            label: 'searching events for StoryArc',
+            detail: vectorDatabaseOf(collectionId, settings),
+            timeLimitMs: Math.max(1, deadline - Date.now()),
+            onFailure: countFailure,
+            fallback: NO_HITS,
+        }, signal => searchEventCollection(collectionId, piece, poolSize, settings, { queryVector, signal }))));
 }
 
 /**
@@ -63,20 +131,67 @@ function _queryPools(collectionIds, queryText, settings, boundQuery, failedSearc
  *
  * @param {string} collectionId
  * @param {object} settings
- * @param {(promise: Promise) => Promise} [boundQuery] - Limits how long the call may take
+ * @param {AbortSignal|null} [signal] - The request's signal
+ * @returns {Promise<object[]>}
+ * @throws {Error} When the collection could not be read
+ */
+async function _readStoryEvents(collectionId, settings, signal = null) {
+    const result = await listChunks(collectionId, settings, { ...LIST_WHOLE_COLLECTION, signal });
+    const items = Array.isArray(result?.items) ? result.items : [];
+    return items
+        .filter(item => item?.metadata?.eventbase === true)
+        .map(item => ({ ...item.metadata, text: item.text ?? item.metadata.text, _hash: Number(item.hash), _sortFrame: collectionId }));
+}
+
+/**
+ * Every event stored in one collection, in the same shape as a query hit, read outside a reply.
+ *
+ * @param {string} collectionId
+ * @param {object} settings
  * @returns {Promise<object[]|null>} null when the collection could not be read, which is reported
  */
-export async function listStoryEvents(collectionId, settings, boundQuery = promise => promise) {
+export async function listStoryEvents(collectionId, settings) {
     try {
-        const result = await boundQuery(listChunks(collectionId, settings, LIST_WHOLE_COLLECTION));
-        const items = Array.isArray(result?.items) ? result.items : [];
-        return items
-            .filter(item => item?.metadata?.eventbase === true)
-            .map(item => ({ ...item.metadata, text: item.text ?? item.metadata.text, _hash: Number(item.hash), _sortFrame: collectionId }));
+        return await _readStoryEvents(collectionId, settings);
     } catch (err) {
         log.warn(`[VectFox-StoryArc] Could not list events (${collectionId}):`, err);
         return null;
     }
+}
+
+/**
+ * A recipe's listing of one collection, as a step of the turn's run with the Search timeout as its own limit. One that
+ * fails, or passes its limit, gives null, which keeps the pre-search; the run's end throws RunEndedError.
+ *
+ * @param {import('../../shared/timed-run.js').TimedRun} run
+ * @param {string} collectionId
+ * @param {object} settings - The EventBase search's settings (eventSearchSettings)
+ * @param {number} queryTimeoutMs - The AgentMode page's Search timeout
+ * @returns {Promise<object[]|null>}
+ */
+function _listStoryEventsInRun(run, collectionId, settings, queryTimeoutMs) {
+    return run.step({
+        kind: STEP_KINDS.databaseListing,
+        label: 'listing the chat\'s events for StoryArc',
+        detail: vectorDatabaseOf(collectionId, settings),
+        timeLimitMs: queryTimeoutMs,
+        onFailure: error => {
+            log.warn(`[VectFox-StoryArc] Could not list events (${collectionId}):`, error);
+            return ON_STEP_FAILURE.continueRun;
+        },
+        fallback: null,
+    }, signal => _readStoryEvents(collectionId, settings, signal));
+}
+
+/**
+ * Notes how a recipe read started beside the router ended, for a turn that never reads it.
+ * @param {unknown} error
+ */
+function _noteUnreadReadFailure(error) {
+    // EXPECTED: a recipe read rejects only when its run's end cancelled or skipped its step, which the run itself
+    // reports, and a turn that keeps the pre-search never awaits it.
+    if (error instanceof RunEndedError) return;
+    log.warn('[VectFox-StoryArc] A recipe read failed:', error);
 }
 
 /**
@@ -111,27 +226,28 @@ async function _cutLongBlock({ shape, keptNames, events, poolEvents, storedEvent
  * reads the chat's collection in use alone, its events and the links stored on them, never
  * another collection locked here (D18 of vectfox-multi-collection-per-chat.md).
  *
+ * Each read is a step of the turn's run, within the Search timeout. A read the turn never awaits, as it keeps the
+ * pre-search, may still be cancelled by the run's end, which is expected and reported by the run.
+ *
  * @param {object} params - The retrieval params (see retrieveEvents)
  * @param {string|null} params.storyArcCollectionKey - The chat's collection in use; null when none is, and no recipe runs
- * @param {(promise: Promise) => Promise} params.boundQuery - Limits how long one Qdrant call may take
- * @returns {{queryText: string, ebSettings: object, merges: Record<string, string[]>, listing: Promise<(object[]|null)[]>, pools: Promise<object[][]>|null, failedSearches: unknown[]}|null} null when no recipe could run
+ * @param {import('../../shared/timed-run.js').TimedRun} params.run - The turn's run
+ * @returns {{queryText: string, ebSettings: object, merges: Record<string, string[]>, listing: Promise<(object[]|null)[]>, pools: Promise<object[][]>|null, reading: {run: import('../../shared/timed-run.js').TimedRun, failedSearches: unknown[], queryTimeoutMs: number}, failedSearches: unknown[]}|null} null when no recipe could run
  */
 export function startStoryRecipeReads(params) {
-    const { keywordQuery, searchText, settings, storyArcCollectionKey, skipLiveQuery, boundQuery } = params;
+    const { keywordQuery, searchText, settings, storyArcCollectionKey, skipLiveQuery, run } = params;
     const queryText = keywordQuery || searchText;
     if (skipLiveQuery || !storyArcCollectionKey || !queryText) return null;
     const storyCollectionIds = [storyArcCollectionKey];
     const ebSettings = eventSearchSettings(settings);
     const merges = readEntityMerges(storyCollectionIds);
     const failedSearches = [];
-    return {
-        queryText,
-        ebSettings,
-        merges,
-        listing: Promise.all(storyCollectionIds.map(collectionId => listStoryEvents(collectionId, ebSettings, boundQuery))),
-        pools: hasEntityMerges(merges) ? null : _queryPools(storyCollectionIds, queryText, ebSettings, boundQuery, failedSearches),
-        failedSearches,
-    };
+    const reading = { run, failedSearches, queryTimeoutMs: resolveAgenticQueryTimeoutMs(settings) };
+    const listing = Promise.all(storyCollectionIds.map(collectionId => _listStoryEventsInRun(run, collectionId, ebSettings, reading.queryTimeoutMs)));
+    const pools = hasEntityMerges(merges) ? null : _queryPools(storyCollectionIds, queryText, ebSettings, reading);
+    listing.catch(_noteUnreadReadFailure);
+    pools?.catch(_noteUnreadReadFailure);
+    return { queryText, ebSettings, merges, listing, pools, reading, failedSearches };
 }
 
 /**
@@ -140,7 +256,8 @@ export function startStoryRecipeReads(params) {
  *
  * @param {{shape: string, subject: string}} route
  * @param {object} params - The retrieval params (see retrieveEvents)
- * @param {(promise: Promise) => Promise} params.boundQuery - Limits how long one Qdrant call may take
+ * @param {import('../../shared/timed-run.js').TimedRun} params.run - The turn's run, whose steps the reads and the
+ *   LLM calls are; its end throws RunEndedError
  * @param {ReturnType<typeof startStoryRecipeReads>} [params.startedReads] - Reads started beside the router; started here when absent
  * @param {(storedEvents: object[], keptNames: {question: string, subject: string}) => Promise<string[]|null>} [params.pickThreads] - Asks an LLM which threads could hold the answer; null when that failed
  * @param {(events: object[], keptNames: {question: string, subject: string}, lineCount: number) => Promise<object[]|null>} [params.chooseBlockEvents] - Asks an LLM which of a long block's events answer the question; null when that failed. Without it or shouldCutByRule, no block is cut
@@ -148,7 +265,7 @@ export function startStoryRecipeReads(params) {
  * @returns {Promise<{events: object[], blockShape: string, ruleName: string, cutRuleName: string, pickedThreadCount: number, entityNames: {name: string, keptName: string}[], failedSearchCount: number, searchFailureMessage: string, setupFailureMessage: string}>} blockShape says which block the events suit, entityNames which other names the question used, failedSearchCount how many of the recipe's searches failed, so its events may be missing some, and setupFailureMessage the first that failed on its setup
  */
 export async function retrieveStoryRecipeEvents(route, params) {
-    const { chatLength, settings, storyArcCollectionKey, skipContextDedup, boundQuery, startedReads, pickThreads = async () => [], chooseBlockEvents, shouldCutByRule = false } = params;
+    const { chatLength, settings, storyArcCollectionKey, skipContextDedup, startedReads, pickThreads = async () => [], chooseBlockEvents, shouldCutByRule = false } = params;
     const reads = hasRecipe(route.shape) ? (startedReads ?? startStoryRecipeReads(params)) : null;
     if (!reads) {
         return { events: [], blockShape: route.shape, ruleName: STORY_ROUTE_RULE.RECIPE_FOUND_NOTHING, cutRuleName: '', pickedThreadCount: 0, entityNames: [] };
@@ -161,7 +278,7 @@ export async function retrieveStoryRecipeEvents(route, params) {
         ? entitySearchText({ queryText, subject: route.subject, merges, storedEvents: (await listing).flatMap(events => events ?? []) })
         : queryText;
     if (poolText !== queryText) log.domain('story_arc', 'lifecycle', `[VectFox-StoryArc] search text with other names: "${poolText}"`);
-    const [pools, stored] = await Promise.all([reads.pools ?? _queryPools([storyArcCollectionKey], poolText, ebSettings, boundQuery, reads.failedSearches), listing]);
+    const [pools, stored] = await Promise.all([reads.pools ?? _queryPools([storyArcCollectionKey], poolText, ebSettings, reads.reading), listing]);
     if (stored.includes(null)) {
         return { events: [], blockShape: route.shape, ruleName: STORY_ROUTE_RULE.LISTING_FAILED, cutRuleName: '', pickedThreadCount: 0, entityNames: [] };
     }
@@ -211,8 +328,12 @@ export async function findStoryWebEvents({ question, collectionKey, storedEvents
     const ebSettings = eventSearchSettings(settings);
     const searchText = entitySearchText({ queryText: question, subject: '', merges, storedEvents });
     const writeName = buildEntityNameWriter(merges, storedEvents);
-    // The story web draws what it finds, and a failed search is already reported, so its errors are not kept.
-    const poolEvents = withKeptEntityNames(await _queryPool(collectionKey, searchText, STORY_POOL_SIZE, ebSettings, promise => promise, []), writeName);
+    // The story web draws what it finds, so a failed search is logged and finds nothing.
+    const searchPiece = piece => searchEventCollection(collectionKey, piece, STORY_POOL_SIZE, ebSettings).catch(error => {
+        log.warn(`[VectFox-StoryArc] Query failed (${collectionKey}):`, error);
+        return NO_HITS;
+    });
+    const poolEvents = withKeptEntityNames(await _queryPool(collectionKey, searchText, STORY_POOL_SIZE, ebSettings, searchPiece), writeName);
     const { events } = selectStoryRecipeEvents({ shape: 'chain', subject: '', storedEvents: withKeptEntityNames(storedEvents, writeName), poolEvents, pickedThreads: [], blockScale: settings.story_arc_block_scale });
     return {
         closestHashes: poolEvents.slice(0, STORY_WEB_CLOSEST_COUNT).map(event => event._hash),

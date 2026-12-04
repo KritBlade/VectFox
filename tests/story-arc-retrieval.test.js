@@ -19,16 +19,17 @@
  *   - a story web search calls no LLM.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const queryCollectionMock = vi.fn();
 const listChunksMock = vi.fn();
+const getQueryVectorMock = vi.fn();
 vi.mock('../src/features/vector-backend/index.js', () => ({
     queryCollection: (...args) => queryCollectionMock(...args),
     listChunks: (...args) => listChunksMock(...args),
-    getQueryVector: vi.fn(),
+    getQueryVector: (...args) => getQueryVectorMock(...args),
     getBackendForCollection: vi.fn(),
-    getBackend: vi.fn(),
+    getBackend: vi.fn(async () => ({ name: 'qdrant' })),
 }));
 
 let entityMerges = {};
@@ -51,6 +52,7 @@ vi.mock('../src/features/llm-provider/index.js', async () => {
     const connection = await import('../src/features/llm-provider/llm-connection.js');
     return {
         postChatCompletion: (...args) => postChatCompletionMock(...args),
+        llmConnectionLabel: connection => `${connection.provider} (${connection.model})`,
         LLM_CALL_FEATURES: (await vi.importActual('../src/features/llm-provider/llm-call-report.js')).LLM_CALL_FEATURES,
         resolveModelParameterStyle: () => ({ sendTemperature: true, reasoningEffort: 'none' }),
         resolveConnectionProfileId: (await import('../src/features/llm-provider/connection-profile-core.js')).resolveConnectionProfileId,
@@ -66,12 +68,14 @@ const chatState = vi.hoisted(() => ({ chat: [] }));
 const pieceState = vi.hoisted(() => ({ split: null }));
 vi.mock('../src/features/embedding/index.js', () => ({
     searchPieces: text => (pieceState.split ? pieceState.split(text) : (String(text ?? '').trim() ? [text] : [])),
+    embeddingProviderLabel: () => 'transformers (minilm)',
 }));
 vi.mock('../src/sillytavern/chat.js', () => ({ getContext: () => ({ chat: chatState.chat }) }));
 vi.mock('../src/shared/api-keys.js', () => ({ getOpenRouterApiKey: () => 'key', getCustomApiKey: () => 'key' }));
 vi.mock('../src/shared/similharity-plugin.js', () => ({ checkPluginAvailable: vi.fn(async () => true) }));
+const rateLimiterExecuteMock = vi.fn();
 vi.mock('../src/features/eventbase/generation-rate-limiter.js', () => ({
-    generationRateLimiter: { execute: (run) => run() },
+    generationRateLimiter: { execute: (...args) => rateLimiterExecuteMock(...args) },
     generationRateLimitSettings: () => ({}),
 }));
 vi.mock('../src/features/text-cleaning/index.js', () => ({
@@ -108,6 +112,10 @@ vi.mock('../src/sillytavern/log.js', () => ({
 const { findStoryWebEvents, retrieveStoryRecipeEvents } = await import('../src/features/eventbase/story-arc-retrieval.js');
 const { describeLlmSetupProblem, resolveStoryLinkLlmConfig, retrieveEventsForTurn } = await import('../src/features/eventbase/agentic-retrieval.js');
 const { buildBlockCutPrompt } = await import('../src/features/eventbase/story-arc-core.js');
+const { RunEndedError, StepTimeLimitError, describeRunEnd, startTimedRun } = await import('../src/shared/timed-run.js');
+
+/** A reply's EventBase search run, with no time limit unless a test gives one. */
+const searchRun = (timeLimitMs = null) => startTimedRun({ name: 'EventBase search', timeLimitMs });
 
 const COLLECTION = 'qdrant:vf_eventbase_chat';
 const event = (start, text = `event at ${start}`, extra = {}) => ({
@@ -134,16 +142,21 @@ const baseParams = {
     chatLength: 3000,
     settings: { vector_backend: 'qdrant', story_arc_block_scale: 0.7 },
     storyArcCollectionKey: COLLECTION,
-    boundQuery: (promise) => promise,
+    // The turn's run, a new one for each test (beforeEach).
+    run: null,
 };
 
 beforeEach(() => {
     vi.clearAllMocks();
     queryCollectionMock.mockReset();
+    queryReturns([]);
     listChunksMock.mockReset();
     listReturns([]);
+    getQueryVectorMock.mockReset().mockResolvedValue([0.1, 0.2, 0.3]);
+    rateLimiterExecuteMock.mockReset().mockImplementation(call => call());
     entityMerges = {};
     pieceState.split = null;
+    baseParams.run = searchRun();
 });
 
 describe('retrieveStoryRecipeEvents', () => {
@@ -206,7 +219,7 @@ describe('retrieveStoryRecipeEvents', () => {
         queryReturns([event(900, 'Nora later'), event(800, 'Bo at the docks'), event(700, 'Nora at the docks')]);
         const { events, blockShape } = await retrieveStoryRecipeEvents({ shape: 'first_time', subject: 'Nora' }, baseParams);
         expect(queryCollectionMock.mock.calls[0][2]).toBe(200);
-        expect(listChunksMock.mock.calls[0][2]).toEqual({ limit: 50000 });
+        expect(listChunksMock.mock.calls[0][2]).toEqual({ limit: 50000, signal: expect.any(AbortSignal) });
         expect(starts(events)).toEqual([10, 20, 700, 900]);
         expect(blockShape).toBe('first_time');
     });
@@ -544,7 +557,7 @@ describe('retrieveEventsForTurn with StoryArc mode', () => {
             const result = await callAgent(storyArcOn);
             expect(starts(result.events)).toEqual([500]);
             expect(result.debug.storyArc.ruleName).toBe('thread-pick-failed');
-            expect(logWarnMock.mock.calls.flat().join(' ')).toContain('StoryArc thread pick LLM call failed');
+            expect(logWarnMock.mock.calls.flat().join(' ')).toContain('StoryArc\'s thread pick LLM call failed');
             expect(logWarnMock.mock.calls.flat().join(' ')).toContain('so the recipe runs without it');
         });
 
@@ -709,7 +722,7 @@ describe('retrieveEventsForTurn with StoryArc mode', () => {
             const result = await callAgent(storyArcOn);
             expect(starts(result.events)).toEqual(starts(hits).slice(-10));
             expect(result.debug.storyArc.cutRuleName).toBe('block-cut-failed');
-            expect(logWarnMock.mock.calls.flat().join(' ')).toContain('StoryArc block cut LLM call failed');
+            expect(logWarnMock.mock.calls.flat().join(' ')).toContain('StoryArc\'s block cut LLM call failed');
             expect(logWarnMock.mock.calls.flat().join(' ')).toContain('so the block is cut without it');
         });
 
@@ -905,7 +918,7 @@ describe('retrieveEventsForTurn with StoryArc mode', () => {
         const result = await callAgent(storyArcOn);
         expect(result.events).toBe(preSearch.events);
         expect(result.debug.storyArc.ruleName).toBe('router-unusable');
-        expect(logWarnMock.mock.calls.some(([message]) => String(message).includes('StoryArc router'))).toBe(true);
+        expect(logWarnMock.mock.calls.some(([message]) => String(message).includes('StoryArc\'s router'))).toBe(true);
     });
 
     it('keeps the pre-search and warns on an unknown shape', async () => {
@@ -995,5 +1008,194 @@ describe('retrieveEventsForTurn with StoryArc mode', () => {
         for (const reason of ['missing_model', 'missing_vllm_url', 'unknown_provider_mystery', 'a_reason_added_later']) {
             expect(describeLlmSetupProblem('StoryArc', reason)).toMatch(/^StoryArc is on, but .+ Until then each turn uses the normal memory search only\.$/);
         }
+    });
+
+    describe('StoryArc in the turn\'s timed run', () => {
+        afterEach(() => vi.useRealTimers());
+        /** A request that never answers, and rejects with its signal's reason once that fires. */
+        const untilCancelled = signal => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+        const outcomes = run => run.finishedSteps().map(step => [step.label, step.outcome]);
+        const turnIn = (run, settings = storyArcOn) => retrieveEventsForTurn({ ...baseParams, settings, run });
+        /** The thread pick's fixture: a thread the search misses, and the hit it finds. */
+        const pickedThreadChat = () => {
+            const missed = [
+                event(10, 'first step', { story_links: [] }),
+                event(20, 'second step', { story_links: [{ event_id: 'id10', type: 'continues', thread: 'Finding the father' }] }),
+            ];
+            const hit = event(500, 'the closest hit', { story_links: [] });
+            listReturns([...missed, hit]);
+            queryReturns([hit]);
+        };
+
+        it('sends the router\'s call as a step on its connection, which the run\'s end cancels, counting no failure', async () => {
+            postChatCompletionMock.mockImplementation(({ signal }) => untilCancelled(signal));
+            const run = searchRun();
+            const pending = turnIn(run);
+            await vi.waitFor(() => expect(postChatCompletionMock).toHaveBeenCalledTimes(1));
+            expect(run.runningSteps().map(step => [step.kind, step.label, step.detail])).toContainEqual(['model-call', 'StoryArc\'s router', 'openrouter (link-model)']);
+
+            run.end();
+
+            await expect(pending).rejects.toBeInstanceOf(RunEndedError);
+            expect(postChatCompletionMock.mock.calls[0][0].signal.aborted).toBe(true);
+            expect(outcomes(run)).toContainEqual(['StoryArc\'s router', 'cancelled']);
+            expect(logWarnMock).not.toHaveBeenCalled();
+        });
+
+        it('starts no router call and no recipe read once the run has ended', async () => {
+            const run = searchRun();
+            run.end();
+
+            await expect(turnIn(run)).rejects.toBeInstanceOf(RunEndedError);
+
+            expect(postChatCompletionMock).not.toHaveBeenCalled();
+            expect(listChunksMock).not.toHaveBeenCalled();
+            expect(getQueryVectorMock).not.toHaveBeenCalled();
+            expect(outcomes(run)).toEqual([
+                ['StoryArc\'s router', 'skipped'], ['listing the chat\'s events for StoryArc', 'skipped'], ['embedding a search for StoryArc', 'skipped'],
+            ]);
+            expect(logWarnMock).not.toHaveBeenCalled();
+        });
+
+        it('waits for the rate budget outside the router\'s step, the run\'s end stopping the wait with the run\'s own error', async () => {
+            rateLimiterExecuteMock.mockImplementation((call, rateSettings, label, signal) => new Promise((_, reject) => {
+                signal.addEventListener('abort', () => reject(Object.assign(new Error('Stopped by user while waiting for the rate limit'), { name: 'AbortError' })));
+            }));
+            const run = searchRun();
+            const pending = turnIn(run);
+            await vi.waitFor(() => expect(rateLimiterExecuteMock).toHaveBeenCalledTimes(1));
+            expect(rateLimiterExecuteMock.mock.calls[0][3]).toBe(run.signal);
+            expect(run.runningSteps().map(step => step.label)).not.toContain('StoryArc\'s router');
+
+            run.end();
+
+            await expect(pending).rejects.toBe(run.signal.reason);
+            expect(postChatCompletionMock).not.toHaveBeenCalled();
+        });
+
+        it('cancels the thread pick when the run ends, counting no failed pick', async () => {
+            pickedThreadChat();
+            llmReplies({ shape: 'chain', subject: 'Nora' });
+            postChatCompletionMock.mockImplementationOnce(({ signal }) => untilCancelled(signal));
+            const run = searchRun();
+            const pending = turnIn(run);
+            await vi.waitFor(() => expect(postChatCompletionMock).toHaveBeenCalledTimes(2));
+
+            run.end();
+
+            await expect(pending).rejects.toBeInstanceOf(RunEndedError);
+            expect(postChatCompletionMock.mock.calls[1][0].signal.aborted).toBe(true);
+            expect(outcomes(run)).toContainEqual(['StoryArc\'s thread pick', 'cancelled']);
+            expect(logWarnMock).not.toHaveBeenCalled();
+        });
+
+        it('cancels the block cut when the run ends, counting no failed cut', async () => {
+            queryReturns(Array.from({ length: 30 }, (_, i) => event(158 - i * 2, `Nora at ${158 - i * 2}`)));
+            llmReplies({ shape: 'chain', subject: 'Nora' });
+            postChatCompletionMock.mockImplementationOnce(({ signal }) => untilCancelled(signal));
+            const run = searchRun();
+            const pending = turnIn(run);
+            await vi.waitFor(() => expect(postChatCompletionMock).toHaveBeenCalledTimes(2));
+            expect(run.runningSteps().map(step => step.label)).toEqual(['StoryArc\'s block cut']);
+
+            run.end();
+
+            await expect(pending).rejects.toBeInstanceOf(RunEndedError);
+            expect(outcomes(run)).toContainEqual(['StoryArc\'s block cut', 'cancelled']);
+            expect(logWarnMock).not.toHaveBeenCalled();
+        });
+
+        it('names a StoryArc call still running at the run\'s limit, with the StoryArc page\'s advice', async () => {
+            vi.useFakeTimers();
+            postChatCompletionMock.mockImplementation(({ signal }) => untilCancelled(signal));
+            const run = searchRun(5000);
+            const pending = turnIn(run);
+            pending.catch(() => {});
+
+            await vi.advanceTimersByTimeAsync(5000);
+
+            await expect(pending).rejects.toBeInstanceOf(RunEndedError);
+            expect(describeRunEnd(run)).toBe('EventBase search stopped at its 5.0 s limit while StoryArc\'s router on openrouter (link-model) was still running. '
+                + 'Pick a faster link model on the StoryArc page, or raise Planner timeout on the AgentMode page.');
+        });
+
+        it('cancels a listing past the Search timeout, which keeps the pre-search', async () => {
+            vi.useFakeTimers();
+            llmReplies({ shape: 'chain', subject: 'Nora' });
+            listChunksMock.mockImplementation((collection, listSettings, { signal }) => untilCancelled(signal));
+            const pending = turnIn(searchRun(), { ...storyArcOn, agentic_retrieval_query_timeout_ms: 2000 });
+
+            await vi.advanceTimersByTimeAsync(2000);
+            const result = await pending;
+
+            expect(result.events).toBe(preSearch.events);
+            expect(result.debug.storyArc.ruleName).toBe('listing-failed');
+            expect(listChunksMock.mock.calls[0][2].signal.reason).toBeInstanceOf(StepTimeLimitError);
+            expect(logWarnMock.mock.calls.flat().join(' ')).toContain('Could not list events');
+        });
+
+        it('gives a recipe search\'s embedding and search one Search timeout between them, and counts one past it as failed', async () => {
+            vi.useFakeTimers();
+            getQueryVectorMock.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve([0.1, 0.2, 0.3]), 1500)));
+            queryCollectionMock.mockImplementation((collection, text, topK, searchSettings, vector, { signal }) => untilCancelled(signal));
+            const pending = retrieveStoryRecipeEvents({ shape: 'chain', subject: '' }, { ...baseParams, settings: { ...baseParams.settings, agentic_retrieval_query_timeout_ms: 2000 } });
+
+            await vi.advanceTimersByTimeAsync(1999);
+            const [[, , , , vector, { signal }]] = queryCollectionMock.mock.calls;
+            expect(vector).toEqual([0.1, 0.2, 0.3]);
+            expect(signal.aborted).toBe(false);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(signal.aborted).toBe(true);
+
+            const recalled = await pending;
+            expect(recalled.failedSearchCount).toBe(1);
+            expect(recalled.searchFailureMessage).toBe('StoryArc\'s search timed out after 2000 ms. Raise Search timeout on the AgentMode page if this repeats.');
+        });
+
+        it('cancels the recipe reads still running when the run ends, counting none as failed', async () => {
+            llmReplies({ shape: 'chain', subject: 'Nora' });
+            listChunksMock.mockImplementation((collection, listSettings, { signal }) => untilCancelled(signal));
+            const run = searchRun();
+            const pending = turnIn(run);
+            await vi.waitFor(() => expect(postChatCompletionMock).toHaveBeenCalledTimes(1));
+
+            run.end();
+
+            await expect(pending).rejects.toBeInstanceOf(RunEndedError);
+            expect(listChunksMock.mock.calls[0][2].signal.aborted).toBe(true);
+            expect(logWarnMock).not.toHaveBeenCalled();
+        });
+
+        it('lets the run\'s end cancel the reads a turn never read, leaving no rejection unhandled', async () => {
+            postChatCompletionMock.mockRejectedValueOnce(new Error('router down'));
+            listChunksMock.mockImplementation((collection, listSettings, { signal }) => untilCancelled(signal));
+            const run = searchRun();
+
+            const result = await turnIn(run);
+            expect(result.debug.storyArc.ruleName).toBe('router-unusable');
+            run.end();
+            await new Promise(resolve => setTimeout(resolve, 0));
+
+            expect(listChunksMock.mock.calls[0][2].signal.aborted).toBe(true);
+            expect(logWarnMock.mock.calls.flat().join(' ')).not.toContain('A recipe read failed');
+        });
+
+        it('sends every StoryArc request on its step\'s signal: the router, the listing, the search\'s embedding and search, the pick and the cut', async () => {
+            pickedThreadChat();
+            queryReturns(Array.from({ length: 30 }, (_, i) => event(158 - i * 2, `Nora at ${158 - i * 2}`)));
+            llmReplies({ shape: 'chain', subject: 'Nora' }, { threads: ['T1'] }, { events: [120] });
+            const run = searchRun();
+
+            await turnIn(run);
+
+            expect(postChatCompletionMock.mock.calls.map(([call]) => call.signal instanceof AbortSignal)).toEqual([true, true, true]);
+            expect(listChunksMock.mock.calls[0][2].signal).toBeInstanceOf(AbortSignal);
+            expect(getQueryVectorMock.mock.calls[0][3].signal).toBeInstanceOf(AbortSignal);
+            expect(queryCollectionMock.mock.calls[0][5].signal).toBeInstanceOf(AbortSignal);
+            expect(run.finishedSteps().map(step => `${step.kind} ${step.label} ${step.outcome}`)).toEqual(expect.arrayContaining([
+                'model-call StoryArc\'s router ok', 'database-listing listing the chat\'s events for StoryArc ok', 'embedding embedding a search for StoryArc ok',
+                'database-search searching events for StoryArc ok', 'model-call StoryArc\'s thread pick ok', 'model-call StoryArc\'s block cut ok',
+            ]));
+        });
     });
 });

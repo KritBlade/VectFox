@@ -1156,9 +1156,10 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
  * @param {object}  [params.inUse]     - The chat's collection in use (collectionInUse), as the reply step resolved it
  *   for the whole reply; resolved here without it
  * @param {import('../../shared/timed-run.js').TimedRun} params.run - The search's run: the reply step's, under its
- *   time limit (runWithinTimeLimit), or a preview's (previewEventBaseRetrieval). Every embedding and database search
- *   is a step of it. Once it has ended the reply has gone without this search, so it publishes nothing, no block and
- *   no toast of what it found; the reply step says why, and a preview answers with why
+ *   time limit (runWithinTimeLimit), or a preview's (previewEventBaseRetrieval). Every request of the search, each
+ *   embedding, database read and model call, is a step of it, so none starts once it has ended. Then the reply has
+ *   gone without this search, so it publishes nothing, no block and no toast of what it found; the reply step says
+ *   why, and a preview answers with why
  * @param {boolean} [params.dryRun] - A preview: it injects nothing and answers what it would inject
  * @param {string|null} [params.testMessage] - A preview's text, searched with and read for keywords in place of the
  *   chat's
@@ -1232,14 +1233,6 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
 
         if (additionalCandidates.length > 0) {
             log.verbose(`[EventBase] Queried ${archiveCollections.length} archive event collection(s) → ${additionalCandidates.length} event(s)`);
-        }
-
-        // StoryArc's router is not a step of the run, so a run that ended during the archive search must not start it:
-        // it would cost a model call for a reply that went without it. Agent Mode's planner is a step, which never
-        // starts once its run has ended.
-        if (!run.isCurrent()) {
-            log.lifecycle('[EventBase] The search\'s run ended during the archive search: the reply went without it, so nothing more is searched');
-            return dryRun ? previewOf({ failureMessage: describeRunEnd(run) }) : undefined;
         }
 
         // Another chat's collection locked here: its source_window_end values belong to a different conversation and

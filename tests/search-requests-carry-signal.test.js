@@ -1,9 +1,9 @@
 /**
  * Every request a reply's read sends carries the signal of its step in the read's timed run (src/shared/timed-run.js),
  * so the browser cancels it when the run ends: each query embedding, each search on Qdrant and on Standard, the
- * re-rank and the similarity search beside it, the archive search, Agent Mode's planner call and planned searches, and
- * the Summarizer's listing. A read added without the helper, or a request that drops the signal it was handed, fails
- * here.
+ * re-rank and the similarity search beside it, the archive search, Agent Mode's planner call and planned searches,
+ * StoryArc's router call and its recipe's listing and search, and the Summarizer's listing. A read added without the
+ * helper, or a request that drops the signal it was handed, fails here.
  *
  * Only `fetch` is mocked: everything from the EventBase search down through the vector API, hybrid-search.js and both
  * backends is the real code. The reads shared across turns, once a page load, are left out by running each search once
@@ -135,6 +135,24 @@ const agentModeTurn = run => retrieveEventsForTurn({
     run,
 });
 
+const storyArcSettings = searchSettings({
+    vector_backend: 'qdrant', story_arc_mode_enabled: true, story_arc_link_provider: 'vllm', story_arc_link_model: 'harbor-chat',
+    chat_provider: 'vllm', chat_vllm_url: 'http://harbor.local/v1',
+});
+
+const storyArcTurn = run => retrieveEventsForTurn({
+    searchText: 'Who keeps the lighthouse of Vell?',
+    keywordQuery: 'How did the keeper come to the lighthouse?',
+    chatLength: 40,
+    settings: storyArcSettings,
+    liveCollectionIds: [QDRANT_KEY],
+    ownCollectionKey: QDRANT_KEY,
+    storyArcCollectionKey: QDRANT_KEY,
+    additionalCandidates: [],
+    skipLiveQuery: false,
+    run,
+});
+
 const searchTurn = (settings, liveCollectionIds) => run => retrieveEvents({
     searchText: 'Who keeps the lighthouse of Vell?',
     keywordQuery: 'the lighthouse',
@@ -205,6 +223,36 @@ describe('every request of a reply\'s read carries its step\'s signal', () => {
         run.end();
 
         expect(plannerSignals[0].aborted).toBe(true);
+        await expect(turn).rejects.toBeInstanceOf(RunEndedError);
+    });
+
+    it('in StoryArc mode: the router\'s call, and the recipe\'s listing and its search\'s embedding and search', async () => {
+        const sent = await requestsOfLaterTurn(storyArcSettings, storyArcTurn);
+
+        expect(sent.filter(request => request.url === '/api/backends/chat-completions/generate')).toHaveLength(1);
+        expect(sent.filter(request => request.url === '/api/plugins/similharity/chunks/list')).toHaveLength(1);
+        expect(sent.filter(request => request.url === '/api/plugins/similharity/get-embedding' && request.body.includes('How did the keeper come'))).toHaveLength(2);
+        expect(sent.filter(request => request.url === '/api/plugins/similharity/chunks/hybrid-query').length).toBeGreaterThanOrEqual(3);
+        expect(sent.filter(request => !request.hasSignal)).toEqual([]);
+    });
+
+    // The router's request always has a signal, its own time limit's, so only the run's end shows it holds the run's too.
+    it('in StoryArc\'s router call, whose request the run\'s end cancels beside its own time limit', async () => {
+        extension_settings.vectfox = storyArcSettings;
+        const routerSignals = [];
+        const answer = global.fetch.getMockImplementation();
+        global.fetch.mockImplementation((url, options = {}) => {
+            if (url !== '/api/backends/chat-completions/generate') return answer(url, options);
+            routerSignals.push(options.signal);
+            return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason)));
+        });
+        const run = startTimedRun({ name: 'checked turn', timeLimitMs: null });
+        const turn = storyArcTurn(run);
+        await vi.waitFor(() => expect(routerSignals).toHaveLength(1));
+
+        run.end();
+
+        expect(routerSignals[0].aborted).toBe(true);
         await expect(turn).rejects.toBeInstanceOf(RunEndedError);
     });
 

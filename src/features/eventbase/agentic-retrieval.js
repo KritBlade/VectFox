@@ -8,6 +8,8 @@
  * about the story's past, a recipe (story-arc-retrieval.js) answers with events in
  * time order. Any other turn keeps the pre-search, and a StoryArc turn reports the
  * Route rule that decided it in `debug.storyArc`. No planner runs under this mode.
+ * The router, the recipe's reads, the thread pick and the block cut are steps of the
+ * turn's timed run (src/shared/timed-run.js), whose end cancels them.
  *
  * Agent Mode, with StoryArc mode off, adds an LLM planner alongside the pre-search.
  * It reads recent chat and writes follow-up queries, which run in parallel. The
@@ -113,15 +115,12 @@ export async function retrieveEventsForTurn(params) {
 async function _retrieveWithStoryArc(params) {
     const { settings } = params;
     const linkConnection = resolveStoryLinkLlmConfig(settings);
-    const queryTimeoutMs = resolveAgenticQueryTimeoutMs(settings);
-    const boundQuery = promise => _raceWithTimeout(promise, queryTimeoutMs);
 
     // The router, the pre-search and what a recipe reads all start now, so any turn that takes a block
     // finds its reads done, or under way, when the router answers. The pre-search stays for the turns that keep it.
     const storyRoutePromise = _routeStoryQuestion(params, linkConnection);
-    const startedReads = linkConnection.ok ? startStoryRecipeReads({ ...params, boundQuery }) : null;
-    const preSearch = await retrieveEvents(params);
-    const storyRoute = await storyRoutePromise;
+    const startedReads = linkConnection.ok ? startStoryRecipeReads(params) : null;
+    const [preSearch, storyRoute] = await Promise.all([retrieveEvents(params), storyRoutePromise]);
     const storyArc = {
         ruleName: storyRoute?.isKnownShape ? STORY_ROUTE_RULE.ORDINARY_TURN : STORY_ROUTE_RULE.ROUTER_UNUSABLE,
         cutRuleName: '',
@@ -133,10 +132,9 @@ async function _retrieveWithStoryArc(params) {
     if (isOrdinary || (storyRoute && hasRecipe(storyRoute.shape))) {
         // An ordinary turn takes the chain block with no LLM call: no thread pick, and the fixed rule's cut.
         const recalled = await retrieveStoryRecipeEvents(isOrdinary ? ORDINARY_TURN_ROUTE : storyRoute, isOrdinary
-            ? { ...params, boundQuery, startedReads, shouldCutByRule: true }
+            ? { ...params, startedReads, shouldCutByRule: true }
             : {
                 ...params,
-                boundQuery,
                 startedReads,
                 pickThreads: (storedEvents, keptNames) => _pickStoryThreads(storedEvents, { subject: keptNames.subject }, { ...params, keywordQuery: keptNames.question }, linkConnection),
                 chooseBlockEvents: (events, keptNames, lineCount) => _chooseBlockEvents(events, { shape: storyRoute.shape, subject: keptNames.subject }, { ...params, keywordQuery: keptNames.question }, linkConnection, lineCount),
@@ -477,26 +475,65 @@ async function _searchPlannedQueries(params) {
 // ============================================================================
 
 /**
- * One StoryArc LLM call. Never throws: a failure is reported and returns null.
+ * What a StoryArc call's step advises in the run's message: the link model is set on the StoryArc page, and each call's
+ * time limit is the AgentMode page's Planner timeout.
+ */
+const STORY_ARC_CALL_ADVICE = Object.freeze({
+    whenSlow: 'Pick a faster link model on the StoryArc page, or raise Planner timeout on the AgentMode page.',
+    whenFailed: 'Test connection on the StoryArc page tests it.',
+});
+
+/**
+ * One StoryArc LLM call, a model-call step of the turn's run, so the run's end cancels it and none starts once the run
+ * has ended. A call that fails, passes its own time limit (the Planner timeout) or gives a reply it cannot read is
+ * reported and gives null; only the run's end throws, as RunEndedError.
  *
  * @param {object} params
  * @param {object} params.settings
- * @param {string} params.label - Which call this is, for the log
+ * @param {import('../../shared/timed-run.js').TimedRun} params.run - The turn's run
+ * @param {string} params.label - Which call this is, in the user's words, for the run's message and the log
  * @param {string} [params.nextStep] - What the turn does without this call
- * @param {object} params.call - What callLlmForJson needs, other than the time limit and the feature, StoryArc's
+ * @param {object} params.call - What callLlmForJson needs, other than the time limit, the feature, StoryArc's, and the
+ *   signal
  * @param {(reply: unknown) => T} params.read - Reads the reply, and may throw on a malformed one
  * @returns {Promise<T|null>}
  * @template T
  */
-async function _askStoryLlm({ settings, label, nextStep, call, read }) {
+async function _askStoryLlm({ settings, run, label, nextStep, call, read }) {
     const timeoutMs = resolveAgenticPlannerTimeoutMs(settings);
     const tStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    let failure = null;
+    let reply;
     try {
-        const reply = await generationRateLimiter.execute(
-            () => callLlmForJson({ ...call, timeoutMs, feature: LLM_CALL_FEATURES.storyArc }),
+        // The gate waits before the call and outside its step, the wait ending with the run, so the call's own limit
+        // starts with the call.
+        reply = await generationRateLimiter.execute(
+            () => run.step({
+                kind: STEP_KINDS.modelCall,
+                label,
+                detail: llmConnectionLabel(call.llmConnection),
+                advice: STORY_ARC_CALL_ADVICE,
+                // A call that fails costs the turn only what it decides: each caller has a way on without it.
+                onFailure: error => {
+                    failure = error;
+                    return ON_STEP_FAILURE.continueRun;
+                },
+                fallback: null,
+            }, signal => callLlmForJson({ ...call, timeoutMs, feature: LLM_CALL_FEATURES.storyArc, signal })),
             generationRateLimitSettings(settings),
             'agent',
+            run.signal,
         );
+    } catch (error) {
+        // The run ended while the call waited for the rate budget, which ends the wait with the limiter's own
+        // AbortError, or while it ran: either way the search reports the run's end alone.
+        throw run.isCurrent() ? error : run.signal.reason;
+    }
+    if (failure) {
+        _reportAgentLlmFailure(failure, label, tStart, timeoutMs, nextStep);
+        return null;
+    }
+    try {
         return read(reply);
     } catch (err) {
         _reportAgentLlmFailure(err, label, tStart, timeoutMs, nextStep);
@@ -505,15 +542,15 @@ async function _askStoryLlm({ settings, label, nextStep, call, read }) {
 }
 
 /**
- * Ask the router for the question's shape and subject. Never throws: a failure
- * is reported and returns null, so the turn keeps the pre-search. A link model
- * that cannot run raises StoryArc's sticky setup warning.
+ * Ask the router for the question's shape and subject. A failure is reported and
+ * gives null, so the turn keeps the pre-search; only the run's end throws. A link
+ * model that cannot run raises StoryArc's sticky setup warning.
  *
  * @param {object} params - The retrieval params
  * @param {object} linkConnection - From resolveStoryLinkLlmConfig
  * @returns {Promise<{shape: string, subject: string, isKnownShape: boolean}|null>}
  */
-async function _routeStoryQuestion({ settings, keywordQuery }, linkConnection) {
+async function _routeStoryQuestion({ settings, keywordQuery, run }, linkConnection) {
     if (!linkConnection.ok) {
         notifySetupIncomplete(STORY_ARC, describeLlmSetupProblem(STORY_ARC, linkConnection.reason, linkConnection.problem));
         log.warn(`[VectFox-StoryArc] Router skipped: ${linkConnection.problem ?? linkConnection.reason}`);
@@ -523,7 +560,8 @@ async function _routeStoryQuestion({ settings, keywordQuery }, linkConnection) {
 
     return _askStoryLlm({
         settings,
-        label: 'StoryArc router',
+        run,
+        label: 'StoryArc\'s router',
         call: {
             systemPrompt: STORY_ROUTER_PROMPT,
             userMessage: buildStoryRouterMessage({ recentTurns: _getRecentChatTurns(settings), userMessage: keywordQuery }),
@@ -566,8 +604,8 @@ function _linkModelForRouter(linkConnection, settings) {
 
 /**
  * Ask the link model which threads could hold the answer. It reads every thread
- * name, so this runs only for a question about a thread. Never throws: a failure
- * is reported and returns null, so the recipe runs without a pick.
+ * name, so this runs only for a question about a thread. A failure is reported and
+ * gives null, so the recipe runs without a pick; only the run's end throws.
  *
  * @param {object[]} storedEvents
  * @param {{subject: string}} route
@@ -575,12 +613,13 @@ function _linkModelForRouter(linkConnection, settings) {
  * @param {object} linkConnection - From resolveStoryLinkLlmConfig, which the router has already needed
  * @returns {Promise<string[]|null>} thread names
  */
-async function _pickStoryThreads(storedEvents, route, { settings, keywordQuery }, linkConnection) {
+async function _pickStoryThreads(storedEvents, route, { settings, keywordQuery, run }, linkConnection) {
     const threads = listStoryThreads(storedEvents);
     if (!threads.length) return [];
     return _askStoryLlm({
         settings,
-        label: 'StoryArc thread pick',
+        run,
+        label: 'StoryArc\'s thread pick',
         nextStep: 'so the recipe runs without it',
         call: {
             systemPrompt: THREAD_PICK_PROMPT,
@@ -595,8 +634,8 @@ async function _pickStoryThreads(storedEvents, route, { settings, keywordQuery }
 
 /**
  * Ask the link model which of a long block's events answer the question, with a
- * prompt chosen by the router's shape. Never throws: a failure is reported and
- * returns null, so the block is cut without it.
+ * prompt chosen by the router's shape. A failure is reported and gives null, so the
+ * block is cut without it; only the run's end throws.
  *
  * @param {object[]} events - The block
  * @param {{shape: string, subject: string}} route
@@ -605,10 +644,11 @@ async function _pickStoryThreads(storedEvents, route, { settings, keywordQuery }
  * @param {number} lineCount - The lines the block keeps
  * @returns {Promise<object[]|null>} the chosen events
  */
-async function _chooseBlockEvents(events, route, { settings, keywordQuery }, linkConnection, lineCount) {
+async function _chooseBlockEvents(events, route, { settings, keywordQuery, run }, linkConnection, lineCount) {
     return _askStoryLlm({
         settings,
-        label: 'StoryArc block cut',
+        run,
+        label: 'StoryArc\'s block cut',
         nextStep: 'so the block is cut without it',
         call: {
             systemPrompt: buildBlockCutPrompt(route.shape, lineCount),
@@ -807,30 +847,6 @@ export async function callLlmForJson({ systemPrompt, userMessage, llmConnection,
 // ============================================================================
 // Helpers
 // ============================================================================
-
-/**
- * Resolve/reject with whichever settles first: the wrapped promise, or a timeout
- * that rejects with an error tagged `__timeout` after `ms`. Bounds each StoryArc
- * recipe read (boundQuery) so one slow Qdrant/embedding call can't stall the turn;
- * the read itself is not cancelled. The timer is always cleared so a fast resolve
- * doesn't leak a pending timeout.
- *
- * @template T
- * @param {Promise<T>} promise
- * @param {number} ms
- * @returns {Promise<T>}
- */
-function _raceWithTimeout(promise, ms) {
-    let timer;
-    const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => {
-            const err = new Error(`query timed out after ${ms}ms`);
-            err.__timeout = true;
-            reject(err);
-        }, ms);
-    });
-    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
 
 /**
  * The characters the planner and the StoryArc router read from the start of each recent
