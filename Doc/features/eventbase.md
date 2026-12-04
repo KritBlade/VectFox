@@ -1,6 +1,6 @@
 # EventBase
 
-EventBase is how VectFox remembers. It reads your chat a few messages at a time, pulls out the events that actually happened, and keeps each one as its own record in the vector database. Before each reply, it brings back the few that matter for it.
+EventBase is how VectFox remembers. It reads your chat a few messages at a time, pulls out the events that actually happened, and keeps each one as its own record in the vector database. Before each reply, it brings back the few that matter for it. 
 
 ## What's on this page
 

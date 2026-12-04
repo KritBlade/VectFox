@@ -34,11 +34,11 @@ VectFox is a memory extension for SillyTavern, made for long stories. It pulls t
 
 ## What is VectFox?
 
-VectFox is a memory extension for long stories. Anything under 300 messages is tiny to VectFox. It works well from 300 to 5000+ messages.
+VectFox is a memory extension that is built for super long stories. Anything under 300 messages is tiny to VectFox. **It works well from 300 to 5000+ messages.**
 
-It still works on a short chat. But for those, there are a lot of awesome alternatives that don't need a vector database. VectFox does: it wants Qdrant. Without Qdrant it runs on SillyTavern's own vector storage, but most of the advanced features are not there. And you don't have to run Qdrant yourself, there's a free cloud version (see [Install](#install)).
+It still works on a short chat. But for those, there are a lot of awesome alternatives that don't need a vector database. VectFox does: it wants Qdrant. Without Qdrant it still runs on SillyTavern's own vector storage, but most of the advanced features are not there. And you don't have to run Qdrant yourself, there's a free cloud version (see [Install](#install)).
 
-VectFox started as a branch of VectHare, an awesome extension. Back then I needed a vector extension that works in non-English stories. Today it's close to half a rewrite.
+VectFox started as a branch of VectHare, an awesome extension. Back then I needed a vector extension that works in non-English stories.  There was pretty much no extension that search vector with sparse and desne vector in non-English story correctly.  Today it's close to half a rewrite.  Of course it works with English story just fine.
 
 So why vectors? SillyTavern's context is limited. Any memory extension that tries to stuff a 2000+ message story into it has to compress its summary one way or another, and you lose the details you wanted to keep. With vectors, every single message goes into storage, and the memory comes back on demand, based on your reply and where the story is. The catch: when that storage is full of chit-chat, it may not find what you are looking for.  Vectfox use Eventbase to counter this problem.  Vectfox now also make use of [Jev](https://typesafe.ai/) on Lorebase.
 
@@ -69,7 +69,7 @@ VectFox handles #1 and #3. A character card made with [mvu-helper](https://githu
 
 VectFox does NOT summarize your chat. It ONLY pulls the important events out of every reply, and keeps those. That's EventBase.
 
-Think about a 600-word reply. In most stories, more than 500 of those words are chit-chat that serves no purpose when you recall a memory. And everything you store comes back on recall someday. So the more junk you store, the more junk you get back.
+Think about a 600-word reply. In most stories, more than 500 of those words are chit-chat that serves no purpose when you recall a memory. And everything you store comes back on recall someday. So the more junk you store, the more junk you get back.  The best vector summary collection is to have the **LEAST number of entries** while still keeping all the events that is worthwhile.
 
 It's like keeping a diary. You don't write down every word said at dinner. You write "Had dinner with Mira. She's leaving Vell on Friday." That's an event, and that's all EventBase keeps.
 
