@@ -290,18 +290,8 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // whatever window size stamped it; every other run's start at the chat's first message.
     const firstWindowStart = isAutoSync ? autoSyncFirstWindowStart(registryKey, step) : 0;
 
-    // Build list of windows — skip tail windows that haven't accumulated a full
-    // windowSize of messages yet. This prevents the same partial tail from being
-    // re-extracted (and potentially duplicating events) on every auto-sync fire.
-    // A tail window becomes eligible once it reaches windowSize messages, at which
-    // point the next step boundary also produces a fresh overlap window correctly.
-    // Quick-exit: check only the LAST complete window fingerprint against the Set cache.
-    // Avoids building O(n/step) window objects on every auto-sync fire when nothing is new.
-    // A manual run does not take this exit while windows are on the unfinished record:
-    // a run carries on past a failed window, so the last window being done says nothing
-    // about it. Auto-sync keeps the exit and reaches its failed windows when the next
-    // turn commits.
-    // Note: edits to messages deep in history bypass this check — acceptable limitation.
+    // A window holds a full windowSize of messages: the messages after the last full window wait until they fill one,
+    // so a partial tail is not read, and its events stored, again on every auto-sync fire.
     // Settle/commit lag: on auto-sync, hold back the active (still-swipeable) last
     // turn — only extract messages up to the commit boundary. Manual Vectorize
     // Content / backfill (isAutoSync=false) covers the whole chat. The boundary is
@@ -311,13 +301,17 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     const commitBoundary = isAutoSync ? getCommitBoundary(messages, settings) : messages.length;
     const committedMessages = commitBoundary < messages.length ? messages.slice(0, commitBoundary) : messages;
 
-    const unfinishedFingerprints = getUnfinishedWindowFingerprints(registryKey, windowSize);
-    const shouldSendUnfinishedWindows = !isAutoSync && unfinishedFingerprints.size > 0;
-    if (!isReadingAgain && !shouldSendUnfinishedWindows && isLastWindowExtracted(committedMessages, windowSize, step, registryKey, sourceMessageHashes, firstWindowStart)) {
+    // Quick-exit: auto-sync fires on every turn, so it checks only the last complete window, without building the
+    // others, and ends when that one is read. A window behind it still unread (one that failed, or holds a message
+    // edited since) waits for the run the next committed turn starts, or for a manual run when it lies before
+    // auto-sync's start marker.
+    if (isAutoSync && isLastWindowExtracted(committedMessages, windowSize, step, registryKey, sourceMessageHashes, firstWindowStart)) {
         log.lifecycle(`[EventBase] Quick-exit: last committed window already extracted, nothing new`);
         return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
     }
 
+    const unfinishedFingerprints = getUnfinishedWindowFingerprints(registryKey, windowSize);
+    const shouldSendUnfinishedWindows = !isAutoSync && unfinishedFingerprints.size > 0;
     let windows = chatWindowsOf({ messageCount: messages.length, windowSize, step, firstWindowStart, boundary: commitBoundary })
         .map(({ start, end }) => ({ start, end, msgs: messages.slice(start, end + 1) }));
     // The messages after the last full window wait for the next one; the run's verdict names them.
@@ -333,6 +327,15 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // window that holds that one. Its windows keep the chat's numbering. The record check above reads the whole chat,
     // so the unfinished windows outside the stretch stay on record.
     windows = windowsInStretch(windows, { startFromMessage, endAtMessage });
+
+    // A manual run (Resume, Catch up, a stretch) checks every window of its stretch, as a window can be unread behind
+    // windows read: one that failed in a run before the unfinished record noted failed windows, or one holding a
+    // message edited since. With each window read and none on that record, the run ends before its progress panel opens.
+    if (!isAutoSync && !isReadingAgain && !shouldSendUnfinishedWindows && windows.length > 0
+        && windows.every(win => isWindowAlreadyExtracted(win.msgs.map(sourceMessageHashes), registryKey))) {
+        log.lifecycle(`[EventBase] Every window of the run already extracted, nothing new`);
+        return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
+    }
 
     // AutoSync start-marker gate. The marker is the first message auto-sync
     // reads: its windows were built to start at the marker and every step after
