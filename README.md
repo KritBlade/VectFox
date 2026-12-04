@@ -130,7 +130,7 @@ The prose actually showed me the following story.  You know the story below is n
 
 The catch? The longer the chain, the more it sends. A chain across 500+ replies can send 8,000+ tokens. On a story of 2,500+ messages that's tiny, but it's not free. And it's definitely better than a rolling summary style. A 20k token verbatim window can't physically hold a 2,500+ message story, let alone all the details of each event.
 
-StoryArc needs Qdrant, and its link model adds 1 small LLM call per message. [StoryArc](Doc/features/story-arc.md) has the details.
+StoryArc needs Qdrant, and its link model adds 1 small LLM call per message. [StoryArc](Doc/features/story-arc.md) has the details.  The cost is $0.0001 to $0.0024 per reply depends on query type.
 
 To turn it on, open the **StoryArc** page and switch on **Enable StoryArc mode**. For a chat you already had, press **Regenerate links** once, so its old events get linked too. It shows you the cost before it starts. **Events at once** is how many LLM calls are sent to the AI model at the same time. If you are using OpenRouter, you can crank it all the way up to 8 to speed up the link generation. If you are on a local model, you should lower it to 1.
 
