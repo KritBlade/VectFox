@@ -38,7 +38,7 @@ VectFox is a memory extension that is built for super long stories. Anything und
 
 It still works on a short chat. But for those, there are a lot of awesome alternatives that don't need a vector database. VectFox does: it wants Qdrant. Without Qdrant it still runs on SillyTavern's own vector storage, but most of the advanced features are not there. And you don't have to run Qdrant yourself, there's a free cloud version (see [Install](#install)).
 
-VectFox started as a branch of VectHare, an awesome extension. Back then I needed a vector extension that works in non-English stories.  There was pretty much no extension that search vector with sparse and desne vector in non-English story correctly.  Today it's close to half a rewrite.  Of course it works with English story just fine.
+VectFox started as a branch of VectHare, an awesome extension. Back then I needed a vector extension that works in non-English stories.  There was pretty much no extension that search vector with sparse and dense vector in non-English story correctly.  Today it's close to half a rewrite.  Of course it works with English story just fine.
 
 So why vectors? SillyTavern's context is limited. Any memory extension that tries to stuff a 2000+ message story into it has to compress its summary one way or another, and you lose the details you wanted to keep. With vectors, every single message goes into storage, and the memory comes back on demand, based on your reply and where the story is. The catch: when that storage is full of chit-chat, it may not find what you are looking for.  Vectfox use Eventbase to counter this problem.  Vectfox now also make use of [Jev](https://typesafe.ai/) on Lorebase.
 
