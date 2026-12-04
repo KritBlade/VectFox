@@ -79,7 +79,6 @@ Each of these is optional, and each one has its own page:
 - **Summarizer Injection** and **Ghosting**, on the **AutoSync** page. [Recent memory and ghosting](../features/recent-memory.md).  (Unless you have a reason, always enable this)
 - **Agent Mode**, on the **AgentMode** page, once everything else works. Leave its **Provider** on **Same as EventBase model**, and the planner runs on the same cheap, fast model as your events. [The search](../features/search.md#agent-mode).  (If you have StoryArc turned on, you don't need to enable this one, StoryArc is a step up version.)
 
-
 ## Example on different vendor setup
 
 ### Embedding on OpenRouter
@@ -137,7 +136,7 @@ NanoGPT takes 2 Custom profiles, 1 for embedding and 1 for the EventBase model, 
 
 Both get the same base URL. SillyTavern adds `/chat/completions` for chat, and Similharity adds `/embeddings` for embedding. An embedding URL that already ends in `/embeddings` works too.
 
-To make each one, open **API Connections**, pick **Chat Completion** and **Custom (OpenAI-compatible)**, paste the URL and your NanoGPT key, and type the model ID. Then save it under **Connection Profile**. Type the embedding model in **Enter a Model ID**: **Available Models** lists only NanoGPT's chat models, so it never shows it.
+To make each one, open **API Connections**, pick **Chat Completion** and **Custom (OpenAI-compatible)**, paste the URL and your NanoGPT key, and type the model ID for Embedding profile.    Then save it under **Connection Profile**. Type the embedding model in **Enter a Model ID**: **Available Models** lists only NanoGPT's chat models, so it never shows it.  For Eventbase model, you can just configure and choose from dropdown list like you always do.
 
 3 things trip people up:
 
