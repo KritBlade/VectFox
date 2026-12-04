@@ -34,7 +34,7 @@ VectFox is a memory extension for SillyTavern, made for long stories. It pulls t
 
 ## What is VectFox?
 
-VectFox is a memory extension that is built for super long stories. Anything under 300 messages is tiny to VectFox. **It works well from 300 to 5000+ messages.**
+VectFox is a memory extension that is built for super long stories. Anything under 300 messages is tiny to VectFox. **It works well from 300 to 5000+ messages and retrieve results back to Sillytavern in 3 seconds.**
 
 It still works on a short chat. But for those, there are a lot of awesome alternatives that don't need a vector database. VectFox does: it wants Qdrant. Without Qdrant it still runs on SillyTavern's own vector storage, but most of the advanced features are not there. And you don't have to run Qdrant yourself, there's a free cloud version (see [Install](#install)).
 
