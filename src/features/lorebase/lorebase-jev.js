@@ -38,7 +38,7 @@ export function resolveJevConnection(settings) {
     const fields = connectionProfileDecisionsFields(profile);
     if (!fields) return cannotRun(`Jev's profile "${profile.name}" is neither an OpenRouter nor a Custom profile.`, WHERE_TO_FIX);
     if (!fields.model) {
-        return cannotRun(`Jev's profile "${profile.name}" names no model: set typesafe/jev-1.14 on OpenRouter, or jev-1.14.0 on Typesafe's own URL.`);
+        return cannotRun(`Jev's profile "${profile.name}" names no model: set jev-latest.`);
     }
     if (fields.source === 'custom' && !fields.apiUrl) return cannotRun(`Jev's Custom profile "${profile.name}" names no URL.`);
     return { ok: true, fields, profileName: profile.name || null };

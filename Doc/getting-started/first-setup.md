@@ -10,6 +10,9 @@ This page takes you from a fresh install to a chat VectFox remembers. It's 4 ste
 - [3. Vectorize your chat once](#3-vectorize-your-chat-once)
 - [4. Keep it in sync](#4-keep-it-in-sync)
 - [Then turn on what you want](#then-turn-on-what-you-want)
+- [Embedding on OpenRouter](#embedding-on-openrouter)
+- [Embedding on Ollama, on your own computer](#embedding-on-ollama-on-your-own-computer)
+- [Jev, for LoreBase](#jev-for-lorebase)
 - [NanoGPT](#nanogpt)
 - [The old manual connections](#the-old-manual-connections)
 
@@ -76,7 +79,54 @@ Each of these is optional, and each one has its own page:
 - **Summarizer Injection** and **Ghosting**, on the **AutoSync** page. [Recent memory and ghosting](../features/recent-memory.md).  (Unless you have a reason, always enable this)
 - **Agent Mode**, on the **AgentMode** page, once everything else works. Leave its **Provider** on **Same as EventBase model**, and the planner runs on the same cheap, fast model as your events. [The search](../features/search.md#agent-mode).  (If you have StoryArc turned on, you don't need to enable this one, StoryArc is a step up version.)
 
-## NanoGPT
+
+## Example on different vendor setup
+
+### Embedding on OpenRouter
+
+The one I recommend in step 1. Open **API Connections**, set it up like this, and save it under **Connection Profile**:
+
+| Field | What to put |
+| --- | --- |
+| API | Chat Completion |
+| Chat Completion Source | Custom (OpenAI-compatible) |
+| Custom Endpoint (Base URL) | `https://openrouter.ai/api/v1/embeddings` |
+| Custom API Key | Your OpenRouter key |
+| Model ID | `baai/bge-m3`, or `qwen/qwen3-embedding-8b` |
+
+The URL ends in `/embeddings` on purpose. With it, **Available Models** lists OpenRouter's embedding models instead of its chat models, and VectFox sends its requests to that URL as it is.
+
+A Custom embedding profile runs through the Similharity plugin, which reads your key on SillyTavern's server. SillyTavern's **Test Message** fails on it, since an embedding model doesn't chat. Test it with **Test connection** on VectFox's **Core** page instead.
+
+### Embedding on Ollama, on your own computer
+
+Free, and nothing leaves your network. I use `qwen3-embedding:8b` here.
+
+| Field | What to put |
+| --- | --- |
+| API | Text Completion |
+| API Type | Ollama |
+| API URL | `http://127.0.0.1:11434`, or the address of the computer Ollama runs on |
+| Ollama Model | `qwen3-embedding:8b` |
+
+The model has to be in Ollama first. Press **Download** under **Ollama Model** and type its name, or run `ollama pull qwen3-embedding:8b` on that computer.
+
+Ollama embedding runs through SillyTavern itself, so it doesn't need the Similharity plugin. Qdrant still does.
+
+### Jev, for LoreBase
+
+LoreBase's **Fast and Cheap [Jev]** asks Jev, on a profile of its own. You pick it in the **Jev** group of the **LoreBase model** card, on the **WorldInfo** page. Jev runs on OpenRouter or on Typesafe's own server, and both are Custom profiles:
+
+| Profile | Custom Endpoint (Base URL) | Custom API Key | Model ID |
+| --- | --- | --- | --- |
+| Jev on OpenRouter | `https://openrouter.ai/api/v1/systemone` | Your OpenRouter key | `jev-latest` |
+| Jev direct | `https://api.typesafe.ai/v1/systemone` | Your key from [Typesafe](https://typesafe.ai/) | `jev-latest` |
+
+For both, **API** is Chat Completion and **Chat Completion Source** is Custom (OpenAI-compatible). Type the model ID, as **Available Models** stays empty: Jev isn't a chat model.
+
+VectFox sends Jev its questions at `/systemone`, so the URL can end in it, like these, or stop right before it. Jev doesn't chat either, so SillyTavern's **Test Message** fails on these. Use **Test connection** in the **Jev** group instead.
+
+### NanoGPT
 
 NanoGPT needs a different URL for embedding and for chat, so you make 2 Custom profiles. These settings are courtesy of Reddit user [u/aturbofrog](https://www.reddit.com/user/aturbofrog/):
 
