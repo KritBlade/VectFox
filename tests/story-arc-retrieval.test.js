@@ -9,6 +9,9 @@
  *   - a thread question asks the link model which threads to add, by label, and survives its failure,
  *   - a long block is cut by the link model with a prompt for its shape, and survives its failure,
  *   - ordinary turns, router failures, a failed listing and empty recipes keep the pre-search, and no planner runs,
+ *   - a router that fails, or answers with no shape it knows, is a failed search the turn reports with the yellow toast,
+ *     as Agent Mode's planner is, while a wrong model keeps its sticky popup instead,
+ *   - every StoryArc call and read is a step of the turn's timed run, which cancels them when it ends,
  *   - a link model that cannot run, its profile deleted included, raises one sticky warning that says where to fix it,
  *   - a block's own search that failed on its setup is what the turn reports,
  *   - the listing and the pool query start beside the router, unless entity merges make the pool wait for its subject,
@@ -90,9 +93,10 @@ vi.mock('../src/features/eventbase/prompts-i18n.js', () => ({
     getEventBaseExtractionPrompt: () => '',
 }));
 const notifySetupIncompleteMock = vi.fn();
+const notifyInvalidModelMock = vi.fn();
 vi.mock('../src/shared/model-config-notifier.js', () => ({
     isInvalidModelConfigError: (err) => err?.code === 'invalid_model_config',
-    notifyInvalidModel: vi.fn(),
+    notifyInvalidModel: (...args) => notifyInvalidModelMock(...args),
     notifySetupIncomplete: (...args) => notifySetupIncompleteMock(...args),
 }));
 const logWarnMock = vi.fn();
@@ -559,6 +563,8 @@ describe('retrieveEventsForTurn with StoryArc mode', () => {
             expect(result.debug.storyArc.ruleName).toBe('thread-pick-failed');
             expect(logWarnMock.mock.calls.flat().join(' ')).toContain('StoryArc\'s thread pick LLM call failed');
             expect(logWarnMock.mock.calls.flat().join(' ')).toContain('so the recipe runs without it');
+            // The recipe's block still answers, so the pick's failure is no failed search.
+            expect(result.debug.failedSearchCount).toBe(0);
         });
 
         // A malformed reply must not read as "no threads fit".
@@ -919,14 +925,42 @@ describe('retrieveEventsForTurn with StoryArc mode', () => {
         expect(result.events).toBe(preSearch.events);
         expect(result.debug.storyArc.ruleName).toBe('router-unusable');
         expect(logWarnMock.mock.calls.some(([message]) => String(message).includes('StoryArc\'s router'))).toBe(true);
+        // The turn reports it with the yellow toast, as Agent Mode's planner (D10 of reply-search-steps-and-cancel.md).
+        expect(result.debug).toMatchObject({ failedSearchCount: 1, searchFailureMessage: 'StoryArc\'s router failed: router down' });
     });
 
-    it('keeps the pre-search and warns on an unknown shape', async () => {
+    it('counts a router past its Planner timeout as a failed search, naming what to change if it repeats', async () => {
+        postChatCompletionMock.mockRejectedValueOnce(Object.assign(new Error('The operation timed out.'), { name: 'TimeoutError' }));
+        const result = await callAgent(storyArcOn);
+        expect(result.events).toBe(preSearch.events);
+        expect(result.debug).toMatchObject({
+            failedSearchCount: 1,
+            searchFailureMessage: 'StoryArc\'s router timed out after 30000 ms. Raise Planner timeout on the AgentMode page, or pick a faster link model on the StoryArc page, if this repeats.',
+        });
+    });
+
+    it('keeps the pre-search\'s own failure first in the toast, counting the router\'s beside it', async () => {
+        retrieveEventsMock.mockResolvedValue({ ...preSearch, debug: { rawCount: 1, failedSearchCount: 1, searchFailureMessage: 'another chat\'s search failed' } });
+        postChatCompletionMock.mockRejectedValueOnce(new Error('router down'));
+        const result = await callAgent(storyArcOn);
+        expect(result.debug).toMatchObject({ failedSearchCount: 2, searchFailureMessage: 'another chat\'s search failed' });
+    });
+
+    it('leaves a wrong model to its sticky popup, counting no failed search', async () => {
+        postChatCompletionMock.mockRejectedValueOnce(Object.assign(new Error('StoryArc: model "link-model" is not available.'), { code: 'invalid_model_config' }));
+        const result = await callAgent(storyArcOn);
+        expect(result.events).toBe(preSearch.events);
+        expect(notifyInvalidModelMock).toHaveBeenCalledWith('StoryArc: model "link-model" is not available.');
+        expect(result.debug.failedSearchCount).toBeUndefined();
+    });
+
+    it('keeps the pre-search and warns on an unknown shape, counting it as a failed search', async () => {
         llmReplies({ shape: 'history', subject: '' });
         const result = await callAgent(storyArcOn);
         expect(result.events).toBe(preSearch.events);
         expect(result.debug.storyArc.ruleName).toBe('router-unusable');
         expect(logWarnMock.mock.calls.some(([message]) => String(message).includes('unknown shape'))).toBe(true);
+        expect(result.debug).toMatchObject({ failedSearchCount: 1, searchFailureMessage: 'StoryArc\'s router answered with no shape it knows.' });
     });
 
     it('keeps the pre-search when the recipe finds nothing', async () => {
@@ -981,6 +1015,8 @@ describe('retrieveEventsForTurn with StoryArc mode', () => {
         expect(postChatCompletionMock).not.toHaveBeenCalled();
         expect(logWarnMock.mock.calls.some(([message]) => String(message).includes('Router skipped: missing_model'))).toBe(true);
         expect(notifySetupIncompleteMock).toHaveBeenCalledWith('StoryArc', describeLlmSetupProblem('StoryArc', 'missing_model'));
+        // The sticky setup warning says it, so the turn adds no yellow toast.
+        expect(result.debug.failedSearchCount).toBeUndefined();
     });
 
     it('skips the router with one sticky warning, the profile\'s own problem, when its profile was deleted', async () => {

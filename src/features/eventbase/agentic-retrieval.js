@@ -108,6 +108,8 @@ export async function retrieveEventsForTurn(params) {
  * StoryArc mode: a question about the story's past is answered by its recipe, which
  * skips the rerank, and an ordinary turn by the chain block with no LLM call. A turn
  * whose block finds nothing, or the router fails, keeps the pre-search, and no planner runs.
+ * A router that fails, or answers with no shape it knows, counts as a failed memory
+ * search, which the turn reports with the yellow toast, as Agent Mode's planner does.
  *
  * @param {object} params - The retrieval params
  * @returns {Promise<{events: object[], debug: object, storyArcShape?: string, storyArcEntityNames?: object[]}>}
@@ -118,9 +120,9 @@ async function _retrieveWithStoryArc(params) {
 
     // The router, the pre-search and what a recipe reads all start now, so any turn that takes a block
     // finds its reads done, or under way, when the router answers. The pre-search stays for the turns that keep it.
-    const storyRoutePromise = _routeStoryQuestion(params, linkConnection);
+    const storyRoutingPromise = _routeStoryQuestion(params, linkConnection);
     const startedReads = linkConnection.ok ? startStoryRecipeReads(params) : null;
-    const [preSearch, storyRoute] = await Promise.all([retrieveEvents(params), storyRoutePromise]);
+    const [preSearch, { route: storyRoute, failureMessage: routerFailureMessage }] = await Promise.all([retrieveEvents(params), storyRoutingPromise]);
     const storyArc = {
         ruleName: storyRoute?.isKnownShape ? STORY_ROUTE_RULE.ORDINARY_TURN : STORY_ROUTE_RULE.ROUTER_UNUSABLE,
         cutRuleName: '',
@@ -158,7 +160,9 @@ async function _retrieveWithStoryArc(params) {
         log.domain('story_arc', 'lifecycle', `[VectFox-StoryArc] rule=${storyArc.ruleName} shape=${storyArc.shape}`);
     }
 
-    return { events: preSearch.events, debug: { ...preSearch.debug, storyArc } };
+    const kept = { events: preSearch.events, debug: { ...preSearch.debug, storyArc } };
+    // A router that failed cost the turn StoryArc's block, which the turn reports as it does Agent Mode's planner.
+    return routerFailureMessage ? _withFailedSearch(kept, routerFailureMessage) : kept;
 }
 
 /**
@@ -486,7 +490,7 @@ const STORY_ARC_CALL_ADVICE = Object.freeze({
 /**
  * One StoryArc LLM call, a model-call step of the turn's run, so the run's end cancels it and none starts once the run
  * has ended. A call that fails, passes its own time limit (the Planner timeout) or gives a reply it cannot read is
- * reported and gives null; only the run's end throws, as RunEndedError.
+ * reported and gives no value, with the message a turn reports for it; only the run's end throws, as RunEndedError.
  *
  * @param {object} params
  * @param {object} params.settings
@@ -496,12 +500,21 @@ const STORY_ARC_CALL_ADVICE = Object.freeze({
  * @param {object} params.call - What callLlmForJson needs, other than the time limit, the feature, StoryArc's, and the
  *   signal
  * @param {(reply: unknown) => T} params.read - Reads the reply, and may throw on a malformed one
- * @returns {Promise<T|null>}
+ * @returns {Promise<{value: T|null, failureMessage: string}>} the value, null when the call failed; and the failure's
+ *   message for the turn's yellow toast, '' when there was none, or the sticky invalid-model popup already said it
  * @template T
  */
 async function _askStoryLlm({ settings, run, label, nextStep, call, read }) {
     const timeoutMs = resolveAgenticPlannerTimeoutMs(settings);
     const tStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const failedWith = error => {
+        const failure = _reportAgentLlmFailure(error, label, tStart, timeoutMs, nextStep);
+        const failureMessage = !failure ? ''
+            : failure.isTimeout
+                ? `${label} timed out after ${timeoutMs} ms. Raise Planner timeout on the AgentMode page, or pick a faster link model on the StoryArc page, if this repeats.`
+                : `${label} failed: ${failure.detail}`;
+        return { value: null, failureMessage };
+    };
     let failure = null;
     let reply;
     try {
@@ -529,36 +542,35 @@ async function _askStoryLlm({ settings, run, label, nextStep, call, read }) {
         // AbortError, or while it ran: either way the search reports the run's end alone.
         throw run.isCurrent() ? error : run.signal.reason;
     }
-    if (failure) {
-        _reportAgentLlmFailure(failure, label, tStart, timeoutMs, nextStep);
-        return null;
-    }
+    if (failure) return failedWith(failure);
     try {
-        return read(reply);
+        return { value: read(reply), failureMessage: '' };
     } catch (err) {
-        _reportAgentLlmFailure(err, label, tStart, timeoutMs, nextStep);
-        return null;
+        return failedWith(err);
     }
 }
 
 /**
  * Ask the router for the question's shape and subject. A failure is reported and
- * gives null, so the turn keeps the pre-search; only the run's end throws. A link
- * model that cannot run raises StoryArc's sticky setup warning.
+ * gives no route, so the turn keeps the pre-search, with the message the turn reports;
+ * only the run's end throws. A reply with no shape the router knows keeps the pre-search
+ * too, reported the same way. A link model that cannot run raises StoryArc's sticky
+ * setup warning instead.
  *
  * @param {object} params - The retrieval params
  * @param {object} linkConnection - From resolveStoryLinkLlmConfig
- * @returns {Promise<{shape: string, subject: string, isKnownShape: boolean}|null>}
+ * @returns {Promise<{route: {shape: string, subject: string, isKnownShape: boolean}|null, failureMessage: string}>}
+ *   failureMessage, for the turn's yellow toast, is '' when the router answered with a shape it knows
  */
 async function _routeStoryQuestion({ settings, keywordQuery, run }, linkConnection) {
     if (!linkConnection.ok) {
         notifySetupIncomplete(STORY_ARC, describeLlmSetupProblem(STORY_ARC, linkConnection.reason, linkConnection.problem));
         log.warn(`[VectFox-StoryArc] Router skipped: ${linkConnection.problem ?? linkConnection.reason}`);
-        return null;
+        return { route: null, failureMessage: '' };
     }
-    if (!keywordQuery?.trim()) return { shape: 'scene', subject: '', isKnownShape: true };
+    if (!keywordQuery?.trim()) return { route: { shape: 'scene', subject: '', isKnownShape: true }, failureMessage: '' };
 
-    return _askStoryLlm({
+    const { value: route, failureMessage } = await _askStoryLlm({
         settings,
         run,
         label: 'StoryArc\'s router',
@@ -570,13 +582,15 @@ async function _routeStoryQuestion({ settings, keywordQuery, run }, linkConnecti
             contextLabel: 'StoryArc router',
         },
         read: (reply) => {
-            const route = readStoryRoute(reply);
-            if (!route.isKnownShape) {
+            const readRoute = readStoryRoute(reply);
+            if (!readRoute.isKnownShape) {
                 log.warn(`[VectFox-StoryArc] Router returned an unknown shape, keeping the normal path: ${JSON.stringify(reply?.shape)}`);
             }
-            return route;
+            return readRoute;
         },
     });
+    if (route && !route.isKnownShape) return { route, failureMessage: 'StoryArc\'s router answered with no shape it knows.' };
+    return { route, failureMessage };
 }
 
 function _linkModelAtEffort(linkConnection, reasoningEffort) {
@@ -616,7 +630,7 @@ function _linkModelForRouter(linkConnection, settings) {
 async function _pickStoryThreads(storedEvents, route, { settings, keywordQuery, run }, linkConnection) {
     const threads = listStoryThreads(storedEvents);
     if (!threads.length) return [];
-    return _askStoryLlm({
+    const { value } = await _askStoryLlm({
         settings,
         run,
         label: 'StoryArc\'s thread pick',
@@ -630,6 +644,7 @@ async function _pickStoryThreads(storedEvents, route, { settings, keywordQuery, 
         },
         read: reply => readThreadPick(reply, threads),
     });
+    return value;
 }
 
 /**
@@ -645,7 +660,7 @@ async function _pickStoryThreads(storedEvents, route, { settings, keywordQuery, 
  * @returns {Promise<object[]|null>} the chosen events
  */
 async function _chooseBlockEvents(events, route, { settings, keywordQuery, run }, linkConnection, lineCount) {
-    return _askStoryLlm({
+    const { value } = await _askStoryLlm({
         settings,
         run,
         label: 'StoryArc\'s block cut',
@@ -659,6 +674,7 @@ async function _chooseBlockEvents(events, route, { settings, keywordQuery, run }
         },
         read: reply => readBlockCut(reply, events),
     });
+    return value;
 }
 
 // ============================================================================
