@@ -1,17 +1,18 @@
 /**
  * The warning when SillyTavern leaves VectFox's blocks out of a prompt (src/features/eventbase/memory-cut-warning.js and
  * its core): a block counts as sent when its start, middle or end is in the prompt; an empty block never warns; the
- * warning names the blocks, says In chat travels in the chat history, gives Context Size, Response length and the room
- * left in tokens for the API in use, says what Ghosting took out, and tells the user to save the preset; a generation
- * warns once although SillyTavern hands its prompt over twice, and a dry run never warns.
+ * warning gives the Context Size to set, the prompt SillyTavern counted plus the blocks left out plus Response length,
+ * with 10,000 tokens of headroom rounded up to 10,000, or says the context had room; a Chat Completion prompt is
+ * counted by the prompt manager's count and a Text Completion prompt by its text; a generation warns once although
+ * SillyTavern hands its prompt over twice, and a dry run never warns.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const host = vi.hoisted(() => ({
     listeners: {},
     prompts: {},
-    mainApi: 'openai',
     oaiSettings: { openai_max_context: 150000, openai_max_tokens: 65535 },
+    promptManager: { tokenUsage: 77139 },
     maxContext: 8192,
     amountGen: 512,
 }));
@@ -26,42 +27,45 @@ vi.mock('../src/sillytavern/events.js', () => ({
 }));
 vi.mock('../src/sillytavern/log.js', () => ({ log: { warn: vi.fn() } }));
 vi.mock('../src/sillytavern/prompt-injection.js', () => ({
-    extension_prompt_types: { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
     get extension_prompts() { return host.prompts; },
 }));
 vi.mock('../src/sillytavern/connection-settings.js', () => ({
-    get main_api() { return host.mainApi; },
     get oai_settings() { return host.oaiSettings; },
     get max_context() { return host.maxContext; },
     get amount_gen() { return host.amountGen; },
 }));
-vi.mock('../src/features/eventbase/summarizer-injection.js', () => ({
-    isGhostingOn: settings => Boolean(settings?.eventbase_ghost_enabled && settings?.summarizer_injection_enabled),
+vi.mock('../src/sillytavern/tokenizers.js', () => ({
+    get promptManager() { return host.promptManager; },
+    // One token a character keeps the sums in the tests easy to follow.
+    countTokensOpenAIAsync: vi.fn(async message => message.content.length),
+    getTokenCountAsync: vi.fn(async text => text.length),
 }));
 
+const { log } = await import('../src/sillytavern/log.js');
 const { blocksLeftOut, describeBlocksLeftOut, promptTextOf } = await import('../src/features/eventbase/memory-cut-warning-core.js');
 const { setMemoryCutWarning } = await import('../src/features/eventbase/memory-cut-warning.js');
 
 const MEMORY = `<VectFoxMemory>\n${'Sora lent Critblade her umbrella at the station. '.repeat(20)}\n</VectFoxMemory>`;
 const RECAP = `<VectFoxSummarizer>\n${'The class voted on the festival stall after lunch. '.repeat(20)}\n</VectFoxSummarizer>`;
-const settings = { eventbase_ghost_enabled: true, summarizer_injection_enabled: true };
 
 const emit = (event, ...args) => host.listeners[event]?.forEach(listener => listener(...args));
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 const startGeneration = (isDryRun = false) => emit('generation_started', 'normal', {}, isDryRun);
-const chatReady = (chat, dryRun = false) => emit('chat_completion_prompt_ready', { chat, dryRun });
-const textReady = (prompt, dryRun = false) => emit('generate_after_combine_prompts', { prompt, dryRun });
-const setBlocks = ({ memory = MEMORY, recap = RECAP, position = 1, depth = 2 } = {}) => {
-    host.prompts['3_vectfox_eventbase'] = { value: memory, position, depth, role: 0, scan: false };
-    host.prompts['3_vectfox_summarizer'] = { value: recap, position, depth, role: 0, scan: false };
+const chatReady = async (chat, dryRun = false) => { emit('chat_completion_prompt_ready', { chat, dryRun }); await settle(); };
+const textReady = async (prompt, dryRun = false) => { emit('generate_after_combine_prompts', { prompt, dryRun }); await settle(); };
+const setBlocks = ({ memory = MEMORY, recap = RECAP } = {}) => {
+    host.prompts['3_vectfox_eventbase'] = { value: memory, position: 1, depth: 2, role: 0, scan: false };
+    host.prompts['3_vectfox_summarizer'] = { value: recap, position: 1, depth: 2, role: 0, scan: false };
 };
 const toastText = () => toastr.warning.mock.calls.at(-1)?.[0];
 
-setMemoryCutWarning(settings);
+setMemoryCutWarning();
 
 beforeEach(() => {
     globalThis.toastr = { warning: vi.fn() };
+    log.warn.mockClear();
     host.prompts = {};
-    host.mainApi = 'openai';
+    host.promptManager = { tokenUsage: 77139 };
     setBlocks();
     startGeneration();
 });
@@ -107,73 +111,72 @@ describe('promptTextOf', () => {
 });
 
 describe('describeBlocksLeftOut', () => {
-    it('names the blocks, the chat history, the tokens, ghosting and the preset', () => {
-        expect(describeBlocksLeftOut({
-            leftOut: ['the memory block', 'the Summarizer Injection block'], isInChat: true, depth: 2,
-            contextTokens: 150000, responseTokens: 65535, isGhostingOn: true,
-        })).toBe('SillyTavern left the memory block and the Summarizer Injection block out of this prompt, so the AI did not see them.'
-            + ' VectFox\'s blocks go in the chat history (In chat, at depth 2), which SillyTavern fills from the newest message back and stops where the next part does not fit.'
-            + ' Context Size 150,000 tokens minus Response length 65,535 tokens leaves 84,465 tokens for the whole prompt.'
-            + ' Ghosting took the older messages out too, so this prompt holds only the latest messages of the story.'
-            + ' Raise Context Size or lower Response length, then save your preset, as a connection profile loads the preset\'s saved values.');
+    it('gives the Context Size to set: what this turn needed, 10,000 tokens more, rounded up to 10,000', () => {
+        // 77,139 + 10,145 + 65,535 = 152,819 needed; 162,819 with the headroom.
+        expect(describeBlocksLeftOut({ contextTokens: 150000, responseTokens: 65535, promptTokens: 77139, leftOutTokens: 10145 }))
+            .toBe('Context Size 150,000 tokens is not enough for VectFox\'s memory. Set Context Size to 170,000 tokens, then regenerate.');
+        expect(describeBlocksLeftOut({ contextTokens: 8192, responseTokens: 512, promptTokens: 7000, leftOutTokens: 2000 }))
+            .toContain('Set Context Size to 20,000 tokens');
     });
 
-    it('leaves out the chat history and ghosting sentences when they do not apply', () => {
-        const text = describeBlocksLeftOut({
-            leftOut: ['the memory block'], isInChat: false, depth: 2, contextTokens: 8192, responseTokens: 512, isGhostingOn: false,
-        });
-        expect(text).toContain('so the AI did not see it.');
-        expect(text).not.toContain('chat history');
-        expect(text).not.toContain('Ghosting');
-        expect(text).toContain('leaves 7,680 tokens');
+    it('says the context had room when this turn needed no more than Context Size', () => {
+        expect(describeBlocksLeftOut({ contextTokens: 150000, responseTokens: 65535, promptTokens: 40000, leftOutTokens: 10000 }))
+            .toBe('VectFox\'s memory was left out of this prompt, though Context Size 150,000 tokens had room for it. Another extension or a regex may have taken it out.');
+    });
+
+    it('asks to raise Context Size when the prompt\'s count is unknown', () => {
+        expect(describeBlocksLeftOut({ contextTokens: 150000, responseTokens: 65535, promptTokens: NaN, leftOutTokens: 10145 }))
+            .toBe('Context Size 150,000 tokens is not enough for VectFox\'s memory. Raise Context Size, then regenerate.');
     });
 });
 
 describe('the warning on a generation', () => {
-    it('stays quiet when the prompt holds both blocks', () => {
-        chatReady([{ role: 'system', content: `${MEMORY}\n${RECAP}` }, { role: 'user', content: 'hi' }]);
+    it('stays quiet when the prompt holds both blocks', async () => {
+        await chatReady([{ role: 'system', content: `${MEMORY}\n${RECAP}` }, { role: 'user', content: 'hi' }]);
         expect(toastr.warning).not.toHaveBeenCalled();
     });
 
-    it('warns once in yellow with the Chat Completion numbers, though SillyTavern hands the prompt over twice', () => {
+    it('warns once in yellow, by the prompt manager\'s count, though SillyTavern hands the prompt over twice', async () => {
         const chat = [{ role: 'assistant', content: 'last reply' }, { role: 'user', content: 'hi' }];
-        chatReady(chat);
-        chatReady(chat);
+        host.promptManager = { tokenUsage: 150000 - 65535 };
+        await chatReady(chat);
+        await chatReady(chat);
         expect(toastr.warning).toHaveBeenCalledTimes(1);
-        expect(toastText()).toContain('the memory block and the Summarizer Injection block');
-        expect(toastText()).toContain('(In chat, at depth 2)');
-        expect(toastText()).toContain('Context Size 150,000 tokens minus Response length 65,535 tokens leaves 84,465 tokens');
-        expect(toastText()).toContain('Ghosting took the older messages out too');
+        expect(toastr.warning.mock.calls[0][1]).toBe('VectFox: memory left out');
+        // The prompt filled the room, so what is needed is the blocks' characters above 150,000, plus 10,000.
+        const blocksLength = `${MEMORY.trim()}\n${RECAP.trim()}`.length;
+        const toSet = Math.ceil((150000 + blocksLength + 10000) / 10000) * 10000;
+        expect(toastText()).toBe(`Context Size 150,000 tokens is not enough for VectFox's memory. Set Context Size to ${toSet.toLocaleString('en')} tokens, then regenerate.`);
+        expect(log.warn.mock.calls[0][0]).toContain('left the memory block and the Summarizer Injection block out of this prompt');
     });
 
-    it('warns again on the next generation', () => {
-        chatReady([{ role: 'user', content: 'hi' }]);
+    it('warns again on the next generation', async () => {
+        await chatReady([{ role: 'user', content: 'hi' }]);
         startGeneration();
-        chatReady([{ role: 'user', content: 'hi again' }]);
+        await chatReady([{ role: 'user', content: 'hi again' }]);
         expect(toastr.warning).toHaveBeenCalledTimes(2);
     });
 
-    it('never warns on a dry run, and a dry run does not start a new generation', () => {
-        chatReady([{ role: 'user', content: 'hi' }], true);
+    it('never warns on a dry run, and a dry run does not start a new generation', async () => {
+        await chatReady([{ role: 'user', content: 'hi' }], true);
         expect(toastr.warning).not.toHaveBeenCalled();
-        chatReady([{ role: 'user', content: 'hi' }]);
+        await chatReady([{ role: 'user', content: 'hi' }]);
         startGeneration(true);
-        chatReady([{ role: 'user', content: 'hi' }]);
+        await chatReady([{ role: 'user', content: 'hi' }]);
         expect(toastr.warning).toHaveBeenCalledTimes(1);
     });
 
-    it('stays quiet when VectFox set no block, as on a quiet prompt', () => {
+    it('stays quiet when VectFox set no block, as on a quiet prompt', async () => {
         setBlocks({ memory: '', recap: '' });
-        chatReady([{ role: 'user', content: 'hi' }]);
+        await chatReady([{ role: 'user', content: 'hi' }]);
         expect(toastr.warning).not.toHaveBeenCalled();
     });
 
-    it('checks a Text Completion prompt with its own Context Size and Response length', () => {
-        host.mainApi = 'textgenerationwebui';
-        setBlocks({ recap: '', position: 0 });
-        textReady(`story\n${RECAP}\nchat`);
-        expect(toastText()).toContain('SillyTavern left the memory block out of this prompt, so the AI did not see it.');
-        expect(toastText()).not.toContain('chat history');
-        expect(toastText()).toContain('Context Size 8,192 tokens minus Response length 512 tokens leaves 7,680 tokens');
+    it('counts a Text Completion prompt by its text, with its own Context Size and Response length', async () => {
+        setBlocks({ recap: '' });
+        await textReady('x'.repeat(7680));
+        // 7,680 + the memory block's characters + 512, plus 10,000, rounded up.
+        const toSet = Math.ceil((7680 + MEMORY.trim().length + 512 + 10000) / 10000) * 10000;
+        expect(toastText()).toBe(`Context Size 8,192 tokens is not enough for VectFox's memory. Set Context Size to ${toSet.toLocaleString('en')} tokens, then regenerate.`);
     });
 });

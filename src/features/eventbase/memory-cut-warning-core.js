@@ -1,7 +1,11 @@
-// memory-cut-warning-core.js — Which of VectFox's blocks a prompt SillyTavern built left out, and the warning that says
-// why and what to change. Pure: memory-cut-warning.js reads the blocks and the prompt, and shows the warning.
+// memory-cut-warning-core.js — Which of VectFox's blocks a prompt SillyTavern built left out, and the warning that gives
+// the Context Size to set. Pure: memory-cut-warning.js reads the blocks, the prompt and the token counts, and shows it.
 
 const PROBE_LENGTH = 40;
+// The memory changes size from turn to turn, so the Context Size to set leaves this much room above what this turn
+// needed, rounded up to a round number.
+const HEADROOM_TOKENS = 10000;
+const ROUND_TO_TOKENS = 10000;
 const tokens = new Intl.NumberFormat('en');
 
 /** Three stretches of a block's text, its start, middle and end, or the whole text when it is short. */
@@ -45,27 +49,24 @@ export function blocksLeftOut(blocks, promptText) {
 }
 
 /**
- * The warning: which blocks SillyTavern left out, why, and what to change.
+ * The warning, with the Context Size to set. SillyTavern's room for the prompt is Context Size minus Response length,
+ * so the prompt it built, the blocks it left out and the Response length together are the Context Size this turn
+ * needed.
  *
- * @param {object} facts
- * @param {string[]} facts.leftOut - The blocks' names, from blocksLeftOut
- * @param {boolean} facts.isInChat - Whether the blocks go in the chat history (Position: In chat, at a depth)
- * @param {number} facts.depth - Their depth there
- * @param {number} facts.contextTokens - SillyTavern's Context Size
- * @param {number} facts.responseTokens - SillyTavern's Response length
- * @param {boolean} facts.isGhostingOn - Whether Ghosting took older messages out of this prompt
+ * @param {object} counts - In tokens
+ * @param {number} counts.contextTokens - SillyTavern's Context Size
+ * @param {number} counts.responseTokens - SillyTavern's Response length
+ * @param {number} counts.promptTokens - The prompt SillyTavern built, as SillyTavern counted it; NaN when unknown
+ * @param {number} counts.leftOutTokens - The blocks it left out
  * @returns {string}
  */
-export function describeBlocksLeftOut({ leftOut, isInChat, depth, contextTokens, responseTokens, isGhostingOn }) {
-    const names = new Intl.ListFormat('en', { type: 'conjunction' }).format(leftOut);
-    const them = leftOut.length > 1 ? 'them' : 'it';
-    const lines = [`SillyTavern left ${names} out of this prompt, so the AI did not see ${them}.`];
-    if (isInChat) {
-        lines.push(`VectFox's blocks go in the chat history (In chat, at depth ${depth}), which SillyTavern fills from the newest message back and stops where the next part does not fit.`);
+export function describeBlocksLeftOut({ contextTokens, responseTokens, promptTokens, leftOutTokens }) {
+    const contextSize = `Context Size ${tokens.format(contextTokens)} tokens`;
+    const neededTokens = promptTokens + leftOutTokens + responseTokens;
+    if (!Number.isFinite(neededTokens)) return `${contextSize} is not enough for VectFox's memory. Raise Context Size, then regenerate.`;
+    if (neededTokens <= contextTokens) {
+        return `VectFox's memory was left out of this prompt, though ${contextSize} had room for it. Another extension or a regex may have taken it out.`;
     }
-    const room = contextTokens - responseTokens;
-    lines.push(`Context Size ${tokens.format(contextTokens)} tokens minus Response length ${tokens.format(responseTokens)} tokens leaves ${tokens.format(room)} tokens for the whole prompt.`);
-    if (isGhostingOn) lines.push('Ghosting took the older messages out too, so this prompt holds only the latest messages of the story.');
-    lines.push('Raise Context Size or lower Response length, then save your preset, as a connection profile loads the preset\'s saved values.');
-    return lines.join(' ');
+    const toSet = Math.ceil((neededTokens + HEADROOM_TOKENS) / ROUND_TO_TOKENS) * ROUND_TO_TOKENS;
+    return `${contextSize} is not enough for VectFox's memory. Set Context Size to ${tokens.format(toSet)} tokens, then regenerate.`;
 }
