@@ -1234,8 +1234,9 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
             log.verbose(`[EventBase] Queried ${archiveCollections.length} archive event collection(s) → ${additionalCandidates.length} event(s)`);
         }
 
-        // Agent Mode's planner and StoryArc's router are not steps of the run, so a run that ended during the archive
-        // search must not start them: they would cost a model call for a reply that went without it.
+        // StoryArc's router is not a step of the run, so a run that ended during the archive search must not start it:
+        // it would cost a model call for a reply that went without it. Agent Mode's planner is a step, which never
+        // starts once its run has ended.
         if (!run.isCurrent()) {
             log.lifecycle('[EventBase] The search\'s run ended during the archive search: the reply went without it, so nothing more is searched');
             return dryRun ? previewOf({ failureMessage: describeRunEnd(run) }) : undefined;

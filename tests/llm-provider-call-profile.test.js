@@ -3,7 +3,7 @@
  * plan §2 and §4): the profile is checked before any request, SillyTavern sends the request with the profile's URL and
  * key and VectFox's closed set of override keys, each reply shape §2 names is read, a reply with no text goes through
  * the manual path's own handling, a failed request becomes the kind its callers act on, and the signal SillyTavern is
- * handed carries VectFox's mark and ends the request at its time limit.
+ * handed carries VectFox's mark and ends the request at its time limit, or when the caller's own signal fires.
  *
  * SillyTavern's reply reader is copied below from 1.19.0 (public/script.js extractMessageFromData, the two APIs a
  * profile request uses), so the shapes are read as SillyTavern reads them.
@@ -21,7 +21,7 @@ vi.mock('../src/shared/model-config-notifier.js', async () => ({
     notifyUpstreamRejection: (...args) => notices.upstream(...args),
 }));
 
-const { LlmCallError, postChatCompletion } = await import('../src/features/llm-provider/llm-provider-call.js');
+const { LlmCallError, llmConnectionLabel, postChatCompletion } = await import('../src/features/llm-provider/llm-provider-call.js');
 const { setLlmCallFinishedListener, setOwnRequestMarker } = await import('../src/features/llm-provider/llm-call-report.js');
 const { markOwnRequest } = await import('../src/features/public-api/public-api-core.js');
 
@@ -225,6 +225,15 @@ describe('a profile call that cannot run', () => {
     });
 });
 
+describe('a connection as a timed run names its model call', () => {
+    it('names a profile by its name and model, and a manual connection by its provider and model', () => {
+        expect(llmConnectionLabel({ provider: 'connection_profile', model: 'harbor-model', connectionProfileId: 'p-custom' })).toBe('profile "Harbor custom" (harbor-model)');
+        expect(llmConnectionLabel({ provider: 'connection_profile', model: '', connectionProfileId: 'p-llama' })).toBe('profile "Harbor llama"');
+        expect(llmConnectionLabel({ provider: 'vllm', model: 'harbor-chat', vllmUrl: 'http://harbor.local/v1' })).toBe('vllm (harbor-chat)');
+        expect(llmConnectionLabel({ provider: 'openrouter', model: '' })).toBe('openrouter');
+    });
+});
+
 describe('the signal of a request on a profile', () => {
     const OWN_REQUEST_MARK = Symbol.for('vectfox.internal-request');
     afterEach(() => setOwnRequestMarker(null));
@@ -271,6 +280,26 @@ describe('the report of a call on a profile', () => {
         host.reply = { content: 'gate', stop: true };
         await call(PROFILES.llamacpp);
         expect(reports).toEqual([expect.objectContaining({ connection: 'profile', profileName: 'Harbor llama', provider: 'llamacpp', model: null, usage: null })]);
+    });
+
+    it('says a request the caller\'s signal cancelled was cancelled, throwing its reason, never a failure of the profile', async () => {
+        // SillyTavern hands the signal to fetch, which rejects with the signal's reason; sendRequest wraps that error.
+        const sendRequest = vi.fn((profileId, prompt, maxTokens, custom) => new Promise((resolve, reject) => {
+            custom.signal.addEventListener('abort', () => reject(new Error('API request failed', { cause: custom.signal.reason })));
+        }));
+        host.context.ConnectionManagerRequestService.sendRequest = sendRequest;
+        const caller = new AbortController();
+        const runEnded = Object.assign(new Error('EventBase search has ended (step-failed)'), { name: 'RunEndedError' });
+        const pending = call(PROFILES.custom, { feature: 'agent', signal: caller.signal });
+        await vi.waitFor(() => expect(sendRequest).toHaveBeenCalledTimes(1));
+
+        caller.abort(runEnded);
+
+        await expect(pending).rejects.toBe(runEnded);
+        expect(sendRequest.mock.calls[0][3].signal.aborted).toBe(true);
+        expect(notices.connection).not.toHaveBeenCalled();
+        expect(notices.upstream).not.toHaveBeenCalled();
+        expect(reports.map(({ feature, outcome }) => [feature, outcome])).toEqual([['agent', 'cancelled']]);
     });
 
     it('says a failed request failed and a timeout timed out, and reports nothing a check stopped before sending', async () => {

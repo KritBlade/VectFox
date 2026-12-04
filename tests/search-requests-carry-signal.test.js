@@ -1,8 +1,9 @@
 /**
  * Every request a reply's read sends carries the signal of its step in the read's timed run (src/shared/timed-run.js),
  * so the browser cancels it when the run ends: each query embedding, each search on Qdrant and on Standard, the
- * re-rank and the similarity search beside it, the archive search, and the Summarizer's listing. A read added without
- * the helper, or a request that drops the signal it was handed, fails here.
+ * re-rank and the similarity search beside it, the archive search, Agent Mode's planner call and planned searches, and
+ * the Summarizer's listing. A read added without the helper, or a request that drops the signal it was handed, fails
+ * here.
  *
  * Only `fetch` is mocked: everything from the EventBase search down through the vector API, hybrid-search.js and both
  * backends is the real code. The reads shared across turns, once a page load, are left out by running each search once
@@ -48,9 +49,10 @@ vi.mock('../src/features/eventbase/eventbase-store.js', () => ({
 
 const { extension_settings } = await import('../../../../extensions.js');
 const { retrieveEvents, searchArchiveEvents } = await import('../src/features/eventbase/eventbase-retrieval.js');
+const { retrieveEventsForTurn } = await import('../src/features/eventbase/agentic-retrieval.js');
 const { buildSummarizerInjection } = await import('../src/features/eventbase/summarizer-injection.js');
 const { resetBackendHealth } = await import('../src/features/vector-backend/backend-registry.js');
-const { startTimedRun } = await import('../src/shared/timed-run.js');
+const { RunEndedError, startTimedRun } = await import('../src/shared/timed-run.js');
 
 const QDRANT_KEY = 'qdrant:vf_eventbase_qdrant_wren_keeper_orrin_aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
 const QDRANT_ARCHIVE = { registryKey: 'qdrant:vf_archiveevent_qdrant_harbor', collectionId: 'vf_archiveevent_qdrant_harbor' };
@@ -58,8 +60,11 @@ const STANDARD_KEY = 'vectra:vf_eventbase_standard_wren_keeper_orrin_aaaaaaaa-11
 
 const event = (hash, score) => ({ hash, text: 'Keeper Orrin keeps the lighthouse of Vell.', score, metadata: { eventbase: true, event_id: `event-${hash}`, importance: 6, source_window_end: hash } });
 
-/** Every request sent: its URL and whether it carried a signal. */
+/** Every request sent: its URL, whether it carried a signal, and its body. */
 let requests = [];
+
+/** The planner's reply: one search, which the planned search embeds and runs. */
+const PLANNED_SEARCH = 'who tends the lamp of Vell';
 
 function jsonResponse(body) {
     return { ok: true, status: 200, statusText: 'OK', json: async () => body, text: async () => JSON.stringify(body) };
@@ -68,7 +73,10 @@ function jsonResponse(body) {
 beforeEach(() => {
     requests = [];
     global.fetch = vi.fn(async (url, options = {}) => {
-        requests.push({ url, hasSignal: options.signal instanceof AbortSignal });
+        requests.push({ url, hasSignal: options.signal instanceof AbortSignal, body: typeof options.body === 'string' ? options.body : '' });
+        if (url === '/api/backends/chat-completions/generate') {
+            return jsonResponse({ choices: [{ message: { content: JSON.stringify({ queries: [PLANNED_SEARCH], rationale: 'the keeper' }) }, finish_reason: 'stop' }] });
+        }
         if (url === '/api/plugins/similharity/get-embedding') return jsonResponse({ success: true, embedding: [0.1, 0.2, 0.3] });
         if (url === '/api/plugins/similharity/chunks/collection-metadata') return jsonResponse({ payload: { cjk_tokenizer_mode: 'intl' } });
         if (url === '/api/plugins/similharity/chunks/list') return jsonResponse({ items: [event(4, 0)], total: 1 });
@@ -109,6 +117,22 @@ const searchSettings = (overrides) => ({
     qdrant_port: 6333,
     eventbase_retrieval_top_k: 4,
     ...overrides,
+});
+
+const agentModeSettings = searchSettings({
+    vector_backend: 'qdrant', agentic_retrieval_enabled: true, agent_provider: 'vllm', agent_model: 'harbor-chat', agent_vllm_url: 'http://harbor.local/v1',
+});
+
+const agentModeTurn = run => retrieveEventsForTurn({
+    searchText: 'Who keeps the lighthouse of Vell?',
+    keywordQuery: 'the lighthouse',
+    chatLength: 40,
+    settings: agentModeSettings,
+    liveCollectionIds: [QDRANT_KEY],
+    ownCollectionKey: QDRANT_KEY,
+    additionalCandidates: [],
+    skipLiveQuery: false,
+    run,
 });
 
 const searchTurn = (settings, liveCollectionIds) => run => retrieveEvents({
@@ -153,6 +177,35 @@ describe('every request of a reply\'s read carries its step\'s signal', () => {
 
         expect(sent.map(request => request.url)).toEqual(expect.arrayContaining(['/api/plugins/similharity/get-embedding', '/api/plugins/similharity/chunks/query']));
         expect(sent.filter(request => !request.hasSignal)).toEqual([]);
+    });
+
+    it('in Agent Mode: the planner\'s call, and each planned search\'s embedding and search', async () => {
+        const sent = await requestsOfLaterTurn(agentModeSettings, agentModeTurn);
+
+        expect(sent.filter(request => request.url === '/api/backends/chat-completions/generate')).toHaveLength(1);
+        expect(sent.filter(request => request.url === '/api/plugins/similharity/get-embedding' && request.body.includes(PLANNED_SEARCH))).toHaveLength(1);
+        expect(sent.filter(request => request.url === '/api/plugins/similharity/chunks/hybrid-query').length).toBeGreaterThanOrEqual(3);
+        expect(sent.filter(request => !request.hasSignal)).toEqual([]);
+    });
+
+    // The planner's request always has a signal, its own time limit's, so only the run's end shows it holds the run's too.
+    it('in Agent Mode\'s planner call, whose request the run\'s end cancels beside its own time limit', async () => {
+        extension_settings.vectfox = agentModeSettings;
+        const plannerSignals = [];
+        const answer = global.fetch.getMockImplementation();
+        global.fetch.mockImplementation((url, options = {}) => {
+            if (url !== '/api/backends/chat-completions/generate') return answer(url, options);
+            plannerSignals.push(options.signal);
+            return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason)));
+        });
+        const run = startTimedRun({ name: 'checked turn', timeLimitMs: null });
+        const turn = agentModeTurn(run);
+        await vi.waitFor(() => expect(plannerSignals).toHaveLength(1));
+
+        run.end();
+
+        expect(plannerSignals[0].aborted).toBe(true);
+        await expect(turn).rejects.toBeInstanceOf(RunEndedError);
     });
 
     it('in the archive search', async () => {

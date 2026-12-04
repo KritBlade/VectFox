@@ -292,6 +292,71 @@ describe('postChatCompletion — the report of a finished call', () => {
     });
 });
 
+describe('postChatCompletion — the caller\'s signal, a step\'s in a timed run', () => {
+    const reports = [];
+    beforeEach(() => {
+        reports.length = 0;
+        setLlmCallFinishedListener(call => reports.push(call));
+    });
+    afterEach(() => {
+        setLlmCallFinishedListener(null);
+        setOwnRequestMarker(null);
+    });
+    /** Answers only when the request's signal aborts, as fetch does. */
+    const fetchUntilAborted = () => vi.fn((url, init) => new Promise((resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason));
+    }));
+
+    it('cancels the request when it fires, throwing its reason, raising no toast and reporting the call cancelled', async () => {
+        const fetchMock = fetchUntilAborted();
+        vi.stubGlobal('fetch', fetchMock);
+        const caller = new AbortController();
+        const runEnded = Object.assign(new Error('EventBase search has ended (time-limit)'), { name: 'RunEndedError' });
+        const pending = postChatCompletion(baseArgs({ feature: 'agent', signal: caller.signal }));
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+        caller.abort(runEnded);
+
+        await expect(pending).rejects.toBe(runEnded);
+        expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+        expect(reports.map(({ feature, outcome }) => [feature, outcome])).toEqual([['agent', 'cancelled']]);
+        expect(mockNotifyConnectionError).not.toHaveBeenCalled();
+        expect(mockNotifyUpstreamRejection).not.toHaveBeenCalled();
+    });
+
+    it('keeps the call\'s own time limit beside it', async () => {
+        vi.stubGlobal('fetch', fetchUntilAborted());
+        await expect(postChatCompletion(baseArgs({ timeoutMs: 30, signal: new AbortController().signal }))).rejects.toMatchObject({ name: 'TimeoutError' });
+        expect(reports.map(({ outcome }) => outcome)).toEqual(['timed-out']);
+    });
+
+    it('sends nothing and reports nothing once it has fired', async () => {
+        const fetchMock = vi.fn(async () => okResponse());
+        vi.stubGlobal('fetch', fetchMock);
+        const caller = new AbortController();
+        caller.abort(new Error('the run has ended'));
+        await expect(postChatCompletion(baseArgs({ signal: caller.signal }))).rejects.toThrow('the run has ended');
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(reports).toEqual([]);
+    });
+
+    it('is joined into the request\'s own signal, which alone carries the mark', async () => {
+        setOwnRequestMarker(markOwnRequest);
+        const fetchMock = vi.fn(async () => okResponse({ content: 'hi' }));
+        vi.stubGlobal('fetch', fetchMock);
+        const caller = new AbortController();
+        await postChatCompletion(baseArgs({ feature: 'agent', signal: caller.signal }));
+        const [, init] = fetchMock.mock.calls[0];
+        const OWN_REQUEST_MARK = Symbol.for('vectfox.internal-request');
+
+        expect(init.signal).not.toBe(caller.signal);
+        expect(init.signal[OWN_REQUEST_MARK]).toEqual({ label: 'VectFox agent' });
+        expect(Object.hasOwn(caller.signal, OWN_REQUEST_MARK)).toBe(false);
+        caller.abort(new Error('the run has ended'));
+        expect(init.signal.aborted).toBe(true);
+    });
+});
+
 describe('postChatCompletion — the mark on VectFox\'s own requests', () => {
     const OWN_REQUEST_MARK = Symbol.for('vectfox.internal-request');
     afterEach(() => setOwnRequestMarker(null));

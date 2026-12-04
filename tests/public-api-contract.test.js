@@ -18,7 +18,7 @@ import { fileURLToPath } from 'url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const CONTRACT = Object.freeze({
-    apiVersion: '1.5.0',
+    apiVersion: '1.6.0',
     // Each member of globalThis.VectFox and what it is.
     members: {
         apiVersion: 'string',
@@ -155,7 +155,7 @@ const CONTRACT = Object.freeze({
     llmCallValues: {
         feature: ['eventbase', 'lorebase', 'storyarc', 'agent'],
         connection: ['profile', 'manual'],
-        outcome: ['ok', 'timed-out', 'failed'],
+        outcome: ['ok', 'timed-out', 'cancelled', 'failed'],
     },
     // The mark on VectFox's own requests: its Symbol.for key, where a fetch wrapper reads it, the fields of its value,
     // and its label, with the call's feature in place of <feature>.

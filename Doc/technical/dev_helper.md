@@ -235,7 +235,7 @@ There's exactly 1 call of `callWithHedge`, inside `insertVectorItems`, the embed
 | Vectorize Content, chat to EventBase | Yes | `content-vectorizer.js` > `runEventBaseIngestion` > `insertEvents` > `insertVectorItems` |
 | Auto-sync | Yes | `synchronizeChat` > `runEventBaseIngestion({ isAutoSync: true })` > `insertEvents` > `insertVectorItems` |
 | A search before a reply | No | `queryCollection` > `getQueryVector`, which embeds the query once, with 1 retry on a failure, and every route and fallback reuses that vector |
-| Agent Mode | No | `agentic-retrieval.js` only calls `queryCollection` and `retrieveEvents`. It never stores, so it never meets the hedge |
+| Agent Mode | No | `agentic-retrieval.js` only searches, through `getQueryVector`, `searchEventCollection` and `retrieveEvents`. It never stores, so it never meets the hedge |
 
 Auto-sync isn't a path of its own. It's the same `runEventBaseIngestion` > `insertVectorItems` chain as the button, called with `isAutoSync: true`, so a stalled write hurts the same whether the user pressed the button or a message started it.
 
@@ -248,7 +248,8 @@ Why searches aren't hedged:
 
 **The read side's own limit.** A search has a time limit per turn instead. The hedge's machinery, 4 attempts over 60 s, its fatal escape, Continue to resume, is built for long write batches and would be too much for 1 read. Each read of a turn runs in a timed run of its own, through `runWithinTimeLimit()` ([timed-run.js](../../src/shared/timed-run.js)), in `runEventBaseReplyStep()` ([eventbase-reply.js](../../src/features/eventbase/eventbase-reply.js)): the EventBase search (`runEventBaseRetrieval`), Summarizer Injection and Ghosting's listing. That's the step the generation interceptor `vectfox_rearrangeChat` in `src/index.js`, the manifest's `generate_interceptor`, runs beside LoreBase's pick.
 
-- Every request of a read is a step of its run (`run.step`): each query embedding, each collection's search, each listing. A step hands its signal to its `fetch`, so when the run ends, the browser cancels the requests still running. A step never starts once its run has ended, so nothing behind a late or failed step is sent.
+- Every request of a read is a step of its run (`run.step`): each query embedding, each collection's search, each listing, and Agent Mode's planner call and each of its searches. A step hands its signal to its `fetch`, so when the run ends, the browser cancels the requests still running. A step never starts once its run has ended, so nothing behind a late or failed step is sent.
+- A model call takes its step's signal beside its own time limit (`postChatCompletion`'s `signal`, joined in `ownRequestSignal` in [llm-call-report.js](../../src/features/llm-provider/llm-call-report.js)), on a manual connection and on a profile, whose request SillyTavern hands the signal to. A call its run cancelled raises no toast, and its report says `cancelled`, not `timed-out`. SillyTavern's chat route stops its request to the provider when the browser's closes, but the provider may still bill what it had started.
 - Each step says what its failure does (`onFailure`): end the run, continue without its result, or a function of the error that picks one of the two. The EventBase search needs both its texts, the user's last message and the recent messages, so a failed embedding, or a failed search of the chat's own collection, ends the run, and the turn gets no EventBase memory. A search of another chat's collection locked here, or of an archive, continues: it costs only its own events, and the turn says its memory is incomplete.
 - The reply goes without a read that misses its limit, and the read publishes nothing when it settles: it checks `run.isCurrent()` before it sets its block or shows a toast of what it found.
 - The toast names the step still running when the limit passed, or the step that failed, and what to change for that kind of step (`describeRunEnd`). It holds no times, so a provider that's always slow says it once a session; the console line gives every step's time. A step that failed on a wrong setup, like a deleted embedding profile, gets the sticky configuration popup instead.
@@ -258,7 +259,7 @@ Why searches aren't hedged:
 - The limit is `retrieval_timeout_ms`, on the Core page under Retrieval, read through `resolveRetrievalTimeoutMs()` ([retrieval-budget.js](../../src/shared/retrieval-budget.js)). Its default, `RETRIEVAL_TIMEOUT_DEFAULT_MS = 15000` ([constants.js](../../src/shared/constants.js)), matches the hedge's 15 s, for 1 "too slow" number. EventBase adds more on top on Qdrant (`retrievalModeExtraBudgetMs`, through `resolveEventBaseRetrievalTimeoutMs()`): Agent Mode's planner timeout and search timeout, or with StoryArc mode on, 3 planner timeouts and 1 search timeout.
 - A stall isn't retried. 1 limited try is the right trade, as a stalled search costs 1 turn and fixes itself on the next. A query embedding that FAILS, like a provider's 429 "The engine is currently overloaded", is different: it fails fast, so `getQueryVector` ([vector-api.js](../../src/features/vector-backend/vector-api.js)) tries it once more, then fails the search. Once its signal fires there's no retry, and the 1 s pause before one ends with it. That's the only retry on EventBase's read side, as the query is embedded once and every route and fallback reuses the vector. LoreBase's search embeds its texts the same way, with the same 1 retry (`searchCollectionsTogether`).
 
-Agent Mode's planner and planned searches, and StoryArc's calls and recipe reads, aren't steps of the run yet. They run inside the EventBase run's limit with their own timeouts, and a run that ended during the archive search starts none of them. The planner's LLM call has a limit of its own, `AbortSignal.timeout(agentic_retrieval_timeout_ms)` ([agentic-retrieval.js](../../src/features/eventbase/agentic-retrieval.js)), a real cancel, as it's a fetch Agent Mode's own code makes.
+StoryArc's calls and recipe reads aren't steps of the run yet. They run inside the EventBase run's limit with their own timeouts, and a run that ended during the archive search starts none of them: a recipe read that passes its search timeout is dropped, not cancelled (`boundQuery` in [agentic-retrieval.js](../../src/features/eventbase/agentic-retrieval.js)).
 
 1 hedge rescues a whole batch, so a bigger batch gets more out of each hedge.
 
@@ -366,11 +367,13 @@ retrieveEventsForTurn(params)
       ├─ _searchPlannedQueries(params), beside it
       │    LLM input: the last N turns and the current user message
       │    LLM output: { queries: string[], rationale: string }
-      │    Promise.all of queryCollection per (collection × planner query)
+      │    per planner query: its embedding, then searchEventCollection per collection
       └─ seatPlannerHits(...)                       (up to 5 events from outside the normal search's pool)
 ```
 
 The result is the normal search's events, then the added ones, with no second ranking. An added event passes the same minimum importance, context filter and duplicate rule as the normal search's.
+
+The planner's call, each query's embedding and each of its searches are steps of the EventBase search's timed run (see The read side's own limit, under Embedding calls that don't get stuck): the planner's call keeps its own limit, `agentic_retrieval_timeout_ms`, and a query's embedding and searches share one `agentic_retrieval_query_timeout_ms` between them, as the run's budget holds 1 search timeout for them. Each failure continues, and the run's end cancels them all. The wait for the generation rate limit runs before the planner's step, so it ends with the run but isn't a step.
 
 </details>
 
@@ -388,7 +391,7 @@ agent_vllm_url                           ''          // read only while agent_pr
 agentic_retrieval_chat_depth             3           // past chat turns sent to the planner (slider 1 to 10)
 agentic_retrieval_max_queries            6           // the most searches the planner writes (slider 1 to 6)
 agentic_retrieval_timeout_ms             30000       // the planner's LLM call
-agentic_retrieval_query_timeout_ms       10000       // each search, a straggler is dropped
+agentic_retrieval_query_timeout_ms       10000       // each search, its embedding and searches together; a straggler is cancelled and dropped
 agentic_retrieval_max_tokens             2000        // the planner's output token cap
 ```
 
@@ -416,7 +419,7 @@ Its lines go through `log.domain('agent', level, ...)` with the `[VectFox-Agenti
 10. `Final: <pre> pre-search seats + <added> added from <hits> planner hits`
 11. `Total wall-clock: <ms>ms (LLM=<ms>ms, fanout=<ms>ms)`
 
-The times: the LLM call around `generationRateLimiter.execute`, so the wait for the generation rate limit counts in it, the searches around their `Promise.all`, and the total from the start of `_retrieveWithPlanner` until its seats are chosen, the normal search included. The embedding inside each `queryCollection` isn't timed on its own.
+The times: the LLM call around `generationRateLimiter.execute`, so the wait for the generation rate limit counts in it, the searches around their `Promise.all`, and the total from the start of `_retrieveWithPlanner` until its seats are chosen, the normal search included. Each step's own time, each search's embedding included, is in the run's console line (`Steps:`), which logs at `verbose`, and whenever the run ends early.
 
 Every failure falls back to the normal search:
 
@@ -427,9 +430,10 @@ Every failure falls back to the normal search:
 | No model, OpenRouter key or vLLM URL (a vLLM key is optional), an unknown provider, or a profile it can't use | Skipped, warning `mode=SKIPPED reason=<the problem>`: `missing_model`, `missing_openrouter_api_key`, `missing_vllm_url`, `unknown_provider_<name>`, or the profile's problem in a sentence. The same sticky warning says what to fix |
 | The planner's LLM call throws, times out or answers bad JSON | A warning, and the normal search alone |
 | The planner gives 0 valid searches, after `_validateAndTrimQueries` | Logged, and the normal search alone |
-| 1 of the N searches fails or passes `agentic_retrieval_query_timeout_ms` | That search adds `[]`, with a warning, and the others still seat |
+| 1 of the N searches fails or passes `agentic_retrieval_query_timeout_ms` | Its request is cancelled, that search adds `[]` with a warning, and the others still seat |
 | Every search fails | No seats added, and the normal search's events stay |
 | `liveCollectionIds` is empty | No searches, and the normal search alone |
+| The EventBase search's run ends while the planner or a search runs, at its time limit or as the normal search failed | Their requests are cancelled, and the turn gets no EventBase memory, as the normal search's run ended |
 
 **The rule:** Agent Mode must NEVER give a worse result than the plain search. `retrieveEventsForTurn` is built so that on any failure it gives the events `retrieveEvents` would have. Its `debug` object then gains `failedSearchCount` and `searchFailureMessage`, and the turn shows the toast that its memory search failed. An invalid model shows the sticky invalid-model popup instead.
 

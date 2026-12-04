@@ -24,10 +24,14 @@ export const LLM_CALL_CONNECTIONS = Object.freeze({
     manual: 'manual',
 });
 
-/** How a call ended: a reply with text, its time limit passing first, or any other failure. */
+/**
+ * How a call ended: a reply with text, its time limit passing first, its caller cancelling it, as the run of a reply's
+ * memory search does when the run ends (src/shared/timed-run.js), or any other failure.
+ */
 export const LLM_CALL_OUTCOMES = Object.freeze({
     ok: 'ok',
     timedOut: 'timed-out',
+    cancelled: 'cancelled',
     failed: 'failed',
 });
 
@@ -68,15 +72,17 @@ export function setOwnRequestMarker(marker) {
 }
 
 /**
- * The signal a call's request is sent with: it ends the request once `timeoutMs` pass, and is handed to the marker set
- * at start-up, which writes the mark for the feature the call is made for while the PublicAPI page's switch is on. A
- * marker that throws is logged, and the request goes unmarked rather than unsent.
+ * The signal a call's request is sent with: it ends the request once `timeoutMs` pass, or when the caller's signal
+ * fires, and is handed to the marker set at start-up, which writes the mark for the feature the call is made for while
+ * the PublicAPI page's switch is on. A marker that throws is logged, and the request goes unmarked rather than unsent.
  * @param {number} timeoutMs - The request's time limit
  * @param {string} feature - One of LLM_CALL_FEATURES
+ * @param {AbortSignal|null} [callerSignal] - Cancels the request: its step's signal in a timed run
  * @returns {AbortSignal}
  */
-export function ownRequestSignal(timeoutMs, feature) {
-    const signal = AbortSignal.timeout(timeoutMs);
+export function ownRequestSignal(timeoutMs, feature, callerSignal = null) {
+    const timeLimit = AbortSignal.timeout(timeoutMs);
+    const signal = callerSignal ? AbortSignal.any([timeLimit, callerSignal]) : timeLimit;
     if (!ownRequestMarker) return signal;
     try {
         ownRequestMarker(signal, feature);
@@ -96,11 +102,13 @@ export function isLlmCallFeature(feature) {
 }
 
 /**
- * How a call that threw ended: its time limit passed, or it failed.
+ * How a call that threw ended: its caller cancelled it, its time limit passed, or it failed.
  * @param {unknown} error
+ * @param {AbortSignal|null} [callerSignal] - The signal the caller handed the call, as ownRequestSignal took it
  * @returns {string} One of LLM_CALL_OUTCOMES
  */
-export function outcomeOfFailedCall(error) {
+export function outcomeOfFailedCall(error, callerSignal = null) {
+    if (callerSignal?.aborted) return LLM_CALL_OUTCOMES.cancelled;
     return error?.name === 'TimeoutError' ? LLM_CALL_OUTCOMES.timedOut : LLM_CALL_OUTCOMES.failed;
 }
 

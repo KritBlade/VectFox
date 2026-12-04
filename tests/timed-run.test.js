@@ -29,6 +29,12 @@ import { log } from '../src/sillytavern/log.js';
 const EMBEDDING = { kind: STEP_KINDS.embedding, label: 'embedding the search text', detail: 'openrouter (qwen/qwen3-embedding-8b)' };
 const SEARCH = { kind: STEP_KINDS.databaseSearch, label: 'searching the chat\'s events', detail: 'Qdrant' };
 const LISTING = { kind: STEP_KINDS.databaseListing, label: 'listing the chat\'s events', detail: 'Qdrant' };
+const PLANNER = {
+    kind: STEP_KINDS.modelCall,
+    label: 'Agent Mode\'s planner',
+    detail: 'openrouter (deepseek/deepseek-v4-flash)',
+    advice: { whenSlow: 'Pick a faster planner model, or raise Planner timeout, on the AgentMode page.', whenFailed: 'Test connection on the AgentMode page tests it.' },
+};
 const OPTIONS = { name: 'EventBase search', contextLabel: 'EventBase', sourceName: 'event memory', timeLimitMs: 15000 };
 
 /** Work that answers only its signal: it rejects with the signal's reason once the signal fires. */
@@ -91,8 +97,8 @@ describe('a step of a run', () => {
 
         await vi.advanceTimersByTimeAsync(1000);
         expect(run.runningSteps()).toEqual([
-            { ...EMBEDDING, timeLimitMs: null, startedAt, elapsedMs: 1000 },
-            { ...SEARCH, timeLimitMs: null, startedAt, elapsedMs: 1000 },
+            { ...EMBEDDING, advice: null, timeLimitMs: null, startedAt, elapsedMs: 1000 },
+            { ...SEARCH, advice: null, timeLimitMs: null, startedAt, elapsedMs: 1000 },
         ]);
         await vi.advanceTimersByTimeAsync(1000);
         expect(await embedding).toEqual([0.1, 0.2]);
@@ -148,6 +154,16 @@ describe('a step of a run', () => {
         await expect(run.step({ ...SEARCH, onFailure: 'retry' }, async () => [])).rejects.toThrow(/needs onFailure/);
         await expect(run.step({ ...SEARCH, kind: 'reranking', onFailure: ON_STEP_FAILURE.endRun }, async () => [])).rejects.toThrow(/kind is one of/);
         expect(run.isCurrent()).toBe(true);
+    });
+
+    it('needs its own advice when it is a model call, whose model and timeout its feature\'s pages set', async () => {
+        const run = startTimedRun({ name: 'EventBase search', timeLimitMs: null });
+        const work = vi.fn(async () => ({ queries: [] }));
+
+        await expect(run.step({ ...PLANNER, advice: undefined, onFailure: ON_STEP_FAILURE.continueRun }, work)).rejects.toThrow(/needs advice/);
+        await expect(run.step({ ...PLANNER, advice: { whenSlow: PLANNER.advice.whenSlow }, onFailure: ON_STEP_FAILURE.continueRun }, work)).rejects.toThrow(/needs advice/);
+        expect(work).not.toHaveBeenCalled();
+        await expect(run.step({ ...PLANNER, onFailure: ON_STEP_FAILURE.continueRun }, work)).resolves.toEqual({ queries: [] });
     });
 });
 
@@ -274,6 +290,22 @@ describe('the message of a run that ended', () => {
 
         expect(describeRunEnd(run)).toBe('EventBase search stopped, as listing the chat\'s events on Qdrant took longer than its 4.0 s limit. '
             + 'Open Checks under Diagnostics on the Action page times the vector database (Backend Responsiveness).');
+    });
+
+    it('gives a model call\'s own advice, beside the advice of the other kinds running', async () => {
+        const run = startTimedRun({ name: 'EventBase search', timeLimitMs: 15000 });
+        for (const step of [PLANNER, EMBEDDING]) run.step({ ...step, onFailure: ON_STEP_FAILURE.continueRun }, untilCancelled).catch(() => {});
+
+        await vi.advanceTimersByTimeAsync(15000);
+
+        expect(describeRunEnd(run)).toBe('EventBase search stopped at its 15.0 s limit while Agent Mode\'s planner on openrouter (deepseek/deepseek-v4-flash) '
+            + 'and embedding the search text on openrouter (qwen/qwen3-embedding-8b) were still running. '
+            + 'Pick a faster planner model, or raise Planner timeout, on the AgentMode page. Pick a faster embedding model, or raise Retrieval timeout on the Core page.');
+
+        const failedRun = startTimedRun({ name: 'EventBase search', timeLimitMs: 15000 });
+        await failedRun.step({ ...PLANNER, onFailure: ON_STEP_FAILURE.endRun }, async () => { throw new Error('Agent Mode: OpenRouter HTTP 502: Bad Gateway'); }).catch(() => {});
+        expect(describeRunEnd(failedRun)).toBe('EventBase search stopped, as Agent Mode\'s planner on openrouter (deepseek/deepseek-v4-flash) failed: '
+            + 'Agent Mode: OpenRouter HTTP 502: Bad Gateway. Test connection on the AgentMode page tests it.');
     });
 });
 

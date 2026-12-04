@@ -29,6 +29,7 @@ export const STEP_KINDS = Object.freeze({
     embedding: 'embedding',
     databaseSearch: 'database-search',
     databaseListing: 'database-listing',
+    modelCall: 'model-call',
 });
 
 /** What a step's failure does to its run: ends it, or lets it go on without the step's result. */
@@ -53,27 +54,48 @@ const RUN_END_KINDS = Object.freeze({
     ended: 'ended',
 });
 
-/** What to change, for a kind of step that was still running when its run's time limit passed. */
+/**
+ * What to change, for a kind of step that was still running when its run's time limit passed. A model call has none:
+ * its model and its timeout are set on its feature's pages, so the step gives its own (StepOptions.advice).
+ */
 const ADVICE_WHEN_SLOW = Object.freeze({
     [STEP_KINDS.embedding]: 'Pick a faster embedding model, or raise Retrieval timeout on the Core page.',
     [STEP_KINDS.databaseSearch]: 'Open Checks under Diagnostics on the Action page times the vector database (Backend Responsiveness).',
     [STEP_KINDS.databaseListing]: 'Open Checks under Diagnostics on the Action page times the vector database (Backend Responsiveness).',
 });
 
-/** What to check, for a kind of step that failed. */
+/** What to check, for a kind of step that failed. A model call gives its own (StepOptions.advice). */
 const ADVICE_WHEN_FAILED = Object.freeze({
     [STEP_KINDS.embedding]: 'Test connection under Embedding on the Core page tests it.',
     [STEP_KINDS.databaseSearch]: 'Open Checks under Diagnostics on the Action page tests the vector database.',
     [STEP_KINDS.databaseListing]: 'Open Checks under Diagnostics on the Action page tests the vector database.',
 });
 
+/** @param {StepRecord} step @returns {string} What to change, as the step's run ended while it was slow */
+function adviceWhenSlowOf(step) {
+    return step.advice?.whenSlow ?? ADVICE_WHEN_SLOW[step.kind];
+}
+
+/** @param {StepRecord} step @returns {string} What to check, as the step failed */
+function adviceWhenFailedOf(step) {
+    return step.advice?.whenFailed ?? ADVICE_WHEN_FAILED[step.kind];
+}
+
 /**
  * @typedef {object} StepRecord
  * @property {string} kind - One of STEP_KINDS
  * @property {string} label - What the step does, in the user's words: 'embedding the search text'
- * @property {string} detail - Where it runs: the embedding provider and model, or the vector database; '' for none
+ * @property {string} detail - Where it runs: the embedding provider and model, the vector database, or the model call's
+ *   connection; '' for none
+ * @property {StepAdvice|null} advice - The step's own advice, null for its kind's
  * @property {number|null} timeLimitMs - The step's own limit, null for none
  * @property {number} startedAt - Date.now() when it started
+ */
+
+/**
+ * @typedef {object} StepAdvice
+ * @property {string} whenSlow - What to change when the step was still running as its run's time limit passed
+ * @property {string} whenFailed - What to check when the step failed
  */
 
 /**
@@ -113,7 +135,10 @@ const ADVICE_WHEN_FAILED = Object.freeze({
  * @typedef {object} StepOptions
  * @property {string} kind - One of STEP_KINDS
  * @property {string} label - What the step does, in the user's words
- * @property {string} [detail] - Where it runs: the embedding provider and model, or the vector database
+ * @property {string} [detail] - Where it runs: the embedding provider and model, the vector database, or the model
+ *   call's connection
+ * @property {StepAdvice} [advice] - The step's own advice in place of its kind's. Required for a model call, whose model
+ *   and timeout are set on its feature's pages
  * @property {number|null} [timeLimitMs] - The step's own limit, shorter than its run's
  * @property {string|((error: unknown, step: StepRecord) => string)} onFailure - One of ON_STEP_FAILURE, or a function
  *   of the error that returns one. Required, so each call site states what a failure does
@@ -133,8 +158,8 @@ export class RunEndedError extends Error {
     }
 }
 
-/** The reason a step's signal fires with when the step's own time limit passes. */
-class StepTimeLimitError extends Error {
+/** The reason a step's signal fires with when the step's own time limit passes, and the error its onFailure reads. */
+export class StepTimeLimitError extends Error {
     /**
      * @param {string} stepName
      * @param {number} timeLimitMs
@@ -253,13 +278,16 @@ export function startTimedRun({ name, timeLimitMs }) {
      * @returns {Promise<T>}
      */
     async function step(options, work) {
-        const { kind, label, detail = '', timeLimitMs: stepTimeLimitMs = null, onFailure } = options;
+        const { kind, label, detail = '', advice = null, timeLimitMs: stepTimeLimitMs = null, onFailure } = options;
         if (!Object.values(STEP_KINDS).includes(kind)) throw new TypeError(`A step's kind is one of ${Object.values(STEP_KINDS).join(', ')}, not "${kind}"`);
         if (typeof onFailure !== 'function' && !Object.values(ON_STEP_FAILURE).includes(onFailure)) {
             throw new TypeError(`The step "${label}" needs onFailure: ${Object.values(ON_STEP_FAILURE).join(' or ')}, or a function of the error that returns one`);
         }
+        if (kind === STEP_KINDS.modelCall && !(advice?.whenSlow && advice?.whenFailed)) {
+            throw new TypeError(`The model call "${label}" needs advice: whenSlow and whenFailed, as its model and timeout are set on its feature's pages`);
+        }
         /** @type {StepRecord} */
-        const record = { kind, label, detail, timeLimitMs: isTimeLimit(stepTimeLimitMs) ? stepTimeLimitMs : null, startedAt: Date.now() };
+        const record = { kind, label, detail, advice, timeLimitMs: isTimeLimit(stepTimeLimitMs) ? stepTimeLimitMs : null, startedAt: Date.now() };
         if (endReason) {
             finishedSteps.push({ ...record, elapsedMs: 0, outcome: STEP_OUTCOMES.skipped });
             throw new RunEndedError(name, endReason);
@@ -315,8 +343,8 @@ export function describeRunEnd(run) {
     if (!end) return '';
     if (end.kind === RUN_END_KINDS.stepFailed) {
         const failedStep = end.failedStep;
-        if (end.error instanceof StepTimeLimitError) return `${run.name} stopped, as ${errorMessageOf(end.error)}. ${ADVICE_WHEN_SLOW[failedStep.kind]}`;
-        return `${run.name} stopped, as ${stepNameOf(failedStep)} failed: ${errorMessageOf(end.error)}. ${ADVICE_WHEN_FAILED[failedStep.kind]}`;
+        if (end.error instanceof StepTimeLimitError) return `${run.name} stopped, as ${errorMessageOf(end.error)}. ${adviceWhenSlowOf(failedStep)}`;
+        return `${run.name} stopped, as ${stepNameOf(failedStep)} failed: ${errorMessageOf(end.error)}. ${adviceWhenFailedOf(failedStep)}`;
     }
     if (end.kind === RUN_END_KINDS.timeLimit) {
         const limit = formatSeconds(run.timeLimitMs);
@@ -325,7 +353,7 @@ export function describeRunEnd(run) {
             const after = end.lastFinishedStep ? `, after ${stepNameOf(end.lastFinishedStep)} finished` : ', before its first request';
             return `${run.name} stopped at its ${limit} limit while none of its requests was running${after}.`;
         }
-        const advice = [...new Set(end.runningSteps.map(step => ADVICE_WHEN_SLOW[step.kind]))].join(' ');
+        const advice = [...new Set(end.runningSteps.map(adviceWhenSlowOf))].join(' ');
         return `${run.name} stopped at its ${limit} limit while ${listOf(runningNames)} ${runningNames.length > 1 ? 'were' : 'was'} still running. ${advice}`;
     }
     return `${run.name} was ended before it finished.`;
