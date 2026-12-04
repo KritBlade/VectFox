@@ -64,6 +64,7 @@ vi.mock('../src/features/eventbase/index.js', () => ({
     runEventBaseReplyStep: vi.fn(),
     runAutoSync: vi.fn(),
     setEventBaseListeners: vi.fn(),
+    setMemoryCutWarning: vi.fn(),
     showNoCollectionInUse: vi.fn(),
     windowsReadForExport: vi.fn(),
 }));

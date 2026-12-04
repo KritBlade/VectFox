@@ -27,7 +27,7 @@ import {
 } from './features/collections/index.js';
 import {
     clearCachesForDeletedOrImportedCollection, followCollectionInUse, refreshWorldInfoEntryDepthCache, runAutoSync,
-    runEventBaseReplyStep, setEventBaseListeners, windowsReadForExport,
+    runEventBaseReplyStep, setEventBaseListeners, setMemoryCutWarning, windowsReadForExport,
 } from './features/eventbase/index.js';
 import { setLlmCallFinishedListener, setOwnRequestMarker } from './features/llm-provider/index.js';
 import { setInsertedCollectionRegistrar, setPurgedCollectionListener } from './features/vector-backend/index.js';
@@ -728,6 +728,8 @@ jQuery(async () => {
     });
     // A renamed chat keeps its collections' locks (§2.2 of vectfox-multi-collection-per-chat.md).
     eventSource.on(event_types.CHAT_RENAMED, followChatRenameOfCollections);
+    // A yellow toast when SillyTavern leaves the memory or Summarizer Injection block out of a prompt it builds.
+    setMemoryCutWarning(settings);
 
     // Keep the ghosting WI-scan floor accurate: refresh the cached deepest per-entry World
     // Info scanDepth whenever the active books or WI settings change (off the hot path, so
