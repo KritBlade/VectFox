@@ -1,9 +1,9 @@
 /**
  * How an EventBase ingestion run stops (runEventBaseIngestion; §3.7, D11 and D12 of
- * InternalProject/Vectfox/plans/reply-search-steps-and-cancel.md). In auto-sync before a reply's timed run, each
- * window's extraction call is a step of the run, on the step's signal, and each batch's insert a step that finishes past
- * the run's end: the run's end cancels the call running, starts no later window, insert or resend pass, and no StoryArc
- * link-writing, while an insert on its way finishes with its window record. A failed call ends the run at once. The
+ * InternalProject/Vectfox/plans/executed/reply-search-steps-and-cancel.md). In auto-sync before a reply's timed run,
+ * each window's extraction call is a step of the run, on the step's signal, and each batch's insert a step that
+ * finishes past the run's end: the run's end cancels the call running, starts no later window, insert or resend pass,
+ * and no StoryArc link-writing, while an insert on its way finishes with its window record. A failed call ends the run at once. The
  * user's Stop lets an insert on its way finish with its record too, and starts no retry after it.
  *
  * Drives the real runEventBaseIngestion with the real window record and the real timed run, on real timers with short

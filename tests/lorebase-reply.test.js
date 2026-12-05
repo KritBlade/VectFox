@@ -672,7 +672,7 @@ describe('a turn whose call fails goes on without that lore (D14)', () => {
     });
 });
 
-describe("the pick's run (§3.4 of InternalProject/Vectfox/plans/reply-search-steps-and-cancel.md)", () => {
+describe("the pick's run (§3.4 of InternalProject/Vectfox/plans/executed/reply-search-steps-and-cancel.md)", () => {
     const heldUntilAborted = signal => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
     afterEach(() => vi.useRealTimers());
 

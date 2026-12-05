@@ -17,7 +17,7 @@
  * their vectors and no embedding call, and a tenant is deleted whole (deleteTenantPoints, the one delete of a tenant,
  * Delete all's too). A reply on Fast and Cheap [Jev] searches every
  * book taking part in one request for each of its two texts (§4.5), and its reads are steps of the pick's run, which
- * cancels them when it ends (§3.4 of InternalProject/Vectfox/plans/reply-search-steps-and-cancel.md).
+ * cancels them when it ends (§3.4 of InternalProject/Vectfox/plans/executed/reply-search-steps-and-cancel.md).
  */
 import { eventSource, event_types } from '../../sillytavern/events.js';
 import { log } from '../../sillytavern/log.js';
@@ -269,7 +269,7 @@ export function hasStoredCurrentVectors(bookName, entry, settings) {
  * A reply's pool on Fast and Cheap [Jev] (§4.5): the user's last message and the message before it, each cut to its
  * newest tokens within the embedding provider's piece size, embedded in one request, each searched in one request over
  * every book taking part; the entries of the table of contents the searches rank best, each with its rank (searchPool).
- * The embedding and each search are steps of the pick's run (§3.4 of InternalProject/Vectfox/plans/
+ * The embedding and each search are steps of the pick's run (§3.4 of InternalProject/Vectfox/plans/executed/
  * reply-search-steps-and-cancel.md), whose failure ends it.
  * @param {Array<{bookName: string}>} books - The books taking part
  * @param {Array<{number: number, bookName: string, uid: number}>} contents - Their table of contents

@@ -672,8 +672,8 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
     } else {
         // Each query text is embedded ONCE, for every collection and every fallback inside _runOneLiveQuery (see
         // getQueryVector), as a step of the run. The turn's memory needs both texts (D3 of
-        // InternalProject/Vectfox/plans/reply-search-steps-and-cancel.md), so an embedding that still fails after its
-        // retry ends the run, and the steps behind it never start.
+        // InternalProject/Vectfox/plans/executed/reply-search-steps-and-cancel.md), so an embedding that still fails
+        // after its retry ends the run, and the steps behind it never start.
         const embeddingDetail = embeddingProviderLabel(settings);
         const queryVectorByText = new Map(queryTexts.map(text => [text, run.step({
             kind: STEP_KINDS.embedding,

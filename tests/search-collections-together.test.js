@@ -3,7 +3,7 @@
  * InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md): the texts are embedded in one request, tried again
  * once as a single query's embedding is, and each text gets one fused search over every collection listed, each
  * request on the signal its caller hands it, as LoreBase's pick runs them as steps of its run (§3.4 of
- * InternalProject/Vectfox/plans/reply-search-steps-and-cancel.md).
+ * InternalProject/Vectfox/plans/executed/reply-search-steps-and-cancel.md).
  *
  * Isolation: vector-api.js reaches ST modules that don't resolve under vitest, so its import graph is stubbed, as in
  * query-embedding-retry.test.js.

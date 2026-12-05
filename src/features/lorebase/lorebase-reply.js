@@ -15,7 +15,8 @@
  * (lorebase-tester.js), with what that scan reads.
  * A pick, a reply's or a try's, runs in a timed run of its own (src/shared/timed-run.js), every request it sends a step
  * whose failure ends the run, under the Retrieval timeout and one call's 30 s more (§3.4 and D6 of InternalProject/
- * Vectfox/plans/reply-search-steps-and-cancel.md): the run's end cancels its requests, and the toast names the step.
+ * Vectfox/plans/executed/reply-search-steps-and-cancel.md): the run's end cancels its requests, and the toast names
+ * the step.
  */
 import { eventSource, event_types } from '../../sillytavern/events.js';
 import { log } from '../../sillytavern/log.js';
