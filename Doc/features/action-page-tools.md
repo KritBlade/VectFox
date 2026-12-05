@@ -27,7 +27,7 @@ The default preset, **MVU**, already strips all of that, and VectFox updates add
 
 The **Query Tester** answers "what would VectFox remember if I said this?". Press **Test a query** on the **Checks** card, type a message, and press **Run retrieval**.
 
-It runs the same search a reply runs, with your settings and collections, and shows the block of events it would put in the prompt. If StoryArc picked them, it names the rule it used. If it finds nothing, it tells you why, like no collection being locked to this chat.
+It runs the same search a reply runs, with your settings and collections, and shows the block of events it would put in the prompt. If StoryArc picked them, it names the rule it used. If it finds nothing, it tells you why, like no collection being locked to this chat. It gets the same time as a reply's search, too: past it, it stops and names the step that was still running, and what to change.
 
 Nothing goes into your chat or your prompt. But it's the real search, so it makes the same model calls a reply does: your embedding model, and StoryArc or Agent Mode when one is on.
 

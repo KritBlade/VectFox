@@ -325,7 +325,7 @@ More on the reply step:
 - With **Search memory on each reply** off (`should_search_eventbase_on_reply === false`), the reply has no search text, so it searches nothing and sends no memory block. Summarizer Injection and ghosting still run.
 - With Ghosting on, it starts `runAutoSyncBeforeReply` before the search and waits for it after, at most the Retrieval timeout. Past it, it logs that auto-sync was still reading and goes on. Then it lists the windows the events show (`loadMessagesReadForGhosting`, once a page load) and takes which messages EventBase has read (`messagesReadForGhosting`), before Summarizer Injection builds the recap. Ghosting goes by what it took, so a window auto-sync finishes while the recap is built stays in that prompt, as its events may not be in the recap.
 - SillyTavern passes the interceptor only the type, so `followGenerations` ([src/shared/last-generation.js](../../src/shared/last-generation.js)) keeps what `GENERATION_AFTER_COMMANDS` said of the last generation, for this step and LoreBase's pick.
-- The Query Tester calls `runEventBaseRetrieval` itself, with `dryRun` and `testMessage`, so it skips the master switch and debugging still works.
+- The Query Tester runs the search outside this step, through `previewEventBaseRetrieval` with its `testMessage`, so it skips the master switch and debugging still works. It has a reply search's time limit.
 
 </details>
 

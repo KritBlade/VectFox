@@ -4,8 +4,8 @@
  * which would wait for whatever SillyTavern sends next, and shows no toast of what it found after the run's own toast.
  * A setup that cannot run is still said. The run's toast names the step still running at the time limit, or the step
  * whose failure ended the run, and cancels the requests still running. One inside its time limit injects and says so;
- * a preview injects nothing, and answers with why its run ended; and after a failed search the result toast does not
- * say "no events matched".
+ * a preview injects nothing, answers at a reply search's time limit whatever it still waits on, and answers with why
+ * its run ended; and after a failed search the result toast does not say "no events matched".
  *
  * Drives the real runWithinTimeLimit and runEventBaseRetrieval on a fake clock, with the archive search and
  * retrieveEventsForTurn held until the test lets them settle, or running steps of the run themselves, and the real
@@ -91,6 +91,7 @@ const { previewEventBaseRetrieval, runEventBaseRetrieval } = await import('../sr
 const { runWithinTimeLimit } = await import('../src/shared/timed-run.js');
 const { resetRetrievalFailureNotifications } = await import('../src/shared/model-config-notifier.js');
 const { retrieveEventsForTurn } = await import('../src/features/eventbase/agentic-retrieval.js');
+const { log } = await import('../src/sillytavern/log.js');
 
 const TIME_LIMIT_MS = 15000;
 const EVENTBASE_BLOCK = '3_vectfox_eventbase';
@@ -351,5 +352,64 @@ describe('a quiet preview, as a search outside a reply runs it (searchEventBaseA
 
         expect(preview.failureMessage).toContain(problem);
         expect(globalThis.toastr.error).toHaveBeenCalledWith(problem, 'VectFox — configuration invalid', { timeOut: 0, extendedTimeOut: 0 });
+    });
+});
+
+describe('a preview past a reply search\'s time limit (D7 of reply-search-steps-and-cancel.md)', () => {
+    const QUIET_SEARCH = { chat: CHAT, searchText: 'who won the duel', settings: SETTINGS, isQuiet: true };
+    const EMBEDDING_STILL_RUNNING = 'EventBase search stopped at its 15.0 s limit while embedding the search text on openrouter (qwen/qwen3-embedding-8b) was still running. '
+        + 'Pick a faster embedding model, or raise Retrieval timeout on the Core page.';
+
+    /** A turn whose search embeds as a step of its run, the embedding answering only its signal. */
+    const turnWhoseEmbeddingStalls = ({ run }) => run.step({ ...EMBEDDING, onFailure: 'end-run' },
+        signal => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))));
+
+    /** The preview started, with whether it has answered yet. */
+    function startPreview(params) {
+        const started = { hasAnswered: false };
+        started.answer = previewEventBaseRetrieval(params).finally(() => { started.hasAnswered = true; });
+        return started;
+    }
+
+    it('answers at the limit with nothing found and the step still running named, cancelling its request, with no toast', async () => {
+        let embeddingSignal;
+        state.turn = ({ run }) => run.step({ ...EMBEDDING, onFailure: 'end-run' }, signal => {
+            embeddingSignal = signal;
+            return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+        });
+        const preview = startPreview(QUIET_SEARCH);
+
+        await vi.advanceTimersByTimeAsync(TIME_LIMIT_MS - 1);
+        expect(preview.hasAnswered).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+
+        expect(await preview.answer).toEqual({
+            injectionText: null, eventCount: 0, events: [], failureMessage: EMBEDDING_STILL_RUNNING,
+            lockedCollectionsCount: 1, archiveCollectionsCount: 1,
+        });
+        expect(embeddingSignal.aborted).toBe(true);
+        expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('Steps: embedding the search text on openrouter (qwen/qwen3-embedding-8b): 15.0 s, cancelled.'));
+        expect(toastsShown()).toEqual({ error: [], warning: [], info: [], success: [] });
+    });
+
+    it('answers at the limit even while the search waits on a request that takes no signal', async () => {
+        state.turn = ({ run }) => run.step({ ...EMBEDDING, onFailure: 'end-run' }, () => new Promise(() => {}));
+        const preview = startPreview(QUIET_SEARCH);
+
+        await vi.advanceTimersByTimeAsync(TIME_LIMIT_MS);
+
+        expect((await preview.answer).failureMessage).toBe(EMBEDDING_STILL_RUNNING);
+    });
+
+    it('gets a reply search\'s limit, which adds Agent Mode\'s timeouts on Qdrant', async () => {
+        const settings = { ...SETTINGS, vector_backend: 'qdrant', agentic_retrieval_enabled: true, agentic_retrieval_timeout_ms: 4000, agentic_retrieval_query_timeout_ms: 2000 };
+        state.turn = turnWhoseEmbeddingStalls;
+        const preview = startPreview({ ...QUIET_SEARCH, settings });
+
+        await vi.advanceTimersByTimeAsync(TIME_LIMIT_MS);
+        expect(preview.hasAnswered).toBe(false);
+        await vi.advanceTimersByTimeAsync(6000);
+
+        expect((await preview.answer).failureMessage).toContain('EventBase search stopped at its 21.0 s limit while embedding the search text');
     });
 });

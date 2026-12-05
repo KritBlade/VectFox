@@ -3,7 +3,6 @@
  * EVENTBASE WORKFLOW
  * ============================================================================
  * Top-level orchestrators for EventBase ingestion and retrieval.
- * These replace the Phase-1 throwing stubs.
  *
  * Exported:
  *   runEventBaseIngestion({ messages, chatUUID, settings, abortSignal })
@@ -33,7 +32,8 @@ import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from './
 import { progressTracker } from '../../shared/progress-tracker.js';
 import { waitUnlessAborted } from '../../shared/abortable-wait.js';
 import { isInvalidModelConfigError, notifyInvalidModel, notifyMemoryNotInjected } from '../../shared/model-config-notifier.js';
-import { RunEndedError, describeRunEnd, startTimedRun } from '../../shared/timed-run.js';
+import { resolveEventBaseRetrievalTimeoutMs } from '../../shared/retrieval-budget.js';
+import { RunEndedError, describeRunEnd, describeRunSteps, settleWithinRun, startTimedRun } from '../../shared/timed-run.js';
 import { log } from '../../sillytavern/log.js';
 import { announceRunEnded } from './eventbase-announcements.js';
 
@@ -1146,6 +1146,51 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
 // ---------------------------------------------------------------------------
 
 /**
+ * The collections a reply's EventBase search reads (§2.2 of vectfox-multi-collection-per-chat.md): the chat's
+ * collection in use, unless it is paused, beside the collections of other chats and chat files locked here, and the
+ * archives locked here, each on the backend it was made on. With none in use the chat's own events are read nowhere;
+ * the reply step says so in red.
+ * @param {object} settings - VectFox settings
+ * @param {{chatUUID?: string|null, inUse?: object|null}} [chat] - The chat's UUID, the open chat's when left out, and
+ *   its collection in use as the reply step resolved it (collectionInUse), resolved here when left out
+ * @returns {{uuid: string, ownCollection: object|null, otherChatsCollections: object[], lockedLiveCollections: object[],
+ *   archiveCollections: object[]}}
+ */
+function searchedCollectionsOf(settings, { chatUUID = null, inUse = null } = {}) {
+    const uuid = chatUUID || getChatUUID();
+    const ownInUse = (inUse ?? collectionInUse(settings, { chatUUID: uuid })).collection;
+    const ownCollection = ownInUse && !ownInUse.isPaused ? ownInUse : null;
+    const shared = sharedCollectionsLockedHere({ chatUUID: uuid, chatId: getCurrentChatId() });
+    const otherChatsCollections = shared.otherChats.filter(collection => !collection.isPaused);
+    return {
+        uuid,
+        ownCollection,
+        otherChatsCollections,
+        lockedLiveCollections: [...(ownCollection ? [ownCollection] : []), ...otherChatsCollections],
+        archiveCollections: shared.archives.filter(collection => !collection.isPaused),
+    };
+}
+
+/**
+ * A preview's answer: what it found laid over nothing found, with how many collections it searched.
+ * @param {{lockedLiveCollections: object[], archiveCollections: object[]}} searched - From searchedCollectionsOf
+ * @param {object} found - The answer's fields the search filled
+ * @returns {{injectionText: string|null, eventCount: number, events: object[], failureMessage: string,
+ *   lockedCollectionsCount: number, archiveCollectionsCount: number}}
+ */
+function previewAnswer({ lockedLiveCollections, archiveCollections }, found) {
+    return {
+        injectionText: null,
+        eventCount: 0,
+        events: [],
+        failureMessage: '',
+        lockedCollectionsCount: lockedLiveCollections.length,
+        archiveCollectionsCount: archiveCollections.length,
+        ...found,
+    };
+}
+
+/**
  * Run the EventBase retrieval pipeline and inject the result into the prompt.
  *
  * @param {object} params
@@ -1166,37 +1211,19 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
  * @param {boolean} [params.isQuiet] - A preview for a caller that answers with what it found (searchEventBaseAsReply):
  *   none of a reply's popups show, and a failed search is left to its answer; a setup that cannot run still says so
  * @returns {Promise<void|{injectionText: string|null, eventCount: number, events: object[], failureMessage: string,
- *   lockedCollectionsCount: number, archiveCollectionsCount: number, storyArc?: object|null}>} A preview's answer: the
- *   block, null when there is none; the events it holds, in the order the search ranked them; why a search failed, ''
- *   when none did; and how many collections it searched
+ *   lockedCollectionsCount: number, archiveCollectionsCount: number, storyArc?: object|null}>} A preview's answer while
+ *   its run goes on: the block, null when there is none; the events it holds, in the order the search ranked them; why
+ *   a search failed, '' when none did; and how many collections it searched. Nothing once the run has ended, as its
+ *   caller then says why: the reply step's runWithinTimeLimit, or previewEventBaseRetrieval
  */
 export async function runEventBaseRetrieval({ chat, searchText, settings, chatUUID, dryRun = false, testMessage = null, isQuiet = false, inUse = null, run }) {
-    const uuid = chatUUID || getChatUUID();
-    const currentChatId = getCurrentChatId();
-
-    // What a reply reads (§2.2 of vectfox-multi-collection-per-chat.md): the chat's collection in use, unless it is
-    // paused, beside the collections of other chats and chat files locked here, each on the backend it was made on.
-    // With none in use the chat's own events are read nowhere; the reply step says so in red.
-    const ownInUse = (inUse ?? collectionInUse(settings, { chatUUID: uuid })).collection;
-    const ownCollection = ownInUse && !ownInUse.isPaused ? ownInUse : null;
-    const shared = sharedCollectionsLockedHere({ chatUUID: uuid, chatId: currentChatId });
-    const otherChatsCollections = shared.otherChats.filter(collection => !collection.isPaused);
-    const lockedLiveCollections = [...(ownCollection ? [ownCollection] : []), ...otherChatsCollections];
+    const searched = searchedCollectionsOf(settings, { chatUUID, inUse });
+    const { uuid, ownCollection, otherChatsCollections, lockedLiveCollections, archiveCollections } = searched;
     const queryEventbase = lockedLiveCollections.length > 0;
 
     log.lifecycle(`[EventBase] Live retrieval: uuid=${uuid}, lockedLiveCollections=${lockedLiveCollections.length}, ids=${JSON.stringify(lockedLiveCollections.map(c => c.collectionId))}`);
 
-    const archiveCollections = shared.archives.filter(collection => !collection.isPaused);
-    // A preview's answer, with what it found laid over nothing found.
-    const previewOf = found => ({
-        injectionText: null,
-        eventCount: 0,
-        events: [],
-        failureMessage: '',
-        lockedCollectionsCount: lockedLiveCollections.length,
-        archiveCollectionsCount: archiveCollections.length,
-        ...found,
-    });
+    const previewOf = found => previewAnswer(searched, found);
 
     if (!queryEventbase && archiveCollections.length === 0) {
         log.lifecycle('[EventBase] No live collection and no archive collections — skipping Phase A');
@@ -1262,14 +1289,12 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
     } catch (error) {
         // An error while the run goes on is a fault of the search itself, for the reply step or the preview's caller.
         if (run.isCurrent()) throw error;
-        // The run ended, past its time limit or by a step's failure: the reply step's runWithinTimeLimit says why. A
-        // preview answers with it, and a step that failed on its setup gets its sticky popup, as on a reply.
+        // The run ended, past its time limit or by a step's failure, and its caller says why: the reply step's
+        // runWithinTimeLimit, or previewEventBaseRetrieval, which answered when it ended.
         const failure = run.endReason().error;
         if (!(error instanceof RunEndedError) && error !== failure) log.warn('[EventBase] The search failed after its run ended:', error);
         log.lifecycle(`[EventBase] The search's run ended (${run.endReason().kind}), so nothing is injected or shown`);
-        if (!dryRun) return;
-        if (isInvalidModelConfigError(failure)) notifyInvalidModel(failure.message);
-        return previewOf({ failureMessage: describeRunEnd(run) });
+        return;
     }
     const { events, debug, storyArcShape, storyArcEntityNames } = turnSearch;
 
@@ -1279,10 +1304,11 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
     if (debug?.setupFailureMessage) notifyInvalidModel(debug.setupFailureMessage);
 
     // Nothing below awaits, so this one check keeps a search that settled after its run ended from publishing: no
-    // block, and no toast of what it found, for a reply that went without it.
+    // block, and no toast of what it found, for a reply that went without it, or a preview that answered when its run
+    // ended.
     if (!run.isCurrent()) {
         log.lifecycle(`[EventBase] The search settled after its run ended with ${events?.length ?? 0} event(s): the reply went without them, so nothing is injected or shown`);
-        return dryRun ? previewOf({ failureMessage: describeRunEnd(run) }) : undefined;
+        return;
     }
     const hasFailedSearch = Boolean(debug?.setupFailureMessage) || debug?.failedSearchCount > 0;
     const failureMessage = hasFailedSearch ? (debug?.setupFailureMessage || debug?.searchFailureMessage || 'a memory search failed') : '';
@@ -1358,17 +1384,30 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
 }
 
 /**
- * A preview of the EventBase search a reply runs (runEventBaseRetrieval with dryRun), in a run of its own with no time
- * limit, which ends with it, so a step it left running is cancelled. The Query Tester and the searches outside a
- * reply (searchEventBaseAsReply) run it.
+ * A preview of the EventBase search a reply runs (runEventBaseRetrieval with dryRun), in a run of its own with a reply
+ * search's time limit (resolveEventBaseRetrievalTimeoutMs; D7 of reply-search-steps-and-cancel.md), so a stalled
+ * request cannot hold a Quick Reply's script. The Query Tester and the searches outside a reply
+ * (searchEventBaseAsReply) run it. When the run ends before the search settles, at its limit or by a step's failure,
+ * the preview answers then, whatever the search still awaits (settleWithinRun): nothing found, and why
+ * (describeRunEnd). The run's end cancels the requests still running; a step that failed on its setup gets the sticky
+ * popup, as on a reply, and the console line gives every step's time.
  * @param {object} params - runEventBaseRetrieval's, without dryRun and run
  * @returns {Promise<{injectionText: string|null, eventCount: number, events: object[], failureMessage: string,
  *   lockedCollectionsCount: number, archiveCollectionsCount: number, storyArc?: object|null}>}
  */
 export async function previewEventBaseRetrieval(params) {
-    const run = startTimedRun({ name: EVENTBASE_SEARCH_RUN_NAME, timeLimitMs: null });
+    const searched = searchedCollectionsOf(params.settings, params);
+    const run = startTimedRun({ name: EVENTBASE_SEARCH_RUN_NAME, timeLimitMs: resolveEventBaseRetrievalTimeoutMs(params.settings) });
     try {
-        return await runEventBaseRetrieval({ ...params, dryRun: true, run });
+        return await settleWithinRun(run, runEventBaseRetrieval({ ...params, dryRun: true, run }), 'EventBase');
+    } catch (error) {
+        // A fault of the search itself, while its run went on, is its caller's.
+        if (!run.endReason()) throw error;
+        const failureMessage = describeRunEnd(run);
+        log.warn(`VectFox EventBase: ${failureMessage} The search outside a reply answers with nothing found. Steps: ${describeRunSteps(run)}.`);
+        const failure = run.endReason().error;
+        if (isInvalidModelConfigError(failure)) notifyInvalidModel(failure.message);
+        return previewAnswer(searched, { failureMessage });
     } finally {
         run.end();
     }

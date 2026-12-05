@@ -54,7 +54,8 @@ function buildSearchQuery(chat, settings) {
  * The block EventBase would inject for a text on a reply, and its events: the reply's own retrieval in a quiet preview
  * (previewEventBaseRetrieval), on the open chat, so the collection in use, the search, the re-rank, the thresholds,
  * StoryArc mode and Agent Mode go as on a reply, with the model calls they make there (retrieveEventsForTurn:
- * StoryArc's router, or with StoryArc mode off, Agent Mode's planner), and nothing reaches the prompt. With no text it
+ * StoryArc's router, or with StoryArc mode off, Agent Mode's planner), within a reply search's time limit, and nothing
+ * reaches the prompt. With no text it
  * searches with what a reply would (buildSearchQuery). /vf-search and the public API's eventBase.search() run it (§3.1
  * of InternalProject/Vectfox/plans/slash-commands.md), whatever Search memory on each reply says: with it off, a Quick
  * Reply's /vf-search is the chat's one search, its block placed where the user puts it (§3.6).
@@ -63,7 +64,7 @@ function buildSearchQuery(chat, settings) {
  * @returns {Promise<{injectionText: string, events: object[], searchedCollectionCount: number|null, failureMessage: string}>}
  *   The block, '' when nothing was found; its events with the feed's fields (feedFieldsOfStoredEvent), in the order
  *   the search ranked them; how many collections it searched, 0 with no chat open or none to search, null with nothing
- *   to search with; and why a search failed, '' when none did
+ *   to search with; and why a search failed or ran past that limit, '' when none did
  */
 export async function searchEventBaseAsReply(settings, { text = '' } = {}) {
     const nothingSearched = { injectionText: '', events: [], searchedCollectionCount: 0, failureMessage: '' };

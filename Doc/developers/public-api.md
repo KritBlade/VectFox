@@ -131,7 +131,7 @@ Think of calling a shop. "Sold out" and "we're closed" are normal answers, not a
 | `'no-chat'` | No chat is open. From `listEvents`, `listCollections` and `search`, it can also mean the chat you named isn't the open one, and from an `entityLore` call, that another chat opened while it waited |
 | `'no-collection'` | A chat is open, but it uses no EventBase collection. From `listEvents`, it can also mean the collection you named isn't the chat's you named, and from `search`, that the chat has none to search, of its own or locked to it |
 | `'backend-unsupported'` | The chat's events live somewhere with no change numbers, so there's no feed to read, `updateEvent` and `deleteEvents` don't write there, and `search` doesn't search there either. See Reading EventBase. From the `loreBase` calls, it means VectFox isn't on Qdrant, the one place LoreBase keeps its keys and vectors |
-| `'read-failed'` | The read didn't get through, like Qdrant being down or SillyTavern having just restarted. From `search`, a search that failed, like the embedding provider failing. The console says why. Ask again in a bit |
+| `'read-failed'` | The read didn't get through, like Qdrant being down or SillyTavern having just restarted. From `search`, a search that failed, like the embedding provider failing, or that ran past a reply search's time limit. The console says why. Ask again in a bit |
 | `'declined'` | The user said no to this write, or to your extension's writes this page load. See Writing to VectFox |
 | `'no-event'` | The collection holds no event with the `eventId` you named. It may have gone since you read it, so read the feed again |
 | `'write-failed'` | The write didn't get through, like Qdrant being down, the embedding provider failing, LoreBase's model not set yet, or an Entity-Lore run that couldn't save the chat's lorebook. The console says why. Ask again in a bit |
@@ -454,7 +454,7 @@ The same as a reply's search. That's an embedding call for the text, more for a 
 - `'no-chat'`: no chat is open, or the one you named isn't.
 - `'backend-unsupported'`: VectFox isn't on Qdrant, where events keep the IDs and change numbers `events` gives.
 - `'no-collection'`: the open chat has no collection to search, of its own or locked to it.
-- `'read-failed'`: a search didn't get through, like the embedding provider or Qdrant failing. The console says why. Ask again in a bit.
+- `'read-failed'`: a search didn't get through, like the embedding provider or Qdrant failing. Or it took longer than a reply's search may: the Retrieval timeout on the Core page, plus Agent Mode's or StoryArc's timeouts when one is on. Then it stops there, so your `await` never waits longer, and its requests still running are cancelled. The console says why, naming the step that failed or was too slow. Ask again in a bit.
 
 `search` only rejects for a call that can't be right, with a `TypeError`: a request that's there but isn't an object, a `text` that isn't a string, or a `chatId` that's empty or isn't a string.
 
