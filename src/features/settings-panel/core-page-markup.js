@@ -217,7 +217,7 @@ function retrievalCard({ retrievalTimeout }) {
                 hint({ text: 'How long a turn waits for memory before it sends without it.' }),
                 detail({ text: `Default ${defaultMs} ms, from ${minMs / 1000} to ${maxMs / 1000} s. Raise it for a provider that is slow but works; a hung one then stalls each turn that much longer. Agent Mode's own timeouts come on top, and LoreBase's pick gets it and 30 s more.` }),
             ], { isAdvanced: true })}
-            <div id="VectFox_eventbase_native_rerank_wrapper" class="vfx-span">
+            <div id="VectFox_eventbase_native_rerank_wrapper" class="vfx-span is-advanced">
                 ${switchRow({ id: 'VectFox_eventbase_native_rerank', title: 'Re-rank in Qdrant', description: 'Qdrant weighs importance, persistence and recency in its own query. Needs Qdrant 1.13+.' })}
             </div>
             ${switchRow({ id: 'VectFox_retrieval_popup_on_start', title: 'Toast when a search starts', description: 'A toast each time a turn starts searching memory.' })}

@@ -64,12 +64,12 @@ describe('Core page markup', () => {
         expect(new Set(ids).size).toBe(ids.length);
     });
 
-    it('shows the rate limits, the insert batch size, Hedge slow calls and five retrieval numbers only in the Advanced view', () => {
+    it('shows the rate limits, the insert batch size, Hedge slow calls, five retrieval numbers and Re-rank in Qdrant only in the Advanced view', () => {
         const advanced = [...document.querySelectorAll('.is-advanced')].map(box => box.querySelector('input[id]').id);
         expect(advanced).toEqual([
             'VectFox_rate_limit_calls', 'VectFox_insert_batch_size', 'VectFox_vector_hedge_enabled', 'VectFox_generation_rate_limit_calls',
             'VectFox_min_chat_length', 'VectFox_deduplication_depth', 'VectFox_eventbase_dedup_window_gap', 'VectFox_eventbase_anchor_boost',
-            'VectFox_retrieval_timeout_ms',
+            'VectFox_retrieval_timeout_ms', 'VectFox_eventbase_native_rerank',
         ]);
     });
 
