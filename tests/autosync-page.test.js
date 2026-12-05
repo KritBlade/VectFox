@@ -4,7 +4,8 @@
  * The settings panel's AutoSync page on GUI-DNA (src/features/settings-panel/autosync-page-markup.js): every control
  * keeps the id settings-panel.js wires it by, the window hold and the ghosting note start hidden, the cards the wiring
  * hides on Standard without the plugin carry their ids, the window, the event count, the messages kept and the batch size have a
- * slider on their box's limits, the size cap carries its own, the page is drawn from GUI-DNA alone, the auto-sync status says what auto-sync
+ * slider on their box's limits, the size cap carries its own, the size cap and the batch size show only in the Advanced view,
+ * the page is drawn from GUI-DNA alone, the auto-sync status says what auto-sync
  * is doing in each state with the tone that state takes, and Collection in use here lists the open chat's own collections,
  * then New collection (§1.2 of vectfox-multi-collection-per-chat.md).
  */
@@ -35,6 +36,11 @@ describe('AutoSync page markup', () => {
         for (const id of WIRED_IDS) expect(document.querySelectorAll(`#${id}`), id).toHaveLength(1);
         const ids = [...document.querySelectorAll('[id]')].map(element => element.id);
         expect(new Set(ids).size).toBe(ids.length);
+    });
+
+    it('shows the recap\'s size cap and ghosting\'s batch size only in the Advanced view', () => {
+        const advanced = [...document.querySelectorAll('.is-advanced')].map(box => box.querySelector('input[id]').id);
+        expect(advanced).toEqual(['VectFox_summarizer_injection_max_chars', 'VectFox_eventbase_ghost_batch_size']);
     });
 
     it('starts the window hold and the ghosting note hidden, and the status empty for the wiring to fill', () => {

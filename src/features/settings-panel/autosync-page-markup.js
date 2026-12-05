@@ -56,7 +56,7 @@ function summarizerCard() {
                 input({ id: 'VectFox_summarizer_injection_max_chars', type: 'number', min: 0, max: 100000, step: 500 }),
                 hint({ text: '0 means no cap. Over it, the oldest events are left out.' }),
                 detail({ text: 'A cap keeps a long recap from overflowing the model\'s context. The newest event always goes in, even when it alone is over the cap.' }),
-            ])}
+            ], { isAdvanced: true })}
             ${switchRow({ id: 'VectFox_summarizer_injection_full_detail', title: 'Full event detail', description: 'Adds each event\'s cause, result, cast, places and other fields under it.', isSpan: true })}
         </div>
     </section>`;
@@ -79,7 +79,7 @@ function ghostingCard() {
                 sliderNumber({ id: 'VectFox_eventbase_ghost_batch_size', min: 1, max: 100, step: 1, title: 'Messages' }),
                 hint({ text: 'Above 1, the prompt\'s start holds for a few turns, so a prompt cache can reuse it.' }),
                 detail({ text: 'At 1, ghosting takes messages out every turn. At 10, it waits until 10 more messages can go and takes them out together, so up to 9 more messages stay verbatim until then. Raise it on a provider that caches prompts, such as DeepSeek or OpenAI. Elsewhere the extra messages only cost tokens.' }),
-            ])}
+            ], { isAdvanced: true })}
             <div id="VectFox_eventbase_ghost_readout">${notice({ status: 'info', text: 'Last turn: no reply yet.' })}</div>
         </div>
     </section>`;
