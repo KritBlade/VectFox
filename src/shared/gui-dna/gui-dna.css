@@ -35,10 +35,14 @@
 }
 
 /* ── Shell: nav + main ────────────────────────────────────────────────────────────────────────── */
+/* Its lines pack at the top. On phone the strip and the page are two lines, and a page shorter than the shell would
+   otherwise stretch the strip's line, its nav colour reaching down the pane. The rail still runs the whole column: its
+   inner is as tall as a named scroller (below), and beside a taller page it stretches with the page. */
 .vfx-ui.vfx-shell {
     container: vfx-shell / inline-size;
     display: flex;
     flex-wrap: wrap;
+    align-content: flex-start;
     align-items: stretch;
     min-height: 100%;
     background-color: var(--vfx-bg);
