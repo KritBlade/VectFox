@@ -30,8 +30,8 @@ A progress panel shows each window as it's read. Hide it, and **Show progress** 
 <details>
 <summary>The other settings on the page</summary>
 
-- **Window size**: how many messages make 1 window, 2 by default. Each window is 1 call on the EventBase model.
-- **Window overlap**: how many messages 2 windows share, 0 by default, so an event at a window's edge isn't cut in half.
+- **Window size**, in the **Advanced** view: how many messages make 1 window, 2 by default. Each window is 1 call on the EventBase model.
+- **Window overlap**, in the **Advanced** view: how many messages 2 windows share, 0 by default, so an event at a window's edge isn't cut in half.
 - **Text cleaning**: the patterns that strip markup and noise from each message before EventBase reads it. **Edit patterns**, on the **Action** page, changes them.
 
 </details>

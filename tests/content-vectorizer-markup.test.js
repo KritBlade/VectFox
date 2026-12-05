@@ -3,8 +3,8 @@
  *
  * Vectorize Content's markup (src/features/eventbase/content-vectorizer-markup.js): a rail holding the Chat row under
  * From SillyTavern and the Chat page, its controls with ids of their own, its cards in order (Source, Windows with
- * EventBase's window sliders, Options with Text cleaning alone, Vectorize), a Source card that offers a chat file when
- * no chat is open, and the parts the wiring paints.
+ * EventBase's window sliders, Options with Text cleaning alone, Vectorize), Window size and Window overlap shown only in
+ * the Advanced view, a Source card that offers a chat file when no chat is open, and the parts the wiring paints.
  */
 /* global document -- this file runs under the jsdom environment */
 
@@ -60,6 +60,11 @@ describe('the dialog', () => {
         expect(dialog.querySelector('[id$="_include_disabled"]')).toBeNull();
         expect(dialog.querySelectorAll('[data-cv-field]')).toHaveLength(0);
         expect(control('reformat_card')).toBeNull();
+    });
+
+    it('shows Window size and Window overlap only in the Advanced view', () => {
+        expect([...dialog.querySelectorAll('.is-advanced')].map(box => box.querySelector('input[type="number"]').id))
+            .toEqual(['window_size', 'window_overlap'].map(name => cvId(CHAT_TYPE_ID, name)));
     });
 
     it('holds Text cleaning alone in the Options card, its chosen preset shown with its description', () => {

@@ -163,17 +163,18 @@ export function loadedSourceMarkup({ state, busyText = '', lines = [], reason = 
 
 // ── Windows ─────────────────────────────────────────────────────────────────────────────────────────────
 
-const sliderField = (name, { label, min, max, step, title, hintText }) => field([
+/** A slider field of the Windows card; `isAdvanced` shows it only in the Advanced view. */
+const sliderField = (name, { label, min, max, step, title, hintText, isAdvanced = false }) => field([
     fieldLabel({ text: label, forId: cvId(CHAT_TYPE_ID, name) }),
     sliderNumber({ id: cvId(CHAT_TYPE_ID, name), min, max, step, title }),
     hint({ text: hintText }),
-]);
+], { isAdvanced });
 
 function windowsCard() {
     const body = stack([
         sliderField('parallel_windows', { label: 'Windows at once', min: 1, max: 8, step: 1, title: 'Windows', hintText: 'How many windows EventBase reads at the same time.' }),
-        sliderField('window_size', { label: 'Window size', min: 2, max: 20, step: 1, title: 'Messages', hintText: 'Messages per window, for a first read, New collection and Start over. Saved.' }),
-        sliderField('window_overlap', { label: 'Window overlap', min: 0, max: 5, step: 1, title: 'Messages', hintText: 'Messages each window repeats from the one before. Saved.' }),
+        sliderField('window_size', { label: 'Window size', min: 2, max: 20, step: 1, title: 'Messages', hintText: 'Messages per window, for a first read, New collection and Start over. Saved.', isAdvanced: true }),
+        sliderField('window_overlap', { label: 'Window overlap', min: 0, max: 5, step: 1, title: 'Messages', hintText: 'Messages each window repeats from the one before. Saved.', isAdvanced: true }),
     ]);
     const header = cardHeader({ icon: 'fa-scissors', title: 'Windows', description: 'EventBase reads the chat in windows of messages and stores their events.' });
     return card(cvId(CHAT_TYPE_ID, 'windows_card'), header, body);
