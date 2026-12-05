@@ -82,12 +82,13 @@ export async function fetchQueryEmbedding(searchText, settings, providerParams, 
  * @param {string[]} searchTexts - Each within the provider's piece size
  * @param {object} settings - VectFox settings (embedding provider and model)
  * @param {object} providerParams - Provider-specific body params from the calling backend
+ * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
  * @returns {Promise<number[][]>} One vector for each text, in their order
  */
-export async function fetchQueryEmbeddings(searchTexts, settings, providerParams) {
+export async function fetchQueryEmbeddings(searchTexts, settings, providerParams, { signal = null } = {}) {
     const source = settings.embedding_provider || 'transformers';
     const tStart = performance.now();
-    const data = await postEmbeddingRequest('batch-embeddings', { texts: searchTexts }, settings, providerParams, null);
+    const data = await postEmbeddingRequest('batch-embeddings', { texts: searchTexts }, settings, providerParams, signal);
     const embeddings = Array.isArray(data.embeddings) ? data.embeddings : [];
     if (embeddings.length !== searchTexts.length || embeddings.some(vector => !Array.isArray(vector) || vector.length === 0)) {
         throw new Error(`Query embedding via '${source}' failed: the plugin returned ${embeddings.length} vectors for ${searchTexts.length} texts`);

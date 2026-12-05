@@ -16,7 +16,8 @@
  * (tenantChunkSource), a vectors file's points are stored with
  * their vectors and no embedding call, and a tenant is deleted whole (deleteTenantPoints, the one delete of a tenant,
  * Delete all's too). A reply on Fast and Cheap [Jev] searches every
- * book taking part in one request for each of its two texts (§4.5).
+ * book taking part in one request for each of its two texts (§4.5), and its reads are steps of the pick's run, which
+ * cancels them when it ends (§3.4 of InternalProject/Vectfox/plans/reply-search-steps-and-cancel.md).
  */
 import { eventSource, event_types } from '../../sillytavern/events.js';
 import { log } from '../../sillytavern/log.js';
@@ -24,9 +25,11 @@ import { extension_settings } from '../../sillytavern/settings.js';
 import { getCurrentUserHandle } from '../../sillytavern/user.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import { notifyInvalidModel } from '../../shared/model-config-notifier.js';
-import { getModelFromSettings, searchPieceTokensOf, searchTokens } from '../embedding/index.js';
+import { ON_STEP_FAILURE, STEP_KINDS } from '../../shared/timed-run.js';
+import { embeddingProviderLabel, getModelFromSettings, searchPieceTokensOf, searchTokens } from '../embedding/index.js';
 import {
-    MULTITENANCY_COLLECTION, deleteVectorItems, insertVectorItems, listChunks, purgeVectorIndex, searchCollectionsTogether,
+    MULTITENANCY_COLLECTION, deleteVectorItems, getQueryVectors, insertVectorItems, listChunks, purgeVectorIndex,
+    searchCollectionsTogether,
 } from '../vector-backend/index.js';
 import { getLoreBook, loadDecidedEntries } from './lorebase-books.js';
 import { POOL_SEATS } from './lorebase-jev-core.js';
@@ -188,15 +191,28 @@ function forgetStoredPoints(bookName) {
  * Read what Qdrant holds for the named books now, in the collection LoreBase reads now, and keep it for this session.
  * @param {string[]} bookNames
  * @param {object} settings - VectFox settings
+ * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the listings, as a reply's pick does when its run
+ *   ends, so nothing is kept and the next read lists them again
  * @returns {Promise<Map<string, Map<number, {uid: string, modelKey: string}>>>}
  * @throws {Error} When Similharity cannot list a book's points
  */
-export async function readBookVectors(bookNames, settings) {
+export async function readBookVectors(bookNames, settings, { signal = null } = {}) {
     const requestSettings = vectorSettings(settings);
-    const listed = await Promise.all(bookNames.map(bookName => listChunks(bookCollectionIdOf(bookName), requestSettings, { limit: ALL_POINTS })));
+    const listed = await Promise.all(bookNames.map(bookName => listChunks(bookCollectionIdOf(bookName), requestSettings, { limit: ALL_POINTS, signal })));
     const held = storedPointsHere(settings);
     bookNames.forEach((bookName, index) => held.set(bookName, storedPointsOf(listed[index]?.items)));
     return new Map(bookNames.map(bookName => [bookName, held.get(bookName)]));
+}
+
+/**
+ * The named books whose vectors this session has not read in the collection LoreBase reads now, which a read of them
+ * lists (readBookVectors).
+ * @param {string[]} bookNames
+ * @param {object} settings - VectFox settings
+ * @returns {string[]}
+ */
+export function booksWithUnreadVectors(bookNames, settings) {
+    return bookNames.filter(bookName => !storedPointsHere(settings).has(bookName));
 }
 
 /**
@@ -208,7 +224,7 @@ export async function readBookVectors(bookNames, settings) {
  * @throws {Error} When Similharity cannot list a book's points
  */
 export async function bookVectors(bookNames, settings) {
-    const unread = bookNames.filter(bookName => !storedPointsHere(settings).has(bookName));
+    const unread = booksWithUnreadVectors(bookNames, settings);
     if (unread.length) await readBookVectors(unread, settings);
     const held = storedPointsHere(settings);
     return new Map(bookNames.map(bookName => [bookName, held.get(bookName)]));
@@ -253,19 +269,34 @@ export function hasStoredCurrentVectors(bookName, entry, settings) {
  * A reply's pool on Fast and Cheap [Jev] (§4.5): the user's last message and the message before it, each cut to its
  * newest tokens within the embedding provider's piece size, embedded in one request, each searched in one request over
  * every book taking part; the entries of the table of contents the searches rank best, each with its rank (searchPool).
+ * The embedding and each search are steps of the pick's run (§3.4 of InternalProject/Vectfox/plans/
+ * reply-search-steps-and-cancel.md), whose failure ends it.
  * @param {Array<{bookName: string}>} books - The books taking part
  * @param {Array<{number: number, bookName: string, uid: number}>} contents - Their table of contents
  * @param {Array<{text: string}>} messages - The scene's messages, oldest first, the user's last
  * @param {object} settings - VectFox settings
+ * @param {import('../../shared/timed-run.js').TimedRun} run - The pick's run
  * @returns {Promise<Array<{number: number, bookName: string, uid: number, searchRank: number}>>} At most POOL_SEATS items
  *   of `contents`, in its order, each with its searchRank
- * @throws {Error} When the embedding or a search fails
+ * @throws {Error} When the embedding or a search fails, or the run has ended (RunEndedError)
  */
-export async function searchReplyPool(books, contents, messages, settings) {
+export async function searchReplyPool(books, contents, messages, settings, run) {
     const pieceTokens = searchPieceTokensOf(settings);
     const texts = searchTextsOf(messages).map(text => newestWithin(text, pieceTokens, searchTokens)).filter(Boolean);
     const collectionIds = books.map(book => bookCollectionIdOf(book.bookName));
-    const searches = await searchCollectionsTogether(collectionIds, texts, POOL_SEATS * PARTS_PER_SEAT, vectorSettings(settings));
+    const requestSettings = vectorSettings(settings);
+    const vectors = await run.step({
+        kind: STEP_KINDS.embedding,
+        label: 'embedding the search texts for LoreBase',
+        detail: embeddingProviderLabel(settings),
+        onFailure: ON_STEP_FAILURE.endRun,
+    }, signal => getQueryVectors(texts, requestSettings, { signal }));
+    const searches = await Promise.all(texts.map((text, index) => run.step({
+        kind: STEP_KINDS.databaseSearch,
+        label: 'searching the lorebooks for LoreBase',
+        detail: 'Qdrant',
+        onFailure: ON_STEP_FAILURE.endRun,
+    }, signal => searchCollectionsTogether(collectionIds, text, POOL_SEATS * PARTS_PER_SEAT, requestSettings, vectors[index], { signal }))));
     return searchPool(searches, contents, POOL_SEATS);
 }
 

@@ -92,8 +92,8 @@ export function onKeyStateChange(listener) {
     return () => stateListeners.delete(listener);
 }
 
-function postKeysRoute(action, body) {
-    return postLoreBaseRoute(`keys/${action}`, body, `${action} LoreBase's keys`);
+function postKeysRoute(action, body, request = {}) {
+    return postLoreBaseRoute(`keys/${action}`, body, `${action} LoreBase's keys`, request);
 }
 
 /** Keep a read's keys and descriptions of the named books, replacing what this session knew of them. */
@@ -109,12 +109,13 @@ function keepRead(bookNames, { books, descriptions }) {
  * Read the keys and descriptions Qdrant holds for the entries of the named books, and keep them for the selection
  * screen and the pick (storedDescriptionsOf).
  * @param {string[]} bookNames
+ * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the read, as a reply's pick does when its run ends
  * @returns {Promise<Record<string, Record<string, string[]>>>} {book: {uid: keys}}, every named book present
  * @throws {Error} When Similharity cannot read them
  */
-export async function readBookKeys(bookNames) {
+export async function readBookKeys(bookNames, { signal = null } = {}) {
     if (!bookNames.length) return {};
-    const answer = await postKeysRoute('read', { books: bookNames });
+    const answer = await postKeysRoute('read', { books: bookNames }, { signal });
     keepRead(bookNames, answer);
     return Object.fromEntries(bookNames.map(bookName => [bookName, answer.books?.[bookName] ?? {}]));
 }

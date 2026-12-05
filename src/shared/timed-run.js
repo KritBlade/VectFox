@@ -17,7 +17,7 @@
  *
  * runWithinTimeLimit runs a job in a run of its own and never throws: a job that is slow or fails sends the reply
  * without what it reads, and says why, and one that settles after its run ended publishes nothing, as its reply went
- * without it.
+ * without it. Its wait, settleWithinRun, serves a job that tells its own run's end, as LoreBase's pick does.
  * ============================================================================
  */
 
@@ -365,7 +365,7 @@ export function describeRunEnd(run) {
  * @param {TimedRun} run
  * @returns {string}
  */
-function describeRunSteps(run) {
+export function describeRunSteps(run) {
     const end = run.endReason();
     // A step cancelled by the end is listed as it ran then, from the end's own list.
     const finished = run.finishedSteps()
@@ -394,13 +394,53 @@ function reportRunFailure(run, error, { contextLabel, sourceName }) {
 }
 
 /**
+ * Waits for a job's work within its run: what the work gives, or the run's end, whichever comes first, so a step that
+ * answers no signal (Ghosting's shared listing), or anything else the work awaits, cannot hold the caller past it.
+ * The caller tells what the throw means: the run's RunEndedError when the run ended first, as its time limit passed or
+ * a step's failure ended it, else what the work threw. A failure of the work after that is logged, unless it is the
+ * run's own end. The caller ends the run.
+ *
+ * @template T
+ * @param {TimedRun} run
+ * @param {Promise<T>} working - The work, started with the run
+ * @param {string} contextLabel - Whose work it is, for the log of a late failure: 'EventBase', 'LoreBase'
+ * @returns {Promise<T>}
+ */
+export async function settleWithinRun(run, working, contextLabel) {
+    let hasWorkSettled = false;
+    const watched = working.finally(() => { hasWorkSettled = true; });
+    let stopWaiting = null;
+    const runEnd = new Promise((_, reject) => {
+        stopWaiting = () => reject(run.signal.reason);
+        if (run.signal.aborted) stopWaiting();
+        else run.signal.addEventListener('abort', stopWaiting, { once: true });
+    });
+    try {
+        return await Promise.race([watched, runEnd]);
+    } catch (error) {
+        if (!hasWorkSettled) {
+            watched.catch(lateError => {
+                // EXPECTED: the steps a run's end cancelled throw RunEndedError, and the step whose failure ended the
+                // run throws the failure its caller tells.
+                if (lateError instanceof RunEndedError || lateError === run.endReason()?.error) return;
+                log.warn(`VectFox ${contextLabel}: ${run.name} failed after its run ended:`, lateError);
+            });
+        }
+        throw error;
+    } finally {
+        run.signal.removeEventListener('abort', stopWaiting);
+    }
+}
+
+/**
  * Runs a job in a run of its own, under a time limit, and never throws: callers are mid-generation, and a read that
  * fails must not break the message. The job gets the run, sends its requests as steps of it (run.step), and checks
  * run.isCurrent() before it publishes anything.
  *
  * When the run ends before the job settles, as its time limit passed or a step's failure ended it, or the job throws,
  * the reply goes on without it: reportRunFailure logs and toasts why, and the job's own result, whenever it comes, is
- * dropped. Its requests are cancelled, and the run ends once the job settles, so a step it left running is too.
+ * dropped (settleWithinRun). Its requests are cancelled, and the run ends once the job settles, so a step it left
+ * running is too.
  *
  * @template T
  * @param {(run: TimedRun) => Promise<T>} work
@@ -413,30 +453,14 @@ function reportRunFailure(run, error, { contextLabel, sourceName }) {
  */
 export async function runWithinTimeLimit(work, { name, contextLabel, sourceName, timeLimitMs }) {
     const run = startTimedRun({ name, timeLimitMs });
-    let hasWorkSettled = false;
-    const working = (async () => work(run))().finally(() => { hasWorkSettled = true; });
-    let stopWaiting = null;
-    const runEnd = new Promise((_, reject) => {
-        stopWaiting = () => reject(run.signal.reason);
-        run.signal.addEventListener('abort', stopWaiting, { once: true });
-    });
     try {
-        const value = await Promise.race([working, runEnd]);
+        const value = await settleWithinRun(run, (async () => work(run))(), contextLabel);
         if (log.enabled('verbose')) log.verbose(`[VectFox ${contextLabel}] ${run.name}: ${describeRunSteps(run)}`);
         return value;
     } catch (error) {
         reportRunFailure(run, error, { contextLabel, sourceName });
-        if (!hasWorkSettled) {
-            working.catch(lateError => {
-                // EXPECTED: the steps a run's end cancelled throw RunEndedError, and the step whose failure ended the
-                // run throws the failure reportRunFailure already reported.
-                if (lateError instanceof RunEndedError || lateError === run.endReason()?.error) return;
-                log.warn(`VectFox ${contextLabel}: ${run.name} failed after its run ended:`, lateError);
-            });
-        }
         return undefined;
     } finally {
-        run.signal.removeEventListener('abort', stopWaiting);
         run.end();
     }
 }

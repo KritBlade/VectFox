@@ -246,8 +246,8 @@ describe('the toast for lore left out (D14)', () => {
             'LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. Regenerate the message to try again. Details: it did not answer within 30 seconds');
     });
 
-    it("keeps the provider's own error to 320 characters", () => {
-        expect(leftOutLoreMessage('x'.repeat(400)).endsWith(`Details: ${'x'.repeat(320)}`)).toBe(true);
+    it("keeps the details to 480 characters, room for a pick's run that names two steps and their advice", () => {
+        expect(leftOutLoreMessage('x'.repeat(600)).endsWith(`Details: ${'x'.repeat(480)}`)).toBe(true);
     });
 });
 

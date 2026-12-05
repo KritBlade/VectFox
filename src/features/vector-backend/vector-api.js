@@ -10,7 +10,8 @@
  * - insertVectorItems() - POST embeddings to backend
  * - queryCollection() - POST query to find similar vectors
  * - queryMultipleCollections() - POST query across multiple collections
- * - searchCollectionsTogether() - fused searches over several collections of one shared Qdrant collection, each in one request
+ * - getQueryVectors() - several query texts embedded in one request, for searchCollectionsTogether
+ * - searchCollectionsTogether() - one fused search over several collections of one shared Qdrant collection, in one request
  * - deleteVectorItems() - DELETE specific hashes
  * - purgeVectorIndex() - DELETE entire collection
  * - purgeAllVectorIndexes() - DELETE all collections
@@ -672,25 +673,39 @@ async function embedWithOneRetry(embed, signal = null) {
 }
 
 /**
- * Search several collections of one shared Qdrant collection together, one fused search for each text, as LoreBase
- * searches every book taking part in a reply (§4.5 of InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md): the
- * texts embedded in one request, retried once as getQueryVector retries, then their searches sent at once, each
- * reading every collection listed in one request (QdrantBackend.hybridQueryCollections).
- * @param {string[]} collectionIds - The collections, each a tenant of the shared collection the settings name
+ * Several query texts embedded in one request on the Qdrant backend, for searchCollectionsTogether, tried again once
+ * as getQueryVector is (embedWithOneRetry).
  * @param {string[]} searchTexts - Each within the embedding provider's piece size
- * @param {number} topK - How many points each search returns
- * @param {object} settings - VectFox settings, with "One shared collection" on, as a request's copy sets it
- * @returns {Promise<Array<Array<{hash: number, score: number, metadata: object}>>>} Each text's points, best first
- * @throws {Error} When an embedding or a search fails; a wrong embedding setup with `code: 'invalid_model_config'`
+ * @param {object} settings - VectFox settings
+ * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request, and the retry with it
+ * @returns {Promise<number[][]>} One vector for each text, in their order
+ * @throws {Error} When the embedding fails twice; a wrong embedding setup at once, with `code: 'invalid_model_config'`
  */
-export async function searchCollectionsTogether(collectionIds, searchTexts, topK, settings) {
+export async function getQueryVectors(searchTexts, settings, { signal = null } = {}) {
     const backend = await getBackendForCollection('qdrant', settings);
-    const vectors = await embedWithOneRetry(() => backend.embedQueries(searchTexts, settings));
+    return embedWithOneRetry(() => backend.embedQueries(searchTexts, settings, { signal }), signal);
+}
+
+/**
+ * One fused search over several collections of one shared Qdrant collection, in one request, as LoreBase searches
+ * every book taking part in a reply with each of its texts (§4.5 of InternalProject/Vectfox/plans/executed/
+ * lorebook-multi-vector.md), the text's vector from getQueryVectors (QdrantBackend.hybridQueryCollections).
+ * @param {string[]} collectionIds - The collections, each a tenant of the shared collection the settings name
+ * @param {string} searchText
+ * @param {number} topK - How many points the search returns
+ * @param {object} settings - VectFox settings, with "One shared collection" on, as a request's copy sets it
+ * @param {number[]} queryVector - The text's embedding
+ * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
+ * @returns {Promise<Array<{hash: number, score: number, metadata: object}>>} The text's points, best first
+ * @throws {Error} When the search fails
+ */
+export async function searchCollectionsTogether(collectionIds, searchText, topK, settings, queryVector, { signal = null } = {}) {
+    const backend = await getBackendForCollection('qdrant', settings);
     const queryStart = Date.now();
     try {
-        const searches = await Promise.all(searchTexts.map((text, index) => backend.hybridQueryCollections(collectionIds, text, topK, settings, vectors[index])));
+        const points = await backend.hybridQueryCollections(collectionIds, searchText, topK, settings, queryVector, { signal });
         recordQuery('qdrant', Date.now() - queryStart);
-        return searches;
+        return points;
     } catch (error) {
         recordError('qdrant', error);
         throw error;

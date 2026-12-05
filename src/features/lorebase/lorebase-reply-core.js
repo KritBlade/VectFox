@@ -49,8 +49,9 @@ const ACCURACY_PRESETS = Object.freeze({
 export const CALL_TIMEOUT_MS = 30000;
 
 const UNREADABLE_ANSWER = 'its answer could not be read';
-// Room for a provider's own error text in the toast.
-const DETAIL_CHARACTERS = 320;
+// Room in the toast for a provider's own error text, or for the message of a pick's run that ended, which can name two
+// of its steps and what to change for each (describeRunEnd in src/shared/timed-run.js), as the retrieval toast holds.
+const DETAIL_CHARACTERS = 480;
 
 /**
  * Whether a generation is a reply LoreBase picks lore for (D8).

@@ -902,7 +902,7 @@ VectFox makes its own LLM calls: EventBase reading the chat, Agent Mode planning
 | `provider` | The provider, like `'openrouter'` or `'custom'` |
 | `model` | The model, `null` when none is named |
 | `durationMs` | From sending the request to its end, in milliseconds |
-| `outcome` | `'ok'` for a reply with text, `'timed-out'` when its time limit passed first, `'cancelled'` when VectFox stopped it as the search it was part of ended, like a reply's memory search at its time limit, `'failed'` for anything else. A cancelled call may still be billed for what the provider had started |
+| `outcome` | `'ok'` for a reply with text, `'timed-out'` when its time limit passed first, `'cancelled'` when VectFox stopped it as the search or pick it was part of ended, like a reply's memory search or LoreBase's pick at its time limit, `'failed'` for anything else. A cancelled call may still be billed for what the provider had started |
 | `usage` | `{ promptTokens, completionTokens, totalTokens, cachedTokens }`, only when the reply reported its tokens. A reply that came back with no text can still carry them, since those tokens were spent |
 
 There's no key and no key ID in it, ever.

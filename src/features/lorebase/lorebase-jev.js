@@ -45,15 +45,18 @@ export function resolveJevConnection(settings) {
 }
 
 /**
- * Ask Jev the questions about the state, through Similharity, on the signal ownRequestSignal makes for LoreBase. The
- * call is reported once it ends, as LoreBase's, on Jev's profile, with the prompt tokens Jev counted.
+ * Ask Jev the questions about the state, through Similharity, on the signal ownRequestSignal makes for LoreBase, joined
+ * with the caller's. The call is reported once it ends, as LoreBase's, on Jev's profile, with the prompt tokens Jev
+ * counted: `cancelled` when the caller's signal ended it.
  * @param {{fields: object, profileName: string|null}} jev - From resolveJevConnection, ok
  * @param {string} state
  * @param {Record<string, {type: string, instructions: string}>} questions
+ * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the call, as a reply's pick does when its run ends
  * @returns {Promise<{yes: Record<string, number>, inputTokens: number|null, usd: number|null}>}
- * @throws {Error} What Similharity answered, or a TimeoutError when it has not answered in time
+ * @throws {Error} What Similharity answered, a TimeoutError when it has not answered in time, or the caller's signal's
+ *   reason
  */
-export async function askJev(jev, state, questions) {
+export async function askJev(jev, state, questions, { signal = null } = {}) {
     const sentAt = performance.now();
     const report = (outcome, usage) => reportLlmCallFinished({
         feature: LLM_CALL_FEATURES.loreBase,
@@ -71,7 +74,7 @@ export async function askJev(jev, state, questions) {
             method: 'POST',
             headers: getRequestHeaders(),
             body: JSON.stringify({ ...jev.fields, state, questions }),
-            signal: ownRequestSignal(CALL_TIMEOUT_MS, LLM_CALL_FEATURES.loreBase),
+            signal: ownRequestSignal(CALL_TIMEOUT_MS, LLM_CALL_FEATURES.loreBase, signal),
         });
         if (!response.ok) {
             const detail = await readErrorBody(response, response.statusText);
@@ -79,7 +82,7 @@ export async function askJev(jev, state, questions) {
         }
         answer = await response.json();
     } catch (error) {
-        report(outcomeOfFailedCall(error), null);
+        report(outcomeOfFailedCall(error, signal), null);
         throw error;
     }
     const usage = Number.isFinite(answer?.inputTokens)

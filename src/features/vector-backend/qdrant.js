@@ -828,10 +828,11 @@ export class QdrantBackend extends VectorBackend {
      * Embed several query texts in one request (fetchQueryEmbeddings).
      * @param {string[]} searchTexts
      * @param {object} settings - VectFox settings
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
      * @returns {Promise<number[][]>} One vector for each text, in their order
      */
-    async embedQueries(searchTexts, settings) {
-        return fetchQueryEmbeddings(searchTexts, settings, await getPluginProviderParams(settings));
+    async embedQueries(searchTexts, settings, { signal = null } = {}) {
+        return fetchQueryEmbeddings(searchTexts, settings, await getPluginProviderParams(settings), { signal });
     }
 
     /**
@@ -845,10 +846,11 @@ export class QdrantBackend extends VectorBackend {
      * @param {number} topK - How many points it returns
      * @param {object} settings - VectFox settings, with "One shared collection" on, as a request's copy sets it
      * @param {number[]} queryVector - The text's embedding
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
      * @returns {Promise<Array<{hash: number, score: number, metadata: object}>>} Best first
      * @throws {Error} When the search cannot run, or the user stops it over the collection's CJK tokenizer
      */
-    async hybridQueryCollections(collectionIds, searchText, topK, settings, queryVector) {
+    async hybridQueryCollections(collectionIds, searchText, topK, settings, queryVector, { signal = null } = {}) {
         const actualCollectionId = qdrantTarget(collectionIds[0], settings).collectionId;
         if (!(await settleTokenizerMismatch(settings, actualCollectionId))) {
             throw new Error(`The search of ${actualCollectionId} stopped: it was made with another CJK tokenizer than VectFox is set to.`);
@@ -870,6 +872,7 @@ export class QdrantBackend extends VectorBackend {
                 sparseQueryVector: encodeSparseQuery(searchText),
                 filters: { [TENANTS_ANY_FILTER]: collectionIds },
             }),
+            signal,
         });
         if (!response.ok) {
             const errorBody = await readErrorBody(response, '(no body)');

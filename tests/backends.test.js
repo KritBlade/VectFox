@@ -1018,6 +1018,13 @@ describe('QdrantBackend', () => {
             fetchMock.mockResolvedValueOnce(mockFetchResponse({ embeddings: [[0.1, 0.2]] }));
             await expect(backend.embedQueries(['a', 'b'], defaultSettings)).rejects.toThrow('returned 1 vectors for 2 texts');
         });
+
+        it('sends its request on the signal it is handed', async () => {
+            fetchMock.mockResolvedValueOnce(mockFetchResponse({ embeddings: [[0.1, 0.2]] }));
+            const controller = new AbortController();
+            await backend.embedQueries(['Who keeps the lamp?'], defaultSettings, { signal: controller.signal });
+            expect(fetchMock.mock.calls[0][1].signal).toBe(controller.signal);
+        });
     });
 
     describe('hybridQueryCollections', () => {
@@ -1033,12 +1040,14 @@ describe('QdrantBackend', () => {
                     results: [{ hash: 7, text: 'Lighthouse', score: 0.5, metadata: { lorebookName: 'Harbor Atlas', entryUid: '3' } }],
                 }));
 
-            const points = await backend.hybridQueryCollections(books, 'Who keeps the lamp?', 400, inAccountCollection, [0.1, 0.2]);
+            const controller = new AbortController();
+            const points = await backend.hybridQueryCollections(books, 'Who keeps the lamp?', 400, inAccountCollection, [0.1, 0.2], { signal: controller.signal });
 
             expect(points).toEqual([{ hash: 7, score: 0.5, metadata: { lorebookName: 'Harbor Atlas', entryUid: '3' } }]);
             expect(fetchMock).toHaveBeenCalledTimes(2);
             const [route, init] = fetchMock.mock.calls[1];
             expect(route).toBe('/api/plugins/similharity/chunks/hybrid-query');
+            expect(init.signal).toBe(controller.signal);
             const body = JSON.parse(init.body);
             expect(body).toMatchObject({
                 backend: 'qdrant', collectionId: 'vf_lorebase_heron', queryVector: [0.1, 0.2], topK: 400,

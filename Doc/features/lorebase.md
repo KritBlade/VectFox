@@ -124,7 +124,7 @@ High Accuracy never searches, so it never uses the vectors. Every entry still ne
 
 ### When a call fails
 
-The reply goes on without that lore, and a toast tells you what happened. A failed search, Jev call or pick leaves out every entry you turned on, for that reply. Jev and the LoreBase model get 30 seconds to answer, and regenerating the message tries again.
+The reply goes on without that lore, and a toast tells you which step failed or was too slow, and what to check. A failed search, Jev call or pick leaves out every entry you turned on, for that reply. Jev and the LoreBase model get 30 seconds to answer, and the whole pick gets your **Retrieval timeout** on the Core page plus 30 seconds, so a stuck search or call never holds your reply longer than that. Regenerating the message tries again.
 
 ### Which one to choose
 

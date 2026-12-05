@@ -22,7 +22,7 @@ vi.mock('../src/shared/model-config-notifier.js', () => ({
     notifyRetrievalFailure: vi.fn(),
 }));
 
-import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS, describeRunEnd, runWithinTimeLimit, startTimedRun } from '../src/shared/timed-run.js';
+import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS, describeRunEnd, runWithinTimeLimit, settleWithinRun, startTimedRun } from '../src/shared/timed-run.js';
 import { notifyRetrievalFailure } from '../src/shared/model-config-notifier.js';
 import { log } from '../src/sillytavern/log.js';
 
@@ -422,5 +422,50 @@ describe('runWithinTimeLimit', () => {
 
         expect(runs[0]).not.toBe(runs[1]);
         expect(notifyRetrievalFailure.mock.calls.map(call => call[0])).toEqual(['Summarizer', 'EventBase']);
+    });
+});
+
+describe("settleWithinRun, the wait for a job that tells its own run's end (LoreBase's pick)", () => {
+    const PICK = { name: 'LoreBase\'s pick', timeLimitMs: 45000 };
+
+    it('gives what the work gives, and leaves the run to its caller', async () => {
+        const run = startTimedRun(PICK);
+        expect(await settleWithinRun(run, Promise.resolve('picked'), 'LoreBase')).toBe('picked');
+        expect(run.isCurrent()).toBe(true);
+        expect(notifyRetrievalFailure).not.toHaveBeenCalled();
+    });
+
+    it("throws the run's end when it comes first, though the work answers no signal, and logs a later failure of the work", async () => {
+        const run = startTimedRun(PICK);
+        let fail;
+        const settled = settleWithinRun(run, new Promise((_, reject) => { fail = reject; }), 'LoreBase').then(() => 'resolved', error => error);
+        await vi.advanceTimersByTimeAsync(45000);
+        expect(await settled).toBeInstanceOf(RunEndedError);
+
+        fail(new Error('the lorebook could not be loaded'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(log.warn).toHaveBeenCalledWith("VectFox LoreBase: LoreBase's pick failed after its run ended:", expect.objectContaining({ message: 'the lorebook could not be loaded' }));
+        // Telling the run's end is the caller's.
+        expect(notifyRetrievalFailure).not.toHaveBeenCalled();
+    });
+
+    it("logs nothing of a step the run's end cancelled", async () => {
+        const run = startTimedRun(PICK);
+        const settled = settleWithinRun(run, run.step({ ...EMBEDDING, onFailure: ON_STEP_FAILURE.endRun }, signal => new Promise((_, reject) => {
+            signal.addEventListener('abort', () => setTimeout(() => reject(signal.reason), 10));
+        })), 'LoreBase').then(() => 'resolved', error => error);
+        await vi.advanceTimersByTimeAsync(45020);
+        expect(await settled).toBeInstanceOf(RunEndedError);
+        expect(log.warn).not.toHaveBeenCalled();
+    });
+
+    it('throws what the work threw while the run goes on, and at once for a run that has ended', async () => {
+        const run = startTimedRun(PICK);
+        const problem = new Error('ECONNREFUSED');
+        await expect(settleWithinRun(run, Promise.reject(problem), 'LoreBase')).rejects.toBe(problem);
+        expect(run.isCurrent()).toBe(true);
+
+        run.end();
+        await expect(settleWithinRun(run, never(), 'LoreBase')).rejects.toBeInstanceOf(RunEndedError);
     });
 });
