@@ -94,7 +94,7 @@ The 1 thing a rolling summary gets right is that it always keeps the latest turn
 
 ## What goes into the prompt
 
-Before each reply, VectFox searches with your recent messages, ranks what it finds, and puts the best events into the prompt. Where they go is set on the **Core** page, under **Injection**.
+Before each reply, VectFox searches with your recent messages, ranks what it finds, and puts the best events into the prompt. It searches with them as your **Text Cleaning** leaves them, so the junk it strips doesn't steer the search. Where they go is set on the **Core** page, under **Injection**.
 
 The **RAG** page sets the text around them. **Context prompt** goes before the events, like "The following may be relevant to your conversation with {{user}}", and macros work there. **XML tag** wraps them in a tag, so the AI can tell them apart from the rest of the prompt.
 

@@ -47,7 +47,7 @@ The router answers with a shape, which is the kind of question, and a subject, w
 
 </details>
 
-The router reads the 2 messages before yours through your **Text Cleaning** first, with thinking blocks and game system blocks taken out, and keeps the first 3,500 characters of each. On my chat that's the whole AI reply 94.4% of the time. I don't send it all, because nobody knows how long a reply can get, and a reply the size of a bible would break the call in the first place.
+The router reads your message and the 2 before it through your **Text Cleaning** first. From the 2 before it, it also takes out thinking blocks and game system blocks, and keeps the first 3,500 characters of each. On my chat that's the whole AI reply 94.4% of the time. I don't send it all, because nobody knows how long a reply can get, and a reply the size of a bible would break the call in the first place.
 
 While the router decides, StoryArc already lists the chat's events and runs the recipe's search, so a question about the past doesn't wait for those after the router answers. The normal search runs at the same time too, for the turns that drop back to it.
 

@@ -3,8 +3,8 @@
  * VectFox TEXT CLEANING
  * ============================================================================
  * Text cleaning with regex patterns: strips HTML, metadata blocks and the tags the user lists from a message before
- * EventBase extracts it, and before Agent Mode's planner and LoreBase's scene read it. A tag no pattern matches stays,
- * with its text.
+ * EventBase extracts it or searches with it, and before Agent Mode's planner, StoryArc's model calls and LoreBase's
+ * scene read it. A tag no pattern matches stays, with its text.
  *
  * @author Kritblade
  * ============================================================================
@@ -182,7 +182,7 @@ export const BUILTIN_PATTERNS = {
         flags: 'gi',
         builtin: true,
     },
-    // The three patterns below start at the opener nearest the closer. Reasoning can quote a tag's name
+    // The patterns from here on start at the opener nearest the closer. Reasoning can quote a tag's name
     // ("next I will print <current_event>"), and a plain lazy match would start at that quote and eat the story
     // up to the real closer.
     // <progress> is not listed: the event extractor reads this preset's output, and that tag is where it
@@ -209,6 +209,17 @@ export const BUILTIN_PATTERNS = {
         id: 'strip_mvu_internal_states',
         name: 'Strip Status Graphics & <internal_states> (MVU)',
         pattern: '<!-- GFX_START -->(?:(?!<!-- GFX_START -->)[\\s\\S])*?<!-- GFX_END -->\\n*|<internal_states>(?:(?!<internal_states>)[\\s\\S])*?</internal_states>\\n*',
+        replacement: '',
+        flags: 'g',
+        builtin: true,
+    },
+    // mvu-helper's [PRE] block: the answer of its extra model call named PRE, which it puts before the user's message
+    // in the prompt alone, never in the saved message. So it reaches only the text a reply searches with and the
+    // player's words its model calls read.
+    strip_mvu_pre_blocks: {
+        id: 'strip_mvu_pre_blocks',
+        name: 'Strip [PRE] Blocks (MVU)',
+        pattern: '\\[PRE\\](?:(?!\\[PRE\\])[\\s\\S])*?\\[/PRE\\]\\n*',
         replacement: '',
         flags: 'g',
         builtin: true,
@@ -261,7 +272,7 @@ export const CLEANING_PRESETS = {
     mvu_game_maker: {
         id: 'mvu_game_maker',
         name: 'MVU',
-        description: 'Strips MVU tags (state updates, combat logs, game-system guides, status panels, cast/stats/choices scaffolding, pictures with their image prompts) plus standard HTML formatting and AI reasoning tags. VectFox updates add new MVU tags to it.',
+        description: 'Strips MVU tags (state updates, combat logs, game-system guides, status panels, cast/stats/choices scaffolding, pictures with their image prompts, mvu-helper [PRE] blocks) plus standard HTML formatting and AI reasoning tags. VectFox updates add new MVU tags to it.',
         patterns: [
             'strip_font_tags',
             'strip_color_spans',
@@ -281,6 +292,7 @@ export const CLEANING_PRESETS = {
             'strip_mvu_status_tags',
             'strip_mvu_world_blocks',
             'strip_mvu_internal_states',
+            'strip_mvu_pre_blocks',
         ],
     },
 };

@@ -17,6 +17,7 @@ import { storyMessages } from '../../shared/chat-messages.js';
 import { getChatUUID, COLLECTION_PREFIXES, buildRegistryKey } from '../../shared/collection-ids.js';
 import { collectionNameOf, isCollectionEnabled } from '../collections/index.js';
 import { getSavedHashes } from '../vector-backend/index.js';
+import { cleanText } from '../text-cleaning/index.js';
 import { searchArchiveEvents } from './eventbase-retrieval.js';
 import { EVENTBASE_PROMPT_TAG } from '../../shared/constants.js';
 import { EventBaseFatalError, EventBaseExtractionError } from './eventbase-schema.js';
@@ -1310,12 +1311,12 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
         toastr.info('Retrieving context from EventBase...', 'VectFox Retrieval');
     }
 
-    // Extract the user's most recent message for focused keyword extraction.
-    // In dryRun / testMessage mode the caller supplies the message directly.
+    // The user's most recent message as Text Cleaning leaves it: the focused search text, its keywords, and the
+    // player's words Agent Mode's planner and StoryArc's model calls read. A preview's text stands in for it as typed.
     const lastUserMessage = [...(chat || [])]
         .reverse()
         .find(m => !m.is_system && m.is_user);
-    const keywordQuery = testMessage || lastUserMessage?.mes?.trim() || null;
+    const keywordQuery = testMessage || cleanText(String(lastUserMessage?.mes ?? '')).trim() || null;
     const effectiveSearchText = testMessage || searchText;
 
     if (keywordQuery) {

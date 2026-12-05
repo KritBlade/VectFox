@@ -8,9 +8,9 @@
  * retrieval and no lifecycle logging; that a quiet prompt stops there too, so it searches nothing and sends none of the
  * last reply's memory, while a quiet-to-loud generation and an impersonation run the step (D4 of
  * vectfox-public-api.md); that a live turn searches EventBase
- * with the last messages, lists and takes which messages EventBase has read, then runs the Summarizer and ghosting by
- * what it took, each read in a timed run of its own (runWithinTimeLimit), all on the one route's answer asked once
- * (collectionInUse); that with ghosting on,
+ * with the last messages, each as Text Cleaning leaves it, lists and takes which messages EventBase has read, then
+ * runs the Summarizer and ghosting by what it took, each read in a timed run of its own (runWithinTimeLimit), all on
+ * the one route's answer asked once (collectionInUse); that with ghosting on,
  * auto-sync reads beside the search and the Summarizer waits for it, at most the Retrieval timeout, going on when it is
  * still reading then; that with Search memory on each reply off a reply searches nothing and sends no
  * memory block, the Summarizer and ghosting still running (§3.6 of slash-commands.md); that a reply with none in use
@@ -19,8 +19,8 @@
  * own, and gives its block and its events with the feed's fields, whatever Search memory on each reply says
  * (searchEventBaseAsReply, §3.1 of slash-commands.md).
  *
- * The module's SillyTavern wrappers and its EventBase and backend imports are stubbed; constants.js and
- * feature-gate.js stay real.
+ * The module's SillyTavern wrappers, its EventBase and backend imports and Text Cleaning are stubbed; constants.js
+ * and feature-gate.js stay real.
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -88,6 +88,8 @@ vi.mock('../src/features/eventbase/eventbase-chat-sync.js', () => ({ runAutoSync
 vi.mock('../src/features/eventbase/eventbase-chat-collections.js', () => ({
     collectionInUse: mocks.collectionInUse, showNoCollectionInUse: mocks.showNoCollectionInUse,
 }));
+// Stands in for a Text Cleaning preset that removes an aside block.
+vi.mock('../src/features/text-cleaning/index.js', () => ({ cleanText: text => text.replace(/<aside>[\s\S]*?<\/aside>/g, '').trim() }));
 const IN_USE = { collection: { registryKey: 'qdrant:vf_eventbase_c1' }, reason: null, collections: [], lockedElsewhere: [] };
 
 import { clearInterceptorPrompts, runEventBaseReplyStep, searchEventBaseAsReply } from '../src/features/eventbase/eventbase-reply.js';
@@ -201,6 +203,18 @@ describe('runEventBaseReplyStep with the master switch ON', () => {
         expect(mocks.runSummarizerInjection.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.messagesReadForGhosting.mock.invocationCallOrder[0]);
         expect(mocks.applyGhosting.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.runSummarizerInjection.mock.invocationCallOrder[0]);
         expect(chat.map(message => message.mes)).toEqual(['We camped by the river.', 'Where did we leave the map?', '[The scene changes.]', 'Under the cart, I think.']);
+    });
+
+    it('searches with each message as Text Cleaning leaves it, and leaves the prompt as it is', async () => {
+        const chat = [
+            { mes: 'The pier lamps went out.<aside>status panel</aside>', is_user: false },
+            { mes: '<aside>{"check":"none"}</aside>\nLight the lantern.', is_user: true },
+        ];
+        mocks.collectionInUse.mockReturnValue(IN_USE);
+        await runEventBaseReplyStep(chat, { enabled: true, query: 2, position: 1, depth: 2 }, 'normal');
+
+        expect(mocks.runEventBaseRetrieval.mock.calls[0][0].searchText).toBe('Light the lantern.\nThe pier lamps went out.');
+        expect(chat.map(message => message.mes)).toEqual(['The pier lamps went out.<aside>status panel</aside>', '<aside>{"check":"none"}</aside>\nLight the lantern.']);
     });
 
     it('runs no auto-sync before the reply while ghosting is off', async () => {
