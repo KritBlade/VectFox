@@ -130,6 +130,8 @@ enableServerPluginsAutoUpdate: false
 
 All endpoints are prefixed with `/api/plugins/similharity`
 
+The routes a search reads through, `/get-embedding`, `/batch-embeddings`, `/chunks/query`, `/chunks/hybrid-query`, `/chunks/hybrid-query-rerank`, `/chunks/list`, `/lorebase/keys/read` and `/lorebase/decisions`, stop their own requests when the browser cancels, as VectFox does once a search passes its time limit. That stops Qdrant's reads, Jev's request, and the embedding requests Similharity sends itself: llama.cpp, KoboldCPP, Custom, and vLLM or Ollama with a key in the request. An embedding sent through SillyTavern's own functions (OpenAI, OpenRouter and the other providers, and vLLM or Ollama with no key in the request) runs to its end, as those functions can't be stopped, and nothing is sent after it. SillyTavern's server log has a line for each route stopped this way.
+
 ### Health Check
 
 #### `GET /health`

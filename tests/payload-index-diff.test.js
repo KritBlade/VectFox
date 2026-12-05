@@ -48,7 +48,7 @@ const TENANT_SCHEMA = { type: 'keyword', is_tenant: true };
 function stubQdrant(answers) {
     const requests = [];
     qdrantBackend.baseUrl = 'http://qdrant.test:6333';
-    qdrantBackend._request = async (method, endpoint, body = null, maxRetries = 3, headers = null) => {
+    qdrantBackend._request = async (method, endpoint, body = null, { extraHeaders: headers = null } = {}) => {
         requests.push({ method, endpoint, body, headers });
         const answer = answers.shift();
         if (!answer) throw new Error(`unexpected request: ${method} ${endpoint}`);

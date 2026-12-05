@@ -58,6 +58,7 @@ import { getVllmEmbeddings } from './vllm-embedding.js';
 import { loadSillyTavernRequestHost, loadVllmRequestHost } from './sillytavern-request-host.js';
 import { errorFreeOfServerReply, errorWithoutServerReply, redactKeyMaterial, serverFailureText } from './server-failure-text.js';
 import { assertSendableHeaders, fetchOnSameHost } from './request-safety.js';
+import { browserCancelSignal, logBrowserCancel, sendThroughSillyTavern } from './browser-cancel.js';
 import { moveTopLevelTransformersIndexes, vectraIndexFolder, vectraModelFolder } from './vectra-folders.js';
 
 const pluginName = 'similharity';
@@ -532,7 +533,7 @@ export async function init(router) {
                     },
 
                     query: async (collectionId, queryVector, topK, threshold, source, model, directories, options = {}) => {
-                        const results = await qdrantBackend.queryVectors(collectionId, queryVector, topK, threshold, options.filters || {});
+                        const results = await qdrantBackend.queryVectors(collectionId, queryVector, topK, threshold, options.filters || {}, { signal: options.signal });
                         return results;
                     },
 
@@ -634,6 +635,7 @@ export async function init(router) {
      * Get embedding for single text
      */
     router.post('/get-embedding', async (req, res) => {
+        const browserCancel = browserCancelSignal(res);
         try {
             const { text, source, model = '' } = req.body;
 
@@ -641,10 +643,11 @@ export async function init(router) {
                 return res.status(400).json({ error: 'text and source are required' });
             }
 
-            const embedding = await getEmbeddingForSource(source, text, model, req.user.directories, req);
+            const embedding = await getEmbeddingForSource(source, text, model, req.user.directories, req, browserCancel);
             res.json({ success: true, embedding });
 
         } catch (error) {
+            if (browserCancel.aborted) return logBrowserCancel('get-embedding', browserCancel);
             console.error(`[${pluginName}] get-embedding error:`, error);
             res.status(500).json({ error: formatError(error) });
         }
@@ -655,6 +658,7 @@ export async function init(router) {
      * Get embeddings for multiple texts
      */
     router.post('/batch-embeddings', async (req, res) => {
+        const browserCancel = browserCancelSignal(res);
         try {
             const { texts, source, model = '' } = req.body;
 
@@ -662,10 +666,11 @@ export async function init(router) {
                 return res.status(400).json({ error: 'texts array and source are required' });
             }
 
-            const embeddings = await getVectorsForSource(source, texts, model, req.user.directories, req);
+            const embeddings = await getVectorsForSource(source, texts, model, req.user.directories, req, browserCancel);
             res.json({ success: true, embeddings });
 
         } catch (error) {
+            if (browserCancel.aborted) return logBrowserCancel('batch-embeddings', browserCancel);
             console.error(`[${pluginName}] batch-embeddings error:`, error);
             res.status(500).json({ error: formatError(error) });
         }
@@ -777,8 +782,11 @@ export async function init(router) {
 
 /**
  * Get multiple embeddings for texts from specified source
+ *
+ * @param {AbortSignal|null} [signal] - A search route's, from browserCancelSignal: stops the plugin's own requests, and
+ *   no request is sent after it fires; an insert's embedding takes none
  */
-async function getVectorsForSource(source, texts, model, directories, req) {
+async function getVectorsForSource(source, texts, model, directories, req, signal = null) {
     // API-based sources fall into two groups:
     //
     // 1. OpenAI-compatible (openai/openrouter/togetherai/mistral/electronhub):
@@ -820,8 +828,9 @@ async function getVectorsForSource(source, texts, model, directories, req) {
         for (let i = 0; i < texts.length; i += BATCH_SIZE) {
             const slice = texts.slice(i, i + BATCH_SIZE);
             try {
-                results.push(...await getOpenAIBatchVector(slice, source, directories, effectiveModel));
+                results.push(...await sendThroughSillyTavern(signal, `${source} embedding`, () => getOpenAIBatchVector(slice, source, directories, effectiveModel)));
             } catch (error) {
+                if (signal?.aborted) throw error;
                 throw errorWithoutServerReply(error);
             }
         }
@@ -829,22 +838,22 @@ async function getVectorsForSource(source, texts, model, directories, req) {
     }
 
     if (source === 'custom') {
-        return await embedOpenAiStyle(source, texts, model, directories, req);
+        return await embedOpenAiStyle(source, texts, model, directories, req, signal);
     }
 
     if (source === 'vllm') {
-        return await embedVllm(texts, model, directories, req);
+        return await embedVllm(texts, model, directories, req, signal);
     }
 
     const parallelSources = new Set(['nomicai', 'cohere']);
     if (parallelSources.has(source)) {
-        return await Promise.all(texts.map(text => getEmbeddingForSource(source, text, model, directories, req)));
+        return await Promise.all(texts.map(text => getEmbeddingForSource(source, text, model, directories, req, signal)));
     }
 
     // Default fallback: sequential processing for local/GPU sources
     const results = [];
     for (const text of texts) {
-        results.push(await getEmbeddingForSource(source, text, model, directories, req));
+        results.push(await getEmbeddingForSource(source, text, model, directories, req, signal));
     }
     return results;
 }
@@ -859,6 +868,7 @@ async function getVectorsForSource(source, texts, model, directories, req) {
      * Body: { backend, collectionId, source?, model?, offset?, limit?, includeVectors?, filters? }
      */
     router.post('/chunks/list', async (req, res) => {
+        const browserCancel = browserCancelSignal(res);
         try {
             const {
                 backend = 'vectra',
@@ -882,7 +892,8 @@ async function getVectorsForSource(source, texts, model, directories, req) {
                 limit,
                 includeVectors,
                 scrollLimit,
-                filters
+                filters,
+                signal: browserCancel,
             });
 
             res.json({
@@ -893,6 +904,7 @@ async function getVectorsForSource(source, texts, model, directories, req) {
             });
 
         } catch (error) {
+            if (browserCancel.aborted) return logBrowserCancel('chunks/list', browserCancel);
             console.error(`[${pluginName}] chunks/list error:`, error);
             res.status(500).json({ error: formatError(error) });
         }
@@ -1118,6 +1130,7 @@ async function getVectorsForSource(source, texts, model, directories, req) {
      * Body: { backend, collectionId, queryVector OR searchText, topK?, threshold?, source?, model?, includeVectors? }
      */
     router.post('/chunks/query', async (req, res) => {
+        const browserCancel = browserCancelSignal(res);
         try {
             const {
                 backend = 'vectra',
@@ -1146,7 +1159,7 @@ async function getVectorsForSource(source, texts, model, directories, req) {
             let embedMs = null;
             if (!vector && searchText) {
                 const tEmbed = Date.now();
-                vector = await getEmbeddingForSourceTimed(source, searchText, model, req.user.directories, req, { debug, label: 'chunks/query' });
+                vector = await getEmbeddingForSourceTimed(source, searchText, model, req.user.directories, req, { debug, label: 'chunks/query', signal: browserCancel });
                 embedMs = Date.now() - tEmbed;
             }
 
@@ -1154,7 +1167,8 @@ async function getVectorsForSource(source, texts, model, directories, req) {
             const tQuery = Date.now();
             const results = await handler.query(collectionId, vector, topK, threshold, source, model, req.user.directories, {
                 includeVectors,
-                filters
+                filters,
+                signal: browserCancel,
             });
             const queryMs = Date.now() - tQuery;
             if (debug) console.log(`[similharity query] chunks/query: ${backend} query took ${queryMs}ms, results=${results.length}`);
@@ -1172,6 +1186,7 @@ async function getVectorsForSource(source, texts, model, directories, req) {
             });
 
         } catch (error) {
+            if (browserCancel.aborted) return logBrowserCancel('chunks/query', browserCancel);
             console.error(`[${pluginName}] chunks/query error:`, error);
             res.status(500).json({ error: formatError(error) });
         }
@@ -1185,6 +1200,7 @@ async function getVectorsForSource(source, texts, model, directories, req) {
      * ({content_type_any: [...]}, as LoreBase searches its books).
      */
     router.post('/chunks/hybrid-query', async (req, res) => {
+        const browserCancel = browserCancelSignal(res);
         try {
             const {
                 backend = 'qdrant',
@@ -1221,7 +1237,7 @@ async function getVectorsForSource(source, texts, model, directories, req) {
             let embedMs = null;
             if (!vector && searchText) {
                 const tEmbed = Date.now();
-                vector = await getEmbeddingForSourceTimed(source, searchText, model, req.user.directories, req, { debug, label: 'chunks/hybrid-query' });
+                vector = await getEmbeddingForSourceTimed(source, searchText, model, req.user.directories, req, { debug, label: 'chunks/hybrid-query', signal: browserCancel });
                 embedMs = Date.now() - tEmbed;
             }
 
@@ -1236,6 +1252,7 @@ async function getVectorsForSource(source, texts, model, directories, req) {
                     prefetchLimit: mergedOptions.prefetchLimit,
                     eventbaseDebug: debug,
                     debugQuery: debug ? searchText : undefined,
+                    signal: browserCancel,
                 },
                 filters,
             );
@@ -1259,6 +1276,7 @@ async function getVectorsForSource(source, texts, model, directories, req) {
                 timings: { embedMs, queryMs },
             });
         } catch (error) {
+            if (browserCancel.aborted) return logBrowserCancel('chunks/hybrid-query', browserCancel);
             console.error(`[${pluginName}] chunks/hybrid-query error:`, error);
             res.status(500).json({ error: formatError(error) });
         }
@@ -1280,6 +1298,7 @@ async function getVectorsForSource(source, texts, model, directories, req) {
      *         rerankParams, topK?, options?, filters?, source?, model? }
      */
     router.post('/chunks/hybrid-query-rerank', async (req, res) => {
+        const browserCancel = browserCancelSignal(res);
         try {
             const {
                 backend = 'qdrant',
@@ -1325,7 +1344,7 @@ async function getVectorsForSource(source, texts, model, directories, req) {
             let embedMs = null;
             if (!vector && searchText) {
                 const tEmbed = Date.now();
-                vector = await getEmbeddingForSourceTimed(source, searchText, model, req.user.directories, req, { debug, label: 'chunks/hybrid-query-rerank' });
+                vector = await getEmbeddingForSourceTimed(source, searchText, model, req.user.directories, req, { debug, label: 'chunks/hybrid-query-rerank', signal: browserCancel });
                 embedMs = Date.now() - tEmbed;
             }
 
@@ -1340,6 +1359,7 @@ async function getVectorsForSource(source, texts, model, directories, req) {
                     prefetchLimit: mergedOptions.prefetchLimit,
                     eventbaseDebug: debug,
                     debugQuery: debug ? searchText : undefined,
+                    signal: browserCancel,
                 },
                 filters,
             );
@@ -1366,6 +1386,7 @@ async function getVectorsForSource(source, texts, model, directories, req) {
                 timings: { embedMs, queryMs },
             });
         } catch (error) {
+            if (browserCancel.aborted) return logBrowserCancel('chunks/hybrid-query-rerank', browserCancel);
             console.error(`[${pluginName}] chunks/hybrid-query-rerank error:`, error);
             res.status(500).json({ error: formatError(error) });
         }
@@ -1540,10 +1561,12 @@ async function getVectorsForSource(source, texts, model, directories, req) {
      * no description is missing from that one.
      */
     router.post('/lorebase/keys/read', async (req, res) => {
+        const browserCancel = browserCancelSignal(res);
         try {
-            const { books, titles, descriptions } = await readLoreKeys(qdrantBackend, req.user.profile.handle, req.body?.books);
+            const { books, titles, descriptions } = await readLoreKeys(qdrantBackend, req.user.profile.handle, req.body?.books, { signal: browserCancel });
             res.json({ books, titles, descriptions });
         } catch (error) {
+            if (browserCancel.aborted) return logBrowserCancel('lorebase/keys/read', browserCancel);
             console.error(`[${pluginName}] lorebase/keys/read error:`, error);
             res.status(error instanceof RangeError ? 400 : 500).json({ error: formatError(error) });
         }
@@ -1591,12 +1614,14 @@ async function getVectorsForSource(source, texts, model, directories, req) {
      * Response: { yes: { [question]: number }, inputTokens, usd }.
      */
     router.post('/lorebase/decisions', async (req, res) => {
+        const browserCancel = browserCancelSignal(res);
         try {
             _sillyTavernRequestHost ??= await loadSillyTavernRequestHost();
             const { source, apiUrl, model, secret_id: secretId, state, questions } = req.body ?? {};
-            const answer = await askDecisions({ source, apiUrl, model, secretId, state, questions, directories: req.user.directories }, _sillyTavernRequestHost);
+            const answer = await askDecisions({ source, apiUrl, model, secretId, state, questions, directories: req.user.directories, signal: browserCancel }, _sillyTavernRequestHost);
             res.json(answer);
         } catch (error) {
+            if (browserCancel.aborted) return logBrowserCancel('lorebase/decisions', browserCancel);
             console.error(`[${pluginName}] lorebase/decisions error:`, error);
             res.status(error instanceof RangeError ? 400 : 502).json({ error: formatError(errorWithoutServerReply(error)) });
         }
@@ -1698,22 +1723,23 @@ async function getIndex(directories, collectionId, source, model) {
 /**
  * Times getEmbeddingForSource so the embedding step is attributable separately
  * from the Qdrant query. A query request does embed-then-query in sequence; when
- * the whole request stalls (e.g. a gateway 504), this lets the server log reveal
- * whether the embedding provider — not Qdrant — was the bottleneck.
+ * the whole request fails, this lets the server log reveal whether the embedding
+ * provider — not Qdrant — was the cause.
  *
- * On a gateway timeout the Node process keeps running this call, so the
- * success/failure line still lands in the server log once the provider resolves
- * or rejects. Success timing is gated by `debug` (the "Debug Qdrant backend"
- * checkbox → eventbaseDebug); failures are always logged since they are the
- * smoking gun and are not noisy.
+ * Success timing is gated by `debug` (the "Debug Qdrant backend" checkbox →
+ * eventbaseDebug); failures are always logged since they are the smoking gun and
+ * are not noisy. When the request's connection closes first, as when the browser
+ * cancels it or a gateway's timeout closes it, the signal stops the call, and the
+ * route logs that in place of a failure (browser-cancel.js).
  *
  * @param {boolean} debug - gate for the success-timing line
  * @param {string} label - endpoint label included in the log line
+ * @param {AbortSignal|null} signal - The route's, from browserCancelSignal (getEmbeddingForSource)
  */
-async function getEmbeddingForSourceTimed(source, text, model, directories, req, { debug = false, label = 'query' } = {}) {
+async function getEmbeddingForSourceTimed(source, text, model, directories, req, { debug = false, label = 'query', signal = null } = {}) {
     const t0 = Date.now();
     try {
-        const vector = await getEmbeddingForSource(source, text, model, directories, req);
+        const vector = await getEmbeddingForSource(source, text, model, directories, req, signal);
         if (debug) {
             const ms = Date.now() - t0;
             const dim = Array.isArray(vector) ? vector.length : '?';
@@ -1722,7 +1748,7 @@ async function getEmbeddingForSourceTimed(source, text, model, directories, req,
         return vector;
     } catch (err) {
         const ms = Date.now() - t0;
-        console.error(`[similharity embed] ${label}: source=${source}, model=${model || '(default)'} FAILED after ${ms}ms — embedding provider error (NOT Qdrant): ${err.message}`);
+        if (!signal?.aborted) console.error(`[similharity embed] ${label}: source=${source}, model=${model || '(default)'} FAILED after ${ms}ms — embedding provider error (NOT Qdrant): ${err.message}`);
         throw err;
     }
 }
@@ -1732,15 +1758,16 @@ let _sillyTavernRequestHost = null;
 
 /**
  * Embed texts on llama.cpp, KoboldCPP or Custom, with the server URL, model
- * and key ID the client sent.
+ * and key ID the client sent, the requests stopped by the signal when given.
  */
-async function embedOpenAiStyle(source, texts, model, directories, req) {
+async function embedOpenAiStyle(source, texts, model, directories, req, signal = null) {
     _sillyTavernRequestHost ??= await loadSillyTavernRequestHost();
     return await getOpenAiStyleEmbeddings(source, texts, {
         apiUrl: req.body?.apiUrl,
         model,
         secretId: req.body?.secret_id,
         directories,
+        signal,
     }, _sillyTavernRequestHost);
 }
 
@@ -1749,45 +1776,51 @@ let _vllmRequestHost = null;
 
 /**
  * Embed texts on vLLM, with the server URL and model the client sent, and the key it sent or the vLLM key saved in
- * SillyTavern.
+ * SillyTavern, the requests stopped by the signal when given.
  */
-async function embedVllm(texts, model, directories, req) {
+async function embedVllm(texts, model, directories, req, signal = null) {
     const apiUrl = req.body?.apiUrl || 'http://127.0.0.1:8000';
     const apiKey = req.body?.apiKey || '';
     if (req.body?.hybridOptions?.eventbaseDebug || req.body?.options?.eventbaseDebug) console.log(`[similharity] DEBUG vllm embed: apiUrl="${apiUrl}", model="${model}", hasKey=${!!apiKey}, texts=${texts.length}`);
     _vllmRequestHost ??= await loadVllmRequestHost();
-    return await getVllmEmbeddings(texts, { apiUrl, model, apiKey, directories }, _vllmRequestHost);
+    return await getVllmEmbeddings(texts, { apiUrl, model, apiKey, directories, signal }, _vllmRequestHost);
 }
 
 /**
  * One text's embedding from the given source: for the single-text routes, and for the batch route's sources that
  * send one text per request.
+ *
+ * @param {AbortSignal|null} [signal] - A search route's, from browserCancelSignal: stops the plugin's own requests, and
+ *   none is sent after it fires; an insert's embedding takes none
  */
-async function getEmbeddingForSource(source, text, model, directories, req) {
+async function getEmbeddingForSource(source, text, model, directories, req, signal = null) {
     if (isOpenAiStyleEmbeddingSource(source)) {
-        const [embedding] = await embedOpenAiStyle(source, [text], model, directories, req);
+        const [embedding] = await embedOpenAiStyle(source, [text], model, directories, req, signal);
         return embedding;
     }
     if (source === 'vllm') {
-        const [embedding] = await embedVllm([text], model, directories, req);
+        const [embedding] = await embedVllm([text], model, directories, req, signal);
         return embedding;
     }
     try {
-        return await getEmbeddingFromSillyTavernSource(source, text, model, directories, req);
+        return await getEmbeddingFromSillyTavernSource(source, text, model, directories, req, signal);
     } catch (error) {
+        if (signal?.aborted) throw error;
         throw errorWithoutServerReply(error);
     }
 }
 
 /**
  * One text's embedding from a source SillyTavern's own embedding functions serve, or from Ollama with a key the
- * request gives.
+ * request gives. The signal stops Ollama's request with a key; SillyTavern's functions take none, so a request one of
+ * them has sent runs to its end (sendThroughSillyTavern).
  */
-async function getEmbeddingFromSillyTavernSource(source, text, model, directories, req) {
+async function getEmbeddingFromSillyTavernSource(source, text, model, directories, req, signal = null) {
+    const throughSillyTavern = send => sendThroughSillyTavern(signal, `${source} embedding`, send);
     switch (source) {
         case 'transformers': {
             const { getTransformersVector } = await import('../../src/vectors/embedding.js');
-            return await getTransformersVector(text);
+            return await throughSillyTavern(() => getTransformersVector(text));
         }
         case 'openai':
         case 'togetherai':
@@ -1797,15 +1830,15 @@ async function getEmbeddingFromSillyTavernSource(source, text, model, directorie
             const { getOpenAIVector } = await import('../../src/vectors/openai-vectors.js');
             // ElectronHub requires a model name, provide default if empty
             const effectiveModel = (source === 'electronhub' && !model) ? 'text-embedding-ada-002' : model;
-            return await getOpenAIVector(text, source, directories, effectiveModel);
+            return await throughSillyTavern(() => getOpenAIVector(text, source, directories, effectiveModel));
         }
         case 'nomicai': {
             const { getNomicAIVector } = await import('../../src/vectors/nomicai-vectors.js');
-            return await getNomicAIVector(text, source, directories);
+            return await throughSillyTavern(() => getNomicAIVector(text, source, directories));
         }
         case 'cohere': {
             const { getCohereVector } = await import('../../src/vectors/cohere-vectors.js');
-            return await getCohereVector(text, true, directories, model);
+            return await throughSillyTavern(() => getCohereVector(text, true, directories, model));
         }
         case 'ollama': {
             const apiUrl = req.body?.apiUrl || 'http://127.0.0.1:11434';
@@ -1813,7 +1846,7 @@ async function getEmbeddingFromSillyTavernSource(source, text, model, directorie
             const keep = req.body?.keep || false;
             if (!apiKey) {
                 const { getOllamaVector } = await import('../../src/vectors/ollama-vectors.js');
-                return await getOllamaVector(text, apiUrl, model, keep, directories);
+                return await throughSillyTavern(() => getOllamaVector(text, apiUrl, model, keep, directories));
             }
             const ollamaUrl = new URL('/api/embeddings', apiUrl.replace(/\/$/, ''));
             const ollamaHeaders = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` };
@@ -1823,6 +1856,7 @@ async function getEmbeddingFromSillyTavernSource(source, text, model, directorie
                 method: 'POST',
                 headers: ollamaHeaders,
                 body: JSON.stringify({ model, prompt: text, keep_alive: keep ? -1 : undefined }),
+                signal,
             });
             if (!ollamaResp.ok) {
                 const failure = serverFailureText({ status: ollamaResp.status, statusText: ollamaResp.statusText, reply: await ollamaResp.text() });
@@ -1836,16 +1870,16 @@ async function getEmbeddingFromSillyTavernSource(source, text, model, directorie
         case 'vertexai': {
             const googleVectors = await import('../../src/vectors/google-vectors.js');
             if (source === 'palm') {
-                return await googleVectors.getMakerSuiteVector(text, model, req);
+                return await throughSillyTavern(() => googleVectors.getMakerSuiteVector(text, model, req));
             } else {
-                return await googleVectors.getVertexVector(text, model, req);
+                return await throughSillyTavern(() => googleVectors.getVertexVector(text, model, req));
             }
         }
         case 'extras': {
             const { getExtrasVector } = await import('../../src/vectors/extras-vectors.js');
             const extrasUrl = req.body?.extrasUrl || 'http://127.0.0.1:5100';
             const extrasKey = req.body?.extrasKey || '';
-            return await getExtrasVector(text, extrasUrl, extrasKey);
+            return await throughSillyTavern(() => getExtrasVector(text, extrasUrl, extrasKey));
         }
         default:
             throw new Error(`Unknown vector source: ${source}`);

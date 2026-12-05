@@ -227,3 +227,37 @@ test('invariant 7: ST\'s llama.cpp embedding is never called, and the Custom key
         }
     }
 });
+
+/** Texts for two batches. */
+const twoBatches = () => Array.from({ length: OPENAI_STYLE_BATCH_LIMIT + 1 }, (_, place) => `lantern ${place}`);
+
+test("a request goes on the request's signal, which stops it, and no batch is sent after it", async () => {
+    const { host, requests } = stubSillyTavern();
+    const caller = new AbortController();
+    const reason = new Error('made-up cancel');
+    host.fetch = async (url, init) => {
+        requests.push({ url, signal: init.signal });
+        const held = new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }));
+        // The browser leaves while the request is out.
+        caller.abort(reason);
+        return held;
+    };
+    await assert.rejects(embed('custom', twoBatches(), { signal: caller.signal }, host), error => error === reason);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].signal, caller.signal);
+});
+
+test('a signal that fires between batches sends no next batch, whatever fetch makes of it', async () => {
+    const { host, requests } = stubSillyTavern();
+    const caller = new AbortController();
+    const reason = new Error('made-up cancel');
+    host.fetch = async (url, init) => {
+        const body = JSON.parse(init.body);
+        requests.push({ url, body });
+        // The browser leaves as the first batch's answer comes.
+        caller.abort(reason);
+        return embeddingsReply(body.input);
+    };
+    await assert.rejects(embed('custom', twoBatches(), { signal: caller.signal }, host), error => error === reason);
+    assert.equal(requests.length, 1);
+});

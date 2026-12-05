@@ -94,6 +94,32 @@ test('a malformed request is refused before anything is sent', async () => {
     assert.equal(sent.length, 0);
 });
 
+test("the caller's signal stops Jev's request before its time limit, with the caller's reason", async () => {
+    const { host, sent } = hostWith();
+    const caller = new AbortController();
+    const reason = new Error('made-up cancel');
+    host.fetch = async (url, init) => {
+        sent.push({ url, init });
+        const held = new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }));
+        // The browser leaves while Jev's request is out.
+        caller.abort(reason);
+        return held;
+    };
+    const request = { source: 'openrouter', model: 'typesafe/jev-1.14', state: STATE, questions: QUESTIONS, directories: {}, signal: caller.signal };
+    await assert.rejects(askDecisions(request, host), error => error === reason);
+    assert.equal(sent.length, 1);
+    // The request goes on its time limit joined with the caller's signal, never on the caller's alone.
+    assert.notEqual(sent[0].init.signal, caller.signal);
+    assert.equal(sent[0].init.signal.reason, reason);
+});
+
+test("with no caller's signal, Jev's request goes on its time limit", async () => {
+    const { host, sent } = hostWith();
+    await askDecisions({ source: 'openrouter', model: 'typesafe/jev-1.14', state: STATE, questions: QUESTIONS, directories: {} }, host);
+    assert.ok(sent[0].init.signal instanceof AbortSignal);
+    assert.equal(sent[0].init.signal.aborted, false);
+});
+
 test('an OpenRouter profile always asks at OpenRouter, and a Custom one at its URL', () => {
     assert.equal(decisionsEndpoint('openrouter', ''), 'https://openrouter.ai/api/v1/systemone');
     assert.equal(decisionsEndpoint('custom', 'https://api.typesafe.ai/v1'), 'https://api.typesafe.ai/v1/systemone');

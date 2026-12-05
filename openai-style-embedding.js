@@ -11,7 +11,8 @@
 // to this request's server, so an ID no secret has goes in its place.
 //
 // A refusal passes on its status and a fixed hint, never the server's reply, which can quote the key it refused. A
-// redirect is followed only on the server's own host and never from https to http (fetchOnSameHost).
+// redirect is followed only on the server's own host and never from https to http (fetchOnSameHost). A search route's
+// signal stops the request when the browser cancels (browser-cancel.js), and no batch is sent after it.
 
 import { errorFreeOfServerReply, serverFailureText } from './server-failure-text.js';
 import { assertSendableHeaders, fetchOnSameHost } from './request-safety.js';
@@ -90,14 +91,15 @@ function embeddingsOfReply(data, count, name) {
  *
  * @param {string} source - llamacpp, koboldcpp or custom
  * @param {string[]} texts
- * @param {{apiUrl?: string, model?: string, secretId?: string, directories: object}} request - What the client sent,
- *   and the user's SillyTavern directories, where the key lists are
+ * @param {{apiUrl?: string, model?: string, secretId?: string, directories: object, signal?: AbortSignal|null}} request -
+ *   What the client sent, the user's SillyTavern directories, where the key lists are, and the signal that stops the
+ *   requests
  * @param {object} host - From loadSillyTavernRequestHost (sillytavern-request-host.js)
  * @returns {Promise<number[][]>}
  * @throws {Error} With no server URL, before any request; with the status and a fixed hint when it refuses, never
- *   the server's reply
+ *   the server's reply; the signal's reason once it has fired
  */
-export async function getOpenAiStyleEmbeddings(source, texts, { apiUrl, model, secretId, directories }, host) {
+export async function getOpenAiStyleEmbeddings(source, texts, { apiUrl, model, secretId, directories, signal = null }, host) {
     const kind = SOURCES[source];
     if (!kind) throw new Error(`Similharity: "${source}" does not embed on an OpenAI-style route.`);
     const serverUrl = String(apiUrl ?? '').trim();
@@ -109,12 +111,14 @@ export async function getOpenAiStyleEmbeddings(source, texts, { apiUrl, model, s
     assertSendableHeaders(headers, `${kind.name} embedding`);
     const embeddings = [];
     for (let start = 0; start < texts.length; start += OPENAI_STYLE_BATCH_LIMIT) {
+        signal?.throwIfAborted();
         const input = texts.slice(start, start + OPENAI_STYLE_BATCH_LIMIT);
         // The key header would follow a redirect to another host, so only a redirect on this host is followed.
         const response = await fetchOnSameHost(host.fetch, endpoint, {
             method: 'POST',
             headers,
             body: JSON.stringify(model ? { input, model } : { input }),
+            signal,
         });
         if (!response.ok) {
             const failure = serverFailureText({ status: response.status, statusText: response.statusText, reply: await response.text() });

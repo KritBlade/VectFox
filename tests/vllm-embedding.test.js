@@ -144,6 +144,59 @@ test('a reply without one embedding per text throws, so no embedding lands on th
     await assert.rejects(embed(textsOf(1), { apiKey: REQUEST_KEY }, notOpenAiStyle.host), { message: 'VLLM: API response was not an array' });
 });
 
+test("with no key, a batch SillyTavern's function sent runs to its end, and none is sent after the signal fires", async () => {
+    const caller = new AbortController();
+    const reason = new Error('made-up cancel');
+    const { host, savedKeyBatches } = stubSillyTavern({
+        savedKeyBatch: texts => {
+            // The browser leaves while SillyTavern's request is out.
+            caller.abort(reason);
+            return texts.map(embeddingOf);
+        },
+    });
+    const warnings = [];
+    const realWarn = console.warn;
+    console.warn = line => warnings.push(line);
+    try {
+        await assert.rejects(embed(textsOf(OPENAI_STYLE_BATCH_LIMIT + 1), { signal: caller.signal }, host), error => error === reason);
+    } finally {
+        console.warn = realWarn;
+    }
+    assert.equal(savedKeyBatches.length, 1);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /^\[similharity\] SillyTavern's vLLM embedding request answered/);
+});
+
+test('with a request key, the request goes on the signal, which stops it, and no batch is sent after it', async () => {
+    const caller = new AbortController();
+    const reason = new Error('made-up cancel');
+    const { host, requests } = stubSillyTavern();
+    host.fetch = async (url, init) => {
+        requests.push({ url: String(url), signal: init.signal });
+        const held = new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }));
+        caller.abort(reason);
+        return held;
+    };
+    await assert.rejects(embed(textsOf(OPENAI_STYLE_BATCH_LIMIT + 1), { apiKey: REQUEST_KEY, signal: caller.signal }, host), error => error === reason);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].signal, caller.signal);
+});
+
+test('with a request key, a signal that fires between batches sends no next batch, whatever fetch makes of it', async () => {
+    const caller = new AbortController();
+    const reason = new Error('made-up cancel');
+    const { host, requests } = stubSillyTavern();
+    const answer = host.fetch;
+    host.fetch = async (url, init) => {
+        const reply = await answer(url, init);
+        // The browser leaves as the first batch's answer comes.
+        caller.abort(reason);
+        return reply;
+    };
+    await assert.rejects(embed(textsOf(OPENAI_STYLE_BATCH_LIMIT + 1), { apiKey: REQUEST_KEY, signal: caller.signal }, host), error => error === reason);
+    assert.equal(requests.length, 1);
+});
+
 test('a request key holding a line break is refused before any request, by the header\'s name only', async () => {
     const { host, requests } = stubSillyTavern();
     await assert.rejects(embed(textsOf(2), { apiKey: 'made-up-key\nX-Injected: 1' }, host), (error) => {

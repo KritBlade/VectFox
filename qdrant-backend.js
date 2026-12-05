@@ -72,6 +72,31 @@ function modelFields(model, chunkCount) {
 }
 
 /**
+ * Wait before a request's retry, cut short when its caller's signal fires.
+ * @param {number} ms
+ * @param {AbortSignal|null} signal
+ * @returns {Promise<void>}
+ * @throws The signal's reason, at once when it has fired or fires meanwhile
+ */
+function waitBeforeRetry(ms, signal) {
+    return new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(signal.reason);
+            return;
+        }
+        const stop = () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', stop);
+            resolve();
+        }, ms);
+        signal?.addEventListener('abort', stop, { once: true });
+    });
+}
+
+/**
  * Qdrant Backend Manager
  * Manages Qdrant REST API connection and operations
  */
@@ -214,10 +239,14 @@ class QdrantBackend {
      * @param {string} method - HTTP method
      * @param {string} endpoint - API endpoint
      * @param {object|null} body - Request body
-     * @param {number} maxRetries - Maximum retry attempts for transient failures
-     * @param {object|null} extraHeaders - Headers for this request only, such as an encoding preference
+     * @param {object} [request]
+     * @param {number} [request.maxRetries] - Maximum retry attempts for transient failures
+     * @param {object|null} [request.extraHeaders] - Headers for this request only, such as an encoding preference
+     * @param {AbortSignal|null} [request.signal] - Stops the request, reading its answer and any retry included, when
+     *   it fires, as a search route's does when the browser cancels (browser-cancel.js). The request then throws the
+     *   signal's reason, and none is sent once it has fired.
      */
-    async _request(method, endpoint, body = null, maxRetries = 3, extraHeaders = null) {
+    async _request(method, endpoint, body = null, { maxRetries = 3, extraHeaders = null, signal = null } = {}) {
         const url = `${this.baseUrl}${endpoint}`;
         const headers = this._getHeaders();
         if (extraHeaders) {
@@ -230,10 +259,13 @@ class QdrantBackend {
         }
         // Before the retries: Node's refusal of a header value quotes the value, and would read as a network error.
         assertSendableHeaders(headers, 'Qdrant');
+        signal?.throwIfAborted();
 
         // Add explicit timeout of 60s to prevent indefinite hangs during heavy operations (like wait=true)
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 60000);
+        const stopWithCaller = () => controller.abort(signal.reason);
+        signal?.addEventListener('abort', stopWithCaller, { once: true });
 
         const options = {
             method,
@@ -245,105 +277,111 @@ class QdrantBackend {
         }
 
         let lastError;
-        for (let attempt = 0; attempt <= maxRetries; attempt++) {
-            try {
-                // The api-key header would follow a redirect to another host, so only a redirect on this host is followed.
-                const response = await fetchOnSameHost(fetch, url, options);
-                clearTimeout(timeoutId);
+        try {
+            for (let attempt = 0; attempt <= maxRetries; attempt++) {
+                try {
+                    // The api-key header would follow a redirect to another host, so only a redirect on this host is followed.
+                    const response = await fetchOnSameHost(fetch, url, options);
+                    clearTimeout(timeoutId);
 
-                if (!response.ok) {
-                    const errorText = await response.text();
-                    let errorMessage;
-                    try {
-                        const errorJson = JSON.parse(errorText);
-                        errorMessage = errorJson.status?.error || errorJson.message || errorText;
-                    } catch {
-                        errorMessage = errorText;
+                    if (!response.ok) {
+                        const errorText = await response.text();
+                        let errorMessage;
+                        try {
+                            const errorJson = JSON.parse(errorText);
+                            errorMessage = errorJson.status?.error || errorJson.message || errorText;
+                        } catch {
+                            errorMessage = errorText;
+                        }
+
+                        // Check if error is retryable (5xx errors, 429 rate limit)
+                        const isRetryable = response.status >= 500 || response.status === 429;
+                        if (isRetryable && attempt < maxRetries) {
+                            const delay = Math.min(1000 * Math.pow(2, attempt), 10000); // Exponential backoff, max 10s
+                            console.warn(`[Qdrant] ${method} ${endpoint} failed (${response.status}), retrying in ${delay}ms (attempt ${attempt + 1}/${maxRetries})`);
+                            await waitBeforeRetry(delay, signal);
+                            continue;
+                        }
+
+                        throw new Error(`Qdrant ${method} ${endpoint} failed: ${response.status} ${errorMessage}`);
                     }
 
-                    // Check if error is retryable (5xx errors, 429 rate limit)
-                    const isRetryable = response.status >= 500 || response.status === 429;
-                    if (isRetryable && attempt < maxRetries) {
-                        const delay = Math.min(1000 * Math.pow(2, attempt), 10000); // Exponential backoff, max 10s
-                        console.warn(`[Qdrant] ${method} ${endpoint} failed (${response.status}), retrying in ${delay}ms (attempt ${attempt + 1}/${maxRetries})`);
-                        await new Promise(resolve => setTimeout(resolve, delay));
+                    // Some endpoints return empty response
+                    const text = await response.text();
+                    if (!text) return null;
+                    try {
+                        return JSON.parse(text);
+                    } catch (parseErr) {
+                        // OBSERVABILITY: capture enough state to diagnose WHY the
+                        // response failed to parse. The three plausible causes are:
+                        //   (a) network blip cut the response mid-stream — receivedBytes
+                        //       will be less than declaredContentLength
+                        //   (b) chunked transfer with a missing chunk — Content-Length
+                        //       will be absent, transfer-encoding will be "chunked",
+                        //       and the body will end mid-token
+                        //   (c) something else entirely — both bytes will match but
+                        //       the JSON itself will be malformed (rare Qdrant bug)
+                        // Grep `sillytavern.log` for "QDRANT_PARSE_TRUNCATION" to find
+                        // each occurrence. The control flow below is identical to the
+                        // pre-instrumentation version (rethrow parseErr); the only
+                        // change is one console.error block. Production safe.
+                        const headers = {};
+                        if (response.headers && typeof response.headers.forEach === 'function') {
+                            response.headers.forEach((v, k) => { headers[k] = v; });
+                        }
+                        const receivedBytes = text.length;
+                        const declaredContentLength = headers['content-length'] != null
+                            ? Number(headers['content-length'])
+                            : null;
+                        const truncationDelta = declaredContentLength != null
+                            ? declaredContentLength - receivedBytes
+                            : null;
+                        console.error('[Qdrant] QDRANT_PARSE_TRUNCATION', JSON.stringify({
+                            endpoint: `${method} ${endpoint}`,
+                            httpStatus: response.status,
+                            parseError: parseErr.message,
+                            receivedBytes,
+                            declaredContentLength,
+                            truncationDelta,
+                            transferEncoding: headers['transfer-encoding'] || null,
+                            connection: headers['connection'] || null,
+                            contentType: headers['content-type'] || null,
+                            bodyPrefix: text.slice(0, 200),
+                            bodySuffix: text.slice(-200),
+                        }));
+                        throw parseErr;
+                    }
+
+                } catch (error) {
+                    // A request its caller stopped is over: no retry, and the caller's reason.
+                    if (signal?.aborted) throw signal.reason;
+                    lastError = error;
+
+                    // Network errors (ECONNREFUSED, timeout, etc.) are retryable
+                    const isNetworkError = error.name === 'TypeError' ||
+                        error.name === 'AbortError' ||
+                        error.message?.includes('fetch failed') ||
+                        error.message?.includes('ECONNREFUSED') ||
+                        error.message?.includes('ETIMEDOUT');
+
+                    if (isNetworkError && attempt < maxRetries) {
+                        const delay = Math.min(1000 * Math.pow(2, attempt), 10000);
+                        console.warn(`[Qdrant] Network error, retrying in ${delay}ms (attempt ${attempt + 1}/${maxRetries}): ${error.message}${error.cause ? ` (Cause: ${error.cause})` : ''}`);
+                        await waitBeforeRetry(delay, signal);
                         continue;
                     }
 
-                    throw new Error(`Qdrant ${method} ${endpoint} failed: ${response.status} ${errorMessage}`);
+                    throw error;
+                } finally {
+                    // Ensure timeout is cleared on success or error thrown
+                    clearTimeout(timeoutId);
                 }
-
-                // Some endpoints return empty response
-                const text = await response.text();
-                if (!text) return null;
-                try {
-                    return JSON.parse(text);
-                } catch (parseErr) {
-                    // OBSERVABILITY: capture enough state to diagnose WHY the
-                    // response failed to parse. The three plausible causes are:
-                    //   (a) network blip cut the response mid-stream — receivedBytes
-                    //       will be less than declaredContentLength
-                    //   (b) chunked transfer with a missing chunk — Content-Length
-                    //       will be absent, transfer-encoding will be "chunked",
-                    //       and the body will end mid-token
-                    //   (c) something else entirely — both bytes will match but
-                    //       the JSON itself will be malformed (rare Qdrant bug)
-                    // Grep `sillytavern.log` for "QDRANT_PARSE_TRUNCATION" to find
-                    // each occurrence. The control flow below is identical to the
-                    // pre-instrumentation version (rethrow parseErr); the only
-                    // change is one console.error block. Production safe.
-                    const headers = {};
-                    if (response.headers && typeof response.headers.forEach === 'function') {
-                        response.headers.forEach((v, k) => { headers[k] = v; });
-                    }
-                    const receivedBytes = text.length;
-                    const declaredContentLength = headers['content-length'] != null
-                        ? Number(headers['content-length'])
-                        : null;
-                    const truncationDelta = declaredContentLength != null
-                        ? declaredContentLength - receivedBytes
-                        : null;
-                    console.error('[Qdrant] QDRANT_PARSE_TRUNCATION', JSON.stringify({
-                        endpoint: `${method} ${endpoint}`,
-                        httpStatus: response.status,
-                        parseError: parseErr.message,
-                        receivedBytes,
-                        declaredContentLength,
-                        truncationDelta,
-                        transferEncoding: headers['transfer-encoding'] || null,
-                        connection: headers['connection'] || null,
-                        contentType: headers['content-type'] || null,
-                        bodyPrefix: text.slice(0, 200),
-                        bodySuffix: text.slice(-200),
-                    }));
-                    throw parseErr;
-                }
-
-            } catch (error) {
-                lastError = error;
-
-                // Network errors (ECONNREFUSED, timeout, etc.) are retryable
-                const isNetworkError = error.name === 'TypeError' ||
-                    error.name === 'AbortError' ||
-                    error.message?.includes('fetch failed') ||
-                    error.message?.includes('ECONNREFUSED') ||
-                    error.message?.includes('ETIMEDOUT');
-
-                if (isNetworkError && attempt < maxRetries) {
-                    const delay = Math.min(1000 * Math.pow(2, attempt), 10000);
-                    console.warn(`[Qdrant] Network error, retrying in ${delay}ms (attempt ${attempt + 1}/${maxRetries}): ${error.message}${error.cause ? ` (Cause: ${error.cause})` : ''}`);
-                    await new Promise(resolve => setTimeout(resolve, delay));
-                    continue;
-                }
-
-                throw error;
-            } finally {
-                // Ensure timeout is cleared on success or error thrown
-                clearTimeout(timeoutId);
             }
-        }
 
-        throw lastError;
+            throw lastError;
+        } finally {
+            signal?.removeEventListener('abort', stopWithCaller);
+        }
     }
 
     /**
@@ -533,8 +571,8 @@ class QdrantBackend {
         try {
             // Uncompressed: the answer is about 2 KB, too small to gain from gzip, and PR #36 measured a gzipped one
             // read 40 ms late on a kept-alive connection (0.2 ms late on Windows with Qdrant 1.20).
-            const info = await this._request('GET', `/collections/${collectionName}`, null, 3, {
-                'accept-encoding': 'identity',
+            const info = await this._request('GET', `/collections/${collectionName}`, null, {
+                extraHeaders: { 'accept-encoding': 'identity' },
             });
             payloadSchema = info?.result?.payload_schema || {};
         } catch (error) {
@@ -858,9 +896,11 @@ class QdrantBackend {
      * @param {number[]} queryVector - Query vector
      * @param {number} topK - Number of results
      * @param {object} filters - The tenant ({content_type}, or the older {type, sourceId}) and narrowing filters such as minImportance
-     * @returns {Promise<Array>} Results with {hash, text, score, metadata}
+     * @param {{signal?: AbortSignal|null}} [request] - signal: stops the query's requests (_request)
+     * @returns {Promise<Array>} Results with {hash, text, score, metadata}; none when a request fails
+     * @throws The signal's reason once it has fired
      */
-    async queryCollection(collectionName, queryVector, topK = 10, filters = {}) {
+    async queryCollection(collectionName, queryVector, topK = 10, filters = {}, { signal = null } = {}) {
         if (!this.baseUrl) { console.error(`[Qdrant LIFECYCLE] 'Qdrant not initialized' thrown. instanceId=${this._instanceId}, initCount=${this._initCount}, config.url=${this.config?.url}, config.host=${this.config?.host}, config.port=${this.config?.port}, apiKey=${this.apiKey ? '(set)' : '(null)'}`); throw new Error('Qdrant not initialized'); }
 
         collectionName = this._parseCollectionName(collectionName);
@@ -868,7 +908,7 @@ class QdrantBackend {
 
         try {
             // Check if collection exists
-            const collections = await this._request('GET', '/collections');
+            const collections = await this._request('GET', '/collections', null, { signal });
             const exists = collections.result?.collections?.some(c => c.name === mainCollection);
             if (!exists) {
                 return [];
@@ -884,7 +924,7 @@ class QdrantBackend {
             };
 
             // Search
-            const response = await this._request('POST', `/collections/${mainCollection}/points/search`, searchPayload);
+            const response = await this._request('POST', `/collections/${mainCollection}/points/search`, searchPayload, { signal });
 
             // Format results
             return (response.result || []).map(result => ({
@@ -894,6 +934,7 @@ class QdrantBackend {
                 metadata: result.payload,
             }));
         } catch (error) {
+            if (signal?.aborted) throw signal.reason;
             console.error(`[Qdrant] Query failed for ${mainCollection}:`, error.message);
             return [];
         }
@@ -1035,7 +1076,8 @@ class QdrantBackend {
      * @param {number[]} denseVector
      * @param {{indices:number[], values:number[]}} sparseVector
      * @param {number} topK
-     * @param {object} options - { fusion: 'rrf'|'dbsf' (default 'rrf'), prefetchLimit: int (default topK*4) }
+     * @param {object} options - { fusion: 'rrf'|'dbsf' (default 'rrf'), prefetchLimit: int (default topK*4), signal:
+     *   AbortSignal that stops the query (_request), which then throws its reason }
      * @param {object} filters
      * @returns {Promise<Array<{hash, text, score, metadata}>>}
      */
@@ -1077,10 +1119,10 @@ class QdrantBackend {
 
         let resp;
         try {
-            resp = await this._request('POST', `/collections/${collectionName}/points/query`, body);
+            resp = await this._request('POST', `/collections/${collectionName}/points/query`, body, { signal: options.signal });
         } catch (err) {
             // Surface the full Qdrant error so the route can include it in the 500 response.
-            console.error('[Qdrant] hybridQueryNative request failed. Body:', JSON.stringify(body).slice(0, 500), 'Error:', err.message);
+            if (!options.signal?.aborted) console.error('[Qdrant] hybridQueryNative request failed. Body:', JSON.stringify(body).slice(0, 500), 'Error:', err.message);
             throw err;
         }
         const points = resp.result?.points || [];
@@ -1124,7 +1166,8 @@ class QdrantBackend {
      * @param {object} rerankParams - { weights:{cosine,importance,persist,recency} (pre-normalized),
      *                                  chatLength, halfLife, minImportance, visibleThreshold,
      *                                  applyContextDedupFilter, rrfScoreScale? }
-     * @param {object} options - { prefetchLimit, eventbaseDebug, debugQuery }
+     * @param {object} options - { prefetchLimit, eventbaseDebug, debugQuery, signal }: signal stops the query's
+     *   requests (_request), and the query then throws its reason
      * @param {object} filters - { type, sourceId, ... } — tenant/content filters
      * @returns {Promise<Array<{hash,text,score,metadata,formulaScore,fusionMethod,nativeSparse,rerankApplied}>>}
      */
@@ -1230,13 +1273,16 @@ class QdrantBackend {
             console.log(`[Qdrant-debug] Dense: dim=${denseVector.length}; Sparse: ${sparseVector.indices.length} tokens, top-5 by weight: [${top5sparse}]`);
         }
 
+        const signal = options.signal ?? null;
         let resp;
         try {
-            resp = await this._request('POST', `/collections/${collectionName}/points/query`, body);
+            resp = await this._request('POST', `/collections/${collectionName}/points/query`, body, { signal });
         } catch (err) {
+            if (signal?.aborted) throw err;
             // Auto-heal: existing collections created before the should_persist bool index was
             // added will hit "Index required but not found for should_persist". Create the index
             // now and retry once — subsequent queries on this collection will succeed without retrying.
+            // The index's write takes no signal: once sent, it finishes even when the query is stopped meanwhile.
             if (err.message?.includes('should_persist')) {
                 console.warn('[Qdrant] Missing should_persist index — creating it now and retrying...');
                 try {
@@ -1244,9 +1290,9 @@ class QdrantBackend {
                         field_name: 'should_persist',
                         field_schema: 'bool',
                     });
-                    resp = await this._request('POST', `/collections/${collectionName}/points/query`, body);
+                    resp = await this._request('POST', `/collections/${collectionName}/points/query`, body, { signal });
                 } catch (retryErr) {
-                    console.error('[Qdrant] hybridQueryNativeWithRerank retry failed:', retryErr.message);
+                    if (!signal?.aborted) console.error('[Qdrant] hybridQueryNativeWithRerank retry failed:', retryErr.message);
                     throw retryErr;
                 }
             } else {
@@ -1281,8 +1327,10 @@ class QdrantBackend {
      * List all items in a collection (MULTITENANCY)
      * @param {string} collectionName - Collection name: the chat's own, or "vectfox_main" with multitenancy on
      * @param {object} filters - The tenant ({content_type}, or the older {type, sourceId}) and any narrowing filters
-     * @param {object} options - Options { includeVectors, scrollLimit }
-     * @returns {Promise<Array>} Array of items with {hash, text, metadata, vector?}
+     * @param {object} options - Options { includeVectors, scrollLimit, signal }: signal stops the listing's requests
+     *   (_request), and no page is read after it fires
+     * @returns {Promise<Array>} Array of items with {hash, text, metadata, vector?}; none when a request fails
+     * @throws The signal's reason once it has fired
      */
     async listItems(collectionName, filters = {}, options = {}) {
         if (!this.baseUrl) { console.error(`[Qdrant LIFECYCLE] 'Qdrant not initialized' thrown. instanceId=${this._instanceId}, initCount=${this._initCount}, config.url=${this.config?.url}, config.host=${this.config?.host}, config.port=${this.config?.port}, apiKey=${this.apiKey ? '(set)' : '(null)'}`); throw new Error('Qdrant not initialized'); }
@@ -1290,10 +1338,11 @@ class QdrantBackend {
         // The chat's own collection, or vectfox_main with multitenancy on
         collectionName = this._parseCollectionName(collectionName);
         const mainCollection = collectionName;
+        const signal = options.signal ?? null;
 
         try {
             // Check if collection exists
-            const collections = await this._request('GET', '/collections');
+            const collections = await this._request('GET', '/collections', null, { signal });
             const exists = collections.result?.collections?.some(c => c.name === mainCollection);
             if (!exists) {
                 return [];
@@ -1326,7 +1375,7 @@ class QdrantBackend {
                     scrollPayload.offset = offset;
                 }
 
-                const response = await this._request('POST', `/collections/${mainCollection}/points/scroll`, scrollPayload);
+                const response = await this._request('POST', `/collections/${mainCollection}/points/scroll`, scrollPayload, { signal });
 
                 items.push(...(response.result?.points || []).map(p => ({
                     hash: p.payload.hash,
@@ -1340,6 +1389,7 @@ class QdrantBackend {
             console.log(">>> [Qdrant] Listed", items.length, "items from", mainCollection);
             return items;
         } catch (error) {
+            if (signal?.aborted) throw signal.reason;
             console.error(`[Qdrant] Failed to list items from ${mainCollection}:`, error.message);
             return [];
         }
@@ -1781,10 +1831,11 @@ class QdrantBackend {
      * @param {number} topK - Number of results
      * @param {number} threshold - Minimum score threshold
      * @param {object} filters - Payload filters
+     * @param {{signal?: AbortSignal|null}} [request] - signal: stops the query (queryCollection)
      * @returns {Promise<Array>} Results above threshold
      */
-    async queryVectors(collectionName, queryVector, topK, threshold, filters = {}) {
-        const results = await this.queryCollection(collectionName, queryVector, topK, filters);
+    async queryVectors(collectionName, queryVector, topK, threshold, filters = {}, { signal = null } = {}) {
+        const results = await this.queryCollection(collectionName, queryVector, topK, filters, { signal });
         // Filter by threshold
         return results.filter(r => r.score >= threshold);
     }

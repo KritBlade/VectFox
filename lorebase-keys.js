@@ -140,12 +140,15 @@ export async function writeLoreKeys(backend, user, book, entries) {
  * @param {object} backend - The Qdrant backend, initialized
  * @param {string} user - The SillyTavern user's handle
  * @param {unknown} books - The books' exact names
+ * @param {{signal?: AbortSignal|null}} [request] - signal: stops the read's requests, as the route's does when the
+ *   browser cancels (browser-cancel.js); the keys collection's one-time setup takes none
  * @returns {Promise<{books: Record<string, Record<string, string[]>>, titles: Record<string, Record<string, string>>,
  *   descriptions: Record<string, Record<string, string>>}>} {book: {uid: keys}}, {book: {uid: title}} and
  *   {book: {uid: description}}, every named book present in each
- * @throws {RangeError} When books is not a list of names; {Error} when Qdrant cannot be read
+ * @throws {RangeError} When books is not a list of names; {Error} when Qdrant cannot be read; the signal's reason once
+ *   it has fired
  */
-export async function readLoreKeys(backend, user, books) {
+export async function readLoreKeys(backend, user, books, { signal = null } = {}) {
     assertName(user, 'The user');
     if (!Array.isArray(books) || books.length > MOST_BOOKS_PER_REQUEST) throw new RangeError('books must be a list of book names.');
     books.forEach(book => assertName(book, 'A book'));
@@ -159,7 +162,7 @@ export async function readLoreKeys(backend, user, books) {
         const response = await backend._request('POST', `/collections/${LOREBASE_KEYS_COLLECTION}/points/scroll`, {
             filter, limit: POINTS_PER_READ, with_payload: { include: [BOOK_FIELD, 'uid', 'keys', 'title', 'description'] }, with_vector: false,
             ...(offset === null ? {} : { offset }),
-        });
+        }, { signal });
         for (const point of response?.result?.points ?? []) {
             const { book, uid, keys, title, description } = point.payload ?? {};
             if (!Object.hasOwn(found.books, book) || !Array.isArray(keys)) continue;

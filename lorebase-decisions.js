@@ -7,7 +7,8 @@
 // OpenRouter's API, a Custom key to the Custom profile's own URL. A request with no ID sends no key, as SillyTavern's
 // lookups read the active key when given no ID.
 //
-// A refusal passes on its status and a fixed hint, never the server's reply, which can quote the key it refused.
+// A refusal passes on its status and a fixed hint, never the server's reply, which can quote the key it refused. The
+// request stops at its time limit, or sooner when the browser cancels the route's request (browser-cancel.js).
 
 import { assertSendableHeaders, fetchOnSameHost } from './request-safety.js';
 import { errorFreeOfServerReply, serverFailureText } from './server-failure-text.js';
@@ -66,6 +67,27 @@ function checkedQuestions(questions) {
     return Object.fromEntries(entries.map(([name, { instructions }]) => [name, { type: 'noul', instructions }]));
 }
 
+/**
+ * The signal a decisions request goes on: its time limit's, joined with the caller's when given, firing with the reason
+ * of whichever fires first.
+ *
+ * @param {AbortSignal|null} signal - The caller's
+ * @returns {AbortSignal}
+ */
+function requestSignal(signal) {
+    const timeLimit = AbortSignal.timeout(TIMEOUT_MS);
+    if (!signal) return timeLimit;
+    const joined = new AbortController();
+    for (const source of [signal, timeLimit]) {
+        if (source.aborted) {
+            joined.abort(source.reason);
+            break;
+        }
+        source.addEventListener('abort', () => joined.abort(source.reason), { once: true });
+    }
+    return joined.signal;
+}
+
 function keyHeader(kind, secretId, directories, host) {
     try {
         const key = host.readSecret(directories, kind.secretKey(host), secretId || NO_KEY_SECRET_ID);
@@ -81,15 +103,16 @@ function keyHeader(kind, secretId, directories, host) {
  * Ask Jev one request's questions about one state.
  *
  * @param {{source: string, apiUrl?: string, model: string, secretId?: string, state: string,
- *   questions: Record<string, {type: string, instructions: string}>, directories: object}} request - What the client
- *   sent, and the user's SillyTavern directories, where the key lists are
+ *   questions: Record<string, {type: string, instructions: string}>, directories: object, signal?: AbortSignal|null}}
+ *   request - What the client sent, the user's SillyTavern directories, where the key lists are, and the signal that
+ *   stops the request before its time limit
  * @param {object} host - From loadSillyTavernRequestHost (sillytavern-request-host.js)
  * @returns {Promise<{yes: Record<string, number>, inputTokens: number|null, usd: number|null}>} Each question's chance of
  *   yes, and the request's input tokens and cost when the server says them
  * @throws {RangeError} When the request is malformed, before any is sent; {Error} with the status and a fixed hint
- *   when the server refuses it, never the server's reply
+ *   when the server refuses it, never the server's reply; the signal's reason once it has fired
  */
-export async function askDecisions({ source, apiUrl, model, secretId, state, questions, directories }, host) {
+export async function askDecisions({ source, apiUrl, model, secretId, state, questions, directories, signal = null }, host) {
     const endpoint = decisionsEndpoint(source, apiUrl);
     const kind = SOURCES[source];
     if (typeof model !== 'string' || !model.trim() || model.length > LONGEST_MODEL) throw new RangeError('The profile for Jev names no model.');
@@ -104,7 +127,7 @@ export async function askDecisions({ source, apiUrl, model, secretId, state, que
         method: 'POST',
         headers,
         body: JSON.stringify({ model: model.trim(), state, questions: checked }),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: requestSignal(signal),
     });
     if (!response.ok) {
         const failure = serverFailureText({ status: response.status, statusText: response.statusText, reply: await response.text() });

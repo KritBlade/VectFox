@@ -30,7 +30,7 @@ test('a Qdrant key with a line break inside is refused before any request, witho
     const seen = stubFetch([() => new Response('{}')]);
     qdrantBackend.baseUrl = 'http://qdrant.test:6333';
     qdrantBackend.apiKey = `made-up\n${MADE_UP_KEY}`;
-    await assert.rejects(qdrantBackend._request('GET', '/collections', null, 0), (error) => {
+    await assert.rejects(qdrantBackend._request('GET', '/collections', null, { maxRetries: 0 }), (error) => {
         assert.match(error.message, /^Qdrant: the api-key header holds a line break/);
         assert.equal(error.message.includes(MADE_UP_KEY), false);
         return true;
@@ -42,7 +42,7 @@ test('a Qdrant key ending in a line break is sent, as before 3.4.4, for Node tri
     const seen = stubFetch([() => new Response('{"result":{"collections":[]}}')]);
     qdrantBackend.baseUrl = 'http://qdrant.test:6333';
     qdrantBackend.apiKey = `${MADE_UP_KEY}\r\n`;
-    await qdrantBackend._request('GET', '/collections', null, 0);
+    await qdrantBackend._request('GET', '/collections', null, { maxRetries: 0 });
     assert.equal(seen.length, 1);
 });
 
@@ -50,7 +50,7 @@ test('a redirect to another host is refused, and the key reaches no other host',
     const seen = stubFetch([() => new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/collections' } })]);
     qdrantBackend.baseUrl = 'http://qdrant.test:6333';
     qdrantBackend.apiKey = MADE_UP_KEY;
-    await assert.rejects(qdrantBackend._request('GET', '/collections', null, 0), /redirect to https:\/\/elsewhere\.example, another host/);
+    await assert.rejects(qdrantBackend._request('GET', '/collections', null, { maxRetries: 0 }), /redirect to https:\/\/elsewhere\.example, another host/);
     assert.deepEqual(seen.map(each => [each.url, each.redirect]), [['http://qdrant.test:6333/collections', 'manual']]);
 });
 
@@ -61,7 +61,7 @@ test('a redirect on the same host, such as http to https, is followed with the k
     ]);
     qdrantBackend.baseUrl = 'http://qdrant.test:6333';
     qdrantBackend.apiKey = MADE_UP_KEY;
-    assert.deepEqual(await qdrantBackend._request('GET', '/collections', null, 0), { result: { collections: [] } });
+    assert.deepEqual(await qdrantBackend._request('GET', '/collections', null, { maxRetries: 0 }), { result: { collections: [] } });
     assert.deepEqual(seen.map(each => [each.url, each.key]), [
         ['http://qdrant.test:6333/collections', MADE_UP_KEY],
         ['https://qdrant.test/collections', MADE_UP_KEY],
@@ -76,10 +76,13 @@ test('a per-request header is sent, and cannot replace the key or the content ty
     };
     qdrantBackend.baseUrl = 'http://qdrant.test:6333';
     qdrantBackend.apiKey = MADE_UP_KEY;
-    await qdrantBackend._request('GET', '/collections/x', null, 0, {
-        'accept-encoding': 'identity',
-        'api-key': 'replaced',
-        'content-type': 'text/plain',
+    await qdrantBackend._request('GET', '/collections/x', null, {
+        maxRetries: 0,
+        extraHeaders: {
+            'accept-encoding': 'identity',
+            'api-key': 'replaced',
+            'content-type': 'text/plain',
+        },
     });
     assert.equal(sent.length, 1);
     assert.equal(sent[0]['accept-encoding'], 'identity');
