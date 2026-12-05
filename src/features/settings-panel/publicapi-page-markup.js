@@ -2,7 +2,8 @@
  * ============================================================================
  * PUBLICAPI PAGE, STATIC MARKUP
  * ============================================================================
- * The settings panel's PublicAPI page on GUI-DNA, in the Development group: the
+ * The settings panel's PublicAPI page on GUI-DNA, in the Development group: a
+ * note that the developer guide names settings only the Advanced view shows; the
  * switch that puts VectFox's mark on the signal of each request its LLM calls
  * send, for a usage tracker that reads it (Doc/developers/public-api.md, VectFox's own LLM
  * calls), which the public API writes while it is on (public-api.js); and the
@@ -15,7 +16,7 @@
  * ============================================================================
  */
 
-import { emptyState, grid, groupTitle, hint, recordCard } from '../../shared/gui-dna/gui-dna-core.js';
+import { emptyState, grid, groupTitle, hint, notice, recordCard } from '../../shared/gui-dna/gui-dna-core.js';
 import { cardHeader, switchRow } from '../../shared/gui-dna/panel-page-genes.js';
 
 /** The ids publicapi-writes-card.js finds the writes card's parts by. */
@@ -98,11 +99,16 @@ export function suppressAllWarningsQuestion() {
     };
 }
 
+/** The note above the cards: the developer guide names settings that only the Advanced view shows. */
+function advancedViewNotice() {
+    return notice({ status: 'info', icon: 'fa-sliders', text: 'Building on VectFox\'s public API? Pick the Advanced view: some settings its developer guide names show only there.' });
+}
+
 /**
  * The page's content under its header.
  *
  * @returns {string}
  */
 export function publicApiPageMarkup() {
-    return requestMarkCard() + writesCard();
+    return advancedViewNotice() + requestMarkCard() + writesCard();
 }

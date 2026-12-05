@@ -2,7 +2,8 @@
  * @vitest-environment jsdom
  *
  * The settings panel's PublicAPI page on GUI-DNA (src/features/settings-panel/publicapi-page-markup.js): last in the
- * rail, alone in the Development group after StoryArc; two switches, the one settings-panel.js wires to
+ * rail, alone in the Development group after StoryArc; a note above the cards that the developer guide names settings
+ * only the Advanced view shows; two switches, the one settings-panel.js wires to
  * `own_request_mark_enabled` and Suppress all warnings, which publicapi-writes-card.js wires, with the holder of that
  * card's list; the list itself (§2.2 of InternalProject/Vectfox/plans/executed/public-api-writes.md): an empty state, or each
  * extension that asked by the name its writes give, with a switch for each group it was answered for, on after Allow,
@@ -37,6 +38,13 @@ describe('PublicAPI page', () => {
         const rail = [...document.querySelectorAll('#rail .vfx-nav-group, #rail [id^="VectFox_tab_"]')]
             .map(element => element.id || element.textContent.trim());
         expect(rail.slice(-3)).toEqual(['VectFox_tab_storyarc', 'Development', 'VectFox_tab_publicapi']);
+    });
+
+    it('opens with a note, above the cards and in both views, that the developer guide names settings the Advanced view alone shows', () => {
+        const first = document.getElementById('page').firstElementChild;
+        expect(first.matches('.vfx-notice.is-info')).toBe(true);
+        expect(first.textContent).toBe('Building on VectFox\'s public API? Pick the Advanced view: some settings its developer guide names show only there.');
+        expect(document.querySelectorAll('#page .is-advanced')).toHaveLength(0);
     });
 
     it("holds two switches, the request mark settings-panel.js wires and Suppress all warnings, and the writes card's list holder", () => {

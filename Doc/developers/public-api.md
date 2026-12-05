@@ -5,6 +5,9 @@ This page is for you if you write a SillyTavern extension and want it to work wi
 Why does that matter? Because a fork falls behind every time I push an update, and its owner has to merge it back in, over and over again. An extension that only talks to the object keeps working through every update, as long as the API's major version stays the same (see Versions below).
 
 And why not just import the files? Because files move. When I reorganize VectFox, an extension that imports one of its files by path breaks on that update. So does one that expects VectFox's folder to be called `VectFox`. The object stays at the same name no matter where the files go, and no matter which folder VectFox is installed in.
+
+Before you start, pick the **Advanced** view at the foot of VectFox's page list, or on a phone in the row under the page tabs. Some settings this page names, like **Search memory on each reply** and the Retrieval timeout, show only there.
+
 ## What's on this page
 
 - [Words this page uses](#words-this-page-uses): EventBase, events, collections, windows, runs and summarizers
