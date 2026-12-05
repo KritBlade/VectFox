@@ -113,7 +113,7 @@ Most people never touch these. They're on the **ChatHistory** page.
 <details>
 <summary>How the events get written</summary>
 
-The **EventBase extraction** card:
+The **EventBase extraction** card, all but **Wait for each batch** in the **Advanced** view:
 
 - **Min importance to store**: events the model rates below this are dropped before they're stored.
 - **Max events per window**: the most events 1 window can give. A filler scene gives fewer, or none.
@@ -129,14 +129,14 @@ The **EventBase extraction prompt** card holds the prompt itself, if you really 
 <details>
 <summary>Which events come back</summary>
 
-The **EventBase retrieval** card:
+The **EventBase retrieval** card, all but **Injection format** in the **Advanced** view:
 
 - **Events per reply**: how many go into the prompt for each reply, after the ranking.
 - **Min importance to retrieve**: events rated below this never come back.
 - **Similarity threshold**: events less similar to the search than this are dropped. 0 keeps them all.
 - **Injection format**, above.
 
-The **EventBase re-rank weights** card sets how each event scores. The 4 weights add up to 1:
+The **EventBase re-rank weights** card, in the **Advanced** view, sets how each event scores. The 4 weights add up to 1:
 
 - **Cosine**: how close the event is to the search.
 - **Importance**: the importance the model gave it.

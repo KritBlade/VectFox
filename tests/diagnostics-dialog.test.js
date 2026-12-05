@@ -246,7 +246,7 @@ describe('the Diagnostics dialog', () => {
         click('query');
         await vi.waitFor(() => expect(part('query-results').textContent).toContain('Nothing found'));
         expect(part('query-results').textContent)
-            .toContain('Searched 2 collection(s) and no event matched. Try a more specific message, or lower the Similarity threshold on the ChatHistory page.');
+            .toContain('Searched 2 collection(s) and no event matched. Try a more specific message, or lower the Similarity threshold (Advanced view) on the ChatHistory page.');
         expect(part('query-results').querySelector('textarea')).toBeNull();
     });
 });

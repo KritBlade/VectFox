@@ -97,6 +97,6 @@ Leave it on. It only does anything when something is already going wrong. It wor
 
 ### Replies got slow
 
-Switch to Qdrant if you're on Standard. Then lower **Events per reply** on the **ChatHistory** page. And use an API embedding provider, which embeds in parallel, instead of a local GPU, which embeds one at a time.
+Switch to Qdrant if you're on Standard. Then lower **Events per reply** on the **ChatHistory** page, in the **Advanced** view. And use an API embedding provider, which embeds in parallel, instead of a local GPU, which embeds one at a time.
 
 [Back to the README](../../README.md)

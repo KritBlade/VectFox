@@ -133,7 +133,7 @@ export function countUnfinishedWindows(result) {
 export function notifyUnfinishedWindows(result, nextStep = 'Resume in Vectorize Content sends them again.', toastOptions = STICKY_TOAST_OPTIONS) {
     const unfinishedCount = countUnfinishedWindows(result);
     const timeoutAdvice = result.windowsTimedOut > 0
-        ? ` ${result.windowsTimedOut} timed out: raise "Extraction timeout" on the ChatHistory page, or check that your model or endpoint is responding.`
+        ? ` ${result.windowsTimedOut} timed out: raise "Extraction timeout" (Advanced view) on the ChatHistory page, or check that your model or endpoint is responding.`
         : '';
     const detail = result.firstFailureDetail;
     const firstError = detail ? ` First error: ${/[.!?]$/.test(detail) ? detail : `${detail}.`}` : '';
@@ -661,7 +661,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                         || /aborted|timeout|timed out/i.test(err?.message || '');
                     if (isTimeout) {
                         const secs = Math.round((settings.eventbase_timeout_ms || 60000) / 1000);
-                        log.warn(`[EventBase] Window ${wIdx}: extraction TIMED OUT after ${secs}s (unfinished). Raise "Extraction timeout" on the ChatHistory page, or check your model/endpoint is responding.`);
+                        log.warn(`[EventBase] Window ${wIdx}: extraction TIMED OUT after ${secs}s (unfinished). Raise "Extraction timeout" (Advanced view) on the ChatHistory page, or check your model/endpoint is responding.`);
                         return { skipped: false, events: [], timedOut: true };
                     }
                     // `failed: true` keeps an errored window out of the processed
@@ -1172,7 +1172,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
         log.verbose('[EventBase] The progress panel stays open for the next step of the run');
     } else if (windowsTimedOut > 0) {
         progressTracker.complete(false,
-            `EventBase: ${windowsTimedOut} window(s) timed out — ${eventsExtracted} event(s) extracted. Raise "Extraction timeout" on the ChatHistory page, or check that your model or endpoint is responding.`);
+            `EventBase: ${windowsTimedOut} window(s) timed out — ${eventsExtracted} event(s) extracted. Raise "Extraction timeout" (Advanced view) on the ChatHistory page, or check that your model or endpoint is responding.`);
     } else if (windowsFailed > 0) {
         // A window that errored stored nothing and was never marked extracted, so
         // reporting the run green told the user "this chat has no events" when the

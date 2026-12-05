@@ -158,7 +158,7 @@ export function queryOutcome(result, { eventBaseThreshold }) {
     if (result?.failureMessage) return { count: '', text: '', reason: `A search failed, so nothing was found: ${result.failureMessage}` };
     const searched = (result?.lockedCollectionsCount ?? 0) + (result?.archiveCollectionsCount ?? 0);
     if (searched === 0) return { count: '', text: '', reason: 'No EventBase collection is locked to this chat.' };
-    const lower = eventBaseThreshold > 0 ? ', or lower the Similarity threshold on the ChatHistory page' : '';
+    const lower = eventBaseThreshold > 0 ? ', or lower the Similarity threshold (Advanced view) on the ChatHistory page' : '';
     return { count: '', text: '', reason: `Searched ${searched} collection(s) and no event matched. Try a more specific message${lower}.` };
 }
 
