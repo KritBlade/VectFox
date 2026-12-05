@@ -935,7 +935,7 @@ describe('retrieveEventsForTurn with StoryArc mode', () => {
         expect(result.events).toBe(preSearch.events);
         expect(result.debug).toMatchObject({
             failedSearchCount: 1,
-            searchFailureMessage: 'StoryArc\'s router timed out after 30000 ms. Raise Planner timeout on the AgentMode page, or pick a faster link model on the StoryArc page, if this repeats.',
+            searchFailureMessage: 'StoryArc\'s router timed out after 30000 ms. Raise Planner timeout (Advanced view) on the AgentMode page, or pick a faster link model on the StoryArc page, if this repeats.',
         });
     });
 
@@ -1152,7 +1152,7 @@ describe('retrieveEventsForTurn with StoryArc mode', () => {
 
             await expect(pending).rejects.toBeInstanceOf(RunEndedError);
             expect(describeRunEnd(run)).toBe('EventBase search stopped at its 5.0 s limit while StoryArc\'s router on openrouter (link-model) was still running. '
-                + 'Pick a faster link model on the StoryArc page, or raise Planner timeout on the AgentMode page.');
+                + 'Pick a faster link model on the StoryArc page, or raise Planner timeout (Advanced view) on the AgentMode page.');
         });
 
         it('cancels a listing past the Search timeout, which keeps the pre-search', async () => {
@@ -1185,7 +1185,7 @@ describe('retrieveEventsForTurn with StoryArc mode', () => {
 
             const recalled = await pending;
             expect(recalled.failedSearchCount).toBe(1);
-            expect(recalled.searchFailureMessage).toBe('StoryArc\'s search timed out after 2000 ms. Raise Search timeout on the AgentMode page if this repeats.');
+            expect(recalled.searchFailureMessage).toBe('StoryArc\'s search timed out after 2000 ms. Raise Search timeout (Advanced view) on the AgentMode page if this repeats.');
         });
 
         it('cancels the recipe reads still running when the run ends, counting none as failed', async () => {

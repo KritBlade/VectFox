@@ -311,7 +311,7 @@ async function _searchPlannedQueries(params) {
                 label: 'Agent Mode\'s planner',
                 detail: llmConnectionLabel(llmConnection),
                 advice: {
-                    whenSlow: 'Pick a faster planner model, or raise Planner timeout, on the AgentMode page.',
+                    whenSlow: 'Pick a faster planner model, or raise Planner timeout (Advanced view), on the AgentMode page.',
                     whenFailed: 'Test connection on the AgentMode page tests it.',
                 },
                 // A planner that fails costs the turn only its searches: the pre-search stays, and the turn says so.
@@ -343,7 +343,7 @@ async function _searchPlannedQueries(params) {
         if (!failure) return null;
         return {
             failureMessage: failure.isTimeout
-                ? `Agent Mode's planner timed out after ${timeoutMs} ms. Raise Planner timeout on the AgentMode page if this repeats.`
+                ? `Agent Mode's planner timed out after ${timeoutMs} ms. Raise Planner timeout (Advanced view) on the AgentMode page if this repeats.`
                 : `Agent Mode's planner failed: ${failure.detail}`,
         };
     }
@@ -400,8 +400,8 @@ async function _searchPlannedQueries(params) {
     /** Logs a planned search's failure, and gives its message for the turn's report when every search failed. */
     const describeFailedSearch = (error, where, queryText) => {
         if (error instanceof StepTimeLimitError) {
-            log.warn(`[VectFox-Agentic] Query timed out after ${queryTimeoutMs}ms (${where}, "${queryText}") — dropped; other queries still count. Raise "Search timeout" on the AgentMode page if needed.`);
-            return `timed out after ${queryTimeoutMs} ms. Raise Search timeout on the AgentMode page if this repeats.`;
+            log.warn(`[VectFox-Agentic] Query timed out after ${queryTimeoutMs}ms (${where}, "${queryText}") — dropped; other queries still count. Raise "Search timeout" (Advanced view) on the AgentMode page if needed.`);
+            return `timed out after ${queryTimeoutMs} ms. Raise Search timeout (Advanced view) on the AgentMode page if this repeats.`;
         }
         log.warn(`[VectFox-Agentic] Query failed (${where}, "${queryText}"): ${error?.message || error}`);
         return `failed: ${error?.message || error}`;
@@ -483,7 +483,7 @@ async function _searchPlannedQueries(params) {
  * time limit is the AgentMode page's Planner timeout.
  */
 const STORY_ARC_CALL_ADVICE = Object.freeze({
-    whenSlow: 'Pick a faster link model on the StoryArc page, or raise Planner timeout on the AgentMode page.',
+    whenSlow: 'Pick a faster link model on the StoryArc page, or raise Planner timeout (Advanced view) on the AgentMode page.',
     whenFailed: 'Test connection on the StoryArc page tests it.',
 });
 
@@ -511,7 +511,7 @@ async function _askStoryLlm({ settings, run, label, nextStep, call, read }) {
         const failure = _reportAgentLlmFailure(error, label, tStart, timeoutMs, nextStep);
         const failureMessage = !failure ? ''
             : failure.isTimeout
-                ? `${label} timed out after ${timeoutMs} ms. Raise Planner timeout on the AgentMode page, or pick a faster link model on the StoryArc page, if this repeats.`
+                ? `${label} timed out after ${timeoutMs} ms. Raise Planner timeout (Advanced view) on the AgentMode page, or pick a faster link model on the StoryArc page, if this repeats.`
                 : `${label} failed: ${failure.detail}`;
         return { value: null, failureMessage };
     };
@@ -707,7 +707,7 @@ function _reportAgentLlmFailure(err, label, tStart, timeoutMs, nextStep = 'using
         err?.name === 'AbortError' ||
         /aborted|timeout|timed out/i.test(err?.message || '');
     if (isTimeout) {
-        log.warn(`[VectFox-Agentic] ${label} LLM call TIMED OUT after ${tLlmMs}ms (configured limit: ${timeoutMs}ms), ${nextStep}. Raise "Planner timeout" on the AgentMode page if your model needs longer.`);
+        log.warn(`[VectFox-Agentic] ${label} LLM call TIMED OUT after ${tLlmMs}ms (configured limit: ${timeoutMs}ms), ${nextStep}. Raise "Planner timeout" (Advanced view) on the AgentMode page if your model needs longer.`);
     } else {
         log.warn(`[VectFox-Agentic] ${label} LLM call failed after ${tLlmMs}ms, ${nextStep}: ${err?.message || err}`);
     }

@@ -34,7 +34,7 @@ const PLANNER = {
     kind: STEP_KINDS.modelCall,
     label: 'Agent Mode\'s planner',
     detail: 'openrouter (deepseek/deepseek-v4-flash)',
-    advice: { whenSlow: 'Pick a faster planner model, or raise Planner timeout, on the AgentMode page.', whenFailed: 'Test connection on the AgentMode page tests it.' },
+    advice: { whenSlow: 'Pick a faster planner model, or raise Planner timeout (Advanced view), on the AgentMode page.', whenFailed: 'Test connection on the AgentMode page tests it.' },
 };
 const OPTIONS = { name: 'EventBase search', contextLabel: 'EventBase', sourceName: 'event memory', timeLimitMs: 15000 };
 
@@ -335,7 +335,7 @@ describe('the message of a run that ended', () => {
 
         expect(describeRunEnd(run)).toBe('EventBase search stopped at its 15.0 s limit while Agent Mode\'s planner on openrouter (deepseek/deepseek-v4-flash) '
             + 'and embedding the search text on openrouter (qwen/qwen3-embedding-8b) were still running. '
-            + 'Pick a faster planner model, or raise Planner timeout, on the AgentMode page. Pick a faster embedding model, or raise Retrieval timeout (Advanced view) on the Core page.');
+            + 'Pick a faster planner model, or raise Planner timeout (Advanced view), on the AgentMode page. Pick a faster embedding model, or raise Retrieval timeout (Advanced view) on the Core page.');
 
         const failedRun = startTimedRun({ name: 'EventBase search', timeLimitMs: 15000 });
         await failedRun.step({ ...PLANNER, onFailure: ON_STEP_FAILURE.endRun }, async () => { throw new Error('Agent Mode: OpenRouter HTTP 502: Bad Gateway'); }).catch(() => {});

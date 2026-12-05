@@ -144,8 +144,8 @@ Agent Mode is on its own **AgentMode** page, and it's off by default:
 - It needs Qdrant. On Standard it doesn't run at all, and a warning tells you to pick Qdrant or turn it off.
 - It doesn't run while StoryArc mode is on, since StoryArc answers questions about the past way better. [StoryArc](story-arc.md) explains why.
 - Leave **Provider** on **Same as EventBase model**, and the planner uses your EventBase model's profile. Or pick a cheaper model just for it.
-- **Searches per reply** sets the most searches it may write, from 1 to 6, and **Chat turns read** how much of the chat it reads, from 1 to 10.
-- **Planner timeout** and **Search timeout** cap how long each part may take. A slow search is dropped, and the rest still count.
+- In the **Advanced** view, **Searches per reply** sets the most searches it may write, from 1 to 6, and **Chat turns read** how much of the chat it reads, from 1 to 10.
+- In the **Advanced** view, **Planner timeout** and **Search timeout** cap how long each part may take. A slow search is dropped, and the rest still count.
 - It writes its searches in the chat's language, names kept as they are.
 
 [Back to the README](../../README.md)

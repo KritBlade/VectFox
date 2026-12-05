@@ -154,7 +154,7 @@ Check the list now and then, and every time someone in your story picks up a new
 
 When a step fails, StoryArc drops back to the normal search, or to a simpler version of its recipe. The reply still goes out.
 
-When a memory search still fails after its retry, or the router fails, a yellow toast tells you the memory is missing or incomplete, with the error, so you can regenerate. If it keeps saying the router timed out, raise **Planner timeout** on the AgentMode page, or pick a faster link model.
+When a memory search still fails after its retry, or the router fails, a yellow toast tells you the memory is missing or incomplete, with the error, so you can regenerate. If it keeps saying the router timed out, raise **Planner timeout** on the AgentMode page, in the **Advanced** view, or pick a faster link model.
 
 Basically, StoryArc is the normal search for "what's going on right now", and a storyteller for "how did we get here". You don't pick between them, the router does, every message.
 

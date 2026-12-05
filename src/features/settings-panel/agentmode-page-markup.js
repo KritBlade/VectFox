@@ -37,13 +37,13 @@ function agentModeCard() {
                 fieldLabel({ text: 'Searches per reply', forId: 'VectFox_agentic_max_queries' }),
                 sliderNumber({ id: 'VectFox_agentic_max_queries', min: 1, max: 6, step: 1, title: 'Searches' }),
                 hint({ text: 'The most searches the planner may write. Each one is a Qdrant call per collection.' }),
-            ])}
+            ], { isAdvanced: true })}
             ${field([
                 fieldLabel({ text: 'Chat turns read', forId: 'VectFox_agentic_chat_depth', hasHelp: true }),
                 sliderNumber({ id: 'VectFox_agentic_chat_depth', min: 1, max: 10, step: 1, title: 'Turns' }),
                 hint({ text: 'Recent messages the planner reads. Fewer make its call faster and cheaper.' }),
                 detail({ text: 'StoryArc mode\'s router reads up to 2 of them besides your message, with Agent Mode on or off, so keep 3 or more for it.' }),
-            ])}
+            ], { isAdvanced: true })}
         </div>
     </section>`;
 }
@@ -89,7 +89,7 @@ function plannerModelCard() {
                 input({ id: 'VectFox_agentic_max_tokens', type: 'number', min: AGENTIC_MAX_TOKENS_MIN, max: AGENTIC_MAX_TOKENS_MAX, step: 256 }),
                 hint({ text: 'Raise it for a model that reasons: its thinking counts against this cap.' }),
                 detail({ text: `Default ${AGENTIC_MAX_TOKENS_DEFAULT}, from ${AGENTIC_MAX_TOKENS_MIN} to ${AGENTIC_MAX_TOKENS_MAX}. The planner answers in a short JSON list, but a model that reasons can spend the whole cap thinking, and an empty answer leaves the reply with the normal search. Turn off model thinking, on Core, only asks a model not to reason.` }),
-            ])}
+            ], { isAdvanced: true })}
             ${testConnectionButton('VectFox_agentic', { hintText: 'Sends one short fixed message, never your chat, and shows the reply.' })}
         </div>
     </section>`;
@@ -97,7 +97,7 @@ function plannerModelCard() {
 
 function timeoutsCard() {
     const range = `from ${secondsOf(AGENTIC_TIMEOUT_MIN_MS)} to ${secondsOf(AGENTIC_TIMEOUT_MAX_MS)} s`;
-    return `<section class="vfx-card">
+    return `<section class="vfx-card is-advanced">
         ${cardHeader({ icon: 'fa-stopwatch', title: 'Timeouts', description: 'Both add to Core → Retrieval timeout (Advanced view). StoryArc mode uses them too.' })}
         <div class="vfx-card-body vfx-grid">
             ${field([

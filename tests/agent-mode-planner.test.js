@@ -308,7 +308,7 @@ describe('Agent Mode failures', () => {
     it('names the timeout setting when the planner times out', async () => {
         postChatCompletionMock.mockRejectedValue(Object.assign(new Error('signal timed out'), { name: 'TimeoutError' }));
         const { debug } = await callAgent();
-        expect(debug.searchFailureMessage).toMatch(/^Agent Mode's planner timed out after \d+ ms\. Raise Planner timeout on the AgentMode page/);
+        expect(debug.searchFailureMessage).toMatch(/^Agent Mode's planner timed out after \d+ ms\. Raise Planner timeout \(Advanced view\) on the AgentMode page/);
     });
 
     it('raises only the invalid-model toast for a model that is no longer valid', async () => {
@@ -443,7 +443,7 @@ describe('Agent Mode in the turn\'s timed run', () => {
         expect(signal.aborted).toBe(true);
 
         const { debug } = await pending;
-        expect(debug.searchFailureMessage).toBe('Every Agent Mode search timed out after 2000 ms. Raise Search timeout on the AgentMode page if this repeats.');
+        expect(debug.searchFailureMessage).toBe('Every Agent Mode search timed out after 2000 ms. Raise Search timeout (Advanced view) on the AgentMode page if this repeats.');
     });
 
     it('cancels the planned searches still running when the run ends, counting none as failed', async () => {

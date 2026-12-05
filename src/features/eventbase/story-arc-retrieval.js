@@ -102,7 +102,7 @@ function _searchPieceInRun({ run, failedSearches, queryTimeoutMs, collectionId, 
     const deadline = Date.now() + queryTimeoutMs;
     const countFailure = error => {
         const failure = error instanceof StepTimeLimitError
-            ? new Error(`StoryArc's search timed out after ${queryTimeoutMs} ms. Raise Search timeout on the AgentMode page if this repeats.`)
+            ? new Error(`StoryArc's search timed out after ${queryTimeoutMs} ms. Raise Search timeout (Advanced view) on the AgentMode page if this repeats.`)
             : error;
         log.warn(`[VectFox-StoryArc] Query failed (${collectionId}):`, failure);
         failedSearches.push(failure);
