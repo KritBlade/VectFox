@@ -143,7 +143,7 @@ The **EventBase re-rank weights** card, in the **Advanced** view, sets how each 
 - **Persist**: a bonus for events the model expects to matter later.
 - **Recency**: newer events score higher.
 
-On the **Core** page, the **Retrieval** card has a few more: **Query depth**, how many recent messages make up the search text, and in the **Advanced** view **Start after**, how long a chat has to be before memories go in, and **Skip visible events**, which drops events from the last few messages, since the AI still reads those itself.
+On the **Core** page, the **Retrieval** card has a few more, in the **Advanced** view: **Query depth**, how many recent messages make up the search text, **Start after**, how long a chat has to be before memories go in, and **Skip visible events**, which drops events from the last few messages, since the AI still reads those itself.
 
 </details>
 

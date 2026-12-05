@@ -5,7 +5,6 @@ This page is for you if you write a SillyTavern extension and want it to work wi
 Why does that matter? Because a fork falls behind every time I push an update, and its owner has to merge it back in, over and over again. An extension that only talks to the object keeps working through every update, as long as the API's major version stays the same (see Versions below).
 
 And why not just import the files? Because files move. When I reorganize VectFox, an extension that imports one of its files by path breaks on that update. So does one that expects VectFox's folder to be called `VectFox`. The object stays at the same name no matter where the files go, and no matter which folder VectFox is installed in.
-
 ## What's on this page
 
 - [Words this page uses](#words-this-page-uses): EventBase, events, collections, windows, runs and summarizers
@@ -858,7 +857,7 @@ VectFox does its work in a generation interceptor, the step SillyTavern runs rig
 | A quiet generation, like another extension's background job | No | No |
 | A send of slash commands only | Nothing runs | Nothing runs |
 
-EventBase memory is the search, Summarizer Injection and ghosting, each one when the user has it on. The search has its own switch, **Search memory on each reply** on the Core page, for a user who places `/vf-search`'s memory in the prompt themselves. LoreBase lore is LoreBase's pick from the lorebook entries selected for it.
+EventBase memory is the search, Summarizer Injection and ghosting, each one when the user has it on. The search has its own switch, **Search memory on each reply** on the Core page, in the Advanced view, for a user who places `/vf-search`'s memory in the prompt themselves. LoreBase lore is LoreBase's pick from the lorebook entries selected for it.
 
 A reply gets everything. VectFox searches the chat's events, sends the most recent ones, takes out the messages it has already read, and LoreBase picks the lore for the scene.
 

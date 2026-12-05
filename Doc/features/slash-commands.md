@@ -28,7 +28,7 @@ You don't need to know STscript to use these. But 4 words come up a lot, so here
 
 VectFox puts EventBase's memories in every reply by itself, at the spot the Core page's **Injection** card says. That's fine for most people. But maybe you want them inside your Author's Note, next to your own notes, in your own words around them. Here's how.
 
-**1. Turn off Search memory on each reply.** It's the first switch on the Core page's **Retrieval** card. Off, a reply searches nothing and sends no memory block, because your Quick Reply does the search instead. Skip this step, and the AI gets the same memories twice, and you pay for the search twice.
+**1. Turn off Search memory on each reply.** Pick the **Advanced** view, and it's the first switch on the Core page's **Retrieval** card. Off, a reply searches nothing and sends no memory block, because your Quick Reply does the search instead. Skip this step, and the AI gets the same memories twice, and you pay for the search twice.
 
 **2. Make a Quick Reply** with this script:
 
@@ -63,7 +63,7 @@ It gives you the text VectFox would inject from EventBase for the text you give 
 /vf-search Where did Mira hide the compass? | /setvar key=memories
 ```
 
-With no text, it searches with what a reply would: the chat's last messages, as many as the Core page's **Query depth** says.
+With no text, it searches with what a reply would: the chat's last messages, as many as the Core page's **Query depth**, in the **Advanced** view, says.
 
 ```
 /vf-search | /setvar key=memories
