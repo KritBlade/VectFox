@@ -20,7 +20,8 @@ import { getSavedHashes } from '../vector-backend/index.js';
 import { searchArchiveEvents } from './eventbase-retrieval.js';
 import { EVENTBASE_PROMPT_TAG } from '../../shared/constants.js';
 import { EventBaseFatalError, EventBaseExtractionError } from './eventbase-schema.js';
-import { extractEvents } from './eventbase-extractor.js';
+import { extractEvents, extractionConnectionLabel } from './eventbase-extractor.js';
+import { vectorDatabaseOf } from './eventbase-search.js';
 import { readStoryLanguage } from './story-language.js';
 import { hashSourceMessage, sourceMessageHashes } from './eventbase-message-hash.js';
 import { chatWindowsOf, windowsInStretch } from './eventbase-window-grid-core.js';
@@ -33,7 +34,7 @@ import { progressTracker } from '../../shared/progress-tracker.js';
 import { waitUnlessAborted } from '../../shared/abortable-wait.js';
 import { isInvalidModelConfigError, notifyInvalidModel, notifyMemoryNotInjected } from '../../shared/model-config-notifier.js';
 import { resolveEventBaseRetrievalTimeoutMs } from '../../shared/retrieval-budget.js';
-import { RunEndedError, describeRunEnd, describeRunSteps, settleWithinRun, startTimedRun } from '../../shared/timed-run.js';
+import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS, describeRunEnd, describeRunSteps, settleWithinRun, startTimedRun } from '../../shared/timed-run.js';
 import { log } from '../../sillytavern/log.js';
 import { announceRunEnded } from './eventbase-announcements.js';
 
@@ -153,6 +154,42 @@ export function notifyUnfinishedWindows(result, nextStep = 'Resume in Vectorize 
  */
 export const EVENT_WINDOWS_UNREAD = 'event_windows_unread';
 
+/** What to change when auto-sync before a reply ran out of time on its extraction calls, or on another run's. */
+export const SLOW_EXTRACTION_ADVICE = 'Pick a faster EventBase model, or raise Retrieval timeout, on the Core page.';
+
+/**
+ * A window's extraction call as a step of auto-sync before a reply's run (§3.7 of reply-search-steps-and-cancel.md).
+ * A window that fails ends the run, as no resend pass may hold the reply: the auto-sync after the reply reads it.
+ */
+const EXTRACTION_CALL_STEP = Object.freeze({
+    kind: STEP_KINDS.modelCall,
+    advice: Object.freeze({
+        whenSlow: SLOW_EXTRACTION_ADVICE,
+        whenFailed: 'Test connection under EventBase model on the Core page tests it.',
+    }),
+    onFailure: ON_STEP_FAILURE.endRun,
+});
+
+/**
+ * A batch's insert with its window record (_finalizeBatch) as a step of that run. It takes no signal and finishes past
+ * the run's end, so the points Similharity writes always get their record (D11 of reply-search-steps-and-cancel.md).
+ */
+const INSERT_STEP = Object.freeze({
+    kind: STEP_KINDS.databaseWrite,
+    shouldFinishAfterRunEnd: true,
+    onFailure: ON_STEP_FAILURE.endRun,
+});
+
+/**
+ * A stretch of the run's messages as a step names it, counted from 1, as Vectorize Content's start is.
+ * @param {number} start - 0-based, in the run's messages
+ * @param {number} end - 0-based, inclusive
+ * @returns {string}
+ */
+function messagesNamed(start, end) {
+    return `messages ${start + 1} to ${end + 1}`;
+}
+
 /**
  * Run EventBase over a chat: cut its messages into windows, send each window not extracted yet to
  * the LLM, and store the events it finds.
@@ -183,14 +220,21 @@ export const EVENT_WINDOWS_UNREAD = 'event_windows_unread';
  * @param {string} [params.progressTitle] - The progress panel's title
  * @param {string} [params.chatUUID] - Override chat UUID
  * @param {object} params.settings - VectFox settings
- * @param {AbortSignal|null} [params.abortSignal]
+ * @param {AbortSignal|null} [params.abortSignal] - The user's Stop: no window, insert or retry starts once it fires,
+ *   and an insert on its way finishes with its window record (D11 of reply-search-steps-and-cancel.md)
+ * @param {import('../../shared/timed-run.js').TimedRun|null} [params.run] - Auto-sync before a reply's run (§3.7 of
+ *   reply-search-steps-and-cancel.md), whose signal stops the run as Stop does: each window's extraction call is a step
+ *   on it, cancelled when the run ends, a failed one ending the run with no resend pass, and each batch's insert a step
+ *   that finishes past the run's end
  * @param {{ strategy?: string, batchSize?: number, totalChunks?: number }|null} [params.progressPlan]
  * @returns {Promise<{ eventsExtracted: number, windowsProcessed: number, windowsSkipped: number, windowsTimedOut?: number, windowsFailed?: number, firstFailureDetail?: string|null, rejectionCauses?: string|null, insertedEventIds?: string[], eventIdsWithMovedLinks?: string[] }>}
  *          rejectionCauses: a rejection's causes when a window the provider rejected still failed after its re-sends;
  *          insertedEventIds: event_id of each event the run stored; eventIdsWithMovedLinks: event_id of each event that
  *          held a StoryArc link to an event the run replaced
  */
-export async function runEventBaseIngestion({ messages, chatUUID, settings, abortSignal = null, progressPlan = null, collectionIdOverride = null, parallelWindows = 3, isAutoSync = false, suppressAutoSyncPopup = false, skipTipFallback = false, windowSizeOverride = undefined, windowOverlapOverride = undefined, startFromMessage = 1, endAtMessage = null, isReadingAgain = false, shouldCompleteProgress = true, progressTitle = 'EventBase Extraction' }) {
+export async function runEventBaseIngestion({ messages, chatUUID, settings, abortSignal: userStop = null, run = null, progressPlan = null, collectionIdOverride = null, parallelWindows = 3, isAutoSync = false, suppressAutoSyncPopup = false, skipTipFallback = false, windowSizeOverride = undefined, windowOverlapOverride = undefined, startFromMessage = 1, endAtMessage = null, isReadingAgain = false, shouldCompleteProgress = true, progressTitle = 'EventBase Extraction' }) {
+    // What stops the run: the end of auto-sync before a reply's run, or else the user's Stop.
+    const abortSignal = run?.signal ?? userStop;
     const uuid = chatUUID || getChatUUID();
 
     // The collection the run writes. Precedence:
@@ -241,6 +285,8 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     const minImportanceStore = settings.eventbase_min_importance_store || 1;
 
     const CONCURRENCY = Math.min(8, Math.max(1, parallelWindows));
+    // The EventBase model's connection, which each extraction call's step names in a run before a reply.
+    const extractionConnection = run ? extractionConnectionLabel(settings) : '';
 
     // Coordinator mode: pipelined (default) vs serial (opt-in via the "Wait for
     // each batch" switch on the ChatHistory page).
@@ -574,27 +620,33 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                 try {
                     // Throttle extraction (summarization LLM) calls. Shares one
                     // budget with Agent Mode via generationRateLimiter. 0 = off.
+                    // The wait ends with the run or the user's Stop, outside the
+                    // call's step, so the call's own limits start with the call.
+                    const extract = signal => extractEvents({
+                        messages: win.msgs,
+                        windowStart: win.start,
+                        windowEnd: win.end,
+                        settings,
+                        windowIndex: wIdx,
+                        storyLanguage,
+                        signal,
+                    });
                     rawEvents = await generationRateLimiter.execute(
-                        () => extractEvents({
-                            messages: win.msgs,
-                            windowStart: win.start,
-                            windowEnd: win.end,
-                            settings,
-                            windowIndex: wIdx,
-                            storyLanguage,
-                        }),
+                        () => (run
+                            ? run.step({ ...EXTRACTION_CALL_STEP, label: `the extraction call for ${messagesNamed(win.start, win.end)}`, detail: extractionConnection }, extract)
+                            : extract(null)),
                         generationRateLimitSettings(settings),
                         'extraction',
+                        abortSignal,
                     );
                     const extractMs = performance.now() - extractStart;
                     log.verbose(`[EventBase concurrency] Window ${wIdx}: LLM extract done in ${extractMs.toFixed(0)}ms (finished at +${(performance.now() - batchStartedAt).toFixed(1)}ms from batch start)`);
                 } catch (err) {
-                    // Genuine user/request cancellation — expected, stay silent.
-                    // The user's abortSignal isn't wired into the extractor fetch
-                    // (it uses AbortSignal.timeout only), so a user cancel surfaces
-                    // here via abortSignal.aborted, not as the timeout below.
+                    // A window the run's end or the user's Stop cut off: expected, silent. The run's signal cancels
+                    // the call itself; the user's Stop reaches no call, which runs on, its answer dropped here. A step
+                    // whose own failure ended the run is told with the run's end (runAutoSyncBeforeReply).
                     if (abortSignal?.aborted) {
-                        log.verbose(`[EventBase] Window ${wIdx}: request aborted by user`);
+                        log.verbose(`[EventBase] Window ${wIdx}: ${run ? 'cut off as auto-sync before the reply ended' : 'request aborted by user'}`);
                         return { skipped: true };
                     }
                     if (err instanceof EventBaseFatalError) throw err; // propagate
@@ -684,8 +736,11 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
      * can show the underlying Qdrant message. A configuration error, such as a
      * collection holding another vector size, fails the same way every time, so
      * it stops the run at once as an EventBaseFatalError tagged
-     * "invalid_model_config", which pauses auto-sync. Pre-flight abort check
-     * before each attempt avoids pointless retries when the user already pressed Stop.
+     * "invalid_model_config", which pauses auto-sync. An attempt takes no abort
+     * signal: once sent it finishes, as Similharity writes it anyway and the
+     * window record is written only once it answers (D11 of
+     * reply-search-steps-and-cancel.md). Once the run's end or the user's Stop
+     * has come, no attempt starts, and the wait before one ends at once.
      */
     async function _insertWithRetry(events, batchFirstIdx) {
         let lastErr;
@@ -696,7 +751,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                 throw err;
             }
             try {
-                await insertEvents(events, settings, abortSignal, collectionId);
+                await insertEvents(events, settings, null, collectionId);
                 if (attempt > 1) log.lifecycle(`[EventBase] Insert recovered on attempt ${attempt}/3`);
                 return; // success
             } catch (err) {
@@ -719,13 +774,13 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                     const backoffMs = attempt === 1 ? 5000 : 10000;
                     // The progress line says this is a retry, not a hang. Without it,
                     // retry attempts look identical to a stall and users press Stop
-                    // unnecessarily (which throws away an in-flight retry that
-                    // probably would have worked).
+                    // unnecessarily (which gives up the retry that probably would
+                    // have worked).
                     progressTracker.updateProgress(
                         resendPassesDone > 0 ? windows.length : nextBatchFirstIdx,
                         `Insert retry ${attempt}/3 — waiting ${backoffMs/1000}s...`,
                     );
-                    await new Promise(r => setTimeout(r, backoffMs));
+                    await waitUnlessAborted(backoffMs, abortSignal);
                 }
             }
         }
@@ -881,20 +936,24 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     let extractKey = null;
     let insertKey  = null;
 
+    // What the progress panel says of a run its signal stopped.
+    const stoppedText = run ? 'Auto-sync stopped before the reply' : 'Stopped by user';
+
     while (true) {
         if (abortSignal?.aborted) {
             // Per design: drain in-flight insert so what landed in Qdrant is
-            // accompanied by its mark+tip writes. Discard any in-flight
-            // extract (its events were never inserted). Discard queuedResult
-            // (same reason). On the next run, those windows re-extract from
-            // a clean state.
+            // accompanied by its mark+tip writes; it takes no abort signal, so
+            // it finishes (D11). Discard any in-flight extract (its events were
+            // never inserted): the run's end cancels its call, Stop waits for
+            // it. Discard queuedResult (same reason). On the next run, those
+            // windows re-extract from a clean state.
             if (pendingInsert) {
                 try { await pendingInsert; } catch (_) { /* swallow — we're stopping */ }
             }
             if (pendingExtract) {
                 try { await pendingExtract; } catch (_) { /* swallow */ }
             }
-            progressTracker.complete(false, 'Stopped by user');
+            progressTracker.complete(false, stoppedText);
             // The windows already replaced keep a walk through them, and the listener hears what the run stored.
             const eventIdsWithMovedLinks = await endRun();
             return { eventsExtracted, windowsProcessed, windowsSkipped, windowsTimedOut, windowsFailed, insertedEventIds, eventIdsWithMovedLinks };
@@ -912,7 +971,16 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
         if (!pendingInsert && queuedResult !== null) {
             const toInsert = queuedResult;
             queuedResult = null;
-            pendingInsert = _finalizeBatch(toInsert);
+            // In a run before a reply, a batch with events to store is a step of it, named by its messages.
+            const firstWindow = toInsert.windowsSlice[0];
+            const lastWindow = toInsert.windowsSlice[toInsert.windowsSlice.length - 1];
+            pendingInsert = run && toInsert.allEvents.length > 0
+                ? run.step({
+                    ...INSERT_STEP,
+                    label: `storing the events of ${messagesNamed(firstWindow.start, lastWindow.end)}`,
+                    detail: vectorDatabaseOf(registryKey, settings),
+                }, () => _finalizeBatch(toInsert))
+                : _finalizeBatch(toInsert);
             insertKey = pendingInsert.then(
                 t => ({ kind: 'insert', tally: t, extractResult: toInsert }),
                 e => ({ kind: 'insert', error: e, extractResult: toInsert }),
@@ -1008,12 +1076,14 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
             if (winner.error) {
                 // _insertWithRetry threw an EventBaseFatalError (a configuration
                 // error at once, anything else after its retries), a hedge-fatal
-                // error, or an AbortError. Drain in-flight extract before surfacing.
+                // error, or an AbortError; or its step ended with the run before
+                // a reply, which told its own end. Drain in-flight extract before
+                // surfacing.
                 if (pendingExtract) {
                     try { await pendingExtract; } catch (_) { /* swallow */ }
                 }
-                if (winner.error?.name === 'AbortError') {
-                    progressTracker.complete(false, 'Stopped by user');
+                if (winner.error?.name === 'AbortError' || abortSignal?.aborted) {
+                    progressTracker.complete(false, stoppedText);
                     const eventIdsWithMovedLinks = await endRun();
                     return { eventsExtracted, windowsProcessed, windowsSkipped, windowsTimedOut, windowsFailed, insertedEventIds, eventIdsWithMovedLinks };
                 }

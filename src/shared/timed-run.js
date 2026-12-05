@@ -9,7 +9,8 @@
  *   the run, or when its caller ends it.
  * - A step hands the signal it gets to every request it sends, so the browser cancels the request when the run ends,
  *   or when the step's own shorter limit passes. A step never starts once its run has ended: it throws RunEndedError,
- *   so the chain behind it stops without a check of its own.
+ *   so the chain behind it stops without a check of its own. One step may finish what it sent past its run's end
+ *   (`shouldFinishAfterRunEnd`), as an EventBase insert on its way keeps its window record (D11).
  * - Each step says what its failure does (`onFailure`): end the run, which cancels the steps running and starts no
  *   more; continue, the run going on without the step's result; or a function of the error that picks one of the two.
  * - The run keeps its steps in progress, each with its start time, so the message of a run that ended
@@ -29,6 +30,7 @@ export const STEP_KINDS = Object.freeze({
     embedding: 'embedding',
     databaseSearch: 'database-search',
     databaseListing: 'database-listing',
+    databaseWrite: 'database-write',
     modelCall: 'model-call',
 });
 
@@ -62,6 +64,8 @@ const ADVICE_WHEN_SLOW = Object.freeze({
     [STEP_KINDS.embedding]: 'Pick a faster embedding model, or raise Retrieval timeout on the Core page.',
     [STEP_KINDS.databaseSearch]: 'Open Checks under Diagnostics on the Action page times the vector database (Backend Responsiveness).',
     [STEP_KINDS.databaseListing]: 'Open Checks under Diagnostics on the Action page times the vector database (Backend Responsiveness).',
+    // A write's time is mostly the embedding of what it stores, which the server does.
+    [STEP_KINDS.databaseWrite]: 'Pick a faster embedding model, or raise Retrieval timeout on the Core page.',
 });
 
 /** What to check, for a kind of step that failed. A model call gives its own (StepOptions.advice). */
@@ -69,6 +73,7 @@ const ADVICE_WHEN_FAILED = Object.freeze({
     [STEP_KINDS.embedding]: 'Test connection under Embedding on the Core page tests it.',
     [STEP_KINDS.databaseSearch]: 'Open Checks under Diagnostics on the Action page tests the vector database.',
     [STEP_KINDS.databaseListing]: 'Open Checks under Diagnostics on the Action page tests the vector database.',
+    [STEP_KINDS.databaseWrite]: 'Test connection under Embedding on the Core page tests the embedding, and Open Checks under Diagnostics on the Action page the vector database.',
 });
 
 /** @param {StepRecord} step @returns {string} What to change, as the step's run ended while it was slow */
@@ -89,6 +94,7 @@ function adviceWhenFailedOf(step) {
  *   connection; '' for none
  * @property {StepAdvice|null} advice - The step's own advice, null for its kind's
  * @property {number|null} timeLimitMs - The step's own limit, null for none
+ * @property {boolean} shouldFinishAfterRunEnd - Its work finishes what it sent past the run's end
  * @property {number} startedAt - Date.now() when it started
  */
 
@@ -140,6 +146,10 @@ function adviceWhenFailedOf(step) {
  * @property {StepAdvice} [advice] - The step's own advice in place of its kind's. Required for a model call, whose model
  *   and timeout are set on its feature's pages
  * @property {number|null} [timeLimitMs] - The step's own limit, shorter than its run's
+ * @property {boolean} [shouldFinishAfterRunEnd] - The work finishes what it has sent when the run ends, taking no
+ *   signal, as an EventBase insert on its way does so that its window record is written (D11): the run still ends, and
+ *   the step still throws RunEndedError once its work settles, so nothing behind it starts; the console lists it
+ *   "left to finish"
  * @property {string|((error: unknown, step: StepRecord) => string)} onFailure - One of ON_STEP_FAILURE, or a function
  *   of the error that returns one. Required, so each call site states what a failure does
  * @property {T} [fallback] - What the step gives when it fails and its run continues
@@ -278,7 +288,7 @@ export function startTimedRun({ name, timeLimitMs }) {
      * @returns {Promise<T>}
      */
     async function step(options, work) {
-        const { kind, label, detail = '', advice = null, timeLimitMs: stepTimeLimitMs = null, onFailure } = options;
+        const { kind, label, detail = '', advice = null, timeLimitMs: stepTimeLimitMs = null, shouldFinishAfterRunEnd = false, onFailure } = options;
         if (!Object.values(STEP_KINDS).includes(kind)) throw new TypeError(`A step's kind is one of ${Object.values(STEP_KINDS).join(', ')}, not "${kind}"`);
         if (typeof onFailure !== 'function' && !Object.values(ON_STEP_FAILURE).includes(onFailure)) {
             throw new TypeError(`The step "${label}" needs onFailure: ${Object.values(ON_STEP_FAILURE).join(' or ')}, or a function of the error that returns one`);
@@ -287,7 +297,10 @@ export function startTimedRun({ name, timeLimitMs }) {
             throw new TypeError(`The model call "${label}" needs advice: whenSlow and whenFailed, as its model and timeout are set on its feature's pages`);
         }
         /** @type {StepRecord} */
-        const record = { kind, label, detail, advice, timeLimitMs: isTimeLimit(stepTimeLimitMs) ? stepTimeLimitMs : null, startedAt: Date.now() };
+        const record = {
+            kind, label, detail, advice, timeLimitMs: isTimeLimit(stepTimeLimitMs) ? stepTimeLimitMs : null,
+            shouldFinishAfterRunEnd: shouldFinishAfterRunEnd === true, startedAt: Date.now(),
+        };
         if (endReason) {
             finishedSteps.push({ ...record, elapsedMs: 0, outcome: STEP_OUTCOMES.skipped });
             throw new RunEndedError(name, endReason);
@@ -371,8 +384,9 @@ export function describeRunSteps(run) {
     const finished = run.finishedSteps()
         .filter(step => !(end && step.outcome === STEP_OUTCOMES.cancelled))
         .map(step => `${stepNameOf(step)}: ${formatSeconds(step.elapsedMs)}, ${step.outcome}`);
+    const outcomeAtEnd = step => (step.shouldFinishAfterRunEnd ? 'left to finish' : 'cancelled');
     const running = (end ? end.runningSteps : run.runningSteps())
-        .map(step => `${stepNameOf(step)}: ${formatSeconds(step.elapsedMs)}, ${end ? 'cancelled' : 'running'}`);
+        .map(step => `${stepNameOf(step)}: ${formatSeconds(step.elapsedMs)}, ${end ? outcomeAtEnd(step) : 'running'}`);
     const steps = [...finished, ...running];
     return steps.length ? steps.join('; ') : 'no requests';
 }

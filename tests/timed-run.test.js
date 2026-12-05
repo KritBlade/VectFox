@@ -22,13 +22,14 @@ vi.mock('../src/shared/model-config-notifier.js', () => ({
     notifyRetrievalFailure: vi.fn(),
 }));
 
-import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS, describeRunEnd, runWithinTimeLimit, settleWithinRun, startTimedRun } from '../src/shared/timed-run.js';
+import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS, describeRunEnd, describeRunSteps, runWithinTimeLimit, settleWithinRun, startTimedRun } from '../src/shared/timed-run.js';
 import { notifyRetrievalFailure } from '../src/shared/model-config-notifier.js';
 import { log } from '../src/sillytavern/log.js';
 
 const EMBEDDING = { kind: STEP_KINDS.embedding, label: 'embedding the search text', detail: 'openrouter (qwen/qwen3-embedding-8b)' };
 const SEARCH = { kind: STEP_KINDS.databaseSearch, label: 'searching the chat\'s events', detail: 'Qdrant' };
 const LISTING = { kind: STEP_KINDS.databaseListing, label: 'listing the chat\'s events', detail: 'Qdrant' };
+const INSERT = { kind: STEP_KINDS.databaseWrite, label: 'storing the events of messages 41 to 44', detail: 'Qdrant', shouldFinishAfterRunEnd: true };
 const PLANNER = {
     kind: STEP_KINDS.modelCall,
     label: 'Agent Mode\'s planner',
@@ -97,8 +98,8 @@ describe('a step of a run', () => {
 
         await vi.advanceTimersByTimeAsync(1000);
         expect(run.runningSteps()).toEqual([
-            { ...EMBEDDING, advice: null, timeLimitMs: null, startedAt, elapsedMs: 1000 },
-            { ...SEARCH, advice: null, timeLimitMs: null, startedAt, elapsedMs: 1000 },
+            { ...EMBEDDING, advice: null, timeLimitMs: null, shouldFinishAfterRunEnd: false, startedAt, elapsedMs: 1000 },
+            { ...SEARCH, advice: null, timeLimitMs: null, shouldFinishAfterRunEnd: false, startedAt, elapsedMs: 1000 },
         ]);
         await vi.advanceTimersByTimeAsync(1000);
         expect(await embedding).toEqual([0.1, 0.2]);
@@ -145,6 +146,27 @@ describe('a step of a run', () => {
 
         await rejected;
         expect(run.finishedSteps().map(entry => entry.outcome)).toEqual(['cancelled']);
+    });
+
+    it('may finish what it sent past its run\'s end: the run ends, the step still gives nothing, and the console lists it left to finish', async () => {
+        const run = startTimedRun({ name: 'Auto-sync', timeLimitMs: 15000 });
+        let isStored = false;
+        const insert = run.step({ ...INSERT, onFailure: ON_STEP_FAILURE.endRun }, () => after(18000, 'stored').then(value => { isStored = true; return value; }))
+            .catch(error => error);
+        const extraction = run.step({ ...PLANNER, label: 'the extraction call for messages 45 to 48', onFailure: ON_STEP_FAILURE.endRun }, untilCancelled)
+            .catch(error => error);
+
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(run.isCurrent()).toBe(false);
+        expect(await extraction).toBeInstanceOf(RunEndedError);
+        expect(describeRunSteps(run)).toBe('storing the events of messages 41 to 44 on Qdrant: 15.0 s, left to finish; '
+            + 'the extraction call for messages 45 to 48 on openrouter (deepseek/deepseek-v4-flash): 15.0 s, cancelled');
+
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(isStored).toBe(true);
+        expect(await insert).toBeInstanceOf(RunEndedError);
+        expect(describeRunSteps(run)).toBe('storing the events of messages 41 to 44 on Qdrant: 15.0 s, left to finish; '
+            + 'the extraction call for messages 45 to 48 on openrouter (deepseek/deepseek-v4-flash): 15.0 s, cancelled');
     });
 
     it('needs onFailure and one of the step kinds', async () => {
@@ -290,6 +312,19 @@ describe('the message of a run that ended', () => {
 
         expect(describeRunEnd(run)).toBe('EventBase search stopped, as listing the chat\'s events on Qdrant took longer than its 4.0 s limit. '
             + 'Open Checks under Diagnostics on the Action page times the vector database (Backend Responsiveness).');
+    });
+
+    it('gives a database write the embedding advice when slow, and both tests when it failed', async () => {
+        const run = startTimedRun({ name: 'Auto-sync', timeLimitMs: 15000 });
+        run.step({ ...INSERT, onFailure: ON_STEP_FAILURE.endRun }, never).catch(() => {});
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(describeRunEnd(run)).toBe('Auto-sync stopped at its 15.0 s limit while storing the events of messages 41 to 44 on Qdrant was still running. '
+            + 'Pick a faster embedding model, or raise Retrieval timeout on the Core page.');
+
+        const failedRun = startTimedRun({ name: 'Auto-sync', timeLimitMs: 15000 });
+        await failedRun.step({ ...INSERT, onFailure: ON_STEP_FAILURE.endRun }, async () => { throw new Error('insert failed after 3 retries'); }).catch(() => {});
+        expect(describeRunEnd(failedRun)).toBe('Auto-sync stopped, as storing the events of messages 41 to 44 on Qdrant failed: insert failed after 3 retries. '
+            + 'Test connection under Embedding on the Core page tests the embedding, and Open Checks under Diagnostics on the Action page the vector database.');
     });
 
     it('gives a model call\'s own advice, beside the advice of the other kinds running', async () => {

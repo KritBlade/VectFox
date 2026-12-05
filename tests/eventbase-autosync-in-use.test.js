@@ -41,10 +41,12 @@ vi.mock('../src/features/eventbase/eventbase-chat-collections.js', () => ({
 vi.mock('../src/features/eventbase/eventbase-store.js', () => ({ pauseCollectionAutoSync: mocks.pauseCollectionAutoSync }));
 vi.mock('../src/features/eventbase/eventbase-workflow.js', () => ({
     EVENT_WINDOWS_UNREAD: 'event_windows_unread', runEventBaseIngestion: mocks.runEventBaseIngestion, countUnfinishedWindows: vi.fn(() => 0), getAutoSyncWindowSize: vi.fn(() => 2), notifyUnfinishedWindows: vi.fn(),
+    SLOW_EXTRACTION_ADVICE: 'Pick a faster EventBase model, or raise Retrieval timeout, on the Core page.',
 }));
 
 const { runAutoSync, runAutoSyncBeforeReply } = await import('../src/features/eventbase/eventbase-chat-sync.js');
 const { collectionInUse } = await import('../src/features/eventbase/eventbase-chat-collections.js');
+const { getChatUUID } = await import('../src/shared/collection-ids.js');
 
 const SETTINGS = { enabled: true, vector_backend: 'qdrant' };
 const collection = (registryKey, isAutoSyncOn) => ({ registryKey, collectionId: registryKey.slice(7), isAutoSyncOn, isLockedHere: false, isPaused: false });
@@ -54,6 +56,7 @@ const LATER = collection('qdrant:vf_eventbase_later', false);
 beforeEach(() => {
     vi.clearAllMocks();
     mocks.chat.splice(0, mocks.chat.length, { mes: 'The gate is shut.' }, { mes: 'Open it.' });
+    globalThis.toastr = { warning: vi.fn() };
 });
 
 describe('the messages auto-sync reads', () => {
@@ -135,8 +138,12 @@ describe('one auto-sync run at a time', () => {
         return ends;
     }
 
+    let chatsMade = 0;
     beforeEach(() => {
         mocks.inUse = { collection: inUse, reason: null, collections: [inUse], lockedElsewhere: [] };
+        // A chat of its own for each test, as a stop before a reply is told once a chat.
+        chatsMade += 1;
+        getChatUUID.mockReturnValue(`uuid-before-reply-${chatsMade}`);
     });
 
     it('joins the run going on, and starts a new one once it ends', async () => {
@@ -153,7 +160,7 @@ describe('one auto-sync run at a time', () => {
         await next;
     });
 
-    it('before a reply, waits for the run going on, which read the chat without the message just sent, then runs with no popup', async () => {
+    it('before a reply, waits for the run going on, which read the chat without the message just sent, then runs with no popup in a run of its own', async () => {
         const ends = holdIngestion();
         const earlier = runAutoSync(SETTINGS, 'MESSAGE_RECEIVED');
         await vi.waitFor(() => expect(mocks.runEventBaseIngestion).toHaveBeenCalledTimes(1));
@@ -164,20 +171,136 @@ describe('one auto-sync run at a time', () => {
         ends[0].resolve();
         await earlier;
         await vi.waitFor(() => expect(mocks.runEventBaseIngestion).toHaveBeenCalledTimes(2));
-        expect(mocks.runEventBaseIngestion.mock.calls[0][0].suppressAutoSyncPopup).toBe(false);
-        expect(mocks.runEventBaseIngestion.mock.calls[1][0].suppressAutoSyncPopup).toBe(true);
+        const [earlierRun, ownRun] = mocks.runEventBaseIngestion.mock.calls.map(([params]) => params);
+        expect(earlierRun).toMatchObject({ suppressAutoSyncPopup: false, run: null });
+        expect(ownRun.suppressAutoSyncPopup).toBe(true);
+        expect(ownRun.run).toMatchObject({ name: 'Auto-sync', timeLimitMs: 60000 });
         ends[1].resolve();
-        await expect(beforeReply).resolves.toBe(true);
+        await expect(beforeReply).resolves.toBeUndefined();
+        // Its run ends once its work settled, and nothing was told.
+        expect(ownRun.run.isCurrent()).toBe(false);
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
+        expect(mocks.log.warn).not.toHaveBeenCalled();
     });
 
-    it('stops waiting at the timeout and says auto-sync had not ended, the run carrying on', async () => {
+    it('ends its run at the Retrieval timeout, which stops its work, the reply going on, and says why in a yellow toast and the console', async () => {
+        vi.useFakeTimers();
+        try {
+            const ends = holdIngestion();
+            const beforeReply = runAutoSyncBeforeReply(SETTINGS, 12000);
+            await vi.advanceTimersByTimeAsync(0);
+            const { run } = mocks.runEventBaseIngestion.mock.calls[0][0];
+            await vi.advanceTimersByTimeAsync(12000);
+            await expect(beforeReply).resolves.toBeUndefined();
+            expect(run.signal.aborted).toBe(true);
+            const message = 'Auto-sync stopped at its 12.0 s limit while none of its requests was running, before its first request.';
+            expect(globalThis.toastr.warning).toHaveBeenCalledWith(
+                `${message} The reply still goes out, with the messages auto-sync did not read in its prompt; auto-sync reads them after the reply.`,
+                'VectFox — auto-sync before the reply',
+                { timeOut: 15000, extendedTimeOut: 5000 },
+            );
+            expect(mocks.log.warn).toHaveBeenCalledWith(`[AutoSync] ${message} The reply still goes out, with the messages auto-sync did not read in its prompt. Steps: no requests.`);
+            ends[0].resolve();
+            await vi.advanceTimersByTimeAsync(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('names the step that failed, with its advice, and ends the run there', async () => {
+        mocks.runEventBaseIngestion.mockImplementation(async ({ run }) => {
+            await run.step({
+                kind: 'model-call',
+                label: 'the extraction call for messages 3 to 4',
+                detail: 'openrouter (made-up/model)',
+                advice: { whenSlow: 'Pick a faster EventBase model, or raise Retrieval timeout, on the Core page.', whenFailed: 'Test connection under EventBase model on the Core page tests it.' },
+                onFailure: 'end-run',
+            }, async () => { throw new Error('502 Bad Gateway'); }).catch(() => {});
+            return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
+        });
+        await runAutoSyncBeforeReply(SETTINGS, 60000);
+        expect(globalThis.toastr.warning).toHaveBeenCalledTimes(1);
+        expect(globalThis.toastr.warning.mock.calls[0][0]).toBe('Auto-sync stopped, as the extraction call for messages 3 to 4 on openrouter (made-up/model) failed: 502 Bad Gateway. '
+            + 'Test connection under EventBase model on the Core page tests it. The reply still goes out, with the messages auto-sync did not read in its prompt; auto-sync reads them after the reply.');
+        expect(mocks.notifyInvalidModel).not.toHaveBeenCalled();
+    });
+
+    it('turns auto-sync off when a step met a model the provider no longer knows, with its sticky popup and no yellow toast', async () => {
+        mocks.runEventBaseIngestion.mockImplementation(async ({ run }) => {
+            await run.step({
+                kind: 'model-call',
+                label: 'the extraction call for messages 3 to 4',
+                advice: { whenSlow: 'slow', whenFailed: 'failed' },
+                onFailure: 'end-run',
+            }, async () => { throw Object.assign(new Error('model not found'), { code: 'invalid_model_config' }); }).catch(() => {});
+            return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
+        });
+        await runAutoSyncBeforeReply(SETTINGS, 60000);
+        await vi.waitFor(() => expect(mocks.pauseCollectionAutoSync).toHaveBeenCalledWith('qdrant:vf_eventbase_first'));
+        expect(mocks.notifyInvalidModel).toHaveBeenCalledWith('model not found');
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
+    });
+
+    it('says it once a chat until a run before a reply finishes in time', async () => {
+        vi.useFakeTimers();
+        try {
+            const ends = holdIngestion();
+            const stopAtLimit = async () => {
+                const beforeReply = runAutoSyncBeforeReply(SETTINGS, 12000);
+                await vi.advanceTimersByTimeAsync(12000);
+                await beforeReply;
+                ends.at(-1).resolve();
+                await vi.advanceTimersByTimeAsync(0);
+            };
+            await stopAtLimit();
+            await stopAtLimit();
+            expect(globalThis.toastr.warning).toHaveBeenCalledTimes(1);
+
+            const inTime = runAutoSyncBeforeReply(SETTINGS, 12000);
+            await vi.advanceTimersByTimeAsync(0);
+            ends.at(-1).resolve();
+            await inTime;
+            await stopAtLimit();
+            expect(globalThis.toastr.warning).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('is not joined once its run has ended: the next auto-sync waits for its insert on its way, then reads what it left', async () => {
         vi.useFakeTimers();
         try {
             const ends = holdIngestion();
             const beforeReply = runAutoSyncBeforeReply(SETTINGS, 12000);
             await vi.advanceTimersByTimeAsync(12000);
-            await expect(beforeReply).resolves.toBe(false);
+            await beforeReply;
+            const afterReply = runAutoSync(SETTINGS, 'MESSAGE_RECEIVED');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(mocks.runEventBaseIngestion).toHaveBeenCalledTimes(1);
             ends[0].resolve();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(mocks.runEventBaseIngestion).toHaveBeenCalledTimes(2);
+            expect(mocks.runEventBaseIngestion.mock.calls[1][0].run).toBeNull();
+            ends[1].resolve();
+            await afterReply;
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('says so when its time went in waiting for the auto-sync going on, which carries on, and starts nothing', async () => {
+        vi.useFakeTimers();
+        try {
+            const ends = holdIngestion();
+            const earlier = runAutoSync(SETTINGS, 'MESSAGE_RECEIVED');
+            await vi.advanceTimersByTimeAsync(0);
+            const beforeReply = runAutoSyncBeforeReply(SETTINGS, 12000);
+            await vi.advanceTimersByTimeAsync(12000);
+            await beforeReply;
+            expect(globalThis.toastr.warning.mock.calls[0][0]).toBe('Auto-sync stopped at its 12.0 s limit while it waited for the auto-sync already reading the chat, so it read nothing itself. '
+                + 'Pick a faster EventBase model, or raise Retrieval timeout, on the Core page. The reply still goes out, with the messages auto-sync did not read in its prompt; auto-sync reads them after the reply.');
+            ends[0].resolve();
+            await earlier;
             await vi.advanceTimersByTimeAsync(0);
             expect(mocks.runEventBaseIngestion).toHaveBeenCalledTimes(1);
         } finally {
@@ -185,13 +308,14 @@ describe('one auto-sync run at a time', () => {
         }
     });
 
-    it('logs a run that fails before the reply, and lets the reply go on', async () => {
+    it('logs a fault of auto-sync itself, outside its steps, and lets the reply go on with no toast', async () => {
         const ends = holdIngestion();
         const beforeReply = runAutoSyncBeforeReply(SETTINGS, 60000);
         await vi.waitFor(() => expect(mocks.runEventBaseIngestion).toHaveBeenCalledTimes(1));
-        const failure = new Error('extraction model unreachable');
+        const failure = new Error('the collection could not be resolved');
         ends[0].reject(failure);
-        await expect(beforeReply).resolves.toBe(true);
+        await expect(beforeReply).resolves.toBeUndefined();
         expect(mocks.log.warn).toHaveBeenCalledWith('[AutoSync] Auto-sync before the reply failed, so the messages it did not read stay in the prompt:', failure);
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
     });
 });

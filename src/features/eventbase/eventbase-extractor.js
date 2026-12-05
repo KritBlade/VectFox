@@ -19,8 +19,10 @@ import {
     CONNECTION_TEST_TIMEOUT_MS,
     LLM_CALL_FEATURES,
     LlmCallError,
+    llmConnectionLabel,
     parseJsonArrayFromLlm,
     postChatCompletion,
+    resolveLlmConnection,
     resolveModelParameterStyle,
 } from '../llm-provider/index.js';
 import {
@@ -175,9 +177,11 @@ function _inferLanguageHint(text, chineseName) {
  * @param {object} settings
  * @param {number} windowIndex
  * @param {{ model: string, provider: string, vllmUrl?: string }} route
+ * @param {AbortSignal|null} signal - Cancels the call beside its Extraction timeout: auto-sync before a reply's step
+ *   signal (runEventBaseIngestion); a cancel throws the signal's reason, unmapped
  * @returns {Promise<string>}
  */
-async function _requestExtraction(prompt, settings, windowIndex, route) {
+async function _requestExtraction(prompt, settings, windowIndex, route, signal) {
     const maxTokens = settings.eventbase_max_tokens || DEFAULT_MAX_TOKENS;
     let reply;
     try {
@@ -191,6 +195,7 @@ async function _requestExtraction(prompt, settings, windowIndex, route) {
             contextLabel: 'EventBase',
             // The run sends a rejected window again and names what still fails at its end.
             shouldNotifyUpstreamRejection: false,
+            signal,
             ...resolveModelParameterStyle(settings),
         });
     } catch (e) {
@@ -217,7 +222,7 @@ function _manualProviderModel(settings) {
     return model;
 }
 
-async function _callOpenRouter(prompt, settings, windowIndex) {
+async function _callOpenRouter(prompt, settings, windowIndex, signal = null) {
     // Presence-only check: getOpenRouterApiKey() returns ST's MASKED value; the
     // real key is read server-side by the proxy (see llm-provider-call.js).
     const apiKey = _getOpenRouterApiKey();
@@ -229,10 +234,10 @@ async function _callOpenRouter(prompt, settings, windowIndex) {
     }
 
     const model = _manualProviderModel(settings);
-    return _requestExtraction(prompt, settings, windowIndex, { model, provider: 'openrouter' });
+    return _requestExtraction(prompt, settings, windowIndex, { model, provider: 'openrouter' }, signal);
 }
 
-async function _callVLLM(prompt, settings, windowIndex) {
+async function _callVLLM(prompt, settings, windowIndex, signal = null) {
     const baseUrl = (settings.chat_vllm_url || '').trim();
     if (!baseUrl) {
         throw new EventBaseFatalError(
@@ -244,26 +249,47 @@ async function _callVLLM(prompt, settings, windowIndex) {
     const model = _manualProviderModel(settings);
     // No key check: the key is optional, as a server such as KoboldCpp needs none (resolveLlmConnection,
     // src/features/llm-provider/llm-connection.js).
-    return _requestExtraction(prompt, settings, windowIndex, { model, provider: 'vllm', vllmUrl: baseUrl });
+    return _requestExtraction(prompt, settings, windowIndex, { model, provider: 'vllm', vllmUrl: baseUrl }, signal);
 }
 
 /** On the SillyTavern connection profile chosen in Core → EventBase model; the call checks it before sending. */
-async function _callConnectionProfile(prompt, settings, windowIndex) {
+async function _callConnectionProfile(prompt, settings, windowIndex, signal = null) {
     return _requestExtraction(prompt, settings, windowIndex, {
         provider: CONNECTION_PROFILE_PROVIDER,
         connectionProfileId: settings.chat_connection_profile_id,
         connectionProfilePage: 'Core',
-    });
+    }, signal);
 }
 
 const CALL_OF_PROVIDER = { openrouter: _callOpenRouter, vllm: _callVLLM, [CONNECTION_PROFILE_PROVIDER]: _callConnectionProfile };
+
+/**
+ * The EventBase model's connection as a run's message names an extraction call on it (llmConnectionLabel):
+ * `openrouter (deepseek/deepseek-v4-flash)`, or `profile "Luna" (gpt-6-luna)` on a SillyTavern connection profile; the
+ * provider alone when the connection is not filled in, as the call then fails with its own reason.
+ *
+ * @param {object} settings - VectFox settings
+ * @returns {string}
+ */
+export function extractionConnectionLabel(settings) {
+    const provider = (settings.chat_provider || 'openrouter').toLowerCase();
+    const connection = resolveLlmConnection({
+        provider,
+        model: settings.chat_model,
+        vllmUrl: settings.chat_vllm_url,
+        connectionProfileId: settings.chat_connection_profile_id,
+        feature: 'EventBase',
+        page: 'Core',
+    });
+    return connection.ok ? llmConnectionLabel(connection) : provider;
+}
 
 /**
  * The call for the provider chosen in Core → EventBase model. One VectFox does not know stops the run, rather than
  * running on OpenRouter unasked.
  *
  * @param {object} settings
- * @returns {(prompt: string, settings: object, windowIndex: number) => Promise<string>}
+ * @returns {(prompt: string, settings: object, windowIndex: number, signal?: AbortSignal|null) => Promise<string>}
  * @throws {EventBaseFatalError}
  */
 function _callOfChosenProvider(settings) {
@@ -339,9 +365,11 @@ function _resolveWindowRealWorldDate(messages) {
  * @param {number} [params.windowIndex] - Window index for error reporting
  * @param {{promptMode: string, isCjkStory: boolean, chineseScript: 'traditional'|'simplified'|null}} [params.storyLanguage] - From readStoryLanguage on the run's
  *        messages; a window on its own reads its own
+ * @param {AbortSignal|null} [params.signal] - Cancels the model call, as auto-sync before a reply's run does when it ends;
+ *        the call then throws the signal's reason
  * @returns {Promise<object[]>} Array of full EventRecord objects (ingestion fields attached)
  */
-export async function extractEvents({ messages, windowStart, windowEnd, settings, windowIndex = 0, storyLanguage = readStoryLanguage(messages, settings) }) {
+export async function extractEvents({ messages, windowStart, windowEnd, settings, windowIndex = 0, storyLanguage = readStoryLanguage(messages, settings), signal = null }) {
     // Logging routes through src/sillytavern/log.js. Per-window flow → Verbose; per-item
     // parse detail → Trace; raw LLM/parser dumps → 'raw_llm' domain deep-dive.
 
@@ -416,7 +444,7 @@ export async function extractEvents({ messages, windowStart, windowEnd, settings
 
     log.verbose(`[EventBase] Extracting events — window=${windowIndex} ${msgRange}, provider=${provider}, messages=${messages.length}`);
 
-    const rawReply = await _callOfChosenProvider(settings)(prompt, settings, windowIndex);
+    const rawReply = await _callOfChosenProvider(settings)(prompt, settings, windowIndex, signal);
 
     log.domain('raw_llm', 'trace', `[EventBase] Raw LLM reply (window=${windowIndex} ${msgRange}):`, rawReply.slice(0, 500));
 

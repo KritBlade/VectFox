@@ -3,11 +3,11 @@
  * vectfox_rearrangeChat). It empties the last turn's blocks first, so a turn that injects nothing, a quiet prompt
  * among them, never sends the last turn's memory; then, on any generation but a quiet prompt, while VectFox is on and
  * the chat is long enough, it runs EventBase retrieval, unless Search memory on each reply is off, then the Summarizer
- * injection and ghosting. With ghosting on, auto-sync reads the turn the user's message settled beside the search, and
- * the Summarizer waits for it, at most the Retrieval timeout (runAutoSyncBeforeReply). Each search runs in a timed run
- * of its own (runWithinTimeLimit, src/shared/timed-run.js), its requests the run's steps: one that is slow or fails
- * sends the reply without that memory, cancels its requests and says which step was running, and one that settles
- * after its run ended publishes nothing.
+ * injection and ghosting. With ghosting on, auto-sync reads the turn the user's message settled beside the search, in
+ * a timed run of its own under the Retrieval timeout, and the Summarizer waits for it (runAutoSyncBeforeReply). Each
+ * search runs in a timed run of its own (runWithinTimeLimit, src/shared/timed-run.js), its requests the run's steps:
+ * one that is slow or fails sends the reply without that memory, cancels its requests and says which step was running,
+ * and one that settles after its run ended publishes nothing.
  * All three read the chat's collection in use, which the step asks the one route for once (collectionInUse); with none
  * in use they read none of the chat's events, and one red toast per reply says so, naming those switched on (D18 of
  * vectfox-multi-collection-per-chat.md). A search outside a reply runs the same retrieval, quietly, and injects
@@ -156,8 +156,9 @@ export async function runEventBaseReplyStep(chat, settings, type) {
         const inUse = collectionInUse(settings);
         warnOfReplyWithoutCollection(inUse, settings, Boolean(queryText));
         // Ghosting takes out only what EventBase has read, and the message just sent settles the turn before it, which
-        // auto-sync held back: auto-sync reads it now, beside the search, and the Summarizer waits for it, at most the
-        // Retrieval timeout, so the turn's events are in this prompt's recap and ghosting can take the turn out.
+        // auto-sync held back: auto-sync reads it now, beside the search, in a run of its own under the Retrieval
+        // timeout that says why when it stops first, and the Summarizer waits for it, so the turn's events are in this
+        // prompt's recap and ghosting can take the turn out.
         const retrievalTimeoutMs = resolveRetrievalTimeoutMs(settings);
         const autoSyncBeforeReply = isGhostingOn(settings) ? runAutoSyncBeforeReply(settings, retrievalTimeoutMs) : null;
         if (queryText) {
@@ -175,9 +176,7 @@ export async function runEventBaseReplyStep(chat, settings, type) {
             );
         }
 
-        if (autoSyncBeforeReply && !(await autoSyncBeforeReply)) {
-            log.domain('injection', 'lifecycle', `[Ghost] Auto-sync was still reading after the Retrieval timeout (${retrievalTimeoutMs / 1000} s), so the messages it has not read stay in this prompt`);
-        }
+        if (autoSyncBeforeReply) await autoSyncBeforeReply;
 
         // Which messages EventBase has read, taken before the recap is built: its window record says with the windows its
         // events show, listed once a page load, in a run under the Retrieval timeout.

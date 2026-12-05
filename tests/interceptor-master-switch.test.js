@@ -44,8 +44,8 @@ const mocks = vi.hoisted(() => {
         // Which messages EventBase has read, as the reply step takes it before the recap.
         isMessageRead: () => true,
         messagesReadForGhosting: vi.fn(),
-        // Auto-sync before the reply, ending within the Retrieval timeout.
-        runAutoSyncBeforeReply: vi.fn(async () => true),
+        // Auto-sync before the reply, which settles once it ends and tells its own end.
+        runAutoSyncBeforeReply: vi.fn(async () => undefined),
         collectionInUse: vi.fn(),
         showNoCollectionInUse: vi.fn(),
         lastGeneration: null,
@@ -110,7 +110,7 @@ beforeEach(() => {
     for (const key of Object.keys(mocks.extensionPrompts)) delete mocks.extensionPrompts[key];
     vi.clearAllMocks();
     mocks.messagesReadForGhosting.mockReturnValue(mocks.isMessageRead);
-    mocks.runAutoSyncBeforeReply.mockImplementation(async () => true);
+    mocks.runAutoSyncBeforeReply.mockImplementation(async () => undefined);
     mocks.lastGeneration = null;
     mocks.chat = [];
     seedPreviousGeneration();
@@ -211,7 +211,7 @@ describe('runEventBaseReplyStep with the master switch ON', () => {
         expect(mocks.runSummarizerInjection).toHaveBeenCalledTimes(2);
     });
 
-    it('with ghosting on, runs auto-sync beside the search, at most the Retrieval timeout, and the Summarizer waits for it', async () => {
+    it('with ghosting on, runs auto-sync beside the search, in a run under the Retrieval timeout, and the Summarizer waits for it', async () => {
         mocks.collectionInUse.mockReturnValue(IN_USE);
         const settings = { enabled: true, query: 2, position: 1, depth: 2, summarizer_injection_enabled: true, eventbase_ghost_enabled: true };
         let endAutoSync;
@@ -226,22 +226,21 @@ describe('runEventBaseReplyStep with the master switch ON', () => {
         expect(mocks.loadMessagesReadForGhosting).not.toHaveBeenCalled();
         expect(mocks.runSummarizerInjection).not.toHaveBeenCalled();
 
-        endAutoSync(true);
+        endAutoSync();
         await step;
         expect(mocks.runSummarizerInjection).toHaveBeenCalledTimes(1);
         expect(mocks.applyGhosting).toHaveBeenCalledWith(CHAT, settings, IN_USE, mocks.isMessageRead);
-        expect(mocks.log.domain).not.toHaveBeenCalledWith('injection', 'lifecycle', expect.stringContaining('still reading'));
     });
 
-    it('goes on to the Summarizer and ghosting when auto-sync is still reading at the Retrieval timeout, and logs it', async () => {
+    it('goes on to the Summarizer and ghosting once auto-sync before the reply settles, which tells its own end', async () => {
         mocks.collectionInUse.mockReturnValue(IN_USE);
-        mocks.runAutoSyncBeforeReply.mockImplementation(async () => false);
+        mocks.runAutoSyncBeforeReply.mockImplementation(async () => undefined);
         const settings = { enabled: true, query: 2, position: 1, depth: 2, summarizer_injection_enabled: true, eventbase_ghost_enabled: true };
         await runEventBaseReplyStep(CHAT, settings, 'normal');
-        expect(mocks.log.domain).toHaveBeenCalledWith('injection', 'lifecycle', '[Ghost] Auto-sync was still reading after the Retrieval timeout (12 s), so the messages it has not read stay in this prompt');
         expect(mocks.runSummarizerInjection).toHaveBeenCalledTimes(1);
         expect(mocks.applyGhosting).toHaveBeenCalledWith(CHAT, settings, IN_USE, mocks.isMessageRead);
         expect(mocks.log.error).not.toHaveBeenCalled();
+        expect(mocks.log.domain).not.toHaveBeenCalledWith('injection', 'lifecycle', expect.stringContaining('Auto-sync'));
     });
 
     it('searches nothing and sends no memory block with Search memory on each reply off, the Summarizer and ghosting still running', async () => {

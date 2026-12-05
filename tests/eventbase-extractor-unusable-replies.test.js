@@ -15,6 +15,9 @@ vi.mock('../src/features/llm-provider/index.js', async () => {
         LLM_CALL_FEATURES: (await vi.importActual('../src/features/llm-provider/llm-call-report.js')).LLM_CALL_FEATURES,
         parseJsonArrayFromLlm: parser.parseJsonArrayFromLlm,
         LlmCallError: parser.LlmCallError,
+        llmConnectionLabel: parser.llmConnectionLabel,
+        // As resolveLlmConnection answers a manual connection: filled in with a model, or not.
+        resolveLlmConnection: vi.fn(({ provider: providerName, model }) => (model ? { ok: true, provider: providerName, model } : { ok: false, reason: 'missing_model' })),
         resolveModelParameterStyle: () => ({}),
         postChatCompletion: vi.fn(async () => {
             if (provider.error) throw provider.error;
@@ -34,7 +37,7 @@ vi.mock('../src/sillytavern/log.js', () => ({
     log: { lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn(), warn: vi.fn(), error: vi.fn(), domain: vi.fn(), enabled: () => false },
 }));
 
-const { extractEvents } = await import('../src/features/eventbase/eventbase-extractor.js');
+const { extractEvents, extractionConnectionLabel } = await import('../src/features/eventbase/eventbase-extractor.js');
 const { EventBaseExtractionError } = await import('../src/features/eventbase/eventbase-schema.js');
 const { postChatCompletion, LlmCallError } = await import('../src/features/llm-provider/index.js');
 
@@ -70,6 +73,20 @@ describe.each(['openrouter', 'vllm'])('extractEvents through %s', (providerName)
         expect(postChatCompletion).toHaveBeenLastCalledWith(expect.objectContaining({ shouldNotifyUpstreamRejection: false }));
     });
 
+    // Auto-sync before a reply cancels a call still running when its run ends (§3.7 of reply-search-steps-and-cancel.md).
+    it('hands the call its signal, and a call that signal cancelled throws its reason, unmapped', async () => {
+        const controller = new AbortController();
+        const reason = Object.assign(new Error('Auto-sync has ended (time-limit)'), { name: 'RunEndedError' });
+        provider.error = reason;
+
+        await expect(extractEvents({
+            ...WINDOW,
+            settings: { chat_provider: providerName, chat_model: 'some-model', chat_vllm_url: 'http://localhost/v1' },
+            signal: controller.signal,
+        })).rejects.toBe(reason);
+        expect(postChatCompletion).toHaveBeenLastCalledWith(expect.objectContaining({ signal: controller.signal }));
+    });
+
     it('fails the window when the provider cut the reply, even if the parser could read part of it', async () => {
         provider.reply = { content: `[${usableEvent},{"event_type":"combat","summ`, finishReason: 'length', cutReason: 'length' };
 
@@ -101,5 +118,13 @@ describe.each(['openrouter', 'vllm'])('extractEvents through %s', (providerName)
 
         expect(events).toHaveLength(1);
         expect(events[0].summary).toBe('A fight breaks out.');
+    });
+});
+
+describe("the EventBase model as an extraction call's step names it", () => {
+    it('names its provider and model, and its provider alone when the connection is not filled in', () => {
+        expect(extractionConnectionLabel({ chat_provider: 'OpenRouter', chat_model: 'deepseek/deepseek-v4-flash' })).toBe('openrouter (deepseek/deepseek-v4-flash)');
+        expect(extractionConnectionLabel({ chat_model: 'deepseek/deepseek-v4-flash' })).toBe('openrouter (deepseek/deepseek-v4-flash)');
+        expect(extractionConnectionLabel({ chat_provider: 'vllm' })).toBe('vllm');
     });
 });
