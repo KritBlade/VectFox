@@ -949,11 +949,6 @@ async function getVectorsForSource(source, texts, model, directories, req, signa
     });
 
     /**
-     * POST /api/plugins/similharity/chunks/insert
-     * Insert new chunks
-     * Body: { backend, collectionId, items: [{hash, text, index, metadata?, vector?}], source?, model? }
-     */
-    /**
      * POST /api/plugins/similharity/chunks/collection-metadata
      * Read the sentinel metadata point for a Qdrant collection. Returns null payload
      * when the collection or sentinel does not exist. Qdrant-only.
@@ -977,6 +972,12 @@ async function getVectorsForSource(source, texts, model, directories, req, signa
         }
     });
 
+    /**
+     * POST /api/plugins/similharity/chunks/insert
+     * Insert new chunks
+     * Body: { backend, collectionId, items: [{hash, text, index, metadata?, vector?}], source?, model?, filters?,
+     *   nativeSparse?, cjkTokenizerMode? }
+     */
     router.post('/chunks/insert', async (req, res) => {
         try {
             const {
