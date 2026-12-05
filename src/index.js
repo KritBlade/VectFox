@@ -114,6 +114,8 @@ const defaultSettings = {
 
     // The palette the settings panel and its dialogs wear: 'dark' (Night Slate) | 'light' (Soft Silver)
     panel_theme: 'dark',
+    // What the settings panel and its dialogs show: 'standard' hides every setting marked advanced | 'advanced' shows all
+    panel_view: 'standard',
 
     // Core vector settings
     // A new install starts on the SillyTavern profile option with none chosen: Custom with no profile ID, which the

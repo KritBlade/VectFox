@@ -11,7 +11,7 @@
  * tests/gui-dna-guards.test.js, G5). It draws every control it styles, so it needs no host stylesheet.
  *
  * One markup, two layouts: below 720px of SHELL width (a container query, not the viewport) the nav becomes a
- * scrolling strip, the grids drop to one column and a split's panes stack. */
+ * scrolling strip with its switches on a row under it, the grids drop to one column and a split's panes stack. */
 
 /* ── Shared tokens (the colours are the palette's) ─────────────────────────────────────────────── */
 .vfx-ui {
@@ -133,15 +133,20 @@
     color: var(--vfx-nav-active-text);
 }
 
-/* The rail's foot holds what belongs to the panel itself, the theme switch. On a rail as tall as the column it sits at
-   the bottom; on one only as tall as its items, under the last item. */
+/* The rail's foot holds what belongs to the panel itself: its nav switches (the view switch over the theme switch), one
+   under another. On a rail as tall as the column it sits at the bottom; on one only as tall as its items, under the last
+   item. */
 .vfx-ui .vfx-nav-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
     margin-top: auto;
     padding: 16px 2px 0;
 }
 
-/* The theme switch: one option per theme in a pill track, the chosen one drawn like the active nav item. */
-.vfx-ui .vfx-theme-switch {
+/* A nav switch (the theme switch, the view switch): one option per choice in a pill track, the chosen one drawn like
+   the active nav item. */
+.vfx-ui .vfx-nav-switch {
     display: flex;
     gap: 2px;
     padding: 3px;
@@ -149,7 +154,7 @@
     background: var(--vfx-nav-hover);
 }
 
-.vfx-ui .vfx-theme-option {
+.vfx-ui .vfx-nav-option {
     display: inline-flex;
     flex: 1 1 0;
     align-items: center;
@@ -170,11 +175,11 @@
     transition: background-color var(--vfx-motion), color var(--vfx-motion);
 }
 
-.vfx-ui .vfx-theme-option:hover {
+.vfx-ui .vfx-nav-option:hover {
     color: var(--vfx-nav-text);
 }
 
-.vfx-ui .vfx-theme-option.is-active {
+.vfx-ui .vfx-nav-option.is-active {
     background-color: var(--vfx-nav-active);
     box-shadow: var(--vfx-nav-active-glow);
     color: var(--vfx-nav-active-text);
@@ -254,9 +259,10 @@
     white-space: nowrap;
 }
 
-/* The bar ends on the theme switch. */
+/* The bar ends on its nav switches, side by side. */
 .vfx-ui.is-topbar .vfx-nav-footer {
     flex: 0 0 auto;
+    flex-direction: row;
     margin: 0 0 0 auto;
     padding: 0 0 0 8px;
 }
@@ -516,7 +522,7 @@
     border-bottom-color: transparent;
 }
 
-.vfx-ui .vfx-card.is-advanced .vfx-card-title {
+.vfx-ui .vfx-card.is-advanced > .vfx-collapse > .vfx-card-title {
     text-transform: none;
     letter-spacing: 0;
 }
@@ -1660,9 +1666,18 @@ dialog.vfx-ui.vfx-dialog::backdrop {
     opacity: var(--vfx-inert-opacity);
 }
 
+/* ── Standard view: what is marked advanced leaves ────────────────────────────────────────────── */
+/* While the Standard view is chosen, the view switch writes data-vfx-view="standard" on <html>, and every element
+ * marked .is-advanced leaves the panel and its dialogs; without the attribute (the Advanced view, or an adopter with no
+ * view switch) everything shows. !important, because code that shows an element by its inline display (jQuery's
+ * .show() and .toggle()) must not bring an advanced one back. */
+html[data-vfx-view="standard"] .vfx-ui .is-advanced {
+    display: none !important;
+}
+
 /* ── Focus and motion ─────────────────────────────────────────────────────────────────────────── */
 /* The ring takes the accent ink: a text colour, it clears 3:1 on every surface, a status fill included. */
-.vfx-ui :is(.vfx-nav-item, .vfx-theme-option, .vfx-subtab, .vfx-btn, .vfx-input, .vfx-select, .vfx-textarea, .vfx-switch, .vfx-check, .vfx-range, .vfx-help-toggle, .vfx-collapse, .vfx-more, .vfx-split-divider, .vfx-tree-toggle):focus-visible {
+.vfx-ui :is(.vfx-nav-item, .vfx-nav-option, .vfx-subtab, .vfx-btn, .vfx-input, .vfx-select, .vfx-textarea, .vfx-switch, .vfx-check, .vfx-range, .vfx-help-toggle, .vfx-collapse, .vfx-more, .vfx-split-divider, .vfx-tree-toggle):focus-visible {
     outline: 2px solid var(--vfx-accent-ink);
     outline-offset: 2px;
 }
@@ -1697,13 +1712,18 @@ dialog.vfx-ui.vfx-dialog::backdrop {
         box-shadow: 0 1px 0 var(--vfx-nav-edge);
     }
 
-    /* The strip is as tall as its items, never the column. A thin visible scrollbar: a finger swipes the strip, a
-       mouse needs the bar (or Shift + wheel), and the bar shows there is more to the right. */
-    .vfx-ui .vfx-nav-inner {
+    /* The strip is as tall as its items, never the column: a grid whose first row holds the items and scrolls
+       sideways. A thin visible scrollbar: a finger swipes the strip, a mouse needs the bar (or Shift + wheel), and the
+       bar shows there is more to the right. The items are spaced by their margins, with no column gap: the footer
+       spans empty tracks after the items, and a gap would widen the strip by each of them. Scoped under the shell, so
+       the top bar's own gap does not reach it. */
+    .vfx-ui.vfx-shell .vfx-nav-inner {
         position: static;
-        flex-direction: row;
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: max-content;
         align-items: center;
-        gap: 6px;
+        gap: 6px 0;
         min-height: 0;
         padding: 8px 10px;
         overflow-x: auto;
@@ -1717,20 +1737,29 @@ dialog.vfx-ui.vfx-dialog::backdrop {
     }
 
     .vfx-ui .vfx-nav-item {
-        flex: 0 0 auto;
+        grid-row: 1;
         width: auto;
+        margin-inline-end: 6px;
         white-space: nowrap;
     }
 
-    /* The strip ends on the theme switch. */
-    .vfx-ui .vfx-nav-footer {
-        flex: 0 0 auto;
-        margin: 0 0 0 auto;
-        padding: 0 0 0 8px;
+    /* The nav switches take a row of their own under the items, side by side across the strip, pinned to its start
+       while the items scroll, so the view and the theme show without a swipe. A sticky box never leaves its grid area,
+       so the footer spans 99 tracks, more than any nav has items, to stay pinned along the whole row. */
+    .vfx-ui.vfx-shell .vfx-nav-footer {
+        position: sticky;
+        left: 0;
+        grid-row: 2;
+        grid-column: 1 / span 99;
+        flex-direction: row;
+        box-sizing: border-box;
+        width: calc(100cqw - 20px);
+        margin: 0;
+        padding: 0;
     }
 
-    .vfx-ui.is-topbar .vfx-nav-inner {
-        padding: 8px 10px;
+    .vfx-ui .vfx-nav-footer > .vfx-nav-switch {
+        flex: 1 1 0;
     }
 
     .vfx-ui .vfx-main {

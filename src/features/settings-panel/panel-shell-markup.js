@@ -3,7 +3,7 @@
  * SETTINGS PANEL SHELL, STATIC MARKUP
  * ============================================================================
  * The GUI-DNA shell the settings panel sits in (mvu-helper/devdoc/gui-dna.md §4): the
- * rail with its groups, one nav item per page and the theme switch, each page's header,
+ * rail with its groups, one nav item per page and the view and theme switches, each page's header,
  * and the notice a page shows while VectFox is switched off. A nav item is
  * `VectFox_tab_<name>` and its page `VectFox_panel_<name>`, which panel-shell.js finds by
  * id. Pure: builds strings.
@@ -42,17 +42,24 @@ export const VECTFOX_TURN_ON_HOOK = 'data-vectfox-turn-on';
 export const panelTabId = name => `VectFox_tab_${name}`;
 export const panelPageId = name => `VectFox_panel_${name}`;
 
-const THEME_OPTIONS = [
-    { theme: 'dark', icon: 'fa-moon', text: 'Dark' },
-    { theme: 'light', icon: 'fa-sun', text: 'Light' },
+/**
+ * The rail's nav switches (mvu-helper/devdoc/gui-dna.md §5, Nav switch), the view's over the theme's. Each option's
+ * hook is `data-vfx-<name>-option`, which panel-shell.js binds. The view's options are words alone: two words with
+ * icons overflow the rail.
+ */
+const NAV_SWITCHES = [
+    { name: 'view', title: 'View', options: [{ value: 'standard', text: 'Standard' }, { value: 'advanced', text: 'Advanced' }] },
+    { name: 'theme', title: 'Theme', options: [{ value: 'dark', icon: 'fa-moon', text: 'Dark' }, { value: 'light', icon: 'fa-sun', text: 'Light' }] },
 ];
 
-function themeOption({ theme, icon, text }) {
-    return `<button type="button" class="vfx-theme-option" data-vfx-theme-option="${theme}" aria-pressed="false"><i class="fa-solid ${icon}"></i><span>${text}</span></button>`;
+function navSwitch({ name, title, options }) {
+    const option = ({ value, icon, text }) => `<button type="button" class="vfx-nav-option" data-vfx-${name}-option="${value}" aria-pressed="false">`
+        + `${icon ? `<i class="fa-solid ${icon}"></i>` : ''}<span>${text}</span></button>`;
+    return `<div class="vfx-nav-switch" role="group" title="${title}">${options.map(option).join('')}</div>`;
 }
 
 /**
- * The rail: the brand, then each group's label and its pages, then the theme switch at its foot.
+ * The rail: the brand, then each group's label and its pages, then the view and theme switches at its foot.
  *
  * @returns {string}
  */
@@ -71,9 +78,7 @@ export function panelNavMarkup() {
                 ${navBrand('VectFox')}
                 ${items.join('\n                ')}
                 <div class="vfx-nav-footer">
-                    <div class="vfx-theme-switch" role="group" title="Theme">
-                        ${THEME_OPTIONS.map(themeOption).join('\n                        ')}
-                    </div>
+                    ${NAV_SWITCHES.map(navSwitch).join('\n                    ')}
                 </div>
             </div>
         </nav>`;
