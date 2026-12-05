@@ -271,7 +271,7 @@ describe('the message of a run that ended', () => {
         await vi.advanceTimersByTimeAsync(15000);
 
         expect(describeRunEnd(run)).toBe('EventBase search stopped at its 15.0 s limit while embedding the search text on openrouter (qwen/qwen3-embedding-8b) was still running. '
-            + 'Pick a faster embedding model, or raise Retrieval timeout on the Core page.');
+            + 'Pick a faster embedding model, or raise Retrieval timeout (Advanced view) on the Core page.');
     });
 
     it('names each step running once, and gives the advice of each kind once', async () => {
@@ -281,7 +281,7 @@ describe('the message of a run that ended', () => {
         await vi.advanceTimersByTimeAsync(15000);
 
         expect(describeRunEnd(run)).toBe('EventBase search stopped at its 15.0 s limit while embedding the search text on openrouter (qwen/qwen3-embedding-8b) '
-            + 'and searching the chat\'s events on Qdrant were still running. Pick a faster embedding model, or raise Retrieval timeout on the Core page. '
+            + 'and searching the chat\'s events on Qdrant were still running. Pick a faster embedding model, or raise Retrieval timeout (Advanced view) on the Core page. '
             + 'Open Checks under Diagnostics on the Action page times the vector database (Backend Responsiveness).');
     });
 
@@ -319,7 +319,7 @@ describe('the message of a run that ended', () => {
         run.step({ ...INSERT, onFailure: ON_STEP_FAILURE.endRun }, never).catch(() => {});
         await vi.advanceTimersByTimeAsync(15000);
         expect(describeRunEnd(run)).toBe('Auto-sync stopped at its 15.0 s limit while storing the events of messages 41 to 44 on Qdrant was still running. '
-            + 'Pick a faster embedding model, or raise Retrieval timeout on the Core page.');
+            + 'Pick a faster embedding model, or raise Retrieval timeout (Advanced view) on the Core page.');
 
         const failedRun = startTimedRun({ name: 'Auto-sync', timeLimitMs: 15000 });
         await failedRun.step({ ...INSERT, onFailure: ON_STEP_FAILURE.endRun }, async () => { throw new Error('insert failed after 3 retries'); }).catch(() => {});
@@ -335,7 +335,7 @@ describe('the message of a run that ended', () => {
 
         expect(describeRunEnd(run)).toBe('EventBase search stopped at its 15.0 s limit while Agent Mode\'s planner on openrouter (deepseek/deepseek-v4-flash) '
             + 'and embedding the search text on openrouter (qwen/qwen3-embedding-8b) were still running. '
-            + 'Pick a faster planner model, or raise Planner timeout, on the AgentMode page. Pick a faster embedding model, or raise Retrieval timeout on the Core page.');
+            + 'Pick a faster planner model, or raise Planner timeout, on the AgentMode page. Pick a faster embedding model, or raise Retrieval timeout (Advanced view) on the Core page.');
 
         const failedRun = startTimedRun({ name: 'EventBase search', timeLimitMs: 15000 });
         await failedRun.step({ ...PLANNER, onFailure: ON_STEP_FAILURE.endRun }, async () => { throw new Error('Agent Mode: OpenRouter HTTP 502: Bad Gateway'); }).catch(() => {});

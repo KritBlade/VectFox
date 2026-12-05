@@ -58,11 +58,11 @@ const TRY_TYPE = 'try';
 const PICK_RUN_NAME = "LoreBase's pick";
 // What a run's message advises for each model call of the pick (StepOptions.advice in src/shared/timed-run.js).
 const JEV_CALL_ADVICE = Object.freeze({
-    whenSlow: 'Raise Retrieval timeout on the Core page.',
+    whenSlow: 'Raise Retrieval timeout (Advanced view) on the Core page.',
     whenFailed: 'Test connection in the Jev group of the LoreBase model card on the WorldInfo page tests it.',
 });
 const LOREBASE_MODEL_CALL_ADVICE = Object.freeze({
-    whenSlow: 'Pick a faster model on the LoreBase model card of the WorldInfo page, or raise Retrieval timeout on the Core page.',
+    whenSlow: 'Pick a faster model on the LoreBase model card of the WorldInfo page, or raise Retrieval timeout (Advanced view) on the Core page.',
     whenFailed: 'Test connection on the LoreBase model card of the WorldInfo page tests it.',
 });
 // Why the open chat gives LoreBase nothing to pick from.

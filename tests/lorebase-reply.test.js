@@ -704,7 +704,7 @@ describe("the pick's run (§3.4 of InternalProject/Vectfox/plans/executed/reply-
         const { signal } = postChatCompletion.mock.calls[0][0];
         expect([signal.aborted, signal.reason.name]).toEqual([true, 'RunEndedError']);
         const detail = "LoreBase's pick stopped at its 50.0 s limit while the LoreBase model's call on profile \"p-harbor\" (openai/gpt-6-luna) was "
-            + 'still running. Pick a faster model on the LoreBase model card of the WorldInfo page, or raise Retrieval timeout on the Core page.';
+            + 'still running. Pick a faster model on the LoreBase model card of the WorldInfo page, or raise Retrieval timeout (Advanced view) on the Core page.';
         expect(lore).toMatchObject({ picks: [], sentPicks: [], failure: { detail } });
         expect(globalThis.toastr.warning.mock.calls.map(([message]) => message)).toEqual([
             `LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. Regenerate the message to try again. Details: ${detail}`,
@@ -723,7 +723,7 @@ describe("the pick's run (§3.4 of InternalProject/Vectfox/plans/executed/reply-
 
         expect(askJev.mock.calls[0][3].signal.aborted).toBe(true);
         expect(lore.failure.detail).toBe("LoreBase's pick stopped at its 45.0 s limit while Jev's rating on profile \"p-jev\" (typesafe/jev-1.14) was still running. "
-            + 'Raise Retrieval timeout on the Core page.');
+            + 'Raise Retrieval timeout (Advanced view) on the Core page.');
     });
 
     it('ends the run when the keys read fails, cancelling the vector listing beside it, and asks no model', async () => {

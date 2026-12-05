@@ -62,11 +62,11 @@ const RUN_END_KINDS = Object.freeze({
  * its model and its timeout are set on its feature's pages, so the step gives its own (StepOptions.advice).
  */
 const ADVICE_WHEN_SLOW = Object.freeze({
-    [STEP_KINDS.embedding]: 'Pick a faster embedding model, or raise Retrieval timeout on the Core page.',
+    [STEP_KINDS.embedding]: 'Pick a faster embedding model, or raise Retrieval timeout (Advanced view) on the Core page.',
     [STEP_KINDS.databaseSearch]: 'Open Checks under Diagnostics on the Action page times the vector database (Backend Responsiveness).',
     [STEP_KINDS.databaseListing]: 'Open Checks under Diagnostics on the Action page times the vector database (Backend Responsiveness).',
     // A write's time is mostly the embedding of what it stores, which the server does.
-    [STEP_KINDS.databaseWrite]: 'Pick a faster embedding model, or raise Retrieval timeout on the Core page.',
+    [STEP_KINDS.databaseWrite]: 'Pick a faster embedding model, or raise Retrieval timeout (Advanced view) on the Core page.',
 });
 
 /** What to check, for a kind of step that failed. A model call gives its own (StepOptions.advice). */

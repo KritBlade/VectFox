@@ -176,7 +176,7 @@ describe('auto-sync before a reply, in its run', () => {
         expect(isWindowRead(messages, 2, chat)).toBe(false);
         expect(state.linkNewStoryEvents).not.toHaveBeenCalled();
         expect(describeRunEnd(run)).toBe('Auto-sync stopped at its 0.2 s limit while the extraction call for messages 3 to 4 on openrouter (made-up/model) was still running. '
-            + 'Pick a faster EventBase model, or raise Retrieval timeout, on the Core page.');
+            + 'Pick a faster EventBase model, or raise Retrieval timeout (Advanced view), on the Core page.');
     });
 
     it('lets an insert on its way at its end finish with its window record, listed as left to finish', async () => {

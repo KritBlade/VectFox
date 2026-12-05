@@ -221,7 +221,7 @@ describe('an EventBase search that settles after its time limit', () => {
         expect(embeddingSignal.aborted).toBe(true);
         expect(toastsShown().error).toEqual([expect.stringContaining(
             'EventBase search stopped at its 15.0 s limit while embedding the search text on openrouter (qwen/qwen3-embedding-8b) was still running. '
-            + 'Pick a faster embedding model, or raise Retrieval timeout on the Core page.',
+            + 'Pick a faster embedding model, or raise Retrieval timeout (Advanced view) on the Core page.',
         )]);
         expect(state.prompts).toEqual({});
     });
@@ -358,7 +358,7 @@ describe('a quiet preview, as a search outside a reply runs it (searchEventBaseA
 describe('a preview past a reply search\'s time limit (D7 of reply-search-steps-and-cancel.md)', () => {
     const QUIET_SEARCH = { chat: CHAT, searchText: 'who won the duel', settings: SETTINGS, isQuiet: true };
     const EMBEDDING_STILL_RUNNING = 'EventBase search stopped at its 15.0 s limit while embedding the search text on openrouter (qwen/qwen3-embedding-8b) was still running. '
-        + 'Pick a faster embedding model, or raise Retrieval timeout on the Core page.';
+        + 'Pick a faster embedding model, or raise Retrieval timeout (Advanced view) on the Core page.';
 
     /** A turn whose search embeds as a step of its run, the embedding answering only its signal. */
     const turnWhoseEmbeddingStalls = ({ run }) => run.step({ ...EMBEDDING, onFailure: 'end-run' },

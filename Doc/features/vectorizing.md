@@ -85,7 +85,7 @@ Long stories on bad connections are where a simple vectorizer dies. One stuck em
 
 Basically, the worse it gets, a longer story, a flakier connection, a slower provider, the harder they work. The run recovers and finishes instead of stalling.
 
-When your provider has a bad day, also lower **Insert batch size**, under **Core**, then **Embedding**, to 10. Smaller requests come back sooner, and a text that fails takes fewer others with it.
+When your provider has a bad day, also lower **Insert batch size**, under **Core**, then **Embedding**, in the **Advanced** view, to 10. Smaller requests come back sooner, and a text that fails takes fewer others with it.
 
 The [FAQ](../getting-started/faq.md#vectorizing-is-slow) has more on speed, the rate limit, and the 2 embedding settings above.
 

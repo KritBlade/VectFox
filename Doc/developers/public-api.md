@@ -454,7 +454,7 @@ The same as a reply's search. That's an embedding call for the text, more for a 
 - `'no-chat'`: no chat is open, or the one you named isn't.
 - `'backend-unsupported'`: VectFox isn't on Qdrant, where events keep the IDs and change numbers `events` gives.
 - `'no-collection'`: the open chat has no collection to search, of its own or locked to it.
-- `'read-failed'`: a search didn't get through, like the embedding provider or Qdrant failing. Or it took longer than a reply's search may: the Retrieval timeout on the Core page, plus Agent Mode's or StoryArc's timeouts when one is on. Then it stops there, so your `await` never waits longer, and its requests still running are cancelled. The console says why, naming the step that failed or was too slow. Ask again in a bit.
+- `'read-failed'`: a search didn't get through, like the embedding provider or Qdrant failing. Or it took longer than a reply's search may: the Retrieval timeout on the Core page, in the Advanced view, plus Agent Mode's or StoryArc's timeouts when one is on. Then it stops there, so your `await` never waits longer, and its requests still running are cancelled. The console says why, naming the step that failed or was too slow. Ask again in a bit.
 
 `search` only rejects for a call that can't be right, with a `TypeError`: a request that's there but isn't an object, a `text` that isn't a string, or a `chatId` that's empty or isn't a string.
 

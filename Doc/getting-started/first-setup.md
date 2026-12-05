@@ -46,6 +46,8 @@ In SillyTavern's extensions panel, press **Open VectFox**, and go to the **Core*
 
 ![The Core page](../../image/settings-panel.webp)
 
+The panel opens in the **Standard** view, with the settings most chats need. To see every setting, pick **Advanced** at the foot of the page list, or on a phone in the row under the page tabs. Nothing in these steps needs it.
+
 1. **Vector backend.** Pick **Qdrant** or **Standard**. For Qdrant Cloud, turn on **Use Qdrant Cloud**, and paste your **Cluster URL** and **API key**. For Qdrant on your own computer, see [Qdrant on your own computer](qdrant-local.md#point-vectfox-at-it).
 2. **Embedding.** Set **Provider** to **SillyTavern profile**, pick your embedding profile in **Profile** you created in step 1, and press **Test connection**. **Transformers (local)** also works with no profile, inside SillyTavern itself, and so does plain **Ollama**.
 3. **EventBase model.** Set **Provider** to **SillyTavern profile**, pick your chat profile you created in step 1, and press **Test connection**. This model writes the events when you vectorize.

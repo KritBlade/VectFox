@@ -98,7 +98,7 @@ function plannerModelCard() {
 function timeoutsCard() {
     const range = `from ${secondsOf(AGENTIC_TIMEOUT_MIN_MS)} to ${secondsOf(AGENTIC_TIMEOUT_MAX_MS)} s`;
     return `<section class="vfx-card">
-        ${cardHeader({ icon: 'fa-stopwatch', title: 'Timeouts', description: 'Both add to Core → Retrieval timeout. StoryArc mode uses them too.' })}
+        ${cardHeader({ icon: 'fa-stopwatch', title: 'Timeouts', description: 'Both add to Core → Retrieval timeout (Advanced view). StoryArc mode uses them too.' })}
         <div class="vfx-card-body vfx-grid">
             ${field([
                 fieldLabel({ text: 'Planner timeout (ms)', forId: 'VectFox_agentic_timeout', hasHelp: true }),

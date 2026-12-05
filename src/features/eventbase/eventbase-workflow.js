@@ -156,7 +156,7 @@ export function notifyUnfinishedWindows(result, nextStep = 'Resume in Vectorize 
 export const EVENT_WINDOWS_UNREAD = 'event_windows_unread';
 
 /** What to change when auto-sync before a reply ran out of time on its extraction calls, or on another run's. */
-export const SLOW_EXTRACTION_ADVICE = 'Pick a faster EventBase model, or raise Retrieval timeout, on the Core page.';
+export const SLOW_EXTRACTION_ADVICE = 'Pick a faster EventBase model, or raise Retrieval timeout (Advanced view), on the Core page.';
 
 /**
  * A window's extraction call as a step of auto-sync before a reply's run (§3.7 of reply-search-steps-and-cancel.md).

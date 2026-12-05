@@ -289,7 +289,7 @@ describe("a reply's search", () => {
         expect(await settled).toBe('RunEndedError');
         expect(host.calls.find(call => call.action === 'embed').signal.aborted).toBe(true);
         expect(describeRunEnd(run)).toBe("LoreBase's pick stopped at its 45.0 s limit while embedding the search texts for LoreBase on openrouter (baai/bge-m3) "
-            + 'was still running. Pick a faster embedding model, or raise Retrieval timeout on the Core page.');
+            + 'was still running. Pick a faster embedding model, or raise Retrieval timeout (Advanced view) on the Core page.');
         expect(host.calls.filter(call => call.action === 'search')).toEqual([]);
     });
 });

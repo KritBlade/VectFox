@@ -41,7 +41,7 @@ vi.mock('../src/features/eventbase/eventbase-chat-collections.js', () => ({
 vi.mock('../src/features/eventbase/eventbase-store.js', () => ({ pauseCollectionAutoSync: mocks.pauseCollectionAutoSync }));
 vi.mock('../src/features/eventbase/eventbase-workflow.js', () => ({
     EVENT_WINDOWS_UNREAD: 'event_windows_unread', runEventBaseIngestion: mocks.runEventBaseIngestion, countUnfinishedWindows: vi.fn(() => 0), getAutoSyncWindowSize: vi.fn(() => 2), notifyUnfinishedWindows: vi.fn(),
-    SLOW_EXTRACTION_ADVICE: 'Pick a faster EventBase model, or raise Retrieval timeout, on the Core page.',
+    SLOW_EXTRACTION_ADVICE: 'Pick a faster EventBase model, or raise Retrieval timeout (Advanced view), on the Core page.',
 }));
 
 const { runAutoSync, runAutoSyncBeforeReply } = await import('../src/features/eventbase/eventbase-chat-sync.js');
@@ -213,7 +213,7 @@ describe('one auto-sync run at a time', () => {
                 kind: 'model-call',
                 label: 'the extraction call for messages 3 to 4',
                 detail: 'openrouter (made-up/model)',
-                advice: { whenSlow: 'Pick a faster EventBase model, or raise Retrieval timeout, on the Core page.', whenFailed: 'Test connection under EventBase model on the Core page tests it.' },
+                advice: { whenSlow: 'Pick a faster EventBase model, or raise Retrieval timeout (Advanced view), on the Core page.', whenFailed: 'Test connection under EventBase model on the Core page tests it.' },
                 onFailure: 'end-run',
             }, async () => { throw new Error('502 Bad Gateway'); }).catch(() => {});
             return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
@@ -298,7 +298,7 @@ describe('one auto-sync run at a time', () => {
             await vi.advanceTimersByTimeAsync(12000);
             await beforeReply;
             expect(globalThis.toastr.warning.mock.calls[0][0]).toBe('Auto-sync stopped at its 12.0 s limit while it waited for the auto-sync already reading the chat, so it read nothing itself. '
-                + 'Pick a faster EventBase model, or raise Retrieval timeout, on the Core page. The reply still goes out, with the messages auto-sync did not read in its prompt; auto-sync reads them after the reply.');
+                + 'Pick a faster EventBase model, or raise Retrieval timeout (Advanced view), on the Core page. The reply still goes out, with the messages auto-sync did not read in its prompt; auto-sync reads them after the reply.');
             ends[0].resolve();
             await earlier;
             await vi.advanceTimersByTimeAsync(0);
