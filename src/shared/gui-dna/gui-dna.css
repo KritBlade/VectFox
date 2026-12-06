@@ -50,9 +50,10 @@
 }
 
 /* The edge parts the nav from the main pane: beside the rail, under the top bar and the phone strip. A shadow, not a
-   border, so it takes no room. */
+   border, so it takes no room. The rail is 200px wide at a 15px font and grows with a larger one (13.3em), so the view
+   switch's two words stay inside its pill however the user scales the text. */
 .vfx-ui .vfx-nav {
-    flex: 0 0 200px;
+    flex: 0 0 max(200px, 13.3em);
     min-width: 0;   /* a flex item never shrinks below its content otherwise — the phone strip must scroll */
     background: var(--vfx-nav);
     box-shadow: 1px 0 0 var(--vfx-nav-edge);
