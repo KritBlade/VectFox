@@ -2,6 +2,7 @@
 // takes its collection's next numbers in its turn, so two writes queued at once are numbered and stored in that order;
 // a change read in its own turn sees a write whole or not at all; a delete, a purge of one tenant and a purge of a whole
 // Qdrant collection each leave their record before the points go, and a record that cannot be written removes nothing;
+// a change log deleted while SillyTavern runs is made again by the next record write;
 // after a restart the counter goes on past the highest number among the points and the records; a number a client
 // sends is replaced; the change log stays out of the listing, the start-up index pass and every chunk route; a read
 // gives the changes after a number a page at a time; and a Qdrant older than 1.8 works as before. Qdrant is a small
@@ -120,6 +121,19 @@ test('a record that cannot be written removes nothing', async () => {
     assert.equal(qdrant.requests.some(request => request.endpoint.includes('/points/delete') || request.method === 'DELETE'), false);
     assert.deepEqual(qdrant.payloads(OWN).map(payload => payload.hash), [701]);
     assert.deepEqual(qdrant.payloads(SHARED).map(payload => payload.hash), [711]);
+});
+
+test('a change log deleted in Qdrant while SillyTavern runs is made again by the next removal, which records it', async () => {
+    const qdrant = fakeQdrant();
+    qdrant.seed(OWN, [storedEvent(701, 1), storedEvent(702, 2)]);
+    const changes = createQdrantChanges(qdrantBackend);
+    await changes.remove(OWN, [701]);
+    await qdrantBackend._request('DELETE', `/collections/${CHANGE_LOG_COLLECTION}`);
+    await changes.remove(OWN, [702]);
+    assert.deepEqual(qdrant.records().map(record => record.hash), [702]);
+    assert.deepEqual(qdrant.payloads(OWN), []);
+    const made = qdrant.requests.filter(request => request.method === 'PUT' && request.endpoint === `/collections/${CHANGE_LOG_COLLECTION}`);
+    assert.equal(made.length, 2, 'made, then made again');
 });
 
 test('after a restart the counter goes on past the highest number among the events and the log', async () => {

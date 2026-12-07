@@ -468,7 +468,7 @@ Deletes ALL Qdrant collections. **Use with extreme caution!**
 
 ## LoreBase
 
-VectFox's LoreBase has its model write keys for each lorebook entry the user turns on, and keeps them in Qdrant: one collection with no vectors, `vectfox_lorebase_keys`, a point per entry, each SillyTavern user reading and writing only their own. The collection is never listed as a VectFox collection. Each entry's vectors are points of its book's tenant, `vf_lorebase_qdrant_<account>_<book>`, in the account's own collection, `vf_lorebase_<account>`, or in `vectfox_main` while VectFox's One shared collection is on. `<account>` is the user's handle in lower case, each run of characters other than a to z, 0 to 9 and the hyphen turned into one hyphen, so it never holds an underscore.
+VectFox's LoreBase has its model write keys for each lorebook entry the user turns on, and keeps them in Qdrant: one collection with no vectors, `vectfox_lorebase_keys`, a point per entry, each SillyTavern user reading and writing only their own. The collection is never listed as a VectFox collection. Holding no vectors, it never needs deleting for a new embedding model. Deleted in Qdrant, it is made again, empty, by the next request that needs it, and every key the model wrote is gone. Each entry's vectors are points of its book's tenant, `vf_lorebase_qdrant_<account>_<book>`, in the account's own collection, `vf_lorebase_<account>`, or in `vectfox_main` while VectFox's One shared collection is on. `<account>` is the user's handle in lower case, each run of characters other than a to z, 0 to 9 and the hyphen turned into one hyphen, so it never holds an underscore.
 
 ### List Books
 

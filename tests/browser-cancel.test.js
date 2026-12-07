@@ -126,7 +126,7 @@ afterEach(() => {
     globalThis.fetch = realFetch;
     Object.assign(console, realConsole);
     delete qdrantBackend._request;
-    delete qdrantBackend._loreKeysCollectionReady;
+    delete qdrantBackend._loreKeysCollection;
     qdrantBackend.serverVersion = null;
 });
 

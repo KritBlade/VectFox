@@ -1,8 +1,9 @@
 // Tests LoreBase's key store: a collection with no vectors, a point per entry whose ID comes from the user, the book
 // and the uid, an entry's title and description stored when the write gives them and read back beside the keys, each user reading,
 // writing, counting and deleting only their own points, a delete of some entries of one book, of named books or of
-// every book, malformed writes and deletes refused, and the collection left out of VectFox's collection listing. Qdrant is stubbed at the
-// backend's one request function.
+// every book, malformed writes and deletes refused, the collection left out of VectFox's collection listing, and a
+// collection deleted in Qdrant while SillyTavern runs made again by the next request. Qdrant is stubbed at the backend's
+// one request function, or is the small fake of fake-qdrant.js.
 //
 //   node --test tests/
 
@@ -10,7 +11,13 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import qdrantBackend, { LOREBASE_KEYS_COLLECTION } from '../qdrant-backend.js';
 import { countLoreKeysByBook, deleteLoreKeys, keysPointId, readLoreKeys, writeLoreKeys } from '../lorebase-keys.js';
+import { fakeQdrant } from './fake-qdrant.js';
 
+/**
+ * Answer the backend's requests as a Qdrant holding the named collections, each with no payload index, and record
+ * each request with its body. `answers` maps "METHOD endpoint" to a result, a function of the request's body giving
+ * one, or an Error to throw.
+ */
 function stubQdrant(collectionNames, answers = {}) {
     const requests = [];
     qdrantBackend.baseUrl = 'http://qdrant.test';
@@ -21,6 +28,11 @@ function stubQdrant(collectionNames, answers = {}) {
         if (answer instanceof Error) throw answer;
         if (answer !== undefined) return { result: answer };
         if (method === 'GET' && endpoint === '/collections') return { result: { collections: collectionNames.map(name => ({ name })) } };
+        const collection = endpoint.match(/^\/collections\/([^/]+)$/)?.[1];
+        if (method === 'GET' && collection) {
+            if (!collectionNames.includes(collection)) throw new Error(`Qdrant GET ${endpoint} failed: 404 Not found: Collection \`${collection}\` doesn't exist!`);
+            return { result: { payload_schema: {} } };
+        }
         return { result: {} };
     };
     return requests;
@@ -28,7 +40,8 @@ function stubQdrant(collectionNames, answers = {}) {
 
 afterEach(() => {
     delete qdrantBackend._request;
-    delete qdrantBackend._loreKeysCollectionReady;
+    delete qdrantBackend._loreKeysCollection;
+    qdrantBackend.serverVersion = null;
 });
 
 test('the first write makes the collection with no vectors and indexes the user as its tenant', async () => {
@@ -242,4 +255,17 @@ test('without Qdrant set up, a write says LoreBase needs it', async () => {
 test('the keys collection is left out of the collection listing VectFox discovers', async () => {
     stubQdrant(['vectfox_main', LOREBASE_KEYS_COLLECTION, 'vf_eventbase_tester']);
     assert.deepEqual(await qdrantBackend.getCollections(), ['vectfox_main', 'vf_eventbase_tester']);
+});
+
+test('keys deleted in Qdrant while SillyTavern runs: the next read makes the collection again, empty, and later writes are kept', async () => {
+    const qdrant = fakeQdrant();
+    await writeLoreKeys(qdrantBackend, 'tester', 'Harbor book', [{ uid: 3, keys: ['lighthouse'] }]);
+    await qdrantBackend._request('DELETE', `/collections/${LOREBASE_KEYS_COLLECTION}`);
+    assert.deepEqual((await readLoreKeys(qdrantBackend, 'tester', ['Harbor book'])).books, { 'Harbor book': {} });
+    assert.equal(qdrant.has(LOREBASE_KEYS_COLLECTION), true);
+    const remade = qdrant.requests.filter(request => request.method === 'PUT' && request.endpoint.startsWith(`/collections/${LOREBASE_KEYS_COLLECTION}/index`));
+    assert.deepEqual(remade.map(request => request.body.field_name), ['user', 'book', 'user', 'book'], 'made with its indexes, then made again with them');
+
+    await writeLoreKeys(qdrantBackend, 'tester', 'Harbor book', [{ uid: 4, keys: ['buoy'] }]);
+    assert.deepEqual((await readLoreKeys(qdrantBackend, 'tester', ['Harbor book'])).books, { 'Harbor book': { 4: ['buoy'] } });
 });

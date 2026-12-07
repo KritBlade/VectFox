@@ -6,14 +6,21 @@
  * found nothing in the entry to key, and its description when the write gave one: a line saying what the entry is and
  * when a reply needs it, which High Accuracy's pick reads beside the title and keys (T49 of InternalProject/Vectfox/
  * plans/lorebase-vector-test.md). Each user reads, writes, counts and deletes only their own points, as two users may
- * hold books of the same name.
+ * hold books of the same name. The collection is made by the first request that needs it, and made again, empty, by a
+ * request that finds it deleted (qdrant-own-collections.js).
  */
 
 import crypto from 'node:crypto';
 import { LOREBASE_KEYS_COLLECTION } from './qdrant-backend.js';
+import { createOwnCollection } from './qdrant-own-collections.js';
 
 const USER_FIELD = 'user';
 const BOOK_FIELD = 'book';
+// The user, the tenant every request filters on, and the book a read, a count or a delete filters on.
+const KEYS_INDEXES = Object.freeze([
+    [USER_FIELD, { type: 'keyword', is_tenant: true }],
+    [BOOK_FIELD, { type: 'keyword' }],
+]);
 // Qdrant takes this many points in one upsert comfortably, and a book of 313 entries goes in two.
 const POINTS_PER_WRITE = 256;
 const POINTS_PER_READ = 1000;
@@ -80,31 +87,16 @@ function checkedEntries(entries) {
 }
 
 /**
- * Make the keys collection, with no vectors, and index its tenant and book fields, once per process.
+ * The keys collection on the backend's Qdrant, with no vectors and its tenant and book fields indexed
+ * (qdrant-own-collections.js).
  * @param {object} backend - The Qdrant backend, initialized
- * @returns {Promise<void>}
+ * @returns {{request: Function}} Sends a request on the collection, making it first where it is not there
+ * @throws {Error} When Qdrant is not set up
  */
-async function ensureKeysCollection(backend) {
-    if (backend._loreKeysCollectionReady) return;
+function keysCollectionOf(backend) {
     if (!backend.baseUrl) throw new Error('Qdrant is not set up, and LoreBase keeps its keys in Qdrant.');
-    const collections = await backend._request('GET', '/collections');
-    if (!collections?.result?.collections?.some(collection => collection.name === LOREBASE_KEYS_COLLECTION)) {
-        try {
-            await backend._request('PUT', `/collections/${LOREBASE_KEYS_COLLECTION}`, { vectors: {} });
-        } catch (error) {
-            // EXPECTED: another request made it between the listing and this one.
-            if (!error.message?.includes('already exists') && !error.message?.includes('409')) throw error;
-        }
-    }
-    for (const [field, schema] of [[USER_FIELD, { type: 'keyword', is_tenant: true }], [BOOK_FIELD, { type: 'keyword' }]]) {
-        try {
-            await backend._request('PUT', `/collections/${LOREBASE_KEYS_COLLECTION}/index?wait=true`, { field_name: field, field_schema: schema });
-        } catch (error) {
-            // EXPECTED: the index was made by an earlier process.
-            if (!error.message?.includes('already exists') && !error.message?.includes('409')) throw error;
-        }
-    }
-    backend._loreKeysCollectionReady = true;
+    backend._loreKeysCollection ??= createOwnCollection(backend, LOREBASE_KEYS_COLLECTION, KEYS_INDEXES);
+    return backend._loreKeysCollection;
 }
 
 /**
@@ -121,7 +113,7 @@ export async function writeLoreKeys(backend, user, book, entries) {
     assertName(user, 'The user');
     assertName(book, 'The book');
     const checked = checkedEntries(entries);
-    await ensureKeysCollection(backend);
+    const keysCollection = keysCollectionOf(backend);
     const writtenAt = new Date().toISOString();
     for (let start = 0; start < checked.length; start += POINTS_PER_WRITE) {
         const points = checked.slice(start, start + POINTS_PER_WRITE).map(({ uid, ...stored }) => ({
@@ -129,7 +121,7 @@ export async function writeLoreKeys(backend, user, book, entries) {
             vector: {},
             payload: { [USER_FIELD]: user, [BOOK_FIELD]: book, uid, ...stored, written_at: writtenAt },
         }));
-        await backend._request('PUT', `/collections/${LOREBASE_KEYS_COLLECTION}/points?wait=true`, { points });
+        await keysCollection.request('PUT', '/points?wait=true', { points });
     }
     return checked.length;
 }
@@ -141,7 +133,7 @@ export async function writeLoreKeys(backend, user, book, entries) {
  * @param {string} user - The SillyTavern user's handle
  * @param {unknown} books - The books' exact names
  * @param {{signal?: AbortSignal|null}} [request] - signal: stops the read's requests, as the route's does when the
- *   browser cancels (browser-cancel.js); the keys collection's one-time setup takes none
+ *   browser cancels (browser-cancel.js); making the keys collection takes none
  * @returns {Promise<{books: Record<string, Record<string, string[]>>, titles: Record<string, Record<string, string>>,
  *   descriptions: Record<string, Record<string, string>>}>} {book: {uid: keys}}, {book: {uid: title}} and
  *   {book: {uid: description}}, every named book present in each
@@ -155,11 +147,11 @@ export async function readLoreKeys(backend, user, books, { signal = null } = {})
     const byBook = () => Object.fromEntries(books.map(book => [book, {}]));
     const found = { books: byBook(), titles: byBook(), descriptions: byBook() };
     if (!books.length) return found;
-    await ensureKeysCollection(backend);
+    const keysCollection = keysCollectionOf(backend);
     const filter = { must: [{ key: USER_FIELD, match: { value: user } }, { key: BOOK_FIELD, match: { any: books } }] };
     let offset = null;
     do {
-        const response = await backend._request('POST', `/collections/${LOREBASE_KEYS_COLLECTION}/points/scroll`, {
+        const response = await keysCollection.request('POST', '/points/scroll', {
             filter, limit: POINTS_PER_READ, with_payload: { include: [BOOK_FIELD, 'uid', 'keys', 'title', 'description'] }, with_vector: false,
             ...(offset === null ? {} : { offset }),
         }, { signal });
@@ -185,8 +177,7 @@ export async function readLoreKeys(backend, user, books, { signal = null } = {})
  */
 export async function countLoreKeysByBook(backend, user) {
     assertName(user, 'The user');
-    await ensureKeysCollection(backend);
-    const response = await backend._request('POST', `/collections/${LOREBASE_KEYS_COLLECTION}/facet`, {
+    const response = await keysCollectionOf(backend).request('POST', '/facet', {
         key: BOOK_FIELD,
         filter: { must: [{ key: USER_FIELD, match: { value: user } }] },
         limit: MOST_BOOKS_COUNTED,
@@ -227,12 +218,12 @@ export async function deleteLoreKeys(backend, user, books, uids) {
         }
         uids.forEach(uid => assertName(typeof uid === 'number' ? String(uid) : uid, 'An entry\'s uid'));
     }
-    await ensureKeysCollection(backend);
+    const keysCollection = keysCollectionOf(backend);
     const must = [{ key: USER_FIELD, match: { value: user } }];
     if (books !== undefined) must.push({ key: BOOK_FIELD, match: { any: books } });
     if (uids !== undefined) must.push({ has_id: uids.map(uid => keysPointId(user, books[0], String(uid))) });
     const filter = { must };
-    const counted = await backend._request('POST', `/collections/${LOREBASE_KEYS_COLLECTION}/points/count`, { filter, exact: true });
-    await backend._request('POST', `/collections/${LOREBASE_KEYS_COLLECTION}/points/delete?wait=true`, { filter });
+    const counted = await keysCollection.request('POST', '/points/count', { filter, exact: true });
+    await keysCollection.request('POST', '/points/delete?wait=true', { filter });
     return counted?.result?.count ?? 0;
 }

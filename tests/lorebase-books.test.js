@@ -41,7 +41,7 @@ function stubQdrant(collectionNames, answers = {}) {
 
 afterEach(() => {
     delete qdrantBackend._request;
-    delete qdrantBackend._loreKeysCollectionReady;
+    delete qdrantBackend._loreKeysCollection;
     delete qdrantBackend._tenantIndexed;
 });
 
@@ -149,7 +149,6 @@ test('an account with no LoreBase collection lists no vectors; Qdrant not set up
     });
     await assert.rejects(listLoreBooks(qdrantBackend, 'rabbit'), /facet failed/);
 
-    delete qdrantBackend._loreKeysCollectionReady;
     qdrantBackend.baseUrl = null;
     await assert.rejects(listLoreBooks(qdrantBackend, 'rabbit'), /LoreBase keeps its keys in Qdrant/);
     await assert.rejects(listLoreBooks(qdrantBackend, ''), RangeError);

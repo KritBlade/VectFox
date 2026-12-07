@@ -18,7 +18,8 @@
  *
  * A removal's records are written in its turn, before its points go, in one request: a record that cannot be written
  * removes nothing. The change log is a Qdrant collection with no vectors, which no chunk route writes, deletes or
- * purges, and which the collection listing leaves out (qdrant-backend.js).
+ * purges, and which the collection listing leaves out (qdrant-backend.js). A record write that finds it deleted makes
+ * it again, empty (qdrant-own-collections.js).
  *
  * On a Qdrant older than 1.8, or one whose version is unknown, nothing is numbered or recorded: each write is the
  * backend's own, and a change read answers that it is not supported.
@@ -27,6 +28,7 @@
 import crypto from 'node:crypto';
 import { CHANGE_LOG_COLLECTION, CHANGE_NUMBER_FIELD } from './qdrant-backend.js';
 import { TENANT_FIELDS } from './collection-write-order.js';
+import { createOwnCollection, isMissingCollection } from './qdrant-own-collections.js';
 
 /** What a change log record says happened: an event removed, or a collection, or one tenant of it, emptied. */
 export const CHANGE_KINDS = Object.freeze({ removed: 'removed', emptied: 'emptied' });
@@ -48,16 +50,6 @@ const CHANGE_LOG_INDEXES = Object.freeze([
 ]);
 
 const POINTS_PER_SCROLL = 1000;
-
-/** Whether a Qdrant request failed because its collection is not there. */
-function isMissingCollection(error) {
-    return /\bfailed: 404\b/.test(error?.message ?? '');
-}
-
-/** Whether a Qdrant request failed because what it makes is there already. */
-function isAlreadyMade(error) {
-    return Boolean(error?.message?.includes('already exists') || error?.message?.includes('409'));
-}
 
 /** A point's or a record's change number: 0 when it has none, as a point stored before numbers existed has none. */
 function numberOf(point) {
@@ -94,8 +86,8 @@ function asRemoval(record) {
 export function createQdrantChanges(backend) {
     /** The last number given in each Qdrant collection, by the Qdrant's address and the collection's name. */
     const lastNumbers = new Map();
-    /** The Qdrant addresses whose change log this process has made or found, with its indexes. */
-    const readyChangeLogs = new Set();
+    /** The change log, with no vectors, made with the indexes it lacks once per Qdrant address (qdrant-own-collections.js). */
+    const changeLog = createOwnCollection(backend, CHANGE_LOG_COLLECTION, CHANGE_LOG_INDEXES);
     /** The collections whose payload indexes this process has checked, by address and name. */
     const checkedCollections = new Set();
 
@@ -114,37 +106,6 @@ export function createQdrantChanges(backend) {
             throw new RangeError(`${CHANGE_LOG_COLLECTION} is Similharity's change log, which no chunk route writes, deletes, purges or reads changes of.`);
         }
         return collection;
-    }
-
-    /** Make the change log, with no vectors, and the indexes it lacks, once per process for each Qdrant. */
-    async function ensureChangeLog() {
-        if (readyChangeLogs.has(backend.baseUrl)) return;
-        let payloadSchema = null;
-        try {
-            const info = await backend._request('GET', `/collections/${CHANGE_LOG_COLLECTION}`);
-            payloadSchema = info?.result?.payload_schema ?? {};
-        } catch (error) {
-            if (!isMissingCollection(error)) throw error;
-        }
-        if (payloadSchema === null) {
-            try {
-                await backend._request('PUT', `/collections/${CHANGE_LOG_COLLECTION}`, { vectors: {} });
-            } catch (error) {
-                // EXPECTED: another collection's turn made it between the read and this request.
-                if (!isAlreadyMade(error)) throw error;
-            }
-            payloadSchema = {};
-        }
-        for (const [field, schema] of CHANGE_LOG_INDEXES) {
-            if (backend._isIndexAsConfigured(payloadSchema[field], schema)) continue;
-            try {
-                await backend._request('PUT', `/collections/${CHANGE_LOG_COLLECTION}/index?wait=true`, { field_name: field, field_schema: schema });
-            } catch (error) {
-                // EXPECTED: another collection's turn made the index meanwhile.
-                if (!isAlreadyMade(error)) throw error;
-            }
-        }
-        readyChangeLogs.add(backend.baseUrl);
     }
 
     /**
@@ -199,7 +160,7 @@ export function createQdrantChanges(backend) {
      * @param {string} collection
      */
     async function prepare(collection) {
-        await ensureChangeLog();
+        await changeLog.ensure();
         const key = keyOf(collection);
         if (checkedCollections.has(key)) return;
         if (await backend.createPayloadIndexes(collection)) checkedCollections.add(key);
@@ -227,11 +188,13 @@ export function createQdrantChanges(backend) {
         return Array.from({ length: count }, (_, position) => last + 1 + position);
     }
 
-    /** Write records to the change log in one request, each with an ID of its own, so a retry writes them once. */
+    /**
+     * Write records to the change log in one request, each with an ID of its own, so a retry writes them once: the
+     * change log is made first where it is not there, and made again when the request finds it deleted.
+     */
     async function writeRecords(records) {
-        await ensureChangeLog();
         const recordedAt = new Date().toISOString();
-        await backend._request('PUT', `/collections/${CHANGE_LOG_COLLECTION}/points?wait=true`, {
+        await changeLog.request('PUT', '/points?wait=true', {
             points: records.map(record => ({ id: crypto.randomUUID(), vector: {}, payload: { ...record, recorded_at: recordedAt } })),
         });
     }
