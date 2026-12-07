@@ -73,8 +73,9 @@ export function isConnectionError(detail) {
  * Red, sticky, de-duped toast for a connection/URL failure. De-dup key is
  * context+url, so a different endpoint warns afresh but a persistently-failing
  * one doesn't spam on every retry / auto-sync tick.
- * @param {string} contextLabel - 'Summarizer' | 'EventBase' | 'Agent Mode' | 'Embedding'
- * @param {string} [url] - the endpoint the user configured (omit for fixed providers like OpenRouter)
+ * @param {string} contextLabel - The feature that could not connect, such as 'EventBase', 'Agent Mode' or 'Embedding'
+ * @param {string} [url] - Where it failed, as the toast shows it: the endpoint the user stored, passed through
+ *   redactUrl (shared/server-error-text.js), or a profile's label; omitted for fixed providers like OpenRouter
  * @param {string} [detail] - short upstream error snippet for diagnosis
  */
 export function notifyConnectionError(contextLabel, url, detail) {

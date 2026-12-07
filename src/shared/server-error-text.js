@@ -1,7 +1,9 @@
 /**
- * The text a server answers a failed request with, as VectFox may log and show it: anything shaped like an API key
- * replaced, a masked key included. A provider can quote the key it refused (OpenAI's 401 shows it masked), and
- * Similharity before 3.4.4 passes such a reply on, so every failed reply VectFox reads goes through readErrorBody.
+ * Text VectFox may log and show, free of credentials: a server's answer to a failed request, and a URL the user stored.
+ * Anything shaped like an API key is replaced, a masked key included. A provider can quote the key it refused (OpenAI's
+ * 401 shows it masked), and Similharity before 3.4.4 passes such a reply on, so every failed reply VectFox reads goes
+ * through readErrorBody. A stored URL can hold a key in its user and password or in a query value, so every stored URL
+ * VectFox shows goes through redactUrl.
  */
 
 // Key shapes and what replaces each: the value Node's fetch quotes when it refuses a header, vendor prefixes (OpenAI,
@@ -26,6 +28,17 @@ const KEY_SHAPES = [
  */
 export function redactKeyMaterial(text) {
     return KEY_SHAPES.reduce((out, [shape, replacement]) => out.replace(shape, replacement), String(text ?? ''));
+}
+
+/**
+ * A URL the user stored, as VectFox may log and show it: the user and password written into it and the value of each
+ * query parameter removed, as a provider can take its key in either, and anything else shaped like a key.
+ *
+ * @param {unknown} url
+ * @returns {string}
+ */
+export function redactUrl(url) {
+    return redactKeyMaterial(url).replace(/([?&][^=&#]+=)[^&#]*/g, '$1[removed]');
 }
 
 /**

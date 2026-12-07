@@ -503,6 +503,16 @@ describe('postChatCompletion — error classification', () => {
         expect(mockNotifyConnectionError).toHaveBeenCalledWith('TestFeature', 'http://x', 'ECONNREFUSED');
     });
 
+    it('names a vLLM URL without its user, password or query values, in the error and in the toast', async () => {
+        mockIsConnectionError.mockReturnValue(true);
+        vi.stubGlobal('fetch', vi.fn(async () => errorResponse(502, 'ECONNREFUSED')));
+        const shownUrl = 'https://[key removed]@vllm.example.test:8000/v1?key=[removed]';
+        const failure = await postChatCompletion(baseArgs({ provider: 'vllm', vllmUrl: 'https://wren:made-up-pass@vllm.example.test:8000/v1?key=made-up-key' }))
+            .catch(error => error);
+        expect(failure).toMatchObject({ kind: 'connection', message: `TestFeature: couldn't reach ${shownUrl} — ECONNREFUSED` });
+        expect(mockNotifyConnectionError).toHaveBeenCalledWith('TestFeature', shownUrl, 'ECONNREFUSED');
+    });
+
     it('suppresses the connection toast when shouldNotifyProviderFailure=false', async () => {
         mockIsConnectionError.mockReturnValue(true);
         vi.stubGlobal('fetch', vi.fn(async () => errorResponse(502, 'ECONNREFUSED')));

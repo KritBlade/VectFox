@@ -1,10 +1,11 @@
 /**
- * The text a server answers a failed request with, as VectFox logs and shows it (src/shared/server-error-text.js):
- * anything shaped like an API key is removed, a masked key included, and ordinary error text is left as it is.
+ * Text VectFox logs and shows, free of credentials (src/shared/server-error-text.js): a server's answer to a failed
+ * request with anything shaped like an API key removed, a masked key included, and ordinary error text left as it is;
+ * and a URL the user stored with its user, password and query values removed.
  */
 
 import { describe, expect, it } from 'vitest';
-import { readErrorBody, redactKeyMaterial } from '../src/shared/server-error-text.js';
+import { readErrorBody, redactKeyMaterial, redactUrl } from '../src/shared/server-error-text.js';
 
 // A made-up key, masked the way OpenAI's 401 quotes the key it refused.
 const MASKED_ECHO = '{"error":{"message":"Incorrect API key provided: sk-proj-********************************Ab1C. You can find your API key at https://platform.openai.com/account/api-keys."}}';
@@ -52,6 +53,18 @@ describe('redactKeyMaterial', () => {
         const started = performance.now();
         redactKeyMaterial(`${'A'.repeat(50_000)} "${'b'.repeat(50_000)} ${'//c'.repeat(20_000)}`);
         expect(performance.now() - started).toBeLessThan(1000);
+    });
+});
+
+describe('redactUrl', () => {
+    it('removes the user and password and every query value, keeping the host, port and path', () => {
+        expect(redactUrl('https://wren:made-up-pass@vllm.example.test:8000/v1?api_key=made-up-key&model=bge'))
+            .toBe('https://[key removed]@vllm.example.test:8000/v1?api_key=[removed]&model=[removed]');
+    });
+
+    it('leaves a URL that holds no credentials as it is, and gives nothing for no URL', () => {
+        for (const url of ['http://127.0.0.1:8000/v1', 'https://qdrant.example.test:6333', '10.0.0.5:6333']) expect(redactUrl(url)).toBe(url);
+        expect(redactUrl(undefined)).toBe('');
     });
 });
 

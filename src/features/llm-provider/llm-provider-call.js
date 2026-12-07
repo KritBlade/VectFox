@@ -50,7 +50,7 @@ import {
     LLM_CALL_CONNECTIONS, LLM_CALL_FEATURES, LLM_CALL_OUTCOMES, isLlmCallFeature, outcomeOfFailedCall, ownRequestSignal,
     reportLlmCallFinished,
 } from './llm-call-report.js';
-import { readErrorBody } from '../../shared/server-error-text.js';
+import { readErrorBody, redactUrl } from '../../shared/server-error-text.js';
 
 /**
  * Neutral error from a shared LLM call. Callers switch on `kind` to map this
@@ -404,9 +404,10 @@ async function _postOnManualConnection({
         }
 
         if (isConnectionError(errText)) {
-            if (shouldNotifyProviderFailure) notifyConnectionError(contextLabel, vllmUrl || null, errText);
+            const shownUrl = vllmUrl ? redactUrl(vllmUrl) : '';
+            if (shouldNotifyProviderFailure) notifyConnectionError(contextLabel, shownUrl || null, errText);
             throw new LlmCallError(
-                `${contextLabel}: couldn't reach ${vllmUrl || label} — ${errText}`,
+                `${contextLabel}: couldn't reach ${shownUrl || label} — ${errText}`,
                 { kind: 'connection', status: response.status, provider },
             );
         }
