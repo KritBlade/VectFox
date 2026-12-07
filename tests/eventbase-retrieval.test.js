@@ -21,6 +21,10 @@
  * It also guards the similarity threshold: re-ranked events read their similarity
  * from a plain search, and Standard's query gets EventBase's threshold, never ChunkBase's.
  *
+ * And the search's timed run (src/shared/timed-run.js): each embedding and each collection's search is a step of it,
+ * with its step's signal. A text that fails to embed, or a failed search of the chat's own collection, ends the run, as
+ * the turn needs both texts; another chat's collection and an archive continue, costing only their own events.
+ *
  * NOTE on mocking ./log.js: the `import { log }` line must still EXIST in the
  * source for the `log` binding to resolve to this mock. If someone deletes that
  * import again, `log` becomes an undefined reference and the call-time tests
@@ -87,9 +91,20 @@ vi.mock('../../../../openai.js', () => ({}));
 vi.mock('../../../../secrets.js', () => ({ SECRET_KEYS: {} }));
 vi.mock('../../../../textgen-settings.js', () => ({}));
 
-import { retrieveEvents, searchArchiveEvents } from '../src/features/eventbase/eventbase-retrieval.js';
+import {
+    retrieveEvents as retrieveEventsInRun,
+    searchArchiveEvents as searchArchiveEventsInRun,
+} from '../src/features/eventbase/eventbase-retrieval.js';
 import { searchTokens } from '../src/features/embedding/search-pieces-core.js';
 import { getBackend } from '../src/features/vector-backend/backend-registry.js';
+import { RunEndedError, startTimedRun } from '../src/shared/timed-run.js';
+
+/** A run with no time limit, as a preview's. */
+const searchRun = () => startTimedRun({ name: 'EventBase search', timeLimitMs: null });
+/** retrieveEvents in a run of its own; a test that looks at the run passes it. */
+const retrieveEvents = params => retrieveEventsInRun({ run: searchRun(), ...params });
+/** searchArchiveEvents in a run of its own; a test that looks at the run passes it. */
+const searchArchiveEvents = (archives, searchText, topK, settings, run = searchRun()) => searchArchiveEventsInRun(archives, searchText, topK, settings, run);
 
 const baseSettings = {
     vector_backend: 'standard',
@@ -197,56 +212,37 @@ describe('retrieveEvents', () => {
         }
     });
 
-    it('fails only the live query, not the whole retrieval, when the query embedding fails', async () => {
-        getQueryVectorMock.mockRejectedValue(new Error("Query embedding via 'openrouter' failed: 500"));
-
-        const { debug } = await retrieveEvents({
-            searchText: 'story recap',
-            keywordQuery: 'story',
-            chatLength: 100,
-            settings: baseSettings,
-            liveCollectionIds: ['standard:vf_eventbase_a'],
-            additionalCandidates: [makeEvent(10)],
-            skipLiveQuery: false,
-        });
-
-        expect(queryCollectionMock).not.toHaveBeenCalled(); // no route can run without the vector
-        expect(debug.archiveCandidates).toBe(1);
-        expect(debug.failedSearchCount).toBe(2);
-        expect(debug.searchFailureMessage).toBe("Query embedding via 'openrouter' failed: 500");
-        expect(debug.setupFailureMessage).toBe('');
-    });
-
-    // Searching again fails the same way until the setup is fixed, so the turn says what to fix.
-    it('names the search that failed on its setup, such as a deleted embedding profile', async () => {
-        const problem = 'Embedding: its connection profile was deleted in SillyTavern. Choose another on the Core page.';
-        getQueryVectorMock.mockImplementation(async (_backend, text) => {
-            if (text === 'story') throw new Error("Query embedding via 'openrouter' failed: 500");
-            throw Object.assign(new Error(problem), { code: 'invalid_model_config' });
-        });
-
-        const { debug } = await retrieveEvents({
-            searchText: 'story recap',
-            keywordQuery: 'story',
-            chatLength: 100,
-            settings: baseSettings,
-            liveCollectionIds: ['standard:vf_eventbase_a'],
-            additionalCandidates: [],
-            skipLiveQuery: false,
-        });
-
-        expect(debug.failedSearchCount).toBe(2);
-        expect(debug.setupFailureMessage).toBe(problem);
-    });
-
-    it('still runs the other text\'s queries when one query text fails to embed', async () => {
-        queryCollectionMock.mockResolvedValue({ hashes: [], metadata: [] });
+    // The turn needs both texts (D3 of reply-search-steps-and-cancel.md), so no search runs without one of them.
+    it('ends the run when a search text fails to embed, and searches nothing', async () => {
         getQueryVectorMock.mockImplementation(async (_backend, text) => {
             if (text === 'story') throw new Error("Query embedding via 'openrouter' failed: 500");
             return vectorFor(text);
         });
+        const run = searchRun();
 
-        const { debug } = await retrieveEvents({
+        await expect(retrieveEventsInRun({
+            searchText: 'story recap',
+            keywordQuery: 'story',
+            chatLength: 100,
+            settings: baseSettings,
+            liveCollectionIds: ['standard:vf_eventbase_a'],
+            ownCollectionKey: 'standard:vf_eventbase_a',
+            additionalCandidates: [makeEvent(10)],
+            skipLiveQuery: false,
+            run,
+        })).rejects.toThrow("Query embedding via 'openrouter' failed: 500");
+
+        expect(run.endReason()).toMatchObject({ kind: 'step-failed', failedStep: { kind: 'embedding', label: 'embedding the search text' } });
+        expect(run.signal.aborted).toBe(true);
+    });
+
+    // Searching again fails the same way until the setup is fixed, so the run ends with the error that says what to fix.
+    it('ends the run with the setup\'s own error when the texts fail to embed on it, such as a deleted embedding profile', async () => {
+        const problem = 'Embedding: its connection profile was deleted in SillyTavern. Choose another on the Core page.';
+        getQueryVectorMock.mockRejectedValue(Object.assign(new Error(problem), { code: 'invalid_model_config' }));
+        const run = searchRun();
+
+        await expect(retrieveEventsInRun({
             searchText: 'story recap',
             keywordQuery: 'story',
             chatLength: 100,
@@ -254,20 +250,66 @@ describe('retrieveEvents', () => {
             liveCollectionIds: ['standard:vf_eventbase_a'],
             additionalCandidates: [],
             skipLiveQuery: false,
-        });
+            run,
+        })).rejects.toThrow(problem);
 
-        expect(queryCollectionMock).toHaveBeenCalledTimes(1);
-        expect(queryCollectionMock.mock.calls[0][1]).toBe('story recap');
-        expect(debug.failedSearchCount).toBe(1);
+        expect(run.endReason().error).toMatchObject({ code: 'invalid_model_config' });
+        expect(queryCollectionMock).not.toHaveBeenCalled();
     });
 
-    it('counts a live query that fails after its text embedded', async () => {
+    it('ends the run when the search of the chat\'s own collection fails', async () => {
         queryCollectionMock.mockImplementation(async (_collectionId, text) => {
             if (text === 'story') throw new Error('Qdrant answered 500');
             return { hashes: [], metadata: [] };
         });
+        const run = searchRun();
 
-        const { debug } = await retrieveEvents({
+        await expect(retrieveEventsInRun({
+            searchText: 'story recap',
+            keywordQuery: 'story',
+            chatLength: 100,
+            settings: baseSettings,
+            liveCollectionIds: ['standard:vf_eventbase_a'],
+            ownCollectionKey: 'standard:vf_eventbase_a',
+            additionalCandidates: [],
+            skipLiveQuery: false,
+            run,
+        })).rejects.toThrow('Qdrant answered 500');
+
+        expect(run.endReason()).toMatchObject({ kind: 'step-failed', failedStep: { kind: 'database-search', label: 'searching the chat\'s events', detail: 'Standard' } });
+    });
+
+    it('counts a failed search of another chat\'s collection, and gives what the rest found', async () => {
+        const metadata = [makeEvent(1)];
+        queryCollectionMock.mockImplementation(async (collectionId) => {
+            if (collectionId === 'standard:vf_eventbase_other') throw new Error('Qdrant answered 500');
+            return { hashes: metadata.map(m => m.event_id), metadata };
+        });
+        const run = searchRun();
+
+        const { events, debug } = await retrieveEventsInRun({
+            searchText: 'story recap',
+            keywordQuery: 'story',
+            chatLength: 100,
+            settings: baseSettings,
+            liveCollectionIds: ['standard:vf_eventbase_a', 'standard:vf_eventbase_other'],
+            ownCollectionKey: 'standard:vf_eventbase_a',
+            additionalCandidates: [],
+            skipLiveQuery: false,
+            run,
+        });
+
+        expect(events.map(event => event.event_id)).toEqual(['evt_1']);
+        expect(debug.failedSearchCount).toBe(2);
+        expect(debug.searchFailureMessage).toBe('Qdrant answered 500');
+        expect(run.isCurrent()).toBe(true);
+    });
+
+    it('hands each embedding and each search the signal of its step, which the run\'s end fires', async () => {
+        queryCollectionMock.mockResolvedValue({ hashes: [], metadata: [] });
+        const run = searchRun();
+
+        await retrieveEventsInRun({
             searchText: 'story recap',
             keywordQuery: 'story',
             chatLength: 100,
@@ -275,10 +317,48 @@ describe('retrieveEvents', () => {
             liveCollectionIds: ['standard:vf_eventbase_a'],
             additionalCandidates: [],
             skipLiveQuery: false,
+            run,
         });
+        const signals = [
+            ...getQueryVectorMock.mock.calls.map(call => call[3].signal),
+            ...queryCollectionMock.mock.calls.map(call => call[5].signal),
+        ];
+        run.end();
 
-        expect(debug.failedSearchCount).toBe(1);
-        expect(debug.searchFailureMessage).toBe('Qdrant answered 500');
+        expect(signals).toHaveLength(4);
+        for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal);
+        expect(run.finishedSteps().map(step => [step.kind, step.outcome])).toEqual([
+            ['embedding', 'ok'], ['embedding', 'ok'], ['database-search', 'ok'], ['database-search', 'ok'],
+        ]);
+    });
+
+    it('cancels the searches still running when its run ends, and gives nothing', async () => {
+        const abortedSignals = [];
+        queryCollectionMock.mockImplementation((_collectionId, _text, _topK, _settings, _vector, { signal }) => new Promise((_, reject) => {
+            signal.addEventListener('abort', () => {
+                abortedSignals.push(signal);
+                reject(signal.reason);
+            });
+        }));
+        const run = searchRun();
+        const search = retrieveEventsInRun({
+            searchText: 'story recap',
+            keywordQuery: 'story',
+            chatLength: 100,
+            settings: baseSettings,
+            liveCollectionIds: ['standard:vf_eventbase_a'],
+            ownCollectionKey: 'standard:vf_eventbase_a',
+            additionalCandidates: [],
+            skipLiveQuery: false,
+            run,
+        });
+        await vi.waitFor(() => expect(queryCollectionMock).toHaveBeenCalledTimes(2));
+
+        run.end();
+
+        await expect(search).rejects.toBeInstanceOf(RunEndedError);
+        expect(abortedSignals).toHaveLength(2);
+        expect(run.finishedSteps().filter(step => step.kind === 'database-search').map(step => step.outcome)).toEqual(['cancelled', 'cancelled']);
     });
 
     it('counts no failed search when every query text embeds and every query answers', async () => {
@@ -474,5 +554,41 @@ describe('a search text over the embedding provider\'s piece size', () => {
 
         expect(queryCollectionMock).toHaveBeenCalledTimes(1);
         expect(queryCollectionMock.mock.calls[0][1]).toBe('the lamp in the tower');
+    });
+});
+
+describe('the archive search in its run', () => {
+    const settings = { ...baseSettings, embedding_provider: 'llamacpp' };
+    const archives = [
+        { registryKey: 'standard:vf_archiveevent_down', collectionId: 'vf_archiveevent_down' },
+        { registryKey: 'standard:vf_archiveevent_up', collectionId: 'vf_archiveevent_up' },
+    ];
+
+    it('embeds the text once for every archive, and goes on without an archive whose search fails', async () => {
+        queryCollectionMock.mockImplementation(async (collectionId) => {
+            if (collectionId === 'standard:vf_archiveevent_down') throw new Error('Qdrant answered 500');
+            const metadata = [makeEvent(1)];
+            return { hashes: metadata.map(m => m.event_id), metadata };
+        });
+        const run = searchRun();
+
+        const events = await searchArchiveEvents(archives, 'the lamp in the tower', 16, settings, run);
+
+        expect(getQueryVectorMock).toHaveBeenCalledTimes(1);
+        expect(queryCollectionMock.mock.calls.map(call => call[4])).toEqual([vectorFor('the lamp in the tower'), vectorFor('the lamp in the tower')]);
+        expect(events.map(event => event._sortFrame)).toEqual(['vf_archiveevent_up']);
+        expect(run.isCurrent()).toBe(true);
+    });
+
+    it('searches no archive with a text that failed to embed, and the run goes on', async () => {
+        getQueryVectorMock.mockRejectedValue(new Error("Query embedding via 'llamacpp' failed: 500"));
+        const run = searchRun();
+
+        const events = await searchArchiveEvents(archives, 'the lamp in the tower', 16, settings, run);
+
+        expect(queryCollectionMock).not.toHaveBeenCalled();
+        expect(events).toEqual([]);
+        expect(run.isCurrent()).toBe(true);
+        expect(run.finishedSteps().map(step => [step.label, step.outcome])).toEqual([['embedding the search text for the archives', 'failed']]);
     });
 });

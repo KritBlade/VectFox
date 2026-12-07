@@ -769,6 +769,7 @@ describe('hybridSearch', () => {
                 rrfK: 40,
             }),
             null, // queryVector: none passed in options here
+            { signal: null }, // no timed run's signal either
         );
     });
 
@@ -810,6 +811,7 @@ describe('hybridSearch', () => {
                 rrfK: 50,
             }),
             null, // queryVector: none passed in options here
+            { signal: null }, // no timed run's signal either
         );
     });
 
@@ -828,7 +830,8 @@ describe('hybridSearch', () => {
             'query',
             15,
             settings,
-            null
+            null,
+            { signal: null }
         );
     });
 
@@ -847,7 +850,8 @@ describe('hybridSearch', () => {
             'query',
             100,
             settings,
-            null
+            null,
+            { signal: null }
         );
     });
 
@@ -882,7 +886,8 @@ describe('hybridSearch', () => {
             'query',
             expect.any(Number),
             settings,
-            queryVector
+            queryVector,
+            { signal: null }
         );
     });
 });

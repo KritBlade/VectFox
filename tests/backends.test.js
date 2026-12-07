@@ -370,6 +370,26 @@ describe('StandardBackend', () => {
             expect(calls.filter(call => call.collectionId === 'harbor-collection').map(call => call.hashes)).toEqual([[12345], [67890]]);
         });
 
+        // GitHub issue #25: sent after the caller moved on, the copy would write again, and on SillyTavern's own route
+        // bring back a point the caller deleted meanwhile.
+        it('never sends a call whose signal aborts as the call before it is answered, as the end of a hedge race does', async () => {
+            const answers = [];
+            fetchMock.mockImplementation(() => new Promise(resolve => answers.push(() => resolve(mockFetchResponse({})))));
+            const race = new AbortController();
+            const winner = backend.insertVectorItems('harbor-collection', [sampleItems[0]], defaultSettings, race.signal);
+            const copy = backend.insertVectorItems('harbor-collection', [sampleItems[0]], defaultSettings, race.signal);
+            const copyOutcome = copy.then(() => 'sent', error => error.name);
+            // The winner's caller ends the race when it hears the answer, as callWithHedge does.
+            winner.then(() => race.abort());
+
+            await vi.waitFor(() => expect(answers).toHaveLength(1));
+            answers[0]();
+            await winner;
+
+            expect(await copyOutcome).toBe('AbortError');
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+        });
+
         it('should throw on insert failure', async () => {
             fetchMock.mockResolvedValueOnce(mockFetchError(500, 'Insert failed'));
 
@@ -998,6 +1018,13 @@ describe('QdrantBackend', () => {
             fetchMock.mockResolvedValueOnce(mockFetchResponse({ embeddings: [[0.1, 0.2]] }));
             await expect(backend.embedQueries(['a', 'b'], defaultSettings)).rejects.toThrow('returned 1 vectors for 2 texts');
         });
+
+        it('sends its request on the signal it is handed', async () => {
+            fetchMock.mockResolvedValueOnce(mockFetchResponse({ embeddings: [[0.1, 0.2]] }));
+            const controller = new AbortController();
+            await backend.embedQueries(['Who keeps the lamp?'], defaultSettings, { signal: controller.signal });
+            expect(fetchMock.mock.calls[0][1].signal).toBe(controller.signal);
+        });
     });
 
     describe('hybridQueryCollections', () => {
@@ -1013,12 +1040,14 @@ describe('QdrantBackend', () => {
                     results: [{ hash: 7, text: 'Lighthouse', score: 0.5, metadata: { lorebookName: 'Harbor Atlas', entryUid: '3' } }],
                 }));
 
-            const points = await backend.hybridQueryCollections(books, 'Who keeps the lamp?', 400, inAccountCollection, [0.1, 0.2]);
+            const controller = new AbortController();
+            const points = await backend.hybridQueryCollections(books, 'Who keeps the lamp?', 400, inAccountCollection, [0.1, 0.2], { signal: controller.signal });
 
             expect(points).toEqual([{ hash: 7, score: 0.5, metadata: { lorebookName: 'Harbor Atlas', entryUid: '3' } }]);
             expect(fetchMock).toHaveBeenCalledTimes(2);
             const [route, init] = fetchMock.mock.calls[1];
             expect(route).toBe('/api/plugins/similharity/chunks/hybrid-query');
+            expect(init.signal).toBe(controller.signal);
             const body = JSON.parse(init.body);
             expect(body).toMatchObject({
                 backend: 'qdrant', collectionId: 'vf_lorebase_heron', queryVector: [0.1, 0.2], topK: 400,

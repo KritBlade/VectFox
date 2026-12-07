@@ -93,13 +93,16 @@ export function describeLoreBaseConnectionProblem(reason, problem, settings) {
  * One call on LoreBase's connection, its answer's entries read as the trials read them: the pick, or an entry's keys. A request's onUsage is handed the call's token counts, as the provider reported them, once it answers.
  * @param {{model: string, provider: string, vllmUrl?: string, connectionProfileId?: string, connectionProfilePage?: string,
  *   parameterStyle: object}} connection - From resolveLoreBaseLlmConfig, ok
+ * @param {{asStep?: (call: (signal: AbortSignal|null) => Promise<string>) => Promise<string>}} [options] - asStep runs
+ *   the call, handing it the signal its request takes: a reply's pick runs it as a step of the pick's run
+ *   (src/shared/timed-run.js), and reads its answer after the step; by default the call runs alone, with no signal
  * @returns {(messages: Array<{role: string, content: string}>, request: {maxTokens: number, reasoningEffort: string|null,
  *   identKeys: string[], onUsage?: (usage: {prompt_tokens: number|null, cached_tokens: number|null}|null) => void}) =>
  *   Promise<unknown[]>}
  */
-export function askOnLoreBase(connection) {
+export function askOnLoreBase(connection, { asStep = call => call(null) } = {}) {
     return async (messages, { maxTokens, reasoningEffort, identKeys, onUsage = null }) => {
-        const answer = await callOnLoreBase(connection, messages, { maxTokens, reasoningEffort, timeoutMs: CALL_TIMEOUT_MS, contextLabel: LOREBASE, onUsage });
+        const answer = await asStep(signal => callOnLoreBase(connection, messages, { maxTokens, reasoningEffort, timeoutMs: CALL_TIMEOUT_MS, contextLabel: LOREBASE, onUsage, signal }));
         return parseJsonArrayFromLlm(answer, { label: LOREBASE, identKeys });
     };
 }
@@ -117,8 +120,11 @@ export function askTextOnLoreBase(connection, { timeoutMs, contextLabel }) {
     return (messages, { maxTokens, reasoningEffort }) => callOnLoreBase(connection, messages, { maxTokens, reasoningEffort, timeoutMs, contextLabel });
 }
 
-/** One call on LoreBase's connection: its answer, the reasoning a thinking model writes before it removed. */
-async function callOnLoreBase(connection, messages, { maxTokens, reasoningEffort, timeoutMs, contextLabel, onUsage = null }) {
+/**
+ * One call on LoreBase's connection: its answer, the reasoning a thinking model writes before it removed. A `signal`
+ * cancels it beside its own time limit (postChatCompletion).
+ */
+async function callOnLoreBase(connection, messages, { maxTokens, reasoningEffort, timeoutMs, contextLabel, onUsage = null, signal = null }) {
     const { content, cutReason, usage } = await postChatCompletion({
         feature: LLM_CALL_FEATURES.loreBase,
         messages,
@@ -129,6 +135,7 @@ async function callOnLoreBase(connection, messages, { maxTokens, reasoningEffort
         connectionProfilePage: connection.connectionProfilePage || '',
         maxTokens,
         timeoutMs,
+        signal,
         contextLabel,
         authBranch: false,
         // The caller reports a failed call itself, with what goes on without it.

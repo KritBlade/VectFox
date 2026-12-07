@@ -47,7 +47,7 @@ The router answers with a shape, which is the kind of question, and a subject, w
 
 </details>
 
-The router reads the 2 messages before yours through your **Text Cleaning** first, with thinking blocks and game system blocks taken out, and keeps the first 3,500 characters of each. On my chat that's the whole AI reply 94.4% of the time. I don't send it all, because nobody knows how long a reply can get, and a reply the size of a bible would break the call in the first place.
+The router reads your message and the 2 before it through your **Text Cleaning** first. From the 2 before it, it also takes out thinking blocks and game system blocks, and keeps the first 3,500 characters of each. On my chat that's the whole AI reply 94.4% of the time. I don't send it all, because nobody knows how long a reply can get, and a reply the size of a bible would break the call in the first place.
 
 While the router decides, StoryArc already lists the chat's events and runs the recipe's search, so a question about the past doesn't wait for those after the router answers. The normal search runs at the same time too, for the turns that drop back to it.
 
@@ -81,8 +81,16 @@ Each line ends with when and where it happened, as far as the event says, like `
 
 ## What it costs
 
-- **Every message:** the router, about $0.0001 on GPT-6 Luna.
-- **A question about the past:** the cut and the thread pick, about $0.005 together.
+Most of the time, a reply costs about $0.0005 on GPT-6 Luna. Almost all of your prose and replies are just playing, the `scene` shape, and those make no AI call after the router, except linking the new event. A question about the past costs more, and how much depends on its shape:
+
+| Your message | AI calls | Cost per reply |
+| --- | --- | --- |
+| Just playing (`scene`), or where things stand now (`current`) | The router, and the link model for the new event | about $0.0005 |
+| The first or last time something happened (`first_time`, `last_time`) | The same, plus the cut | about $0.0028 |
+| How, why, or a bigger plot (`chain`, `why`, `bigger_plot`) | The same, plus the thread pick before the cut | about $0.0052 |
+
+Each call on its own: the router about $0.0001, linking a new event about $0.0004 (Regenerate links cost $0.70 for 1,822 events), the cut about $0.0023, and the thread pick about $0.0024.
+
 - **The wait:** a question about the past waits about 13 to 20 seconds on my chat, 17 on average. A normal turn waits about 2 seconds more than without StoryArc.
 - **The tokens:** the longer the thread, the more goes into the prompt. A thread across 500+ replies can send 8,000+ tokens. On a story of 2,500+ messages, that's tiny next to the story, but it's not free.
 
@@ -146,7 +154,7 @@ Check the list now and then, and every time someone in your story picks up a new
 
 When a step fails, StoryArc drops back to the normal search, or to a simpler version of its recipe. The reply still goes out.
 
-When a memory search still fails after its retry, a yellow toast tells you the memory is missing or incomplete, with the error, so you can regenerate.
+When a memory search still fails after its retry, or the router fails, a yellow toast tells you the memory is missing or incomplete, with the error, so you can regenerate. If it keeps saying the router timed out, raise **Planner timeout** on the AgentMode page, in the **Advanced** view, or pick a faster link model.
 
 Basically, StoryArc is the normal search for "what's going on right now", and a storyteller for "how did we get here". You don't pick between them, the router does, every message.
 

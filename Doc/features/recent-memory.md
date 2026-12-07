@@ -31,7 +31,7 @@ Basically, it's the 1 useful thing a rolling summary does, always reminding the 
 A few things to know:
 
 - **It turns auto-sync on, and holds its window at 1 turn.** "The newest events" only means something when the database is current. Auto-sync reads a turn once you've sent the message after it, so a swipe you throw away is never read. That read runs while the reply is written, and those messages are still in the prompt word for word, so nothing is missed. With Ghosting on, the reply waits for the read, as below.
-- **A size cap keeps it in check.** **Max size**, 10,000 characters by default, caps the block. When the events run over, the oldest are left out and the newest stay. 0 means no cap.
+- **A size cap keeps it in check.** **Max size**, in the **Advanced** view, 10,000 characters by default, caps the block. When the events run over, the oldest are left out and the newest stay. 0 means no cap.
 - **[Summarizer preview](action-page-tools.md#summarizer-preview)**, on the **Action** page, shows the exact block it would put in, without putting it in.
 
 ## Ghosting
@@ -40,7 +40,7 @@ Once Summarizer Injection keeps the recent thread in the prompt, the raw text of
 
 So Ghosting keeps the newest messages word for word, and takes the older messages EventBase already read out of the prompt. The AI leans on the memories instead, the injection plus the search, and you stop paying for the same history 2 times.
 
-- **Your reply waits for the read.** Ghosting only takes out what EventBase has read, and EventBase reads a turn once you've sent the message after it. So when you send, the turn before your message gets read, and your reply waits for that before its prompt is built, so the recap holds its events and Ghosting takes it out. The latest turn always stays word for word, as it isn't read yet. The wait is at most the **Retrieval timeout**, on the **Core** page. If the read takes longer, the reply goes ahead, and that turn stays word for word this time.
+- **Your reply waits for the read.** Ghosting only takes out what EventBase has read, and EventBase reads a turn once you've sent the message after it. So when you send, the turn before your message gets read, and your reply waits for that before its prompt is built, so the recap holds its events and Ghosting takes it out. The latest turn always stays word for word, as it isn't read yet. The wait is at most the **Retrieval timeout**, on the **Core** page in the **Advanced** view. If the read takes longer, or a request of it fails, the read stops there: your reply goes ahead with that turn word for word, and EventBase reads it once the reply is in. A yellow toast says what was too slow or failed, like the EventBase model reading a stretch of messages, and what to change. It shows once a chat, until a read before a reply gets done in time. A call stopped this way is sent again after the reply, and your provider may bill both, so with an EventBase model slower than the Retrieval timeout, pick a faster one or raise the timeout.
 - **Nothing is deleted.** Ghosting only takes messages out of the prompt being sent. Your chat and its saved file stay untouched, and it starts fresh every turn, so there's nothing to undo and branches are safe.
 - **It scales to any length.** "Keep the last N" means a 2,000-message chat sends about the same number of raw messages as a 200-message one. Everything older comes from memory. So the cost stops growing with the chat.
 - **The memory is the dial.** The fewer raw messages you keep, the more the AI relies on what the search brings back. So check how well it remembers as you keep fewer, and stop where the AI still follows the scene well.
@@ -55,24 +55,24 @@ Ghosting needs Summarizer Injection on, and it's right under it on the **AutoSyn
 
 Some providers, like DeepSeek and OpenAI, bill the start of a prompt as cached when it's the exact same as last time. Ghosting changes the start of the prompt every turn, so it breaks that.
 
-**Take out in batches of** fixes it. Set it above 1, and Ghosting waits until that many messages can go, then takes them out together. So the start of the prompt stays the exact same for a few turns, and gets billed as cached.
+**Take out in batches of**, in the **Advanced** view, fixes it. Set it above 1, and Ghosting waits until that many messages can go, then takes them out together. So the start of the prompt stays the exact same for a few turns, and gets billed as cached.
 
 Think of a bus that leaves when it's full, not every time 1 person gets on. The cost is that up to the batch size minus 1 extra messages stay word for word until the next batch, so your context has to fit them. At 1, the default, Ghosting takes messages out every turn.
 
 ## What each setting does
 
-All of these are on the **AutoSync** page.
+All of these are on the **AutoSync** page. **Max size (chars)** and **Take out in batches of** show only in the **Advanced** view, so the picture, the **Standard** view, leaves them out.
 
-![Summarizer Injection and Ghosting on the AutoSync page](../../image/recent-memory.webp)
+![Summarizer Injection and Ghosting on the AutoSync page, in the Standard view](../../image/recent-memory.webp)
 
 | Setting | What it does |
 | --- | --- |
 | **Inject recent events** | Turns Summarizer Injection on. It also turns auto-sync on, and holds its window at 1 turn while on |
 | **Events to inject** | How many of the newest events go in, from 1 to 50, 15 by default |
-| **Max size (chars)** | The most characters the block may hold, 10,000 by default. Over it, the oldest events are left out. 0 means no cap |
+| **Max size (chars)** | In the **Advanced** view. The most characters the block may hold, 10,000 by default. Over it, the oldest events are left out. 0 means no cap |
 | **Full event detail** | Adds each event's fields to its line. On by default |
 | **Ghost vectorized messages** | Turns Ghosting on. Needs Summarizer Injection |
 | **Messages kept verbatim** | How many of the newest messages stay word for word, from 1 to 50, 1 by default. The latest turn stays too, as it isn't read yet, and so do the messages World Info scans. Lower saves more tokens |
-| **Take out in batches of** | Above 1, waits to take that many messages out together, for prompt caching. 1 by default |
+| **Take out in batches of** | In the **Advanced** view. Above 1, waits to take that many messages out together, for prompt caching. 1 by default |
 
 [Back to the README](../../README.md)

@@ -127,6 +127,33 @@ function _embedTimeoutHint(settings) {
     return `NOTE: this request embeds server-side via '${source}' before querying Qdrant. Qdrant on LAN answers in <50ms, so a timeout/504 here points to the embedding provider ('${source}'), NOT Qdrant.`;
 }
 
+/**
+ * Sends a read to one of Similharity's chunk routes with its signal. A request that throws, unless its signal cancelled
+ * it, gets a console warning naming the read and how long it ran.
+ * @param {string} route - The route under /api/plugins/similharity/chunks/
+ * @param {object} body
+ * @param {object} read
+ * @param {string} read.name - The read, as the warning names it: 'queryCollection'
+ * @param {number} read.startedAt - performance.now() when the read started
+ * @param {AbortSignal|null} read.signal - Cancels the request
+ * @param {string} [read.hint] - What the warning adds after the error
+ * @returns {Promise<Response>}
+ */
+async function _postChunkRead(route, body, { name, startedAt, signal, hint = '' }) {
+    try {
+        return await fetch(`/api/plugins/similharity/chunks/${route}`, {
+            method: 'POST',
+            headers: getRequestHeaders(),
+            body: JSON.stringify(body),
+            signal,
+        });
+    } catch (error) {
+        const failMs = (performance.now() - startedAt).toFixed(1);
+        if (!signal?.aborted) log.warn(`[Qdrant timing] ${name} FAILED after ${failMs}ms (exception): ${error.message}${hint}`);
+        throw error;
+    }
+}
+
 
 /**
  * The embedding fields a plugin request carries besides the source and model: a URL-based provider's server URL,
@@ -423,7 +450,16 @@ export class QdrantBackend extends VectorBackend {
         }
     }
 
-    async queryCollection(collectionId, searchText, topK, settings, queryVector = null) {
+    /**
+     * @param {string} collectionId
+     * @param {string} searchText
+     * @param {number} topK
+     * @param {object} settings - VectFox settings
+     * @param {number[]|null} [queryVector] - The query's embedding; without it the plugin embeds searchText itself
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
+     * @returns {Promise<{hashes: number[], metadata: object[]}>}
+     */
+    async queryCollection(collectionId, searchText, topK, settings, queryVector = null, { signal = null } = {}) {
         const target = qdrantTarget(collectionId, settings);
 
         const body = {
@@ -453,18 +489,7 @@ export class QdrantBackend extends VectorBackend {
         // then can a slow or failed request be the embedding provider's fault.
         const embedHint = queryVector ? '' : ` ${_embedTimeoutHint(settings)}`;
         const tNetStart = performance.now();
-        let response;
-        try {
-            response = await fetch('/api/plugins/similharity/chunks/query', {
-                method: 'POST',
-                headers: getRequestHeaders(),
-                body: JSON.stringify(body),
-            });
-        } catch (error) {
-            const failMs = (performance.now() - tNetStart).toFixed(1);
-            log.warn(`[Qdrant timing] queryCollection FAILED after ${failMs}ms (exception): ${error.message}.${embedHint}`);
-            throw error;
-        }
+        const response = await _postChunkRead('query', body, { name: 'queryCollection', startedAt: tNetStart, signal, hint: `.${embedHint}` });
 
         if (!response.ok) {
             const errorBody = await readErrorBody(response, 'No response body');
@@ -649,6 +674,10 @@ export class QdrantBackend extends VectorBackend {
 
     /**
      * List chunks with pagination
+     * @param {string} collectionId
+     * @param {object} settings - VectFox settings
+     * @param {{offset?: number, limit?: number, includeVectors?: boolean, signal?: AbortSignal|null}} [options] -
+     *   signal: cancels the request
      */
     async listChunks(collectionId, settings, options = {}) {
         const target = qdrantTarget(collectionId, settings);
@@ -665,6 +694,7 @@ export class QdrantBackend extends VectorBackend {
                 limit: options.limit || 100,
                 includeVectors: options.includeVectors || false,
             }),
+            signal: options.signal ?? null,
         });
 
         if (!response.ok) {
@@ -787,20 +817,22 @@ export class QdrantBackend extends VectorBackend {
      * (see src/features/vector-backend/vector-api.js getQueryVector).
      * @param {string} searchText
      * @param {object} settings - VectFox settings
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
      * @returns {Promise<number[]>}
      */
-    async embedQuery(searchText, settings) {
-        return fetchQueryEmbedding(searchText, settings, await getPluginProviderParams(settings));
+    async embedQuery(searchText, settings, { signal = null } = {}) {
+        return fetchQueryEmbedding(searchText, settings, await getPluginProviderParams(settings), { signal });
     }
 
     /**
      * Embed several query texts in one request (fetchQueryEmbeddings).
      * @param {string[]} searchTexts
      * @param {object} settings - VectFox settings
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
      * @returns {Promise<number[][]>} One vector for each text, in their order
      */
-    async embedQueries(searchTexts, settings) {
-        return fetchQueryEmbeddings(searchTexts, settings, await getPluginProviderParams(settings));
+    async embedQueries(searchTexts, settings, { signal = null } = {}) {
+        return fetchQueryEmbeddings(searchTexts, settings, await getPluginProviderParams(settings), { signal });
     }
 
     /**
@@ -814,10 +846,11 @@ export class QdrantBackend extends VectorBackend {
      * @param {number} topK - How many points it returns
      * @param {object} settings - VectFox settings, with "One shared collection" on, as a request's copy sets it
      * @param {number[]} queryVector - The text's embedding
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
      * @returns {Promise<Array<{hash: number, score: number, metadata: object}>>} Best first
      * @throws {Error} When the search cannot run, or the user stops it over the collection's CJK tokenizer
      */
-    async hybridQueryCollections(collectionIds, searchText, topK, settings, queryVector) {
+    async hybridQueryCollections(collectionIds, searchText, topK, settings, queryVector, { signal = null } = {}) {
         const actualCollectionId = qdrantTarget(collectionIds[0], settings).collectionId;
         if (!(await settleTokenizerMismatch(settings, actualCollectionId))) {
             throw new Error(`The search of ${actualCollectionId} stopped: it was made with another CJK tokenizer than VectFox is set to.`);
@@ -839,6 +872,7 @@ export class QdrantBackend extends VectorBackend {
                 sparseQueryVector: encodeSparseQuery(searchText),
                 filters: { [TENANTS_ANY_FILTER]: collectionIds },
             }),
+            signal,
         });
         if (!response.ok) {
             const errorBody = await readErrorBody(response, '(no body)');
@@ -871,9 +905,10 @@ export class QdrantBackend extends VectorBackend {
      * @param {object} hybridOptions - Hybrid search options
      * @param {number[]|null} [queryVector] - The query's embedding, when the caller
      *   already has it; otherwise this method embeds searchText itself
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels every request of the query
      * @returns {Promise<{hashes: number[], metadata: object[]}>}
      */
-    async hybridQuery(collectionId, searchText, topK, settings, hybridOptions = {}, queryVector = null) {
+    async hybridQuery(collectionId, searchText, topK, settings, hybridOptions = {}, queryVector = null, { signal = null } = {}) {
         const {
             vectorWeight = 0.5,
             textWeight = 0.5,
@@ -909,7 +944,7 @@ export class QdrantBackend extends VectorBackend {
         // embed here only for a caller that has none. Letting each request re-embed
         // server-side was the dominant cost of a retrieval (measured 2.9s-16s via
         // OpenRouter vs 18-23ms for the Qdrant query itself).
-        const vector = queryVector ?? await this.embedQuery(searchText, settings);
+        const vector = queryVector ?? await this.embedQuery(searchText, settings, { signal });
 
         const prefetchLimit = topK * 4;
 
@@ -925,7 +960,7 @@ export class QdrantBackend extends VectorBackend {
         // outside the dense lookup window has no cosine → scores 0 → gated: a
         // keyword match with no semantic similarity does not clear a similarity
         // threshold (deliberate).
-        const cosineLookupPromise = this.queryCollection(collectionId, searchText, prefetchLimit, settings, vector)
+        const cosineLookupPromise = this.queryCollection(collectionId, searchText, prefetchLimit, settings, vector, { signal })
             .catch(error => ({ __cosineLookupError: error }));
 
         const body = {
@@ -974,18 +1009,7 @@ export class QdrantBackend extends VectorBackend {
         // client-side fusion path: ONE vector query with BM25 re-ranking on top. A second fallback
         // here would cost an extra request per failing query and hand the caller an empty result
         // it could not tell from "no match".
-        let response;
-        try {
-            response = await fetch('/api/plugins/similharity/chunks/hybrid-query', {
-                method: 'POST',
-                headers: getRequestHeaders(),
-                body: JSON.stringify(body),
-            });
-        } catch (error) {
-            const failMs = (performance.now() - tNetStart).toFixed(1);
-            log.warn(`[Qdrant timing] hybridQuery FAILED after ${failMs}ms (exception): ${error.message}`);
-            throw error;
-        }
+        const response = await _postChunkRead('hybrid-query', body, { name: 'hybridQuery', startedAt: tNetStart, signal });
 
         if (response.ok) {
             const data = await response.json();
@@ -1060,9 +1084,11 @@ export class QdrantBackend extends VectorBackend {
      * @param {object} hybridOptions - { prefetchLimit }
      * @param {number[]|null} [queryVector] - The query's embedding, reused by this
      *   call and by both fallbacks; without it the plugin embeds searchText itself
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels every request of the query; once it fires, no
+     *   fallback runs
      * @returns {Promise<{hashes:number[], metadata:object[]}>}
      */
-    async hybridQueryWithRerank(collectionId, searchText, topK, settings, rerankParams, hybridOptions = {}, queryVector = null) {
+    async hybridQueryWithRerank(collectionId, searchText, topK, settings, rerankParams, hybridOptions = {}, queryVector = null, { signal = null } = {}) {
         const target = qdrantTarget(collectionId, settings);
         const actualCollectionId = target.collectionId;
 
@@ -1076,7 +1102,7 @@ export class QdrantBackend extends VectorBackend {
             sparseQueryVector = encodeSparseQuery(searchText);
         } catch (error) {
             log.warn('[Qdrant] sparse query setup failed (rerank path):', error?.message);
-            return this.queryCollection(collectionId, searchText, topK, settings, queryVector);
+            return this.queryCollection(collectionId, searchText, topK, settings, queryVector, { signal });
         }
 
         const body = {
@@ -1116,6 +1142,7 @@ export class QdrantBackend extends VectorBackend {
                 method: 'POST',
                 headers: getRequestHeaders(),
                 body: JSON.stringify(body),
+                signal,
             });
 
             if (response.ok) {
@@ -1148,6 +1175,8 @@ export class QdrantBackend extends VectorBackend {
             }
             log.warn(`[Qdrant timing] hybrid+rerank FAILED after ${failMs}ms (HTTP ${response.status}), falling back to hybridQuery.${embedHint} Server said: ${errorBody.slice(0, 500)}`);
         } catch (error) {
+            // A query its signal cancelled is over: no fallback request.
+            if (signal?.aborted) throw error;
             const failMs = (performance.now() - tNetStart).toFixed(1);
             log.warn(`[Qdrant timing] hybrid+rerank FAILED after ${failMs}ms (exception): ${error.message}.${embedHint}`);
         }
@@ -1155,6 +1184,6 @@ export class QdrantBackend extends VectorBackend {
         // Fallback: regular hybridQuery (no server-side rerank). The caller
         // (eventbase-retrieval) will then need to apply JS re-rank itself; the
         // result lacks `rerankApplied: true` so the caller can detect and branch.
-        return this.hybridQuery(collectionId, searchText, topK, settings, hybridOptions, queryVector);
+        return this.hybridQuery(collectionId, searchText, topK, settings, hybridOptions, queryVector, { signal });
     }
 }

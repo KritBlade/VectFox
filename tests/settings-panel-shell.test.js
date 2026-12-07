@@ -3,7 +3,8 @@
  *
  * The settings panel's GUI-DNA shell (src/features/settings-panel/panel-shell.js), on its real markup: the rail shows
  * one page at a time, each page's hooks run as it shows and hides in the open panel, the panel moves into its dialog
- * and back to its holder on every close, and the theme switch writes the saved theme onto <html>.
+ * and back to its holder on every close, and the view and theme switches write their saved choices onto <html>; when
+ * the Standard view hides the page or the sub-tab shown, the first one it leaves shows.
  */
 /* global document -- this file runs under the jsdom environment */
 
@@ -25,7 +26,8 @@ vi.mock('../src/sillytavern/settings.js', () => ({
     saveSettingsDebounced: host.saveSettingsDebounced,
 }));
 
-const { PANEL_TABS, panelNavMarkup, panelPageMarkup, panelPageId } = await import('../src/features/settings-panel/panel-shell-markup.js');
+const { PANEL_TABS, panelNavMarkup, panelPageMarkup, panelPageId, panelTabId } = await import('../src/features/settings-panel/panel-shell-markup.js');
+const { subTabs } = await import('../src/shared/gui-dna/gui-dna-core.js');
 
 const panelMarkup = () => `
     <div id="VectFox_open_panel" role="button" tabindex="0">Open VectFox</div>
@@ -65,6 +67,7 @@ describe('settings panel shell', () => {
         }));
         document.body.innerHTML = panelMarkup();
         delete document.documentElement.dataset.vfxTheme;
+        delete document.documentElement.dataset.vfxView;
         shell = await import('../src/features/settings-panel/panel-shell.js');
     });
 
@@ -150,6 +153,41 @@ describe('settings panel shell', () => {
         expect(host.saveSettingsDebounced).toHaveBeenCalledTimes(1);
         expect($('[data-vfx-theme-option="light"]').hasClass('is-active')).toBe(true);
         expect($('[data-vfx-theme-option="dark"]').attr('aria-pressed')).toBe('false');
+    });
+
+    it('writes the saved view onto <html>, standard when none is saved, and saves a pick', () => {
+        const settings = {};
+        shell.wireSettingsPanel(tabsWithHooks(), settings);
+        expect([...document.querySelectorAll('.vfx-nav-footer > .vfx-nav-switch')].map(each => each.title)).toEqual(['View', 'Theme']);
+        expect(document.documentElement.dataset.vfxView).toBe('standard');
+        expect($('[data-vfx-view-option="standard"]').attr('aria-pressed')).toBe('true');
+
+        $('[data-vfx-view-option="advanced"]').trigger('click');
+        expect(document.documentElement.dataset.vfxView).toBe('advanced');
+        expect(settings.panel_view).toBe('advanced');
+        expect(host.extensionSettings.vectfox.panel_view).toBe('advanced');
+        expect(host.saveSettingsDebounced).toHaveBeenCalledTimes(1);
+        expect($('[data-vfx-view-option="advanced"]').hasClass('is-active')).toBe(true);
+        expect($('[data-vfx-view-option="standard"]').attr('aria-pressed')).toBe('false');
+    });
+
+    it('shows the first page the Standard view leaves when it hides the page shown, and a sub-tab likewise', () => {
+        host.extensionSettings.vectfox = { panel_view: 'advanced' };
+        // The first page and a sub-tab marked advanced, as the panel marks what only the Advanced view shows.
+        document.getElementById(panelTabId('action')).classList.add('is-advanced');
+        $(`#${panelPageId('core')}`).append(subTabs({ id: 'VectFox_test_tabs', tabs: [
+            { tab: 'main', icon: 'fa-sliders', text: 'Main' },
+            { tab: 'more', icon: 'fa-flask', text: 'More' },
+        ] }));
+        document.querySelector('[data-vfx-subtab="more"]').classList.add('is-advanced');
+        shell.wireSettingsPanel(tabsWithHooks(), { panel_view: 'advanced' });
+        expect(isShown('action')).toBe(true);
+        $('[data-vfx-subtab="more"]').trigger('click');
+
+        $('[data-vfx-view-option="standard"]').trigger('click');
+        expect(PANEL_TABS.filter(tab => isShown(tab.name)).map(tab => tab.name)).toEqual(['core']);
+        expect($('[data-vfx-subtab="main"]').hasClass('is-active')).toBe(true);
+        expect($('[data-vfx-subtab-panel="more"]').prop('hidden')).toBe(true);
     });
 
     it('opens a field\'s detail from its (?), and closes it again', () => {

@@ -30,8 +30,8 @@ A progress panel shows each window as it's read. Hide it, and **Show progress** 
 <details>
 <summary>The other settings on the page</summary>
 
-- **Window size**: how many messages make 1 window, 2 by default. Each window is 1 call on the EventBase model.
-- **Window overlap**: how many messages 2 windows share, 0 by default, so an event at a window's edge isn't cut in half.
+- **Window size**, in the **Advanced** view: how many messages make 1 window, 2 by default. Each window is 1 call on the EventBase model.
+- **Window overlap**, in the **Advanced** view: how many messages 2 windows share, 0 by default, so an event at a window's edge isn't cut in half.
 - **Text cleaning**: the patterns that strip markup and noise from each message before EventBase reads it. **Edit patterns**, on the **Action** page, changes them.
 
 </details>
@@ -85,7 +85,7 @@ Long stories on bad connections are where a simple vectorizer dies. One stuck em
 
 Basically, the worse it gets, a longer story, a flakier connection, a slower provider, the harder they work. The run recovers and finishes instead of stalling.
 
-When your provider has a bad day, also lower **Insert batch size**, under **Core**, then **Embedding**, to 10. Smaller requests come back sooner, and a text that fails takes fewer others with it.
+When your provider has a bad day, also lower **Insert batch size**, under **Core**, then **Embedding**, in the **Advanced** view, to 10. Smaller requests come back sooner, and a text that fails takes fewer others with it.
 
 The [FAQ](../getting-started/faq.md#vectorizing-is-slow) has more on speed, the rate limit, and the 2 embedding settings above.
 

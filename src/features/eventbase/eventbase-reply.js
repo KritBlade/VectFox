@@ -3,10 +3,11 @@
  * vectfox_rearrangeChat). It empties the last turn's blocks first, so a turn that injects nothing, a quiet prompt
  * among them, never sends the last turn's memory; then, on any generation but a quiet prompt, while VectFox is on and
  * the chat is long enough, it runs EventBase retrieval, unless Search memory on each reply is off, then the Summarizer
- * injection and ghosting. With ghosting on, auto-sync reads the turn the user's message settled beside the search, and
- * the Summarizer waits for it, at most the Retrieval timeout (runAutoSyncBeforeReply). Each search is bounded: one that
- * is slow or fails sends the reply without that memory and says why, and one that settles past its bound publishes
- * nothing (src/features/vector-backend/bounded-retrieval.js).
+ * injection and ghosting. With ghosting on, auto-sync reads the turn the user's message settled beside the search, in
+ * a timed run of its own under the Retrieval timeout, and the Summarizer waits for it (runAutoSyncBeforeReply). Each
+ * search runs in a timed run of its own (runWithinTimeLimit, src/shared/timed-run.js), its requests the run's steps:
+ * one that is slow or fails sends the reply without that memory, cancels its requests and says which step was running,
+ * and one that settles after its run ended publishes nothing.
  * All three read the chat's collection in use, which the step asks the one route for once (collectionInUse); with none
  * in use they read none of the chat's events, and one red toast per reply says so, naming those switched on (D18 of
  * vectfox-multi-collection-per-chat.md). A search outside a reply runs the same retrieval, quietly, and injects
@@ -22,11 +23,12 @@ import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import { lastGenerationPastCommands } from '../../shared/last-generation.js';
 import { isQuietPrompt } from '../../shared/last-generation-core.js';
 import { resolveEventBaseRetrievalTimeoutMs, resolveRetrievalTimeoutMs } from '../../shared/retrieval-budget.js';
-import { runBoundedRetrieval } from '../vector-backend/index.js';
+import { runWithinTimeLimit } from '../../shared/timed-run.js';
+import { cleanText } from '../text-cleaning/index.js';
 import { collectionInUse, showNoCollectionInUse } from './eventbase-chat-collections.js';
 import { runAutoSyncBeforeReply } from './eventbase-chat-sync.js';
 import { feedFieldsOfStoredEvent } from './eventbase-feed.js';
-import { runEventBaseRetrieval } from './eventbase-workflow.js';
+import { EVENTBASE_SEARCH_RUN_NAME, previewEventBaseRetrieval, runEventBaseRetrieval } from './eventbase-workflow.js';
 import { isStoryArcActive } from './story-arc-core.js';
 import {
     applyGhosting, isGhostingOn, loadMessagesReadForGhosting, messagesReadForGhosting, runSummarizerInjection,
@@ -34,7 +36,7 @@ import {
 
 /**
  * The text EventBase searches with: the last `settings.query` messages that are not system messages, newest first,
- * with their macros filled in.
+ * with their macros filled in, each as Text Cleaning leaves it.
  * @param {object[]} chat
  * @param {object} settings - VectFox settings
  * @returns {string}
@@ -44,16 +46,17 @@ function buildSearchQuery(chat, settings) {
         .filter(message => !message.is_system)
         .reverse()
         .slice(0, settings.query)
-        .map(message => substituteParams(message.mes))
+        .map(message => cleanText(substituteParams(message.mes)))
         .join('\n')
         .trim();
 }
 
 /**
  * The block EventBase would inject for a text on a reply, and its events: the reply's own retrieval in a quiet preview
- * (runEventBaseRetrieval), on the open chat, so the collection in use, the search, the re-rank, the thresholds,
+ * (previewEventBaseRetrieval), on the open chat, so the collection in use, the search, the re-rank, the thresholds,
  * StoryArc mode and Agent Mode go as on a reply, with the model calls they make there (retrieveEventsForTurn:
- * StoryArc's router, or with StoryArc mode off, Agent Mode's planner), and nothing reaches the prompt. With no text it
+ * StoryArc's router, or with StoryArc mode off, Agent Mode's planner), within a reply search's time limit, and nothing
+ * reaches the prompt. With no text it
  * searches with what a reply would (buildSearchQuery). /vf-search and the public API's eventBase.search() run it (§3.1
  * of InternalProject/Vectfox/plans/slash-commands.md), whatever Search memory on each reply says: with it off, a Quick
  * Reply's /vf-search is the chat's one search, its block placed where the user puts it (§3.6).
@@ -62,7 +65,7 @@ function buildSearchQuery(chat, settings) {
  * @returns {Promise<{injectionText: string, events: object[], searchedCollectionCount: number|null, failureMessage: string}>}
  *   The block, '' when nothing was found; its events with the feed's fields (feedFieldsOfStoredEvent), in the order
  *   the search ranked them; how many collections it searched, 0 with no chat open or none to search, null with nothing
- *   to search with; and why a search failed, '' when none did
+ *   to search with; and why a search failed or ran past that limit, '' when none did
  */
 export async function searchEventBaseAsReply(settings, { text = '' } = {}) {
     const nothingSearched = { injectionText: '', events: [], searchedCollectionCount: 0, failureMessage: '' };
@@ -71,7 +74,7 @@ export async function searchEventBaseAsReply(settings, { text = '' } = {}) {
     const testMessage = String(text ?? '').trim() || null;
     const searchText = testMessage ?? buildSearchQuery(chat, settings);
     if (!searchText) return { ...nothingSearched, searchedCollectionCount: null };
-    const preview = await runEventBaseRetrieval({ chat, searchText, settings, dryRun: true, testMessage, isQuiet: true });
+    const preview = await previewEventBaseRetrieval({ chat, searchText, settings, testMessage, isQuiet: true });
     return {
         injectionText: preview.injectionText ?? '',
         events: preview.events.map(event => feedFieldsOfStoredEvent({ text: event.text, metadata: event })),
@@ -154,46 +157,44 @@ export async function runEventBaseReplyStep(chat, settings, type) {
         const inUse = collectionInUse(settings);
         warnOfReplyWithoutCollection(inUse, settings, Boolean(queryText));
         // Ghosting takes out only what EventBase has read, and the message just sent settles the turn before it, which
-        // auto-sync held back: auto-sync reads it now, beside the search, and the Summarizer waits for it, at most the
-        // Retrieval timeout, so the turn's events are in this prompt's recap and ghosting can take the turn out.
+        // auto-sync held back: auto-sync reads it now, beside the search, in a run of its own under the Retrieval
+        // timeout that says why when it stops first, and the Summarizer waits for it, so the turn's events are in this
+        // prompt's recap and ghosting can take the turn out.
         const retrievalTimeoutMs = resolveRetrievalTimeoutMs(settings);
         const autoSyncBeforeReply = isGhostingOn(settings) ? runAutoSyncBeforeReply(settings, retrievalTimeoutMs) : null;
         if (queryText) {
-            // The one path that can route through Agent Mode, whose planner call and query fanout run inside this
-            // bound with their own user-set timeouts; the Agent Mode-inclusive budget keeps the bound from overruling
+            // The one path that can route through Agent Mode or StoryArc, whose model calls and searches run inside
+            // this run with their own user-set timeouts; the time limit that adds them keeps the run from overruling
             // them.
-            await runBoundedRetrieval(
-                boundedRun => runEventBaseRetrieval({ chat, searchText: queryText, settings, chatUUID: getChatUUID(), inUse, boundedRun }),
+            await runWithinTimeLimit(
+                run => runEventBaseRetrieval({ chat, searchText: queryText, settings, chatUUID: getChatUUID(), inUse, run }),
                 {
+                    name: EVENTBASE_SEARCH_RUN_NAME,
                     contextLabel: 'EventBase',
                     sourceName: 'event memory',
-                    timeoutMessage: 'EventBase retrieval timed out',
-                    settings,
-                    timeoutMs: resolveEventBaseRetrievalTimeoutMs(settings),
+                    timeLimitMs: resolveEventBaseRetrievalTimeoutMs(settings),
                 },
             );
         }
 
-        if (autoSyncBeforeReply && !(await autoSyncBeforeReply)) {
-            log.domain('injection', 'lifecycle', `[Ghost] Auto-sync was still reading after the Retrieval timeout (${retrievalTimeoutMs / 1000} s), so the messages it has not read stay in this prompt`);
-        }
+        if (autoSyncBeforeReply) await autoSyncBeforeReply;
 
         // Which messages EventBase has read, taken before the recap is built: its window record says with the windows its
-        // events show, listed once a page load in a bounded read.
-        await runBoundedRetrieval(() => loadMessagesReadForGhosting(settings, inUse), {
+        // events show, listed once a page load, in a run under the Retrieval timeout.
+        await runWithinTimeLimit(run => loadMessagesReadForGhosting(settings, inUse, run), {
+            name: 'Ghosting read',
             contextLabel: 'Ghosting',
             sourceName: 'which messages EventBase has read',
-            timeoutMessage: 'Reading which messages EventBase has read timed out',
-            settings,
+            timeLimitMs: retrievalTimeoutMs,
         });
         const isMessageRead = messagesReadForGhosting(settings, inUse);
 
         // The most recent events every turn, apart from the search above. It empties its own block when it is off.
-        await runBoundedRetrieval(boundedRun => runSummarizerInjection(settings, inUse, boundedRun), {
+        await runWithinTimeLimit(run => runSummarizerInjection(settings, inUse, run), {
+            name: 'Summarizer read',
             contextLabel: 'Summarizer',
             sourceName: 'recent event summaries',
-            timeoutMessage: 'Summarizer injection timed out',
-            settings,
+            timeLimitMs: retrievalTimeoutMs,
         });
 
         // Takes the oldest messages EventBase had read out of this prompt only, after the search text was read.

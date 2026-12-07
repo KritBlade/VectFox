@@ -25,9 +25,11 @@ import { setExtensionPrompt } from '../../sillytavern/prompt-injection.js';
 import { getContext } from '../../sillytavern/chat.js';
 import { getWorldInfoSettings, getSortedEntries } from '../../sillytavern/world-info.js';
 import { chatMessages, openChatStoryOrder } from '../../shared/chat-messages.js';
-import { getBackend, UNBOUNDED_RUN } from '../vector-backend/index.js';
+import { getBackend } from '../vector-backend/index.js';
 import { NOT_IN_USE_REASON, collectionInUse, noCollectionInUseText } from './eventbase-chat-collections.js';
+import { vectorDatabaseOf } from './eventbase-search.js';
 import { loadEventWindows, messageReadCheckAsItStands, messageReadCheckOf } from './eventbase-store.js';
+import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS } from '../../shared/timed-run.js';
 import { isMessageKnown, sourceMessageHashes } from './eventbase-message-hash.js';
 import { SUMMARIZER_PROMPT_TAG } from '../../shared/constants.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
@@ -39,19 +41,20 @@ import { log } from '../../sillytavern/log.js';
  * unconditionally every turn is safe and keeps stale injections from lingering.
  *
  * @param {object} settings - extension_settings.vectfox
- * @param {object|null} [inUse] - The chat's collection in use (collectionInUse), as the reply step resolved it
- * @param {{isCurrent: () => boolean}} [boundedRun] - The reply step's bounded run (runBoundedRetrieval): a build that
- *   settles once its bound has passed leaves the slot as the reply step emptied it, as the reply went without it
+ * @param {object|null} inUse - The chat's collection in use (collectionInUse), as the reply step resolved it
+ * @param {import('../../shared/timed-run.js').TimedRun} run - The reply step's run for the read (runWithinTimeLimit):
+ *   its listing is a step of it, and a build that settles once the run has ended leaves the slot as the reply step
+ *   emptied it, as the reply went without it
  * @returns {Promise<{ injected: number, error?: string }>}
  */
-export async function runSummarizerInjection(settings, inUse = null, boundedRun = UNBOUNDED_RUN) {
+export async function runSummarizerInjection(settings, inUse, run) {
     const clear = () => setExtensionPrompt(SUMMARIZER_PROMPT_TAG, '', settings.position, settings.depth, false);
 
     if (!settings?.summarizer_injection_enabled) { clear(); return { injected: 0 }; }
 
-    const { text, count } = await buildSummarizerInjection(settings, inUse);
-    if (!boundedRun.isCurrent()) {
-        log.lifecycle(`[Summarizer] The injection settled past its bound with ${count} event(s): the reply went without them, so nothing is injected`);
+    const { text, count } = await buildSummarizerInjection(settings, inUse, run);
+    if (!run.isCurrent()) {
+        log.lifecycle(`[Summarizer] The read's run ended (${run.endReason().kind}) with ${count} event(s) built: the reply went without them, so nothing is injected`);
         return { injected: 0 };
     }
     setExtensionPrompt(SUMMARIZER_PROMPT_TAG, text, settings.position, settings.depth, false);
@@ -162,17 +165,27 @@ function ghostedCollectionOf(settings, inUse) {
 /**
  * Lists, once a page load, the windows the events of the collection ghosting goes by show (loadEventWindows), which
  * with its window record say which messages EventBase has read. Nothing while ghosting is off. The reply step awaits
- * it, bounded, before applyGhosting; a listing that fails leaves the record to answer alone, so that turn takes out
- * fewer messages.
+ * it, in a run under the Retrieval timeout, before applyGhosting; a listing that fails leaves the record to answer
+ * alone, so that turn takes out fewer messages.
  * @param {object} settings - extension_settings.vectfox
- * @param {object|null} [inUse] - The chat's collection in use (collectionInUse), as the reply step resolved it
+ * @param {object|null} inUse - The chat's collection in use (collectionInUse), as the reply step resolved it
+ * @param {import('../../shared/timed-run.js').TimedRun} run - The reply step's run for the read: the listing is a step
+ *   of it
  * @returns {Promise<void>}
  */
-export async function loadMessagesReadForGhosting(settings, inUse = null) {
+export async function loadMessagesReadForGhosting(settings, inUse, run) {
     if (!isGhostingOn(settings)) return;
     const collection = ghostedCollectionOf(settings, inUse);
     if (!collection) return;
-    const answer = await loadEventWindows(collection.registryKey, settings);
+    // Every reader of the collection's windows shares the one listing, once a page load, so the run's end does not
+    // cancel it: the reply stops waiting, and the listing goes on for the next turn. Its own failure is answered
+    // below; a step that throws ends the run.
+    const answer = await run.step({
+        kind: STEP_KINDS.databaseListing,
+        label: 'listing the chat\'s events',
+        detail: vectorDatabaseOf(collection.registryKey, settings),
+        onFailure: ON_STEP_FAILURE.endRun,
+    }, () => loadEventWindows(collection.registryKey, settings));
     if (!answer.isRead) {
         log.domain('injection', 'lifecycle', `[Ghost] The events of ${collection.registryKey} were not listed (${answer.problem}), so this turn goes by the window record alone`);
     }
@@ -354,12 +367,15 @@ export function applyGhosting(chat, settings, inUse = null, isMessageRead = null
  *
  * @param {object} settings - extension_settings.vectfox
  * @param {object|null} [inUse] - The chat's collection in use (collectionInUse), as the reply step resolved it
+ * @param {import('../../shared/timed-run.js').TimedRun|null} [run] - A reply's run for the read: its listing is a step
+ *   of it, whose failure ends the run, which then says why. The Action page's preview has none
  * @returns {Promise<{ text: string, count: number, reason?: string, problem?: string, collectionId?: string, requested?: number, error?: string }>}
  *   `reason` is set on a 0-count outcome (disabled handled by the caller): `no-chat`, a reason collectionInUse gives
  *   (`no-collection`, `none-in-use`, `several-in-use`, `other-backend`, the last three with `problem` saying why),
  *   `paused`, or a read that failed.
+ * @throws {RunEndedError} When the run ended while the listing ran
  */
-export async function buildSummarizerInjection(settings, inUse = null) {
+export async function buildSummarizerInjection(settings, inUse = null, run = null) {
     const n = Math.max(1, Math.min(50, settings.summarizer_injection_count ?? 15));
     // The chat's collection in use, from the one route the auto-sync marker and status read too.
     const route = inUse ?? collectionInUse(settings);
@@ -392,9 +408,19 @@ export async function buildSummarizerInjection(settings, inUse = null) {
         // Without the Similharity plugin the Standard backend returns hashes only
         // (metadata: {}) → filter yields 0, which is why the UI hides this on
         // standard+no-plugin.
-        const result = await backendInstance.listChunks(active.collectionId, settings, { limit: 50000 });
+        const listing = signal => backendInstance.listChunks(active.collectionId, settings, { limit: 50000, signal });
+        const result = run
+            ? await run.step({
+                kind: STEP_KINDS.databaseListing,
+                label: 'listing the chat\'s events',
+                detail: vectorDatabaseOf(active.registryKey, settings),
+                onFailure: ON_STEP_FAILURE.endRun,
+            }, listing)
+            : await listing(null);
         items = Array.isArray(result?.items) ? result.items : [];
     } catch (err) {
+        // A listing its run's end cancelled failed nothing: the run says why it ended.
+        if (err instanceof RunEndedError) throw err;
         log.warn('[Summarizer] listChunks failed:', err?.message || err);
         return { text: '', count: 0, reason: 'listchunks-error', error: err?.message, collectionId: active.collectionId, requested: n };
     }

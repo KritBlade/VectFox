@@ -3,11 +3,11 @@
  * EVENTBASE WORKFLOW
  * ============================================================================
  * Top-level orchestrators for EventBase ingestion and retrieval.
- * These replace the Phase-1 throwing stubs.
  *
  * Exported:
  *   runEventBaseIngestion({ messages, chatUUID, settings, abortSignal })
- *   runEventBaseRetrieval({ chat, searchText, settings })
+ *   runEventBaseRetrieval({ chat, searchText, settings, run })
+ *   previewEventBaseRetrieval({ chat, searchText, settings, testMessage, isQuiet })
  * ============================================================================
  */
 
@@ -16,11 +16,13 @@ import { getCurrentChatId, substituteParams } from '../../sillytavern/chat.js';
 import { storyMessages } from '../../shared/chat-messages.js';
 import { getChatUUID, COLLECTION_PREFIXES, buildRegistryKey } from '../../shared/collection-ids.js';
 import { collectionNameOf, isCollectionEnabled } from '../collections/index.js';
-import { getSavedHashes, UNBOUNDED_RUN } from '../vector-backend/index.js';
+import { getSavedHashes } from '../vector-backend/index.js';
+import { cleanText } from '../text-cleaning/index.js';
 import { searchArchiveEvents } from './eventbase-retrieval.js';
 import { EVENTBASE_PROMPT_TAG } from '../../shared/constants.js';
 import { EventBaseFatalError, EventBaseExtractionError } from './eventbase-schema.js';
-import { extractEvents } from './eventbase-extractor.js';
+import { extractEvents, extractionConnectionLabel } from './eventbase-extractor.js';
+import { vectorDatabaseOf } from './eventbase-search.js';
 import { readStoryLanguage } from './story-language.js';
 import { hashSourceMessage, sourceMessageHashes } from './eventbase-message-hash.js';
 import { chatWindowsOf, windowsInStretch } from './eventbase-window-grid-core.js';
@@ -32,8 +34,13 @@ import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from './
 import { progressTracker } from '../../shared/progress-tracker.js';
 import { waitUnlessAborted } from '../../shared/abortable-wait.js';
 import { isInvalidModelConfigError, notifyInvalidModel, notifyMemoryNotInjected } from '../../shared/model-config-notifier.js';
+import { resolveEventBaseRetrievalTimeoutMs } from '../../shared/retrieval-budget.js';
+import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS, describeRunEnd, describeRunSteps, settleWithinRun, startTimedRun } from '../../shared/timed-run.js';
 import { log } from '../../sillytavern/log.js';
 import { announceRunEnded } from './eventbase-announcements.js';
+
+/** The run a turn's EventBase search goes in, as its messages name it. */
+export const EVENTBASE_SEARCH_RUN_NAME = 'EventBase search';
 
 // The wait before each extra pass over the windows that failed in a run, one entry
 // per pass. A window therefore gets three sends in the run where it first fails.
@@ -126,7 +133,7 @@ export function countUnfinishedWindows(result) {
 export function notifyUnfinishedWindows(result, nextStep = 'Resume in Vectorize Content sends them again.', toastOptions = STICKY_TOAST_OPTIONS) {
     const unfinishedCount = countUnfinishedWindows(result);
     const timeoutAdvice = result.windowsTimedOut > 0
-        ? ` ${result.windowsTimedOut} timed out: raise "Extraction timeout" on the ChatHistory page, or check that your model or endpoint is responding.`
+        ? ` ${result.windowsTimedOut} timed out: raise "Extraction timeout" (Advanced view) on the ChatHistory page, or check that your model or endpoint is responding.`
         : '';
     const detail = result.firstFailureDetail;
     const firstError = detail ? ` First error: ${/[.!?]$/.test(detail) ? detail : `${detail}.`}` : '';
@@ -147,6 +154,42 @@ export function notifyUnfinishedWindows(result, nextStep = 'Resume in Vectorize 
  * message names the collection for the user; its `problem` says what the listing met, for the console.
  */
 export const EVENT_WINDOWS_UNREAD = 'event_windows_unread';
+
+/** What to change when auto-sync before a reply ran out of time on its extraction calls, or on another run's. */
+export const SLOW_EXTRACTION_ADVICE = 'Pick a faster EventBase model, or raise Retrieval timeout (Advanced view), on the Core page.';
+
+/**
+ * A window's extraction call as a step of auto-sync before a reply's run (§3.7 of reply-search-steps-and-cancel.md).
+ * A window that fails ends the run, as no resend pass may hold the reply: the auto-sync after the reply reads it.
+ */
+const EXTRACTION_CALL_STEP = Object.freeze({
+    kind: STEP_KINDS.modelCall,
+    advice: Object.freeze({
+        whenSlow: SLOW_EXTRACTION_ADVICE,
+        whenFailed: 'Test connection under EventBase model on the Core page tests it.',
+    }),
+    onFailure: ON_STEP_FAILURE.endRun,
+});
+
+/**
+ * A batch's insert with its window record (_finalizeBatch) as a step of that run. It takes no signal and finishes past
+ * the run's end, so the points Similharity writes always get their record (D11 of reply-search-steps-and-cancel.md).
+ */
+const INSERT_STEP = Object.freeze({
+    kind: STEP_KINDS.databaseWrite,
+    shouldFinishAfterRunEnd: true,
+    onFailure: ON_STEP_FAILURE.endRun,
+});
+
+/**
+ * A stretch of the run's messages as a step names it, counted from 1, as Vectorize Content's start is.
+ * @param {number} start - 0-based, in the run's messages
+ * @param {number} end - 0-based, inclusive
+ * @returns {string}
+ */
+function messagesNamed(start, end) {
+    return `messages ${start + 1} to ${end + 1}`;
+}
 
 /**
  * Run EventBase over a chat: cut its messages into windows, send each window not extracted yet to
@@ -178,14 +221,21 @@ export const EVENT_WINDOWS_UNREAD = 'event_windows_unread';
  * @param {string} [params.progressTitle] - The progress panel's title
  * @param {string} [params.chatUUID] - Override chat UUID
  * @param {object} params.settings - VectFox settings
- * @param {AbortSignal|null} [params.abortSignal]
+ * @param {AbortSignal|null} [params.abortSignal] - The user's Stop: no window, insert or retry starts once it fires,
+ *   and an insert on its way finishes with its window record (D11 of reply-search-steps-and-cancel.md)
+ * @param {import('../../shared/timed-run.js').TimedRun|null} [params.run] - Auto-sync before a reply's run (§3.7 of
+ *   reply-search-steps-and-cancel.md), whose signal stops the run as Stop does: each window's extraction call is a step
+ *   on it, cancelled when the run ends, a failed one ending the run with no resend pass, and each batch's insert a step
+ *   that finishes past the run's end
  * @param {{ strategy?: string, batchSize?: number, totalChunks?: number }|null} [params.progressPlan]
  * @returns {Promise<{ eventsExtracted: number, windowsProcessed: number, windowsSkipped: number, windowsTimedOut?: number, windowsFailed?: number, firstFailureDetail?: string|null, rejectionCauses?: string|null, insertedEventIds?: string[], eventIdsWithMovedLinks?: string[] }>}
  *          rejectionCauses: a rejection's causes when a window the provider rejected still failed after its re-sends;
  *          insertedEventIds: event_id of each event the run stored; eventIdsWithMovedLinks: event_id of each event that
  *          held a StoryArc link to an event the run replaced
  */
-export async function runEventBaseIngestion({ messages, chatUUID, settings, abortSignal = null, progressPlan = null, collectionIdOverride = null, parallelWindows = 3, isAutoSync = false, suppressAutoSyncPopup = false, skipTipFallback = false, windowSizeOverride = undefined, windowOverlapOverride = undefined, startFromMessage = 1, endAtMessage = null, isReadingAgain = false, shouldCompleteProgress = true, progressTitle = 'EventBase Extraction' }) {
+export async function runEventBaseIngestion({ messages, chatUUID, settings, abortSignal: userStop = null, run = null, progressPlan = null, collectionIdOverride = null, parallelWindows = 3, isAutoSync = false, suppressAutoSyncPopup = false, skipTipFallback = false, windowSizeOverride = undefined, windowOverlapOverride = undefined, startFromMessage = 1, endAtMessage = null, isReadingAgain = false, shouldCompleteProgress = true, progressTitle = 'EventBase Extraction' }) {
+    // What stops the run: the end of auto-sync before a reply's run, or else the user's Stop.
+    const abortSignal = run?.signal ?? userStop;
     const uuid = chatUUID || getChatUUID();
 
     // The collection the run writes. Precedence:
@@ -236,6 +286,8 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     const minImportanceStore = settings.eventbase_min_importance_store || 1;
 
     const CONCURRENCY = Math.min(8, Math.max(1, parallelWindows));
+    // The EventBase model's connection, which each extraction call's step names in a run before a reply.
+    const extractionConnection = run ? extractionConnectionLabel(settings) : '';
 
     // Coordinator mode: pipelined (default) vs serial (opt-in via the "Wait for
     // each batch" switch on the ChatHistory page).
@@ -290,18 +342,8 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // whatever window size stamped it; every other run's start at the chat's first message.
     const firstWindowStart = isAutoSync ? autoSyncFirstWindowStart(registryKey, step) : 0;
 
-    // Build list of windows — skip tail windows that haven't accumulated a full
-    // windowSize of messages yet. This prevents the same partial tail from being
-    // re-extracted (and potentially duplicating events) on every auto-sync fire.
-    // A tail window becomes eligible once it reaches windowSize messages, at which
-    // point the next step boundary also produces a fresh overlap window correctly.
-    // Quick-exit: check only the LAST complete window fingerprint against the Set cache.
-    // Avoids building O(n/step) window objects on every auto-sync fire when nothing is new.
-    // A manual run does not take this exit while windows are on the unfinished record:
-    // a run carries on past a failed window, so the last window being done says nothing
-    // about it. Auto-sync keeps the exit and reaches its failed windows when the next
-    // turn commits.
-    // Note: edits to messages deep in history bypass this check — acceptable limitation.
+    // A window holds a full windowSize of messages: the messages after the last full window wait until they fill one,
+    // so a partial tail is not read, and its events stored, again on every auto-sync fire.
     // Settle/commit lag: on auto-sync, hold back the active (still-swipeable) last
     // turn — only extract messages up to the commit boundary. Manual Vectorize
     // Content / backfill (isAutoSync=false) covers the whole chat. The boundary is
@@ -311,13 +353,17 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     const commitBoundary = isAutoSync ? getCommitBoundary(messages, settings) : messages.length;
     const committedMessages = commitBoundary < messages.length ? messages.slice(0, commitBoundary) : messages;
 
-    const unfinishedFingerprints = getUnfinishedWindowFingerprints(registryKey, windowSize);
-    const shouldSendUnfinishedWindows = !isAutoSync && unfinishedFingerprints.size > 0;
-    if (!isReadingAgain && !shouldSendUnfinishedWindows && isLastWindowExtracted(committedMessages, windowSize, step, registryKey, sourceMessageHashes, firstWindowStart)) {
+    // Quick-exit: auto-sync fires on every turn, so it checks only the last complete window, without building the
+    // others, and ends when that one is read. A window behind it still unread (one that failed, or holds a message
+    // edited since) waits for the run the next committed turn starts, or for a manual run when it lies before
+    // auto-sync's start marker.
+    if (isAutoSync && isLastWindowExtracted(committedMessages, windowSize, step, registryKey, sourceMessageHashes, firstWindowStart)) {
         log.lifecycle(`[EventBase] Quick-exit: last committed window already extracted, nothing new`);
         return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
     }
 
+    const unfinishedFingerprints = getUnfinishedWindowFingerprints(registryKey, windowSize);
+    const shouldSendUnfinishedWindows = !isAutoSync && unfinishedFingerprints.size > 0;
     let windows = chatWindowsOf({ messageCount: messages.length, windowSize, step, firstWindowStart, boundary: commitBoundary })
         .map(({ start, end }) => ({ start, end, msgs: messages.slice(start, end + 1) }));
     // The messages after the last full window wait for the next one; the run's verdict names them.
@@ -333,6 +379,15 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // window that holds that one. Its windows keep the chat's numbering. The record check above reads the whole chat,
     // so the unfinished windows outside the stretch stay on record.
     windows = windowsInStretch(windows, { startFromMessage, endAtMessage });
+
+    // A manual run (Resume, Catch up, a stretch) checks every window of its stretch, as a window can be unread behind
+    // windows read: one that failed in a run before the unfinished record noted failed windows, or one holding a
+    // message edited since. With each window read and none on that record, the run ends before its progress panel opens.
+    if (!isAutoSync && !isReadingAgain && !shouldSendUnfinishedWindows && windows.length > 0
+        && windows.every(win => isWindowAlreadyExtracted(win.msgs.map(sourceMessageHashes), registryKey))) {
+        log.lifecycle(`[EventBase] Every window of the run already extracted, nothing new`);
+        return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
+    }
 
     // AutoSync start-marker gate. The marker is the first message auto-sync
     // reads: its windows were built to start at the marker and every step after
@@ -566,27 +621,33 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                 try {
                     // Throttle extraction (summarization LLM) calls. Shares one
                     // budget with Agent Mode via generationRateLimiter. 0 = off.
+                    // The wait ends with the run or the user's Stop, outside the
+                    // call's step, so the call's own limits start with the call.
+                    const extract = signal => extractEvents({
+                        messages: win.msgs,
+                        windowStart: win.start,
+                        windowEnd: win.end,
+                        settings,
+                        windowIndex: wIdx,
+                        storyLanguage,
+                        signal,
+                    });
                     rawEvents = await generationRateLimiter.execute(
-                        () => extractEvents({
-                            messages: win.msgs,
-                            windowStart: win.start,
-                            windowEnd: win.end,
-                            settings,
-                            windowIndex: wIdx,
-                            storyLanguage,
-                        }),
+                        () => (run
+                            ? run.step({ ...EXTRACTION_CALL_STEP, label: `the extraction call for ${messagesNamed(win.start, win.end)}`, detail: extractionConnection }, extract)
+                            : extract(null)),
                         generationRateLimitSettings(settings),
                         'extraction',
+                        abortSignal,
                     );
                     const extractMs = performance.now() - extractStart;
                     log.verbose(`[EventBase concurrency] Window ${wIdx}: LLM extract done in ${extractMs.toFixed(0)}ms (finished at +${(performance.now() - batchStartedAt).toFixed(1)}ms from batch start)`);
                 } catch (err) {
-                    // Genuine user/request cancellation — expected, stay silent.
-                    // The user's abortSignal isn't wired into the extractor fetch
-                    // (it uses AbortSignal.timeout only), so a user cancel surfaces
-                    // here via abortSignal.aborted, not as the timeout below.
+                    // A window the run's end or the user's Stop cut off: expected, silent. The run's signal cancels
+                    // the call itself; the user's Stop reaches no call, which runs on, its answer dropped here. A step
+                    // whose own failure ended the run is told with the run's end (runAutoSyncBeforeReply).
                     if (abortSignal?.aborted) {
-                        log.verbose(`[EventBase] Window ${wIdx}: request aborted by user`);
+                        log.verbose(`[EventBase] Window ${wIdx}: ${run ? 'cut off as auto-sync before the reply ended' : 'request aborted by user'}`);
                         return { skipped: true };
                     }
                     if (err instanceof EventBaseFatalError) throw err; // propagate
@@ -600,7 +661,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                         || /aborted|timeout|timed out/i.test(err?.message || '');
                     if (isTimeout) {
                         const secs = Math.round((settings.eventbase_timeout_ms || 60000) / 1000);
-                        log.warn(`[EventBase] Window ${wIdx}: extraction TIMED OUT after ${secs}s (unfinished). Raise "Extraction timeout" on the ChatHistory page, or check your model/endpoint is responding.`);
+                        log.warn(`[EventBase] Window ${wIdx}: extraction TIMED OUT after ${secs}s (unfinished). Raise "Extraction timeout" (Advanced view) on the ChatHistory page, or check your model/endpoint is responding.`);
                         return { skipped: false, events: [], timedOut: true };
                     }
                     // `failed: true` keeps an errored window out of the processed
@@ -676,8 +737,11 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
      * can show the underlying Qdrant message. A configuration error, such as a
      * collection holding another vector size, fails the same way every time, so
      * it stops the run at once as an EventBaseFatalError tagged
-     * "invalid_model_config", which pauses auto-sync. Pre-flight abort check
-     * before each attempt avoids pointless retries when the user already pressed Stop.
+     * "invalid_model_config", which pauses auto-sync. An attempt takes no abort
+     * signal: once sent it finishes, as Similharity writes it anyway and the
+     * window record is written only once it answers (D11 of
+     * reply-search-steps-and-cancel.md). Once the run's end or the user's Stop
+     * has come, no attempt starts, and the wait before one ends at once.
      */
     async function _insertWithRetry(events, batchFirstIdx) {
         let lastErr;
@@ -688,7 +752,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                 throw err;
             }
             try {
-                await insertEvents(events, settings, abortSignal, collectionId);
+                await insertEvents(events, settings, null, collectionId);
                 if (attempt > 1) log.lifecycle(`[EventBase] Insert recovered on attempt ${attempt}/3`);
                 return; // success
             } catch (err) {
@@ -711,13 +775,13 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                     const backoffMs = attempt === 1 ? 5000 : 10000;
                     // The progress line says this is a retry, not a hang. Without it,
                     // retry attempts look identical to a stall and users press Stop
-                    // unnecessarily (which throws away an in-flight retry that
-                    // probably would have worked).
+                    // unnecessarily (which gives up the retry that probably would
+                    // have worked).
                     progressTracker.updateProgress(
                         resendPassesDone > 0 ? windows.length : nextBatchFirstIdx,
                         `Insert retry ${attempt}/3 — waiting ${backoffMs/1000}s...`,
                     );
-                    await new Promise(r => setTimeout(r, backoffMs));
+                    await waitUnlessAborted(backoffMs, abortSignal);
                 }
             }
         }
@@ -873,20 +937,24 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     let extractKey = null;
     let insertKey  = null;
 
+    // What the progress panel says of a run its signal stopped.
+    const stoppedText = run ? 'Auto-sync stopped before the reply' : 'Stopped by user';
+
     while (true) {
         if (abortSignal?.aborted) {
             // Per design: drain in-flight insert so what landed in Qdrant is
-            // accompanied by its mark+tip writes. Discard any in-flight
-            // extract (its events were never inserted). Discard queuedResult
-            // (same reason). On the next run, those windows re-extract from
-            // a clean state.
+            // accompanied by its mark+tip writes; it takes no abort signal, so
+            // it finishes (D11). Discard any in-flight extract (its events were
+            // never inserted): the run's end cancels its call, Stop waits for
+            // it. Discard queuedResult (same reason). On the next run, those
+            // windows re-extract from a clean state.
             if (pendingInsert) {
                 try { await pendingInsert; } catch (_) { /* swallow — we're stopping */ }
             }
             if (pendingExtract) {
                 try { await pendingExtract; } catch (_) { /* swallow */ }
             }
-            progressTracker.complete(false, 'Stopped by user');
+            progressTracker.complete(false, stoppedText);
             // The windows already replaced keep a walk through them, and the listener hears what the run stored.
             const eventIdsWithMovedLinks = await endRun();
             return { eventsExtracted, windowsProcessed, windowsSkipped, windowsTimedOut, windowsFailed, insertedEventIds, eventIdsWithMovedLinks };
@@ -904,7 +972,16 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
         if (!pendingInsert && queuedResult !== null) {
             const toInsert = queuedResult;
             queuedResult = null;
-            pendingInsert = _finalizeBatch(toInsert);
+            // In a run before a reply, a batch with events to store is a step of it, named by its messages.
+            const firstWindow = toInsert.windowsSlice[0];
+            const lastWindow = toInsert.windowsSlice[toInsert.windowsSlice.length - 1];
+            pendingInsert = run && toInsert.allEvents.length > 0
+                ? run.step({
+                    ...INSERT_STEP,
+                    label: `storing the events of ${messagesNamed(firstWindow.start, lastWindow.end)}`,
+                    detail: vectorDatabaseOf(registryKey, settings),
+                }, () => _finalizeBatch(toInsert))
+                : _finalizeBatch(toInsert);
             insertKey = pendingInsert.then(
                 t => ({ kind: 'insert', tally: t, extractResult: toInsert }),
                 e => ({ kind: 'insert', error: e, extractResult: toInsert }),
@@ -1000,12 +1077,14 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
             if (winner.error) {
                 // _insertWithRetry threw an EventBaseFatalError (a configuration
                 // error at once, anything else after its retries), a hedge-fatal
-                // error, or an AbortError. Drain in-flight extract before surfacing.
+                // error, or an AbortError; or its step ended with the run before
+                // a reply, which told its own end. Drain in-flight extract before
+                // surfacing.
                 if (pendingExtract) {
                     try { await pendingExtract; } catch (_) { /* swallow */ }
                 }
-                if (winner.error?.name === 'AbortError') {
-                    progressTracker.complete(false, 'Stopped by user');
+                if (winner.error?.name === 'AbortError' || abortSignal?.aborted) {
+                    progressTracker.complete(false, stoppedText);
                     const eventIdsWithMovedLinks = await endRun();
                     return { eventsExtracted, windowsProcessed, windowsSkipped, windowsTimedOut, windowsFailed, insertedEventIds, eventIdsWithMovedLinks };
                 }
@@ -1093,7 +1172,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
         log.verbose('[EventBase] The progress panel stays open for the next step of the run');
     } else if (windowsTimedOut > 0) {
         progressTracker.complete(false,
-            `EventBase: ${windowsTimedOut} window(s) timed out — ${eventsExtracted} event(s) extracted. Raise "Extraction timeout" on the ChatHistory page, or check that your model or endpoint is responding.`);
+            `EventBase: ${windowsTimedOut} window(s) timed out — ${eventsExtracted} event(s) extracted. Raise "Extraction timeout" (Advanced view) on the ChatHistory page, or check that your model or endpoint is responding.`);
     } else if (windowsFailed > 0) {
         // A window that errored stored nothing and was never marked extracted, so
         // reporting the run green told the user "this chat has no events" when the
@@ -1138,6 +1217,51 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
 // ---------------------------------------------------------------------------
 
 /**
+ * The collections a reply's EventBase search reads (§2.2 of vectfox-multi-collection-per-chat.md): the chat's
+ * collection in use, unless it is paused, beside the collections of other chats and chat files locked here, and the
+ * archives locked here, each on the backend it was made on. With none in use the chat's own events are read nowhere;
+ * the reply step says so in red.
+ * @param {object} settings - VectFox settings
+ * @param {{chatUUID?: string|null, inUse?: object|null}} [chat] - The chat's UUID, the open chat's when left out, and
+ *   its collection in use as the reply step resolved it (collectionInUse), resolved here when left out
+ * @returns {{uuid: string, ownCollection: object|null, otherChatsCollections: object[], lockedLiveCollections: object[],
+ *   archiveCollections: object[]}}
+ */
+function searchedCollectionsOf(settings, { chatUUID = null, inUse = null } = {}) {
+    const uuid = chatUUID || getChatUUID();
+    const ownInUse = (inUse ?? collectionInUse(settings, { chatUUID: uuid })).collection;
+    const ownCollection = ownInUse && !ownInUse.isPaused ? ownInUse : null;
+    const shared = sharedCollectionsLockedHere({ chatUUID: uuid, chatId: getCurrentChatId() });
+    const otherChatsCollections = shared.otherChats.filter(collection => !collection.isPaused);
+    return {
+        uuid,
+        ownCollection,
+        otherChatsCollections,
+        lockedLiveCollections: [...(ownCollection ? [ownCollection] : []), ...otherChatsCollections],
+        archiveCollections: shared.archives.filter(collection => !collection.isPaused),
+    };
+}
+
+/**
+ * A preview's answer: what it found laid over nothing found, with how many collections it searched.
+ * @param {{lockedLiveCollections: object[], archiveCollections: object[]}} searched - From searchedCollectionsOf
+ * @param {object} found - The answer's fields the search filled
+ * @returns {{injectionText: string|null, eventCount: number, events: object[], failureMessage: string,
+ *   lockedCollectionsCount: number, archiveCollectionsCount: number}}
+ */
+function previewAnswer({ lockedLiveCollections, archiveCollections }, found) {
+    return {
+        injectionText: null,
+        eventCount: 0,
+        events: [],
+        failureMessage: '',
+        lockedCollectionsCount: lockedLiveCollections.length,
+        archiveCollectionsCount: archiveCollections.length,
+        ...found,
+    };
+}
+
+/**
  * Run the EventBase retrieval pipeline and inject the result into the prompt.
  *
  * @param {object} params
@@ -1147,46 +1271,30 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
  * @param {string}  [params.chatUUID]  - Override chat UUID
  * @param {object}  [params.inUse]     - The chat's collection in use (collectionInUse), as the reply step resolved it
  *   for the whole reply; resolved here without it
- * @param {{isCurrent: () => boolean}} [params.boundedRun] - The reply step's bounded run (runBoundedRetrieval): once
- *   its bound has passed the reply has gone without this retrieval, so it searches no further and publishes nothing,
- *   no block and no toast of what it found. A preview has none.
+ * @param {import('../../shared/timed-run.js').TimedRun} params.run - The search's run: the reply step's, under its
+ *   time limit (runWithinTimeLimit), or a preview's (previewEventBaseRetrieval). Every request of the search, each
+ *   embedding, database read and model call, is a step of it, so none starts once it has ended. Then the reply has
+ *   gone without this search, so it publishes nothing, no block and no toast of what it found; the reply step says
+ *   why, and a preview answers with why
  * @param {boolean} [params.dryRun] - A preview: it injects nothing and answers what it would inject
  * @param {string|null} [params.testMessage] - A preview's text, searched with and read for keywords in place of the
  *   chat's
  * @param {boolean} [params.isQuiet] - A preview for a caller that answers with what it found (searchEventBaseAsReply):
  *   none of a reply's popups show, and a failed search is left to its answer; a setup that cannot run still says so
  * @returns {Promise<void|{injectionText: string|null, eventCount: number, events: object[], failureMessage: string,
- *   lockedCollectionsCount: number, archiveCollectionsCount: number, storyArc?: object|null}>} A preview's answer: the
- *   block, null when there is none; the events it holds, in the order the search ranked them; why a search failed, ''
- *   when none did; and how many collections it searched
+ *   lockedCollectionsCount: number, archiveCollectionsCount: number, storyArc?: object|null}>} A preview's answer while
+ *   its run goes on: the block, null when there is none; the events it holds, in the order the search ranked them; why
+ *   a search failed, '' when none did; and how many collections it searched. Nothing once the run has ended, as its
+ *   caller then says why: the reply step's runWithinTimeLimit, or previewEventBaseRetrieval
  */
-export async function runEventBaseRetrieval({ chat, searchText, settings, chatUUID, dryRun = false, testMessage = null, isQuiet = false, inUse = null, boundedRun = UNBOUNDED_RUN }) {
-    const uuid = chatUUID || getChatUUID();
-    const currentChatId = getCurrentChatId();
-
-    // What a reply reads (§2.2 of vectfox-multi-collection-per-chat.md): the chat's collection in use, unless it is
-    // paused, beside the collections of other chats and chat files locked here, each on the backend it was made on.
-    // With none in use the chat's own events are read nowhere; the reply step says so in red.
-    const ownInUse = (inUse ?? collectionInUse(settings, { chatUUID: uuid })).collection;
-    const ownCollection = ownInUse && !ownInUse.isPaused ? ownInUse : null;
-    const shared = sharedCollectionsLockedHere({ chatUUID: uuid, chatId: currentChatId });
-    const otherChatsCollections = shared.otherChats.filter(collection => !collection.isPaused);
-    const lockedLiveCollections = [...(ownCollection ? [ownCollection] : []), ...otherChatsCollections];
+export async function runEventBaseRetrieval({ chat, searchText, settings, chatUUID, dryRun = false, testMessage = null, isQuiet = false, inUse = null, run }) {
+    const searched = searchedCollectionsOf(settings, { chatUUID, inUse });
+    const { uuid, ownCollection, otherChatsCollections, lockedLiveCollections, archiveCollections } = searched;
     const queryEventbase = lockedLiveCollections.length > 0;
 
     log.lifecycle(`[EventBase] Live retrieval: uuid=${uuid}, lockedLiveCollections=${lockedLiveCollections.length}, ids=${JSON.stringify(lockedLiveCollections.map(c => c.collectionId))}`);
 
-    const archiveCollections = shared.archives.filter(collection => !collection.isPaused);
-    // A preview's answer, with what it found laid over nothing found.
-    const previewOf = found => ({
-        injectionText: null,
-        eventCount: 0,
-        events: [],
-        failureMessage: '',
-        lockedCollectionsCount: lockedLiveCollections.length,
-        archiveCollectionsCount: archiveCollections.length,
-        ...found,
-    });
+    const previewOf = found => previewAnswer(searched, found);
 
     if (!queryEventbase && archiveCollections.length === 0) {
         log.lifecycle('[EventBase] No live collection and no archive collections — skipping Phase A');
@@ -1203,12 +1311,12 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
         toastr.info('Retrieving context from EventBase...', 'VectFox Retrieval');
     }
 
-    // Extract the user's most recent message for focused keyword extraction.
-    // In dryRun / testMessage mode the caller supplies the message directly.
+    // The user's most recent message as Text Cleaning leaves it: the focused search text, its keywords, and the
+    // player's words Agent Mode's planner and StoryArc's model calls read. A preview's text stands in for it as typed.
     const lastUserMessage = [...(chat || [])]
         .reverse()
         .find(m => !m.is_system && m.is_user);
-    const keywordQuery = testMessage || lastUserMessage?.mes?.trim() || null;
+    const keywordQuery = testMessage || cleanText(String(lastUserMessage?.mes ?? '')).trim() || null;
     const effectiveSearchText = testMessage || searchText;
 
     if (keywordQuery) {
@@ -1217,48 +1325,60 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
 
     // --- Query archive event collections in parallel ---
     const topK = (settings.eventbase_retrieval_top_k || 8) * 2;
-    const additionalCandidates = await searchArchiveEvents(archiveCollections, effectiveSearchText, topK, settings);
+    let turnSearch;
+    try {
+        const additionalCandidates = await searchArchiveEvents(archiveCollections, effectiveSearchText, topK, settings, run);
 
-    if (additionalCandidates.length > 0) {
-        log.verbose(`[EventBase] Queried ${archiveCollections.length} archive event collection(s) → ${additionalCandidates.length} event(s)`);
-    }
+        if (additionalCandidates.length > 0) {
+            log.verbose(`[EventBase] Queried ${archiveCollections.length} archive event collection(s) → ${additionalCandidates.length} event(s)`);
+        }
 
-    if (!boundedRun.isCurrent()) {
-        log.lifecycle('[EventBase] The retrieval\'s bound passed during the archive search: the reply went without it, so nothing more is searched');
+        // Another chat's collection locked here: its source_window_end values belong to a different conversation and
+        // cannot be compared to the current chat length, so the context-dedup step is skipped.
+        const isCrossChat = otherChatsCollections.length > 0;
+
+        // retrieveEventsForTurn decides the turn's path: StoryArc mode, Agent Mode, or the plain search.
+        turnSearch = await retrieveEventsForTurn({
+            searchText: effectiveSearchText,
+            keywordQuery,
+            // The story's length, in the message numbers the events' windows hold, for recency and "already in context".
+            chatLength: storyMessages().length,
+            settings,
+            // Canonical routing (Doc/technical/collection_helper.md): the registry-key form
+            // ("backend:id") searches each locked collection on the backend it was
+            // created with, so a Standard and a Qdrant EventBase can be locked together.
+            liveCollectionIds: lockedLiveCollections.map(c => c.registryKey),
+            // The chat's own events need both search texts, so a failed search of them ends the run.
+            ownCollectionKey: ownCollection?.registryKey ?? null,
+            // StoryArc reads the collection in use alone, its events and their links (D18).
+            storyArcCollectionKey: ownCollection?.registryKey ?? null,
+            additionalCandidates,
+            skipLiveQuery: !queryEventbase,
+            skipContextDedup: isCrossChat,
+            run,
+        });
+    } catch (error) {
+        // An error while the run goes on is a fault of the search itself, for the reply step or the preview's caller.
+        if (run.isCurrent()) throw error;
+        // The run ended, past its time limit or by a step's failure, and its caller says why: the reply step's
+        // runWithinTimeLimit, or previewEventBaseRetrieval, which answered when it ended.
+        const failure = run.endReason().error;
+        if (!(error instanceof RunEndedError) && error !== failure) log.warn('[EventBase] The search failed after its run ended:', error);
+        log.lifecycle(`[EventBase] The search's run ended (${run.endReason().kind}), so nothing is injected or shown`);
         return;
     }
-
-    // Another chat's collection locked here: its source_window_end values belong to a different conversation and
-    // cannot be compared to the current chat length, so the context-dedup step is skipped.
-    const isCrossChat = otherChatsCollections.length > 0;
-
-    // retrieveEventsForTurn decides the turn's path: StoryArc mode, Agent Mode, or the plain search.
-    const { events, debug, storyArcShape, storyArcEntityNames } = await retrieveEventsForTurn({
-        searchText: effectiveSearchText,
-        keywordQuery,
-        // The story's length, in the message numbers the events' windows hold, for recency and "already in context".
-        chatLength: storyMessages().length,
-        settings,
-        // Canonical routing (Doc/technical/collection_helper.md): the registry-key form
-        // ("backend:id") searches each locked collection on the backend it was
-        // created with, so a Standard and a Qdrant EventBase can be locked together.
-        liveCollectionIds: lockedLiveCollections.map(c => c.registryKey),
-        // StoryArc reads the collection in use alone, its events and their links (D18).
-        storyArcCollectionKey: ownCollection?.registryKey ?? null,
-        additionalCandidates,
-        skipLiveQuery: !queryEventbase,
-        skipContextDedup: isCrossChat,
-    });
+    const { events, debug, storyArcShape, storyArcEntityNames } = turnSearch;
 
     log.trace('[EventBase] Retrieval debug:', debug);
     // A search that failed on its setup, such as a deleted embedding profile, fails every turn until the user fixes it,
-    // so it is said even past the bound.
+    // so it is said even past the run's end.
     if (debug?.setupFailureMessage) notifyInvalidModel(debug.setupFailureMessage);
 
-    // Nothing below awaits, so this one check keeps a retrieval that settled past its bound from publishing: no block,
-    // and no toast of what it found, for a reply that went without it.
-    if (!boundedRun.isCurrent()) {
-        log.lifecycle(`[EventBase] The retrieval settled past its bound with ${events?.length ?? 0} event(s): the reply went without them, so nothing is injected or shown`);
+    // Nothing below awaits, so this one check keeps a search that settled after its run ended from publishing: no
+    // block, and no toast of what it found, for a reply that went without it, or a preview that answered when its run
+    // ended.
+    if (!run.isCurrent()) {
+        log.lifecycle(`[EventBase] The search settled after its run ended with ${events?.length ?? 0} event(s): the reply went without them, so nothing is injected or shown`);
         return;
     }
     const hasFailedSearch = Boolean(debug?.setupFailureMessage) || debug?.failedSearchCount > 0;
@@ -1332,6 +1452,36 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
         log.domain('injection', 'trace', '[EventBase] Injection preview:', injectionText.slice(0, 300));
     }
 
+}
+
+/**
+ * A preview of the EventBase search a reply runs (runEventBaseRetrieval with dryRun), in a run of its own with a reply
+ * search's time limit (resolveEventBaseRetrievalTimeoutMs; D7 of reply-search-steps-and-cancel.md), so a stalled
+ * request cannot hold a Quick Reply's script. The Query Tester and the searches outside a reply
+ * (searchEventBaseAsReply) run it. When the run ends before the search settles, at its limit or by a step's failure,
+ * the preview answers then, whatever the search still awaits (settleWithinRun): nothing found, and why
+ * (describeRunEnd). The run's end cancels the requests still running; a step that failed on its setup gets the sticky
+ * popup, as on a reply, and the console line gives every step's time.
+ * @param {object} params - runEventBaseRetrieval's, without dryRun and run
+ * @returns {Promise<{injectionText: string|null, eventCount: number, events: object[], failureMessage: string,
+ *   lockedCollectionsCount: number, archiveCollectionsCount: number, storyArc?: object|null}>}
+ */
+export async function previewEventBaseRetrieval(params) {
+    const searched = searchedCollectionsOf(params.settings, params);
+    const run = startTimedRun({ name: EVENTBASE_SEARCH_RUN_NAME, timeLimitMs: resolveEventBaseRetrievalTimeoutMs(params.settings) });
+    try {
+        return await settleWithinRun(run, runEventBaseRetrieval({ ...params, dryRun: true, run }), 'EventBase');
+    } catch (error) {
+        // A fault of the search itself, while its run went on, is its caller's.
+        if (!run.endReason()) throw error;
+        const failureMessage = describeRunEnd(run);
+        log.warn(`VectFox EventBase: ${failureMessage} The search outside a reply answers with nothing found. Steps: ${describeRunSteps(run)}.`);
+        const failure = run.endReason().error;
+        if (isInvalidModelConfigError(failure)) notifyInvalidModel(failure.message);
+        return previewAnswer(searched, { failureMessage });
+    } finally {
+        run.end();
+    }
 }
 
 // ---------------------------------------------------------------------------

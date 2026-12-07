@@ -16,11 +16,11 @@
  *
  * It lives in its own module for two reasons:
  *
- * 1. TWO CONSUMERS THAT CANNOT IMPORT EACH OTHER. src/features/vector-backend/bounded-retrieval.js
- *    enforces the budget; src/features/embedding/embedding-latency-warning.js warns while
- *    APPROACHING it (its threshold is two thirds of the budget) — and
- *    bounded-retrieval already imports the warning module for its "why did this
- *    time out?" sentence. Putting the resolver in either one makes a cycle.
+ * 1. CONSUMERS IN SEVERAL FEATURES. The reply step (src/features/eventbase/eventbase-reply.js)
+ *    gives each read's timed run (src/shared/timed-run.js) the budget as its time limit;
+ *    src/features/embedding/embedding-latency-warning.js warns while APPROACHING it (its
+ *    threshold is two thirds of the budget); the settings pages clamp to the same bounds.
+ *    Putting the resolver in any one of them makes the others import that feature.
  *
  * 2. THE BUDGET IS NOT ONE NUMBER ANYMORE. Agent Mode runs a planner LLM call
  *    and a query fanout INSIDE the retrieval it is bounded by, each with its own
@@ -72,8 +72,9 @@ function _resolveBoundedSetting(raw, fallback, min, max) {
 
 /**
  * The base per-turn retrieval budget: how long any single retrieval path
- * (EventBase, chunk, summarizer injection) may run before the turn
- * proceeds without that memory.
+ * (EventBase's search, the Summarizer and Ghosting reads) may run before the
+ * turn proceeds without what it reads. LoreBase's pick takes it and one model
+ * call's 30 s more (pickTimeLimitMs in src/features/lorebase/lorebase-reply.js).
  *
  * @param {object} [settings] - VectFox settings
  * @returns {number} milliseconds

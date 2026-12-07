@@ -15,10 +15,13 @@
  * bound at startup keeps working inside the dialog, and on close the panel moves back
  * to its hidden holder.
  *
- * THE THEME. The rail's foot switches the palette between Night Slate (dark, the
- * default) and Soft Silver (light). The choice is `panel_theme`, written as
- * data-vfx-theme on <html>, which palette.css reads, so one write themes the panel
- * and every dialog VectFox opens.
+ * THE VIEW AND THE THEME. The rail's foot holds two nav switches. The view switch
+ * picks the Standard view (the default) or the Advanced view; the choice is
+ * `panel_view`, written as data-vfx-view on <html>, where gui-dna.css hides every
+ * element marked .is-advanced while it is "standard". The theme switch picks Night
+ * Slate (dark, the default) or Soft Silver (light); the choice is `panel_theme`,
+ * written as data-vfx-theme on <html>, which palette.css reads. One write on <html>
+ * reaches the panel and every dialog VectFox opens.
  * ============================================================================
  */
 
@@ -26,7 +29,13 @@ import { openPanelPopup } from '../../sillytavern/popup.js';
 import { extension_settings, saveSettingsDebounced } from '../../sillytavern/settings.js';
 import { log } from '../../sillytavern/log.js';
 import { panelThemeOf } from '../../shared/gui-dna/gui-dna-core.js';
-import { bindGeneBehaviours, scrollPageToTop, syncSliders as syncSlidersUnder } from '../../shared/gui-dna/gene-behaviours.js';
+import {
+    bindGeneBehaviours,
+    isHiddenByView,
+    moveOffHiddenSubTabs,
+    scrollPageToTop,
+    syncSliders as syncSlidersUnder,
+} from '../../shared/gui-dna/gene-behaviours.js';
 import { FIRST_PANEL_TAB, panelPageId, panelTabId } from './panel-shell-markup.js';
 
 const PANEL_ROOT_ID = 'VectFox_settings';
@@ -110,6 +119,17 @@ export async function openSettingsPanel(name = shownTabName) {
     }
 }
 
+/** The saved view, 'advanced' or 'standard': anything else, none saved included, is the Standard view. */
+const panelViewOf = saved => (saved === 'advanced' ? 'advanced' : 'standard');
+
+/** Mark one nav switch's chosen option on the rail. */
+function markNavSwitch(hook, chosen) {
+    $(`#${PANEL_ROOT_ID} [${hook}]`).each(function () {
+        const isChosen = this.getAttribute(hook) === chosen;
+        $(this).toggleClass('is-active', isChosen).attr('aria-pressed', String(isChosen));
+    });
+}
+
 /**
  * Write the saved theme onto <html> and mark its option on the rail. Runs once the rail
  * exists, before any dialog opens, and on every pick.
@@ -117,11 +137,30 @@ export async function openSettingsPanel(name = shownTabName) {
 export function applyPanelTheme() {
     const theme = panelThemeOf(extension_settings.vectfox?.panel_theme);
     document.documentElement.dataset.vfxTheme = theme;
-    $(`#${PANEL_ROOT_ID} [data-vfx-theme-option]`).each(function () {
-        const isChosen = this.dataset.vfxThemeOption === theme;
-        $(this).toggleClass('is-active', isChosen).attr('aria-pressed', String(isChosen));
-    });
+    markNavSwitch('data-vfx-theme-option', theme);
 }
+
+/**
+ * Write the saved view onto <html> and mark its option on the rail; when the Standard view
+ * hides the page or a sub-tab shown, show the first one it leaves. Runs once the rail
+ * exists, before any dialog opens, and on every pick.
+ */
+function applyPanelView() {
+    const view = panelViewOf(extension_settings.vectfox?.panel_view);
+    document.documentElement.dataset.vfxView = view;
+    markNavSwitch('data-vfx-view-option', view);
+    if (isHiddenByView(document.getElementById(panelTabId(shownTabName)))) {
+        const firstLeft = panelTabs.find(tab => !isHiddenByView(document.getElementById(panelTabId(tab.name))));
+        if (firstLeft) showPanelTab(firstLeft.name);
+    }
+    moveOffHiddenSubTabs(document.getElementById(PANEL_ROOT_ID));
+}
+
+/** The rail's nav switches: each option's hook, the setting a pick saves, how a picked value reads, and what applies it. */
+const NAV_SWITCHES = [
+    { hook: 'data-vfx-view-option', setting: 'panel_view', valueOf: panelViewOf, apply: applyPanelView },
+    { hook: 'data-vfx-theme-option', setting: 'panel_theme', valueOf: panelThemeOf, apply: applyPanelTheme },
+];
 
 /**
  * Bind the shell once, at startup. Each page's nav item and page are found by id, from
@@ -142,13 +181,15 @@ export function wireSettingsPanel(tabs, settings) {
             event.preventDefault();
             void openSettingsPanel();
         });
-    $(`#${PANEL_ROOT_ID} [data-vfx-theme-option]`).on('click', function () {
-        settings.panel_theme = panelThemeOf(this.dataset.vfxThemeOption);
-        Object.assign(extension_settings.vectfox, settings);
-        saveSettingsDebounced();
-        applyPanelTheme();
-    });
-    applyPanelTheme();
+    for (const navSwitch of NAV_SWITCHES) {
+        $(`#${PANEL_ROOT_ID} [${navSwitch.hook}]`).on('click', function () {
+            settings[navSwitch.setting] = navSwitch.valueOf(this.getAttribute(navSwitch.hook));
+            Object.assign(extension_settings.vectfox, settings);
+            saveSettingsDebounced();
+            navSwitch.apply();
+        });
+        navSwitch.apply();
+    }
 
     // The shared behaviours keep each slider on its number box (gene-behaviours.js).
     bindGeneBehaviours(document.getElementById(PANEL_ROOT_ID));

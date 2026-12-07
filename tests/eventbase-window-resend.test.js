@@ -1,5 +1,6 @@
 /**
- * A window whose extraction fails is sent again, and stays on record until it succeeds.
+ * A window whose extraction fails is sent again: it stays on record until it succeeds, and a manual run reads it even
+ * when no record holds it.
  *
  * Drives the real runEventBaseIngestion with the real fingerprint cache, tip and
  * start-marker; only ST, the LLM extractor and the vector insert are stubbed.
@@ -12,6 +13,7 @@ const state = vi.hoisted(() => ({
     points: [],
     sends: [],
     failureFor: () => null,
+    showProgress: vi.fn(),
 }));
 
 vi.mock('../../../../../script.js', () => ({
@@ -71,7 +73,8 @@ vi.mock('../src/features/collections/collection-metadata.js', async (importOrigi
     isCollectionEnabled: () => true, isCollectionActiveHere: () => true,
     setCollectionLock: vi.fn(), getChatLockedCollections: () => [],
 }));
-vi.mock('../src/shared/progress-tracker.js', () => ({ progressTracker: new Proxy({}, { get: () => () => {} }) }));
+// The progress panel: its opening is counted, the rest does nothing.
+vi.mock('../src/shared/progress-tracker.js', () => ({ progressTracker: new Proxy({}, { get: (_, name) => (name === 'show' ? state.showProgress : () => {}) }) }));
 vi.mock('../src/sillytavern/log.js', () => ({ log: { lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn(), warn: vi.fn(), error: vi.fn(), enabled: () => false } }));
 
 // SillyTavern modules the feature barrels reach; nothing this test runs uses them. SECRET_KEYS is
@@ -126,6 +129,7 @@ describe('window re-send', () => {
         state.points.length = 0;
         state.sends.length = 0;
         state.failureFor = () => null;
+        state.showProgress.mockClear();
         state.extensionSettings.vectfox = {};
         requestedDelays = [];
         vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay) => {
@@ -389,6 +393,69 @@ describe('window re-send', () => {
 
             expect(state.sends).toEqual([2]);
             expect(unfinishedCount(chatUUID)).toBe(0);
+        });
+
+        it('ends on a chat read whole before it opens the progress panel', async () => {
+            const chatUUID = newChatUUID();
+            const chat = buildChat(8);
+            await manualRun(chat, chatUUID);
+            state.sends.length = 0;
+            state.showProgress.mockClear();
+
+            const result = await manualRun(chat, chatUUID);
+
+            expect(state.sends).toEqual([]);
+            expect(result.windowsProcessed).toBe(0);
+            expect(state.showProgress).not.toHaveBeenCalled();
+        });
+    });
+
+    // A run before the record kept failed windows (VectFox 3.6.17 and earlier) went on past a failed window and noted
+    // nothing, so the window is unread behind windows read, with nothing on record.
+    describe('a failed window with nothing on record', () => {
+        /** The chat as such a run left it: window 2 unread, the windows after it read, the unfinished record empty. */
+        const leaveUnrecordedGap = async (chat, chatUUID) => {
+            state.failureFor = (start) => (start === 2 ? extractionError() : null);
+            await manualRun(chat, chatUUID);
+            writeEventBaseProgress(collectionKeyOf(chatUUID), { unfinishedWindows: undefined });
+            state.sends.length = 0;
+            state.failureFor = () => null;
+        };
+
+        it('is read by a manual run, though the last window is done', async () => {
+            const chatUUID = newChatUUID();
+            const chat = buildChat(8);
+            await leaveUnrecordedGap(chat, chatUUID);
+
+            const result = await manualRun(chat, chatUUID);
+
+            expect(state.sends).toEqual([2]);
+            expect(result.eventsExtracted).toBe(1);
+            expect(state.points.map(p => p.source_window_start).sort()).toEqual([0, 2, 4, 6]);
+        });
+
+        // Messages 3 and 4, counted from 1, are window 2's.
+        it('is read by a run over a stretch that holds it', async () => {
+            const chatUUID = newChatUUID();
+            const chat = buildChat(8);
+            await leaveUnrecordedGap(chat, chatUUID);
+
+            await manualRun(chat, chatUUID, { startFromMessage: 3, endAtMessage: 4 });
+
+            expect(state.sends).toEqual([2]);
+        });
+
+        it('is left by a run over a stretch that does not hold it', async () => {
+            const chatUUID = newChatUUID();
+            const chat = buildChat(8);
+            await leaveUnrecordedGap(chat, chatUUID);
+            state.showProgress.mockClear();
+
+            const result = await manualRun(chat, chatUUID, { startFromMessage: 5, endAtMessage: 8 });
+
+            expect(state.sends).toEqual([]);
+            expect(result.windowsProcessed).toBe(0);
+            expect(state.showProgress).not.toHaveBeenCalled();
         });
     });
 

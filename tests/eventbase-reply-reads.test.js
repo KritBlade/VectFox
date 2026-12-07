@@ -3,9 +3,10 @@
  * D18 of InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md): the chat's collection in use, from the one
  * route (collectionInUse), unless it is paused, beside the collections of other chats and chat files locked here, each
  * unless paused; StoryArc reads the collection in use alone. With none in use, the chat's own events are read nowhere.
+ * It searches with the user's line as Text Cleaning leaves it, and a preview with its own text as typed.
  *
- * Drives the real runEventBaseRetrieval with the route, retrieveEventsForTurn and the archive search stubbed, and records
- * what each was handed.
+ * Drives the real runEventBaseRetrieval with the route, retrieveEventsForTurn, the archive search and Text Cleaning
+ * stubbed, and records what each was handed.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -65,6 +66,12 @@ vi.mock('../src/features/eventbase/eventbase-injection.js', () => ({
 vi.mock('../src/shared/model-config-notifier.js', () => ({ isInvalidModelConfigError: () => false, notifyInvalidModel: vi.fn(), notifyMemoryNotInjected: vi.fn() }));
 vi.mock('../src/shared/progress-tracker.js', () => ({ progressTracker: new Proxy({}, { get: () => () => {} }) }));
 vi.mock('../src/sillytavern/log.js', () => ({ log: { lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn(), warn: vi.fn(), error: vi.fn(), enabled: () => false, domainEnabled: () => false, domain: vi.fn() } }));
+// Stands in for a Text Cleaning preset that removes an aside block.
+vi.mock('../src/features/text-cleaning/index.js', () => ({
+    cleanText: text => text.replace(/<aside>[\s\S]*?<\/aside>/g, '').trim(),
+    stripGameSystemBlocks: text => text,
+    stripReasoningBlocks: text => text,
+}));
 
 // SillyTavern modules the feature barrels reach; nothing this test runs uses them. SECRET_KEYS is
 // read when embedding/providers.js loads.
@@ -74,13 +81,20 @@ vi.mock('../../../../textgen-settings.js', () => ({}));
 vi.mock('../../../../utils.js', () => ({}));
 
 const { runEventBaseRetrieval } = await import('../src/features/eventbase/eventbase-workflow.js');
+const { startTimedRun } = await import('../src/shared/timed-run.js');
 
 const lockedIn = (registryKey, isPaused = false) => ({ registryKey, collectionId: registryKey.slice(7), isPaused });
 const IN_USE = lockedIn('qdrant:vf_eventbase_harbor');
 const OTHER_CHAT = lockedIn('qdrant:vf_eventbase_tides');
 const ARCHIVE = lockedIn('qdrant:vf_archiveevent_harbor');
 const inUseOf = collection => ({ collection, reason: collection ? null : 'none-in-use', collections: [IN_USE], lockedElsewhere: [] });
-const turn = (params = {}) => runEventBaseRetrieval({ chat: [{ is_user: true, mes: 'who won the duel' }], searchText: 'who won the duel', settings: {}, ...params });
+const turn = (params = {}) => runEventBaseRetrieval({
+    chat: [{ is_user: true, mes: 'who won the duel' }],
+    searchText: 'who won the duel',
+    settings: {},
+    run: startTimedRun({ name: 'EventBase search', timeLimitMs: null }),
+    ...params,
+});
 const handed = () => state.retrieveEventsForTurn.mock.calls[0][0];
 
 beforeEach(() => {
@@ -96,6 +110,7 @@ describe("what a reply's EventBase retrieval reads", () => {
         await turn();
         expect(handed()).toMatchObject({
             liveCollectionIds: [IN_USE.registryKey, OTHER_CHAT.registryKey],
+            ownCollectionKey: IN_USE.registryKey,
             storyArcCollectionKey: IN_USE.registryKey,
             skipLiveQuery: false,
             skipContextDedup: true,
@@ -114,7 +129,7 @@ describe("what a reply's EventBase retrieval reads", () => {
         state.inUse = inUseOf(null);
         state.shared = { otherChats: [OTHER_CHAT], archives: [] };
         await turn();
-        expect(handed()).toMatchObject({ liveCollectionIds: [OTHER_CHAT.registryKey], storyArcCollectionKey: null });
+        expect(handed()).toMatchObject({ liveCollectionIds: [OTHER_CHAT.registryKey], ownCollectionKey: null, storyArcCollectionKey: null });
     });
 
     it('skips a paused collection, the one in use included, with nothing else to read searching nothing', async () => {
@@ -123,5 +138,15 @@ describe("what a reply's EventBase retrieval reads", () => {
         await turn();
         expect(state.retrieveEventsForTurn).not.toHaveBeenCalled();
         expect(state.searchArchiveEvents).not.toHaveBeenCalled();
+    });
+
+    it("searches with the user's line as Text Cleaning leaves it", async () => {
+        await turn({ chat: [{ is_user: true, mes: '<aside>{"check":"none"}</aside>\nwho won the duel' }] });
+        expect(handed().keywordQuery).toBe('who won the duel');
+    });
+
+    it("searches a preview's own text as typed", async () => {
+        await turn({ testMessage: '<aside>kept</aside> who won the duel', dryRun: true });
+        expect(handed()).toMatchObject({ keywordQuery: '<aside>kept</aside> who won the duel', searchText: '<aside>kept</aside> who won the duel' });
     });
 });

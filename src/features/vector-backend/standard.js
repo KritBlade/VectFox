@@ -99,21 +99,23 @@ async function getProviderSpecificParams(settings, isQuery = false) {
 const RELOAD_FOR_PLUGIN = 'The Standard backend started without finding Similharity, so reload the page to let it find the plugin.';
 
 // ----------------------------------------------------------------------------
-// One write at a time per collection, for the plugin's sake
+// One insert at a time per collection
 // ----------------------------------------------------------------------------
-// The similharity plugin's standard/Vectra path does NOT synchronize concurrent
-// writes to the same collection. Concurrent POSTs to /chunks/insert each load →
-// mutate → write the same JSON-backed index file, and they race. Under load the
-// client gets truncated-JSON 500s (`Unexpected non-whitespace character after
-// JSON at position X`, X varying with the file size at corruption time) and the
-// Vectra index on disk is corrupted.
+// A Vectra collection is one JSON index file. An insert loads it, embeds, then
+// writes the whole file back, so 2 inserts at once into 1 collection can lose
+// one's items or corrupt the file (truncated-JSON 500s, `Unexpected
+// non-whitespace character after JSON at position X`). Similharity runs a
+// collection's writes one at a time itself (3.4.17 and later); SillyTavern's own
+// /api/vector/insert does not.
 //
-// So every insert waits for the one in flight for its collection (_queuedInsert),
-// and the plugin only ever sees 1 write per collection at a time: a run's batches,
-// a hedge copy sent 15 s after the first call, and callers writing at once alike.
-// Different collections still run in parallel, as the queue is keyed by
-// collectionId. Callers of insertVectorItems never see it.
+// So every insert waits for the one before it in its collection (_queuedInsert):
+// a run's batches, a hedge copy and callers writing at once alike. Different
+// collections still run in parallel, as the queue is keyed by collectionId.
+// Callers of insertVectorItems never see it.
 const _vectraWriteQueues = new Map(); // collectionId → Promise (latest tail)
+
+/** Resolves in a later task, after every microtask queued before it has run. */
+const _oneTaskLater = () => new Promise(resolve => setTimeout(resolve, 0));
 
 export class StandardBackend extends VectorBackend {
     constructor() {
@@ -169,8 +171,11 @@ export class StandardBackend extends VectorBackend {
     /**
      * Get saved hashes for a collection
      * Uses native ST API
+     * @param {string} collectionId
+     * @param {object} settings - VectFox settings
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
      */
-    async getSavedHashes(collectionId, settings) {
+    async getSavedHashes(collectionId, settings, { signal = null } = {}) {
         const providerParams = await getProviderSpecificParams(settings, false);
         const model = getModelFromSettings(settings);
 
@@ -183,6 +188,7 @@ export class StandardBackend extends VectorBackend {
                 model: model,
                 ...providerParams,
             }),
+            signal,
         });
 
         if (!response.ok) {
@@ -202,10 +208,9 @@ export class StandardBackend extends VectorBackend {
 
     /**
      * Inserts vector items, through the plugin when it is there (it keeps their metadata), else
-     * through SillyTavern's own route. Each call is its own POST, queued behind the one in flight for
-     * its collection (`_queuedInsert`), so the plugin's Vectra path takes one write per collection at a
-     * time, and inserts into different collections run in parallel. Abort is checked again when a
-     * call's turn comes.
+     * through SillyTavern's own route. Each call is its own POST, queued behind the one before it in
+     * its collection (`_queuedInsert`), so a collection takes one insert at a time, and inserts into
+     * different collections run in parallel. Abort is checked again when a call's turn comes.
      */
     async insertVectorItems(collectionId, items, settings, abortSignal = null) {
         if (items.length === 0) return;
@@ -213,22 +218,23 @@ export class StandardBackend extends VectorBackend {
     }
 
     /**
-     * Per-collection queue. Chains the next insert onto a promise tail so
-     * concurrent callers serialize at this layer — the plugin only ever sees
-     * one in-flight write per collection. Different collections proceed in
-     * parallel because the map is keyed by collectionId.
+     * Per-collection queue: chains each insert onto its collection's tail, so one runs at a time,
+     * and inserts into different collections run in parallel.
      *
-     * The queue is what keeps hedge-duplicates safe: a hedge fires 15s after
-     * the primary, but if the primary is still in flight the hedge's batched
-     * POST waits behind it rather than racing into a concurrent-write bug.
+     * A call behind another starts one task after that call ends, so that call's caller has acted
+     * on its answer first. When callWithHedge's attempt won there, its race has ended, and a copy of
+     * the same insert still waiting here finds its signal aborted and is never sent. Sent, it would
+     * write again after the caller moved on, and on SillyTavern's own route bring back a point the
+     * caller deleted meanwhile (GitHub issue #25).
      */
     async _queuedInsert(collectionId, items, settings, abortSignal) {
-        const prev = _vectraWriteQueues.get(collectionId) || Promise.resolve();
+        const prev = _vectraWriteQueues.get(collectionId);
         // .catch(() => {}) absorbs any prior failure so it doesn't propagate
         // to OUR caller — they only see their own result.
-        const myTurn = prev.catch(() => {}).then(async () => {
-            // Re-check abort after the wait. The user might have hit Stop
-            // while we were queued behind other inserts.
+        const turn = prev ? prev.catch(() => {}).then(_oneTaskLater) : Promise.resolve();
+        const myTurn = turn.then(async () => {
+            // Re-check abort after the wait: the user may have pressed Stop, or the hedge race
+            // this call belongs to may have ended, while it waited.
             if (abortSignal?.aborted) throw Object.assign(new Error('Vectorization stopped by user'), { name: 'AbortError' });
             return this._insertVectorItemsImpl(collectionId, items, settings, abortSignal);
         });
@@ -468,18 +474,26 @@ export class StandardBackend extends VectorBackend {
      * itself, per request.
      * @param {string} searchText
      * @param {object} settings - VectFox settings
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
      * @returns {Promise<number[]|null>}
      */
-    async embedQuery(searchText, settings) {
+    async embedQuery(searchText, settings, { signal = null } = {}) {
         if (!this.pluginAvailable) return null;
-        return fetchQueryEmbedding(searchText, settings, await getProviderSpecificParams(settings, true));
+        return fetchQueryEmbedding(searchText, settings, await getProviderSpecificParams(settings, true), { signal });
     }
 
     /**
      * Query a collection for similar vectors — through the Similharity plugin when
      * it is available, otherwise ST's native /api/vector/query.
+     * @param {string} collectionId
+     * @param {string} searchText
+     * @param {number} topK
+     * @param {object} settings - VectFox settings
+     * @param {number[]|null} [queryVector] - The query's embedding; without it the text is embedded server-side
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
+     * @returns {Promise<{hashes: number[], metadata: object[]}>}
      */
-    async queryCollection(collectionId, searchText, topK, settings, queryVector = null) {
+    async queryCollection(collectionId, searchText, topK, settings, queryVector = null, { signal = null } = {}) {
         const model = getModelFromSettings(settings);
         const source = settings.embedding_provider || 'transformers';
         const threshold = settings.score_threshold || 0.0;
@@ -527,6 +541,7 @@ export class StandardBackend extends VectorBackend {
                 method: 'POST',
                 headers: getRequestHeaders(),
                 body: JSON.stringify(pluginBody),
+                signal,
             });
 
             log.verbose(`[VectFox] plugin query response: status=${response.status} ok=${response.ok}`);
@@ -578,6 +593,7 @@ export class StandardBackend extends VectorBackend {
             method: 'POST',
             headers: getRequestHeaders(),
             body: JSON.stringify(requestBody),
+            signal,
         });
 
         if (!response.ok) {
@@ -835,9 +851,14 @@ export class StandardBackend extends VectorBackend {
 
     /**
      * List chunks with pagination (plugin-only feature)
-     * Falls back to basic hash list if plugin unavailable
+     * Falls back to basic hash list if plugin unavailable, unless the listing was cancelled
+     * @param {string} collectionId
+     * @param {object} settings - VectFox settings
+     * @param {{offset?: number, limit?: number, includeVectors?: boolean, signal?: AbortSignal|null}} [options] -
+     *   signal: cancels the request
      */
     async listChunks(collectionId, settings, options = {}) {
+        const signal = options.signal ?? null;
         if (this.pluginAvailable) {
             try {
                 const response = await fetch('/api/plugins/similharity/chunks/list', {
@@ -852,6 +873,7 @@ export class StandardBackend extends VectorBackend {
                         limit: options.limit || 100,
                         includeVectors: options.includeVectors || false,
                     }),
+                    signal,
                 });
 
                 if (response.ok) {
@@ -874,16 +896,17 @@ export class StandardBackend extends VectorBackend {
                 }
                 log.warn(`VectFox: Plugin listChunks returned ${response.status} ${response.statusText} — falling back to native (hashes only). Body: ${errBody.slice(0, 200)}`);
             } catch (e) {
-                // Re-throw the 4xx error we raised above; only swallow real
-                // network/transport failures (fetch reject, timeout, etc.)
-                // which match the "transient outage" graceful-degrade case.
-                if (e?.message?.startsWith('Plugin listChunks 4')) throw e;
+                // Re-throw the 4xx error we raised above, and a listing its signal
+                // cancelled; only swallow real network/transport failures (fetch
+                // reject, timeout, etc.) which match the "transient outage"
+                // graceful-degrade case.
+                if (e?.message?.startsWith('Plugin listChunks 4') || signal?.aborted) throw e;
                 log.warn('VectFox: Plugin listChunks threw, using native fallback:', e.message);
             }
         }
 
         // Fallback: use native list (hashes only)
-        const hashes = await this.getSavedHashes(collectionId, settings);
+        const hashes = await this.getSavedHashes(collectionId, settings, { signal });
         return {
             items: hashes.map(hash => ({ hash, text: '', metadata: {} })),
             total: hashes.length,

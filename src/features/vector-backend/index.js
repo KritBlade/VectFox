@@ -18,7 +18,6 @@ export {
     probeBackendHealth,
     resetBackendHealth,
 } from './backend-registry.js';
-export { UNBOUNDED_RUN, runBoundedRetrieval } from './bounded-retrieval.js';
 export { clearCorpusStatsCache } from './corpus-stats.js';
 export { reciprocalRankFusion, weightedCombination } from './hybrid-search.js';
 export { setInsertedCollectionRegistrar } from './qdrant.js';
@@ -31,6 +30,7 @@ export {
     deleteVectorItems,
     getChunk,
     getQueryVector,
+    getQueryVectors,
     getSavedHashes,
     insertVectorItems,
     listChunks,

@@ -73,13 +73,13 @@ On Qdrant, make sure the Qdrant server is running, and the Similharity plugin is
 
 ### Vectorizing is slow
 
-VectFox limits the embedding calls to 60 a minute by default, to protect free tiers. To go faster, go to **Core**, then **Embedding**, and set **Max calls** to 0, which means no limit. On your own Qdrant you can also go to 100+ calls a minute, as long as your server keeps up.
+VectFox limits the embedding calls to 60 a minute by default, to protect free tiers. To go faster, pick the **Advanced** view, go to **Core**, then **Embedding**, and set **Max calls** to 0, which means no limit. On your own Qdrant you can also go to 100+ calls a minute, as long as your server keeps up.
 
 Also raise **Windows at once** on Vectorize Content's Chat page, so EventBase reads several windows at the same time. [Vectorizing a chat](../features/vectorizing.md#windows-at-once) explains how far to go.
 
 ### Long waits or "500" errors while vectorizing
 
-Lower **Insert batch size**, under **Core**, then **Embedding**, to 10.
+In the **Advanced** view, lower **Insert batch size**, under **Core**, then **Embedding**, to 10.
 
 VectFox packs a batch of texts, 50 by default, into 1 request to your embedding provider. That's fast and cheap while everything is healthy. But when the provider, or a gateway in front of it like OpenRouter, has a bad moment, a big request can hang or come back as a `500`, and the whole batch fails together.
 
@@ -89,7 +89,7 @@ A call that just hangs is a job for [Hedge slow calls](#what-does-hedge-slow-cal
 
 ### What does "Hedge slow calls" do?
 
-It's a safety net for stuck embedding calls, and it's on by default. Sometimes a call to a cloud provider doesn't fail, it just hangs, stuck on a frozen worker, until SillyTavern gives up about 2 minutes later.
+It's a safety net for stuck embedding calls, and it's on by default. It sits under **Core**, then **Embedding**, in the **Advanced** view. Sometimes a call to a cloud provider doesn't fail, it just hangs, stuck on a frozen worker, until SillyTavern gives up about 2 minutes later.
 
 With hedging, a call that's silent for 15 seconds is sent again on a fresh connection, without cancelling the first one. Whichever answers first wins. The fresh one usually lands on a healthy worker, so you're back in seconds, not minutes. Sending the same text twice is harmless, since the second copy just writes the exact same thing.
 
@@ -97,6 +97,6 @@ Leave it on. It only does anything when something is already going wrong. It wor
 
 ### Replies got slow
 
-Switch to Qdrant if you're on Standard. Then lower **Events per reply** on the **ChatHistory** page. And use an API embedding provider, which embeds in parallel, instead of a local GPU, which embeds one at a time.
+Switch to Qdrant if you're on Standard. Then lower **Events per reply** on the **ChatHistory** page, in the **Advanced** view. And use an API embedding provider, which embeds in parallel, instead of a local GPU, which embeds one at a time.
 
 [Back to the README](../../README.md)

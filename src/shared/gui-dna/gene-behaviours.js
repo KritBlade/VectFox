@@ -129,9 +129,35 @@ export function subTabAfterKey(index, count, key) {
     return moved === undefined || index < 0 || index >= count ? null : (moved + count) % count;
 }
 
+/**
+ * Whether the view hides an element: the Standard view is chosen (`data-vfx-view` on <html>, which the panel's view
+ * switch writes) and the element, or a box around it, is marked `.is-advanced` (mvu-helper's devdoc/gui-dna.md §5,
+ * Standard view). The stylesheet does the hiding; this answers for code that has to move off what it hides.
+ *
+ * @param {Element|null} element
+ * @returns {boolean}
+ */
+export function isHiddenByView(element) {
+    return document.documentElement.dataset.vfxView === 'standard' && Boolean(element?.closest('.vfx-ui .is-advanced'));
+}
+
 /** A sub-tabs gene's tabs, in the strip's order. */
 function subTabsOf(gene) {
     return [...(gene?.querySelectorAll(':scope > [role="tablist"] > [data-vfx-subtab]') ?? [])];
+}
+
+/**
+ * After the view changes: each sub-tabs gene under `root` whose shown tab the view hides shows its first tab left.
+ *
+ * @param {HTMLElement|null} root
+ */
+export function moveOffHiddenSubTabs(root) {
+    for (const gene of root?.querySelectorAll('[data-vfx-subtabs]') ?? []) {
+        const tabs = subTabsOf(gene);
+        if (!isHiddenByView(tabs.find(tab => tab.classList.contains('is-active')) ?? null)) continue;
+        const firstLeft = tabs.find(tab => !isHiddenByView(tab));
+        if (firstLeft) showSubTab(gene, firstLeft.dataset.vfxSubtab);
+    }
 }
 
 /**
@@ -159,8 +185,9 @@ export function showSubTab(gene, tab) {
 /**
  * Bind them on a surface's root: the (?) beside a label opens its field's longer explanation in place, a tap and never
  * a hover; a card's or record's chevron collapses it; a split's divider is dragged, or moved with the arrow keys, Home
- * and End; and a sub-tab shows its panel on a click, or the arrow keys, Home and End move along its strip, showing
- * the tab they reach. A split needs an id, a plain identifier, which names its width's rule.
+ * and End; and a sub-tab shows its panel on a click, or the arrow keys, Home and End move along its strip, passing
+ * over a tab the view hides, showing the tab they reach. A split needs an id, a plain identifier, which names its
+ * width's rule.
  *
  * @param {HTMLElement|null} root
  */
@@ -193,7 +220,7 @@ export function bindGeneBehaviours(root) {
     });
     $root.on('keydown', '[data-vfx-subtab]', function (event) {
         const gene = this.closest('[data-vfx-subtabs]');
-        const tabs = subTabsOf(gene);
+        const tabs = subTabsOf(gene).filter(tab => !isHiddenByView(tab));
         const next = subTabAfterKey(tabs.indexOf(this), tabs.length, event.key);
         if (next === null) return;
         event.preventDefault();

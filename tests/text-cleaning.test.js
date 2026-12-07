@@ -19,9 +19,9 @@
  * planning wrappers, so the event extractor does not read them, and leaves a tag with
  * no closing tag, since nothing says where its thinking ends.
  *
- * strip_mvu_status_tags / strip_mvu_world_blocks / strip_mvu_internal_states: paired
- * patterns that start at the opener nearest the closer, so a quoted tag name cannot
- * make them eat the story.
+ * strip_mvu_status_tags / strip_mvu_world_blocks / strip_mvu_internal_states /
+ * strip_mvu_pre_blocks: paired patterns that start at the opener nearest the closer, so a
+ * quoted tag name cannot make them eat the story.
  */
 
 import { describe, it, expect, vi } from 'vitest';
@@ -250,6 +250,7 @@ describe('paired patterns start at the opener nearest the closer', () => {
         ['strip_mvu_world_blocks', '<Bonds>', '</Bonds>'],
         ['strip_mvu_internal_states', '<!-- GFX_START -->', '<!-- GFX_END -->'],
         ['strip_mvu_internal_states', '<internal_states>', '</internal_states>'],
+        ['strip_mvu_pre_blocks', '[PRE]', '[/PRE]'],
     ];
 
     it.each(PAIRS)('%s removes %s, and leaves a quote of it and the story alone', (builtinId, open, close) => {
@@ -391,6 +392,12 @@ describe('MVU preset', () => {
     it('cleans pictures and cast records on a fresh install', () => {
         const reply = `<p>Mia跑了過來。</p>\n${PICTURE_WRAPS.rendered}\n<cast name="Mia Hart" outfit="default">`;
         expect(cleanText(reply)).toBe('<p>Mia跑了過來。</p>');
+    });
+
+    it("cleans mvu-helper's [PRE] block off the player's line on a fresh install, and leaves a [PRE] never closed", () => {
+        const block = '[PRE]\n{"check":{"type":"none","target":"none","fires":false},"traitFit":"neutral"}\n[/PRE]\n\n';
+        expect(cleanText(`${block}Nora, pass me the map.`)).toBe('Nora, pass me the map.');
+        expect(cleanText('[PRE] marks the check data.\nNora nods.')).toBe('[PRE] marks the check data.\nNora nods.');
     });
 
     it('leaves the story and <progress> of a whole reply, with no tag lookup', () => {

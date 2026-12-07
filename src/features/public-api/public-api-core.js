@@ -15,7 +15,7 @@ import { normalizeStringList } from '../../shared/string-list.js';
  * The API's version, semver. A minor version only adds a method, event, field or reason; a removed, renamed or changed
  * name raises the major version at once, and no code keeps the old name working. A reader compares the major only.
  */
-export const PUBLIC_API_VERSION = '1.5.0';
+export const PUBLIC_API_VERSION = '1.6.0';
 
 /** The events VectFox emits on SillyTavern's eventSource, by name. */
 export const PUBLIC_EVENTS = Object.freeze({
@@ -170,7 +170,7 @@ export function entityLoreChangedPayload({ chatId }) {
  * @param {string|null} call.provider
  * @param {string|null} call.model
  * @param {number} call.durationMs
- * @param {string} call.outcome - 'ok', 'timed-out' or 'failed'
+ * @param {string} call.outcome - 'ok', 'timed-out', 'cancelled' or 'failed'
  * @param {{prompt_tokens: number|null, completion_tokens: number|null, total_tokens: number|null,
  *   cached_tokens: number|null}|null} call.usage
  * @returns {Readonly<object>}

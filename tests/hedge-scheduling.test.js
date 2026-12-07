@@ -13,7 +13,8 @@
  * and the attempt count stays at maxHedges + 1. They also pin what reaches the
  * caller's retries, which wait between attempts: a rate limit at once, attempts that
  * all failed within the first slot as the last error, and hedge-fatal only from a race
- * that ran past it.
+ * that ran past it. And the end of the race aborts the signal every attempt was given, so
+ * an attempt that did not win stops instead of writing after the caller moved on.
  *
  * Isolation: vector-api.js reaches ST modules that don't resolve under
  * vitest, so the whole import graph is stubbed. callWithHedge touches none of it.
@@ -44,13 +45,13 @@ const ctx = { debugOn: false, batchIdx: 1, totalBatches: 1, provider: 'openroute
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
-/** Resolve/reject on demand so a test controls exactly when each attempt settles. */
+/** Resolve/reject on demand so a test controls exactly when each attempt settles. Keeps the signal each attempt got. */
 function deferredQueue() {
     const calls = [];
-    const fn = () => {
+    const fn = (raceSignal) => {
         let resolveIt, rejectIt;
         const promise = new Promise((res, rej) => { resolveIt = res; rejectIt = rej; });
-        calls.push({ resolveIt, rejectIt });
+        calls.push({ resolveIt, rejectIt, raceSignal });
         return promise;
     };
     return { fn, calls };
@@ -258,6 +259,60 @@ describe('callWithHedge — a rate limit', () => {
         expect(await outcome).toBe(rateLimit);
         await vi.advanceTimersByTimeAsync(THRESHOLD * (MAX_HEDGES + 1));
         expect(calls).toHaveLength(1);
+    });
+});
+
+// An attempt that did not win must not write after the caller has moved on, or it can bring back a point the caller
+// deleted meanwhile (GitHub issue #25). Each attempt's signal tells it the race is over.
+describe('callWithHedge — the end of the race aborts every attempt\'s signal', () => {
+    it('aborts the signal of the attempt still running once another wins, before the caller hears, and not sooner', async () => {
+        const { fn, calls } = deferredQueue();
+        const race = callWithHedge(fn, THRESHOLD, MAX_HEDGES, ctx);
+        const signalSeenByCaller = race.then(() => calls[0].raceSignal.aborted);
+
+        await vi.advanceTimersByTimeAsync(THRESHOLD);
+        expect(calls).toHaveLength(2);
+        expect(calls.map(call => call.raceSignal.aborted)).toEqual([false, false]);
+
+        calls[1].resolveIt('stored by hedge');
+        expect(await signalSeenByCaller).toBe(true);
+        expect(calls[1].raceSignal.aborted).toBe(true);
+    });
+
+    it('aborts it when the race fails as well', async () => {
+        const { fn, calls } = deferredQueue();
+        const outcome = callWithHedge(fn, THRESHOLD, MAX_HEDGES, ctx).then(() => 'resolved', (e) => e);
+
+        calls[0].rejectIt(new Error('500 Internal Server Error - 429 Too Many Requests'));
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(await outcome).toBeInstanceOf(Error);
+        expect(calls[0].raceSignal.aborted).toBe(true);
+    });
+
+    // Standard sends a collection's inserts one at a time, so a hedge copy waits behind the primary it copies.
+    it('leaves unsent the hedge copy waiting behind the primary that won, on Standard', async () => {
+        const { StandardBackend } = await import('../src/features/vector-backend/standard.js');
+        const backend = new StandardBackend();
+        backend.pluginAvailable = true;
+        const answers = [];
+        const fetchMock = vi.fn(() => new Promise(resolve => answers.push(() => resolve({ ok: true, json: async () => ({}) }))));
+        vi.stubGlobal('fetch', fetchMock);
+        const item = { hash: 4021, text: 'The harbor gate stood open.', index: 0 };
+        const insertCall = raceSignal => backend.insertVectorItems('harbor-collection', [item], { embedding_provider: 'openrouter' }, raceSignal);
+
+        try {
+            const race = callWithHedge(insertCall, THRESHOLD, MAX_HEDGES, ctx);
+            await vi.advanceTimersByTimeAsync(THRESHOLD);
+            expect(fetchMock).toHaveBeenCalledTimes(1); // hedge 1 fired, and waits behind the primary
+
+            answers[0]();
+            await race;
+            await vi.advanceTimersByTimeAsync(THRESHOLD * (MAX_HEDGES + 1));
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 });
 

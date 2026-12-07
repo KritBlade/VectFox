@@ -8,11 +8,15 @@
  * about the story's past, a recipe (story-arc-retrieval.js) answers with events in
  * time order. Any other turn keeps the pre-search, and a StoryArc turn reports the
  * Route rule that decided it in `debug.storyArc`. No planner runs under this mode.
+ * The router, the recipe's reads, the thread pick and the block cut are steps of the
+ * turn's timed run (src/shared/timed-run.js), whose end cancels them.
  *
  * Agent Mode, with StoryArc mode off, adds an LLM planner alongside the pre-search.
  * It reads recent chat and writes follow-up queries, which run in parallel. The
  * pre-search keeps every seat it won, and the queries add a few from outside its
- * results (planner-seats-core.js).
+ * results (planner-seats-core.js). The planner's call and each query's embedding and
+ * searches are steps of the turn's timed run (src/shared/timed-run.js), whose end
+ * cancels them.
  *
  * Every failure path falls back to the pre-search output, and each mode says so:
  * a setup it cannot run on raises one sticky warning, and an Agent Mode planner or
@@ -23,13 +27,17 @@
 import { chatMessages } from '../../shared/chat-messages.js';
 import { isDuplicateEvent, removeEventsVisibleInContext, retrieveEvents } from './eventbase-retrieval.js';
 import { seatPlannerHits } from './planner-seats-core.js';
-import { searchEventCollection } from './eventbase-search.js';
+import { searchEventCollection, vectorDatabaseOf } from './eventbase-search.js';
+import { getBackend, getQueryVector } from '../vector-backend/index.js';
+import { embeddingProviderLabel } from '../embedding/index.js';
+import { ON_STEP_FAILURE, STEP_KINDS, StepTimeLimitError } from '../../shared/timed-run.js';
 import { buildPlannerUserMessage, getAgenticPlannerPrompt } from './prompts-i18n.js';
 import { readStoryLanguage } from './story-language.js';
 import { cleanText, stripReasoningBlocks, stripGameSystemBlocks } from '../text-cleaning/index.js';
 import {
     LLM_CALL_FEATURES,
     describeConnectionProblem,
+    llmConnectionLabel,
     postChatCompletion,
     resolveConnectionProfileId,
     resolveInheritedConnection,
@@ -100,6 +108,8 @@ export async function retrieveEventsForTurn(params) {
  * StoryArc mode: a question about the story's past is answered by its recipe, which
  * skips the rerank, and an ordinary turn by the chain block with no LLM call. A turn
  * whose block finds nothing, or the router fails, keeps the pre-search, and no planner runs.
+ * A router that fails, or answers with no shape it knows, counts as a failed memory
+ * search, which the turn reports with the yellow toast, as Agent Mode's planner does.
  *
  * @param {object} params - The retrieval params
  * @returns {Promise<{events: object[], debug: object, storyArcShape?: string, storyArcEntityNames?: object[]}>}
@@ -107,15 +117,12 @@ export async function retrieveEventsForTurn(params) {
 async function _retrieveWithStoryArc(params) {
     const { settings } = params;
     const linkConnection = resolveStoryLinkLlmConfig(settings);
-    const queryTimeoutMs = resolveAgenticQueryTimeoutMs(settings);
-    const boundQuery = promise => _raceWithTimeout(promise, queryTimeoutMs);
 
     // The router, the pre-search and what a recipe reads all start now, so any turn that takes a block
     // finds its reads done, or under way, when the router answers. The pre-search stays for the turns that keep it.
-    const storyRoutePromise = _routeStoryQuestion(params, linkConnection);
-    const startedReads = linkConnection.ok ? startStoryRecipeReads({ ...params, boundQuery }) : null;
-    const preSearch = await retrieveEvents(params);
-    const storyRoute = await storyRoutePromise;
+    const storyRoutingPromise = _routeStoryQuestion(params, linkConnection);
+    const startedReads = linkConnection.ok ? startStoryRecipeReads(params) : null;
+    const [preSearch, { route: storyRoute, failureMessage: routerFailureMessage }] = await Promise.all([retrieveEvents(params), storyRoutingPromise]);
     const storyArc = {
         ruleName: storyRoute?.isKnownShape ? STORY_ROUTE_RULE.ORDINARY_TURN : STORY_ROUTE_RULE.ROUTER_UNUSABLE,
         cutRuleName: '',
@@ -127,10 +134,9 @@ async function _retrieveWithStoryArc(params) {
     if (isOrdinary || (storyRoute && hasRecipe(storyRoute.shape))) {
         // An ordinary turn takes the chain block with no LLM call: no thread pick, and the fixed rule's cut.
         const recalled = await retrieveStoryRecipeEvents(isOrdinary ? ORDINARY_TURN_ROUTE : storyRoute, isOrdinary
-            ? { ...params, boundQuery, startedReads, shouldCutByRule: true }
+            ? { ...params, startedReads, shouldCutByRule: true }
             : {
                 ...params,
-                boundQuery,
                 startedReads,
                 pickThreads: (storedEvents, keptNames) => _pickStoryThreads(storedEvents, { subject: keptNames.subject }, { ...params, keywordQuery: keptNames.question }, linkConnection),
                 chooseBlockEvents: (events, keptNames, lineCount) => _chooseBlockEvents(events, { shape: storyRoute.shape, subject: keptNames.subject }, { ...params, keywordQuery: keptNames.question }, linkConnection, lineCount),
@@ -154,7 +160,9 @@ async function _retrieveWithStoryArc(params) {
         log.domain('story_arc', 'lifecycle', `[VectFox-StoryArc] rule=${storyArc.ruleName} shape=${storyArc.shape}`);
     }
 
-    return { events: preSearch.events, debug: { ...preSearch.debug, storyArc } };
+    const kept = { events: preSearch.events, debug: { ...preSearch.debug, storyArc } };
+    // A router that failed cost the turn StoryArc's block, which the turn reports as it does Agent Mode's planner.
+    return routerFailureMessage ? _withFailedSearch(kept, routerFailureMessage) : kept;
 }
 
 /**
@@ -229,16 +237,23 @@ function _withFailedSearch(preSearch, failureMessage) {
     };
 }
 
+/** What a planned search's embedding step gives when it failed, so its query is searched in no collection. */
+const PLANNED_SEARCH_NOT_EMBEDDED = Symbol('planned search not embedded');
+
+/** What a planned search's step gives when it failed: no hits, the other queries' still counting. */
+const NO_PLANNED_HITS = Object.freeze({ hashes: [], metadata: [] });
+
 /**
- * Ask the planner for queries and run them. Never throws, and every outcome keeps the
- * pre-search: null adds nothing, and a failure returns its message for the turn to report.
- * A setup that cannot run raises its own warning and returns null, as does a plan with no query.
+ * Ask the planner for queries and run them, each call and search a step of the turn's run. Every outcome keeps the
+ * pre-search: null adds nothing, and a failure returns its message for the turn to report. A setup that cannot run
+ * raises its own warning and returns null, as does a plan with no query. It throws only the run's RunEndedError, when
+ * the run ended, as the turn then sends no memory.
  *
  * @param {object} params - The retrieval params
  * @returns {Promise<{queries: string[], rationale: string|null, hitLists: object[][], llmMs: number, fanoutMs: number}|{failureMessage: string}|null>} one list of hits per query and collection
  */
 async function _searchPlannedQueries(params) {
-    const { settings, liveCollectionIds, keywordQuery } = params;
+    const { settings, liveCollectionIds, keywordQuery, run } = params;
     const isAgentDebugOn = log.domainEnabled('agent');
 
     const llmConnection = _resolveAgenticLLMConfig(settings);
@@ -282,30 +297,53 @@ async function _searchPlannedQueries(params) {
 
     const timeoutMs = resolveAgenticPlannerTimeoutMs(settings);
     let plan;
+    let plannerFailure = null;
     const tLlmStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     try {
         // Throttle the planner LLM call. Shares one budget with EventBase
         // extraction via generationRateLimiter (same chat-completions provider).
-        // 0 = off. The gate sleeps BEFORE callLlmForJson runs, so the per-request
-        // AbortSignal.timeout (created inside callLlmForJson) is unaffected.
+        // 0 = off. The gate waits BEFORE the call and outside its step, the wait
+        // ending with the run, so the call's own limit (Planner timeout) starts
+        // with the call.
         plan = await generationRateLimiter.execute(
-            () => callLlmForJson({
+            () => run.step({
+                kind: STEP_KINDS.modelCall,
+                label: 'Agent Mode\'s planner',
+                detail: llmConnectionLabel(llmConnection),
+                advice: {
+                    whenSlow: 'Pick a faster planner model, or raise Planner timeout (Advanced view), on the AgentMode page.',
+                    whenFailed: 'Test connection on the AgentMode page tests it.',
+                },
+                // A planner that fails costs the turn only its searches: the pre-search stays, and the turn says so.
+                onFailure: error => {
+                    plannerFailure = error;
+                    return ON_STEP_FAILURE.continueRun;
+                },
+                fallback: null,
+            }, signal => callLlmForJson({
                 systemPrompt: getAgenticPlannerPrompt(plannerPromptMode),
                 userMessage,
                 llmConnection,
                 timeoutMs,
                 maxTokens: resolveAgenticMaxTokens(settings),
                 feature: LLM_CALL_FEATURES.agentMode,
-            }),
+                signal,
+            })),
             generationRateLimitSettings(settings),
             'agent',
+            run.signal,
         );
-    } catch (err) {
-        const failure = _reportAgentLlmFailure(err, 'Planner', tLlmStart, timeoutMs);
+    } catch (error) {
+        // The run ended while the planner waited for the rate budget, which ends the wait with the limiter's own
+        // AbortError, or while it ran: either way the search reports the run's end alone.
+        throw run.isCurrent() ? error : run.signal.reason;
+    }
+    if (plannerFailure) {
+        const failure = _reportAgentLlmFailure(plannerFailure, 'Planner', tLlmStart, timeoutMs);
         if (!failure) return null;
         return {
             failureMessage: failure.isTimeout
-                ? `Agent Mode's planner timed out after ${timeoutMs} ms. Raise Planner timeout on the AgentMode page if this repeats.`
+                ? `Agent Mode's planner timed out after ${timeoutMs} ms. Raise Planner timeout (Advanced view) on the AgentMode page if this repeats.`
                 : `Agent Mode's planner failed: ${failure.detail}`,
         };
     }
@@ -351,42 +389,65 @@ async function _searchPlannedQueries(params) {
 
     const topK = (settings.eventbase_retrieval_top_k || 8) * 2;
 
-    // Search timeout: the fanout runs in parallel, so the whole retrieval
-    // waits on the SLOWEST query. A single embed/search latency spike (e.g. the
-    // shared embedding provider stalling) could otherwise freeze the turn for
-    // tens of seconds. Cap each query; a straggler is dropped and the other
-    // queries' results still flow through. queryCollection has no abort hook, so
-    // the underlying request keeps running — we just stop awaiting it.
+    // Search timeout: the fanout runs in parallel, so the whole retrieval waits on the SLOWEST query, and one stalled
+    // embedding or search could otherwise hold the turn. Each query embeds its text once for every collection, then
+    // searches each, the two within one Search timeout together, which is what the run's budget holds for the fanout
+    // (retrievalModeExtraBudgetMs). Each is a step of the turn's run, whose own limit or the run's end cancels its
+    // request: a straggler is dropped, and the other queries' results still flow through.
     const queryTimeoutMs = resolveAgenticQueryTimeoutMs(settings);
     const tFanoutStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
-    const fanoutPromises = [];
     const failedQueryMessages = [];
-    // Query by query, so each one's lists are together and no collection takes every turn at the seats.
-    for (const queryText of validatedQueries) {
-        for (const colId of liveCollectionIds) {
-            fanoutPromises.push(
-                _raceWithTimeout(searchEventCollection(colId, queryText, topK, settings), queryTimeoutMs)
-                    .then(({ hashes, metadata }) => {
-                        if (!hashes?.length) return { queryText, hits: [] };
-                        // _sortFrame tags these live-collection hits with their source
-                        // collection so the injector groups them into the same frame as
-                        // the pre-search live events before the chronological sort.
-                        const hits = metadata.map((meta, i) => ({ ...meta, _hash: hashes[i], _sortFrame: colId }));
-                        return { queryText, hits };
-                    })
-                    .catch(err => {
-                        if (err?.__timeout) {
-                            log.warn(`[VectFox-Agentic] Query timed out after ${queryTimeoutMs}ms (${colId}, "${queryText}") — dropped; other queries still count. Raise "Search timeout" on the AgentMode page if needed.`);
-                            failedQueryMessages.push(`timed out after ${queryTimeoutMs} ms. Raise Search timeout on the AgentMode page if this repeats.`);
-                        } else {
-                            log.warn(`[VectFox-Agentic] Query failed (${colId}, "${queryText}"): ${err?.message || err}`);
-                            failedQueryMessages.push(`failed: ${err?.message || err}`);
-                        }
-                        return { queryText, hits: [] };
-                    })
-            );
+    /** Logs a planned search's failure, and gives its message for the turn's report when every search failed. */
+    const describeFailedSearch = (error, where, queryText) => {
+        if (error instanceof StepTimeLimitError) {
+            log.warn(`[VectFox-Agentic] Query timed out after ${queryTimeoutMs}ms (${where}, "${queryText}") — dropped; other queries still count. Raise "Search timeout" (Advanced view) on the AgentMode page if needed.`);
+            return `timed out after ${queryTimeoutMs} ms. Raise Search timeout (Advanced view) on the AgentMode page if this repeats.`;
         }
-    }
+        log.warn(`[VectFox-Agentic] Query failed (${where}, "${queryText}"): ${error?.message || error}`);
+        return `failed: ${error?.message || error}`;
+    };
+    const embeddingDetail = embeddingProviderLabel(settings);
+    // Query by query, so each one's lists are together and no collection takes every turn at the seats.
+    const fanoutPromises = validatedQueries.flatMap(queryText => {
+        const deadline = Date.now() + queryTimeoutMs;
+        let embeddingFailureMessage = '';
+        const queryVector = run.step({
+            kind: STEP_KINDS.embedding,
+            label: 'embedding a search for Agent Mode',
+            detail: embeddingDetail,
+            timeLimitMs: queryTimeoutMs,
+            onFailure: error => {
+                embeddingFailureMessage = describeFailedSearch(error, 'embedding', queryText);
+                return ON_STEP_FAILURE.continueRun;
+            },
+            fallback: PLANNED_SEARCH_NOT_EMBEDDED,
+        }, signal => getBackend(settings).then(backend => getQueryVector(backend, queryText, settings, { signal })));
+        return liveCollectionIds.map(colId => queryVector.then(vector => {
+            if (vector === PLANNED_SEARCH_NOT_EMBEDDED) {
+                failedQueryMessages.push(embeddingFailureMessage);
+                return { queryText, hits: [] };
+            }
+            return run.step({
+                kind: STEP_KINDS.databaseSearch,
+                label: 'searching events for Agent Mode',
+                detail: vectorDatabaseOf(colId, settings),
+                timeLimitMs: Math.max(1, deadline - Date.now()),
+                onFailure: error => {
+                    failedQueryMessages.push(describeFailedSearch(error, colId, queryText));
+                    return ON_STEP_FAILURE.continueRun;
+                },
+                fallback: NO_PLANNED_HITS,
+            }, signal => searchEventCollection(colId, queryText, topK, settings, { queryVector: vector, signal }))
+                .then(({ hashes, metadata }) => {
+                    if (!hashes?.length) return { queryText, hits: [] };
+                    // _sortFrame tags these live-collection hits with their source
+                    // collection so the injector groups them into the same frame as
+                    // the pre-search live events before the chronological sort.
+                    const hits = metadata.map((meta, i) => ({ ...meta, _hash: hashes[i], _sortFrame: colId }));
+                    return { queryText, hits };
+                });
+        }));
+    });
     const fanoutResults = await Promise.all(fanoutPromises);
     const tFanoutMs = Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - tFanoutStart));
     // One failed query only loses its own hits; all of them failing loses everything Agent Mode adds.
@@ -418,53 +479,101 @@ async function _searchPlannedQueries(params) {
 // ============================================================================
 
 /**
- * One StoryArc LLM call. Never throws: a failure is reported and returns null.
+ * What a StoryArc call's step advises in the run's message: the link model is set on the StoryArc page, and each call's
+ * time limit is the AgentMode page's Planner timeout.
+ */
+const STORY_ARC_CALL_ADVICE = Object.freeze({
+    whenSlow: 'Pick a faster link model on the StoryArc page, or raise Planner timeout (Advanced view) on the AgentMode page.',
+    whenFailed: 'Test connection on the StoryArc page tests it.',
+});
+
+/**
+ * One StoryArc LLM call, a model-call step of the turn's run, so the run's end cancels it and none starts once the run
+ * has ended. A call that fails, passes its own time limit (the Planner timeout) or gives a reply it cannot read is
+ * reported and gives no value, with the message a turn reports for it; only the run's end throws, as RunEndedError.
  *
  * @param {object} params
  * @param {object} params.settings
- * @param {string} params.label - Which call this is, for the log
+ * @param {import('../../shared/timed-run.js').TimedRun} params.run - The turn's run
+ * @param {string} params.label - Which call this is, in the user's words, for the run's message and the log
  * @param {string} [params.nextStep] - What the turn does without this call
- * @param {object} params.call - What callLlmForJson needs, other than the time limit and the feature, StoryArc's
+ * @param {object} params.call - What callLlmForJson needs, other than the time limit, the feature, StoryArc's, and the
+ *   signal
  * @param {(reply: unknown) => T} params.read - Reads the reply, and may throw on a malformed one
- * @returns {Promise<T|null>}
+ * @returns {Promise<{value: T|null, failureMessage: string}>} the value, null when the call failed; and the failure's
+ *   message for the turn's yellow toast, '' when there was none, or the sticky invalid-model popup already said it
  * @template T
  */
-async function _askStoryLlm({ settings, label, nextStep, call, read }) {
+async function _askStoryLlm({ settings, run, label, nextStep, call, read }) {
     const timeoutMs = resolveAgenticPlannerTimeoutMs(settings);
     const tStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const failedWith = error => {
+        const failure = _reportAgentLlmFailure(error, label, tStart, timeoutMs, nextStep);
+        const failureMessage = !failure ? ''
+            : failure.isTimeout
+                ? `${label} timed out after ${timeoutMs} ms. Raise Planner timeout (Advanced view) on the AgentMode page, or pick a faster link model on the StoryArc page, if this repeats.`
+                : `${label} failed: ${failure.detail}`;
+        return { value: null, failureMessage };
+    };
+    let failure = null;
+    let reply;
     try {
-        const reply = await generationRateLimiter.execute(
-            () => callLlmForJson({ ...call, timeoutMs, feature: LLM_CALL_FEATURES.storyArc }),
+        // The gate waits before the call and outside its step, the wait ending with the run, so the call's own limit
+        // starts with the call.
+        reply = await generationRateLimiter.execute(
+            () => run.step({
+                kind: STEP_KINDS.modelCall,
+                label,
+                detail: llmConnectionLabel(call.llmConnection),
+                advice: STORY_ARC_CALL_ADVICE,
+                // A call that fails costs the turn only what it decides: each caller has a way on without it.
+                onFailure: error => {
+                    failure = error;
+                    return ON_STEP_FAILURE.continueRun;
+                },
+                fallback: null,
+            }, signal => callLlmForJson({ ...call, timeoutMs, feature: LLM_CALL_FEATURES.storyArc, signal })),
             generationRateLimitSettings(settings),
             'agent',
+            run.signal,
         );
-        return read(reply);
+    } catch (error) {
+        // The run ended while the call waited for the rate budget, which ends the wait with the limiter's own
+        // AbortError, or while it ran: either way the search reports the run's end alone.
+        throw run.isCurrent() ? error : run.signal.reason;
+    }
+    if (failure) return failedWith(failure);
+    try {
+        return { value: read(reply), failureMessage: '' };
     } catch (err) {
-        _reportAgentLlmFailure(err, label, tStart, timeoutMs, nextStep);
-        return null;
+        return failedWith(err);
     }
 }
 
 /**
- * Ask the router for the question's shape and subject. Never throws: a failure
- * is reported and returns null, so the turn keeps the pre-search. A link model
- * that cannot run raises StoryArc's sticky setup warning.
+ * Ask the router for the question's shape and subject. A failure is reported and
+ * gives no route, so the turn keeps the pre-search, with the message the turn reports;
+ * only the run's end throws. A reply with no shape the router knows keeps the pre-search
+ * too, reported the same way. A link model that cannot run raises StoryArc's sticky
+ * setup warning instead.
  *
  * @param {object} params - The retrieval params
  * @param {object} linkConnection - From resolveStoryLinkLlmConfig
- * @returns {Promise<{shape: string, subject: string, isKnownShape: boolean}|null>}
+ * @returns {Promise<{route: {shape: string, subject: string, isKnownShape: boolean}|null, failureMessage: string}>}
+ *   failureMessage, for the turn's yellow toast, is '' when the router answered with a shape it knows
  */
-async function _routeStoryQuestion({ settings, keywordQuery }, linkConnection) {
+async function _routeStoryQuestion({ settings, keywordQuery, run }, linkConnection) {
     if (!linkConnection.ok) {
         notifySetupIncomplete(STORY_ARC, describeLlmSetupProblem(STORY_ARC, linkConnection.reason, linkConnection.problem));
         log.warn(`[VectFox-StoryArc] Router skipped: ${linkConnection.problem ?? linkConnection.reason}`);
-        return null;
+        return { route: null, failureMessage: '' };
     }
-    if (!keywordQuery?.trim()) return { shape: 'scene', subject: '', isKnownShape: true };
+    if (!keywordQuery?.trim()) return { route: { shape: 'scene', subject: '', isKnownShape: true }, failureMessage: '' };
 
-    return _askStoryLlm({
+    const { value: route, failureMessage } = await _askStoryLlm({
         settings,
-        label: 'StoryArc router',
+        run,
+        label: 'StoryArc\'s router',
         call: {
             systemPrompt: STORY_ROUTER_PROMPT,
             userMessage: buildStoryRouterMessage({ recentTurns: _getRecentChatTurns(settings), userMessage: keywordQuery }),
@@ -473,13 +582,15 @@ async function _routeStoryQuestion({ settings, keywordQuery }, linkConnection) {
             contextLabel: 'StoryArc router',
         },
         read: (reply) => {
-            const route = readStoryRoute(reply);
-            if (!route.isKnownShape) {
+            const readRoute = readStoryRoute(reply);
+            if (!readRoute.isKnownShape) {
                 log.warn(`[VectFox-StoryArc] Router returned an unknown shape, keeping the normal path: ${JSON.stringify(reply?.shape)}`);
             }
-            return route;
+            return readRoute;
         },
     });
+    if (route && !route.isKnownShape) return { route, failureMessage: 'StoryArc\'s router answered with no shape it knows.' };
+    return { route, failureMessage };
 }
 
 function _linkModelAtEffort(linkConnection, reasoningEffort) {
@@ -507,8 +618,8 @@ function _linkModelForRouter(linkConnection, settings) {
 
 /**
  * Ask the link model which threads could hold the answer. It reads every thread
- * name, so this runs only for a question about a thread. Never throws: a failure
- * is reported and returns null, so the recipe runs without a pick.
+ * name, so this runs only for a question about a thread. A failure is reported and
+ * gives null, so the recipe runs without a pick; only the run's end throws.
  *
  * @param {object[]} storedEvents
  * @param {{subject: string}} route
@@ -516,12 +627,13 @@ function _linkModelForRouter(linkConnection, settings) {
  * @param {object} linkConnection - From resolveStoryLinkLlmConfig, which the router has already needed
  * @returns {Promise<string[]|null>} thread names
  */
-async function _pickStoryThreads(storedEvents, route, { settings, keywordQuery }, linkConnection) {
+async function _pickStoryThreads(storedEvents, route, { settings, keywordQuery, run }, linkConnection) {
     const threads = listStoryThreads(storedEvents);
     if (!threads.length) return [];
-    return _askStoryLlm({
+    const { value } = await _askStoryLlm({
         settings,
-        label: 'StoryArc thread pick',
+        run,
+        label: 'StoryArc\'s thread pick',
         nextStep: 'so the recipe runs without it',
         call: {
             systemPrompt: THREAD_PICK_PROMPT,
@@ -532,12 +644,13 @@ async function _pickStoryThreads(storedEvents, route, { settings, keywordQuery }
         },
         read: reply => readThreadPick(reply, threads),
     });
+    return value;
 }
 
 /**
  * Ask the link model which of a long block's events answer the question, with a
- * prompt chosen by the router's shape. Never throws: a failure is reported and
- * returns null, so the block is cut without it.
+ * prompt chosen by the router's shape. A failure is reported and gives null, so the
+ * block is cut without it; only the run's end throws.
  *
  * @param {object[]} events - The block
  * @param {{shape: string, subject: string}} route
@@ -546,10 +659,11 @@ async function _pickStoryThreads(storedEvents, route, { settings, keywordQuery }
  * @param {number} lineCount - The lines the block keeps
  * @returns {Promise<object[]|null>} the chosen events
  */
-async function _chooseBlockEvents(events, route, { settings, keywordQuery }, linkConnection, lineCount) {
-    return _askStoryLlm({
+async function _chooseBlockEvents(events, route, { settings, keywordQuery, run }, linkConnection, lineCount) {
+    const { value } = await _askStoryLlm({
         settings,
-        label: 'StoryArc block cut',
+        run,
+        label: 'StoryArc\'s block cut',
         nextStep: 'so the block is cut without it',
         call: {
             systemPrompt: buildBlockCutPrompt(route.shape, lineCount),
@@ -560,6 +674,7 @@ async function _chooseBlockEvents(events, route, { settings, keywordQuery }, lin
         },
         read: reply => readBlockCut(reply, events),
     });
+    return value;
 }
 
 // ============================================================================
@@ -592,7 +707,7 @@ function _reportAgentLlmFailure(err, label, tStart, timeoutMs, nextStep = 'using
         err?.name === 'AbortError' ||
         /aborted|timeout|timed out/i.test(err?.message || '');
     if (isTimeout) {
-        log.warn(`[VectFox-Agentic] ${label} LLM call TIMED OUT after ${tLlmMs}ms (configured limit: ${timeoutMs}ms), ${nextStep}. Raise "Planner timeout" on the AgentMode page if your model needs longer.`);
+        log.warn(`[VectFox-Agentic] ${label} LLM call TIMED OUT after ${tLlmMs}ms (configured limit: ${timeoutMs}ms), ${nextStep}. Raise "Planner timeout" (Advanced view) on the AgentMode page if your model needs longer.`);
     } else {
         log.warn(`[VectFox-Agentic] ${label} LLM call failed after ${tLlmMs}ms, ${nextStep}: ${err?.message || err}`);
     }
@@ -677,9 +792,10 @@ export async function testStoryArcConnection(settings) {
  * router, thread pick and links. Throws on network/auth failure, a reply with no text,
  * or unparseable JSON, naming the provider's cut when it cut the reply short. A cut
  * reply whose JSON parses lost nothing, since the JSON closed before the cut.
- * `feature` is the feature the call is reported under, one of LLM_CALL_FEATURES.
+ * `feature` is the feature the call is reported under, one of LLM_CALL_FEATURES, and
+ * `signal` cancels the call beside its own time limit: its step's in a timed run.
  */
-export async function callLlmForJson({ systemPrompt, userMessage, llmConnection, timeoutMs, maxTokens, contextLabel = 'Agent Mode', feature }) {
+export async function callLlmForJson({ systemPrompt, userMessage, llmConnection, timeoutMs, maxTokens, contextLabel = 'Agent Mode', feature, signal = null }) {
     // Shared HTTP + response classification (llm-provider-call.js). The planner
     // is a two-message, json_object call. authBranch:false folds 401/403 into the
     // model-config and generic paths, since the caller degrades to pre-search.
@@ -702,6 +818,7 @@ export async function callLlmForJson({ systemPrompt, userMessage, llmConnection,
             responseFormat: { type: 'json_object' },
             contextLabel,
             authBranch: false,
+            signal,
             ...(llmConnection.parameterStyle || {}),
         }));
     } catch (e) {
@@ -746,29 +863,6 @@ export async function callLlmForJson({ systemPrompt, userMessage, llmConnection,
 // ============================================================================
 // Helpers
 // ============================================================================
-
-/**
- * Resolve/reject with whichever settles first: the wrapped promise, or a timeout
- * that rejects with an error tagged `__timeout` after `ms`. Used to bound each
- * parallel fanout query so one slow Qdrant/embedding call can't stall the turn.
- * The timer is always cleared so a fast resolve doesn't leak a pending timeout.
- *
- * @template T
- * @param {Promise<T>} promise
- * @param {number} ms
- * @returns {Promise<T>}
- */
-function _raceWithTimeout(promise, ms) {
-    let timer;
-    const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => {
-            const err = new Error(`query timed out after ${ms}ms`);
-            err.__timeout = true;
-            reject(err);
-        }, ms);
-    });
-    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
 
 /**
  * The characters the planner and the StoryArc router read from the start of each recent

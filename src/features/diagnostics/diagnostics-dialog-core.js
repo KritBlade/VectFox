@@ -3,7 +3,7 @@
  * they count, the report Copy report writes, and what the Query Tester's retrieval says.
  */
 
-import { redactKeyMaterial } from '../../shared/server-error-text.js';
+import { redactUrl } from '../../shared/server-error-text.js';
 
 /** The check categories in the order they show, with their icons. */
 export const CHECK_CATEGORIES = Object.freeze([
@@ -137,16 +137,17 @@ export function diagnosticsReportText({ results, filter, settingLines, generated
 export const storedValue = value => (value === undefined || value === null || value === '' ? 'not set' : String(value));
 
 /**
- * A URL as the report prints it, the way storedValue prints a value, with the user and password written into it and
- * the values of its query parameters removed, as a provider can take its key in either.
+ * A URL as the report prints it, the way storedValue prints a value, through redactUrl: with the user and password
+ * written into it and the values of its query parameters removed, as a provider can take its key in either.
  *
  * @param {unknown} value
  * @returns {string}
  */
-export const storedUrl = value => redactKeyMaterial(storedValue(value)).replace(/([?&][^=&#]+=)[^&#]*/g, '$1[removed]');
+export const storedUrl = value => redactUrl(storedValue(value));
 
 /**
- * What the Query Tester's EventBase retrieval shows: the text it would inject with a count, or why it has none.
+ * What the Query Tester's EventBase retrieval shows: the text it would inject with a count, or why it has none, a
+ * search that failed included.
  *
  * @param {object|null} result - The retrieval's dry run
  * @param {{eventBaseThreshold: number}} settings
@@ -154,9 +155,10 @@ export const storedUrl = value => redactKeyMaterial(storedValue(value)).replace(
  */
 export function queryOutcome(result, { eventBaseThreshold }) {
     if (result?.injectionText) return { count: `${result.eventCount ?? '?'} events`, text: result.injectionText, reason: '' };
+    if (result?.failureMessage) return { count: '', text: '', reason: `A search failed, so nothing was found: ${result.failureMessage}` };
     const searched = (result?.lockedCollectionsCount ?? 0) + (result?.archiveCollectionsCount ?? 0);
     if (searched === 0) return { count: '', text: '', reason: 'No EventBase collection is locked to this chat.' };
-    const lower = eventBaseThreshold > 0 ? ', or lower the Similarity threshold on the ChatHistory page' : '';
+    const lower = eventBaseThreshold > 0 ? ', or lower the Similarity threshold (Advanced view) on the ChatHistory page' : '';
     return { count: '', text: '', reason: `Searched ${searched} collection(s) and no event matched. Try a more specific message${lower}.` };
 }
 

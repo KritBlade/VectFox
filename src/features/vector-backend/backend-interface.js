@@ -71,9 +71,10 @@ export class VectorBackend {
      * See src/features/vector-backend/vector-api.js getQueryVector.
      * @param {string} searchText
      * @param {object} settings
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request, handed to its fetch
      * @returns {Promise<number[]|null>}
      */
-    async embedQuery(searchText, settings) {
+    async embedQuery(searchText, settings, request = {}) {
         return null;
     }
 
@@ -85,9 +86,10 @@ export class VectorBackend {
      * @param {object} settings
      * @param {number[]|null} [queryVector] Pre-computed query embedding; when
      *   provided, query by vector instead of re-embedding searchText
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request, handed to its fetch
      * @returns {Promise<object[]>}
      */
-    async queryCollection(collectionId, searchText, topK, settings, queryVector = null) {
+    async queryCollection(collectionId, searchText, topK, settings, queryVector = null, request = {}) {
         throw new Error('Backend must implement queryCollection()');
     }
 
@@ -187,11 +189,12 @@ export class VectorBackend {
      * @param {string} hybridOptions.fusionMethod - Fusion method ('rrf' or 'weighted')
      * @param {number} hybridOptions.rrfK - RRF constant (default 60)
      * @param {number[]|null} [queryVector] - Pre-computed query embedding
+     * @param {{signal?: AbortSignal|null}} [request] - signal: cancels every request of the query
      * @returns {Promise<{hashes: number[], metadata: object[]}>}
      */
-    async hybridQuery(collectionId, searchText, topK, settings, hybridOptions = {}, queryVector = null) {
+    async hybridQuery(collectionId, searchText, topK, settings, hybridOptions = {}, queryVector = null, request = {}) {
         // Default: fallback to vector-only search
         log.warn(`VectFox: Backend ${this.constructor.name} does not support native hybrid search, using vector-only`);
-        return this.queryCollection(collectionId, searchText, topK, settings, queryVector);
+        return this.queryCollection(collectionId, searchText, topK, settings, queryVector, request);
     }
 }

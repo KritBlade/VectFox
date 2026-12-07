@@ -24,13 +24,13 @@ function chooseModelButton(id) {
     return buttonWithId({ id, text: 'Choose', icon: 'fa-list' });
 }
 
-/** A field of two short numbers side by side at every width, with its hint. */
-function numberPair({ caption, numbers, hintMarkup }) {
+/** A field of two short numbers side by side at every width, with its hint; `isAdvanced` shows it only in the Advanced view. */
+function numberPair({ caption, numbers, hintMarkup, isAdvanced = false }) {
     const fields = numbers.map(({ id, text, min, placeholder }) => field([
         fieldLabel({ text, forId: id }),
         input({ id, type: 'number', min, placeholder }),
     ]));
-    return field([fieldLabel({ text: caption }), grid(fields, { isPair: true }), hintMarkup], { isSpan: true });
+    return field([fieldLabel({ text: caption }), grid(fields, { isPair: true }), hintMarkup], { isSpan: true, isAdvanced });
 }
 
 function vectorBackendCard() {
@@ -128,14 +128,15 @@ function embeddingCard() {
                     { id: 'VectFox_rate_limit_interval', text: 'Per seconds', min: 1, placeholder: '60' },
                 ],
                 hintMarkup: hint({ text: 'Most embedding calls per interval. 0: no limit. Local providers are never limited.' }),
+                isAdvanced: true,
             })}
             ${field([
                 fieldLabel({ text: 'Insert batch size', forId: 'VectFox_insert_batch_size', hasHelp: true }),
                 sliderNumber({ id: 'VectFox_insert_batch_size', min: 10, max: 100, step: 10, title: 'Batch size' }),
                 hint({ text: 'Texts per embedding request. Local servers always send one.' }),
                 detail({ text: 'Lower it when a provider struggles.' }),
-            ])}
-            ${switchRow({ id: 'VectFox_vector_hedge_enabled', title: 'Hedge slow calls', description: 'Resends a call silent for 15 s, first answer wins. Only OpenRouter, vLLM, Custom profiles.' })}
+            ], { isAdvanced: true })}
+            ${switchRow({ id: 'VectFox_vector_hedge_enabled', title: 'Hedge slow calls', description: 'Resends a call silent for 15 s, first answer wins. Only OpenRouter, vLLM, Custom profiles.', isAdvanced: true })}
         </div>
     </section>`;
 }
@@ -180,6 +181,7 @@ function eventModelCard() {
                     { id: 'VectFox_generation_rate_limit_interval', text: 'Per seconds', min: 1, placeholder: '60' },
                 ],
                 hintMarkup: hint({ text: 'Most EventBase model and Agent Mode calls per interval. 0: no limit.' }),
+                isAdvanced: true,
             })}
             ${switchRow({ id: 'VectFox_should_send_temperature', title: 'Send temperature', description: 'Turn off for a model that answers "Unsupported value: \'temperature\'".' })}
             ${switchRow({ id: 'VectFox_should_use_max_completion_tokens', title: 'Use max_completion_tokens', description: 'Turn on for a model that says to use max_completion_tokens.' })}
@@ -193,29 +195,29 @@ function retrievalCard({ retrievalTimeout }) {
     return `<section class="vfx-card">
         ${cardHeader({ icon: 'fa-magnifying-glass', title: 'Retrieval', description: 'What each turn searches with, and which events it keeps.' })}
         <div class="vfx-card-body vfx-grid">
-            ${switchRow({ id: 'VectFox_should_search_eventbase_on_reply', title: 'Search memory on each reply', description: 'Off: replies search nothing and get no memory block, for /vf-search to place.', isSpan: true })}
-            ${field([fieldLabel({ text: 'Query depth', forId: 'VectFox_query_depth' }), sliderNumber({ id: 'VectFox_query_depth', min: 1, max: 20, step: 1, title: 'Query depth' }), hint({ text: 'How many recent messages make up the search text.' })])}
-            ${field([fieldLabel({ text: 'Start after', forId: 'VectFox_min_chat_length' }), input({ id: 'VectFox_min_chat_length', type: 'number', min: 0, max: 100, step: 1, placeholder: '0' }), hint({ text: 'Messages a chat needs before memory is injected. 0: from the first.' })])}
+            ${switchRow({ id: 'VectFox_should_search_eventbase_on_reply', title: 'Search memory on each reply', description: 'Off: replies search nothing and get no memory block, for /vf-search to place.', isSpan: true, isAdvanced: true })}
+            ${field([fieldLabel({ text: 'Query depth', forId: 'VectFox_query_depth' }), sliderNumber({ id: 'VectFox_query_depth', min: 1, max: 20, step: 1, title: 'Query depth' }), hint({ text: 'How many recent messages make up the search text.' })], { isAdvanced: true })}
+            ${field([fieldLabel({ text: 'Start after', forId: 'VectFox_min_chat_length' }), input({ id: 'VectFox_min_chat_length', type: 'number', min: 0, max: 100, step: 1, placeholder: '0' }), hint({ text: 'Messages a chat needs before memory is injected. 0: from the first.' })], { isAdvanced: true })}
             ${field([
                 fieldLabel({ text: 'Skip visible events', forId: 'VectFox_deduplication_depth', hasHelp: true }),
                 input({ id: 'VectFox_deduplication_depth', type: 'number', min: 0, max: 500, step: 10 }),
                 hint({ text: 'Drops events from the last N messages, which the AI still reads. 0: off.' }),
                 detail({ text: 'Most models read only the last 3 to 6 messages in full, so a large value drops events the AI cannot see. 0, the default, is the one to keep. Dedup window gap is separate: it merges near-duplicate events.' }),
-            ])}
+            ], { isAdvanced: true })}
             ${field([
                 fieldLabel({ text: 'Dedup window gap', forId: 'VectFox_eventbase_dedup_window_gap', hasHelp: true }),
                 input({ id: 'VectFox_eventbase_dedup_window_gap', type: 'number', min: 0, max: 200, step: 1 }),
                 hint({ text: 'Alike events closer than this many messages count as one. 0: off.' }),
                 detail({ text: 'Alike means the same type and the same cast. 1 merges only duplicates from one window, and 10, the default, merges alike events within 9 messages of each other.' }),
-            ])}
-            ${field([fieldLabel({ text: 'Anchor boost', forId: 'VectFox_eventbase_anchor_boost' }), sliderNumber({ id: 'VectFox_eventbase_anchor_boost', min: 0, max: 0.5, step: 0.05, title: 'Anchor boost' }), hint({ text: 'Score added to an event whose keyword is in your last message.' })])}
+            ], { isAdvanced: true })}
+            ${field([fieldLabel({ text: 'Anchor boost', forId: 'VectFox_eventbase_anchor_boost' }), sliderNumber({ id: 'VectFox_eventbase_anchor_boost', min: 0, max: 0.5, step: 0.05, title: 'Anchor boost' }), hint({ text: 'Score added to an event whose keyword is in your last message.' })], { isAdvanced: true })}
             ${field([
                 fieldLabel({ text: 'Retrieval timeout (ms)', forId: 'VectFox_retrieval_timeout_ms', hasHelp: true }),
                 input({ id: 'VectFox_retrieval_timeout_ms', type: 'number', min: minMs, max: maxMs, step: 1000 }),
                 hint({ text: 'How long a turn waits for memory before it sends without it.' }),
-                detail({ text: `Default ${defaultMs} ms, from ${minMs / 1000} to ${maxMs / 1000} s. Raise it for a provider that is slow but works; a hung one then stalls each turn that much longer. Agent Mode's own timeouts come on top.` }),
-            ])}
-            <div id="VectFox_eventbase_native_rerank_wrapper" class="vfx-span">
+                detail({ text: `Default ${defaultMs} ms, from ${minMs / 1000} to ${maxMs / 1000} s. Raise it for a provider that is slow but works; a hung one then stalls each turn that much longer. Agent Mode's own timeouts come on top, and LoreBase's pick gets it and 30 s more.` }),
+            ], { isAdvanced: true })}
+            <div id="VectFox_eventbase_native_rerank_wrapper" class="vfx-span is-advanced">
                 ${switchRow({ id: 'VectFox_eventbase_native_rerank', title: 'Re-rank in Qdrant', description: 'Qdrant weighs importance, persistence and recency in its own query. Needs Qdrant 1.13+.' })}
             </div>
             ${switchRow({ id: 'VectFox_retrieval_popup_on_start', title: 'Toast when a search starts', description: 'A toast each time a turn starts searching memory.' })}

@@ -5,7 +5,8 @@
  * scrollPageToTop opens a page the nav switches to at its top, whichever box of its dialog scrolls it, while nothing
  * outside the dialog moves; a split's divider moves with the keys within each pane's minimum, writing the width into a
  * stylesheet rule and never onto the split; and sub-tabs, on the synced builder's markup, show the panel of the tab
- * clicked or reached with the keys, move the one tab stop with it, and tell the page.
+ * clicked or reached with the keys, move the one tab stop with it, and tell the page; the keys pass over a tab the
+ * Standard view hides, and a shown tab it hides gives way to the first tab left.
  */
 
 /* global document, Element, KeyboardEvent -- this file runs under the jsdom environment */
@@ -16,6 +17,8 @@ import {
     SPLIT_KEY_STEP,
     SPLIT_MIN_PANE,
     bindGeneBehaviours,
+    isHiddenByView,
+    moveOffHiddenSubTabs,
     scrollPageToTop,
     setCollapsed,
     showSubTab,
@@ -164,6 +167,45 @@ describe('sub-tabs', () => {
         showSubTab(gene, 'entity-lore');
         expect(stateOf(gene)).toEqual({ tabs: ['main false -1', 'entity-lore true 0 active', 'tester false -1'], shown: ['entity-lore'] });
         expect(changes).toEqual(['entity-lore']);
+    });
+
+    it('passes over a tab the Standard view hides, and moves off it when the view hides it while shown', () => {
+        const root = document.getElementById('root');
+        root.classList.add('vfx-ui');
+        const entityLore = gene.querySelector('[data-vfx-subtab="entity-lore"]');
+        entityLore.classList.add('is-advanced');
+        try {
+            document.documentElement.dataset.vfxView = 'advanced';
+            expect(isHiddenByView(entityLore)).toBe(false);
+            showSubTab(gene, 'entity-lore');
+
+            document.documentElement.dataset.vfxView = 'standard';
+            expect(isHiddenByView(entityLore)).toBe(true);
+            expect(isHiddenByView(gene.querySelector('[data-vfx-subtab="tester"]'))).toBe(false);
+            moveOffHiddenSubTabs(root);
+            expect(stateOf(gene).shown).toEqual(['main']);
+
+            const main = gene.querySelector('[data-vfx-subtab="main"]');
+            main.focus();
+            main.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+            expect(document.activeElement.dataset.vfxSubtab).toBe('tester');
+            expect(changes).toEqual(['entity-lore', 'main', 'tester']);
+        } finally {
+            delete document.documentElement.dataset.vfxView;
+        }
+    });
+
+    it('hides nothing outside the panel\'s root class, nor anything while no view is written', () => {
+        const tab = gene.querySelector('[data-vfx-subtab="tester"]');
+        tab.classList.add('is-advanced');
+        expect(isHiddenByView(tab)).toBe(false);
+        document.documentElement.dataset.vfxView = 'standard';
+        try {
+            expect(isHiddenByView(tab)).toBe(false);
+            expect(isHiddenByView(null)).toBe(false);
+        } finally {
+            delete document.documentElement.dataset.vfxView;
+        }
     });
 });
 

@@ -28,7 +28,7 @@ You don't need to know STscript to use these. But 4 words come up a lot, so here
 
 VectFox puts EventBase's memories in every reply by itself, at the spot the Core page's **Injection** card says. That's fine for most people. But maybe you want them inside your Author's Note, next to your own notes, in your own words around them. Here's how.
 
-**1. Turn off Search memory on each reply.** It's the first switch on the Core page's **Retrieval** card. Off, a reply searches nothing and sends no memory block, because your Quick Reply does the search instead. Skip this step, and the AI gets the same memories twice, and you pay for the search twice.
+**1. Turn off Search memory on each reply.** Pick the **Advanced** view, and it's the first switch on the Core page's **Retrieval** card. Off, a reply searches nothing and sends no memory block, because your Quick Reply does the search instead. Skip this step, and the AI gets the same memories twice, and you pay for the search twice.
 
 **2. Make a Quick Reply** with this script:
 
@@ -63,7 +63,7 @@ It gives you the text VectFox would inject from EventBase for the text you give 
 /vf-search Where did Mira hide the compass? | /setvar key=memories
 ```
 
-With no text, it searches with what a reply would: the chat's last messages, as many as the Core page's **Query depth** says.
+With no text, it searches with what a reply would: the chat's last messages, as many as the Core page's **Query depth**, in the **Advanced** view, says.
 
 ```
 /vf-search | /setvar key=memories
@@ -75,7 +75,7 @@ Want to see what it gives? Send it to a popup:
 /vf-search {{lastUserMessage}} | /popup
 ```
 
-Nothing found gives an empty text. With no chat open, or no collection to search, a toast says so and it gives nothing. A search that fails stops the script with an error, so the variable keeps what it held before.
+Nothing found gives an empty text. With no chat open, or no collection to search, a toast says so and it gives nothing. A search that fails stops the script with an error, so the variable keeps what it held before. So does a search that takes longer than a reply's search may: the **Retrieval timeout** on the **Core** page, in the **Advanced** view, plus Agent Mode's or StoryArc's timeouts when one is on. Its error names the step that was still running, so a slow embedding provider never holds your script.
 
 A search costs the same as a reply's search. That's an embedding call, plus the LLM calls your modes make on a reply. With StoryArc mode on, that's its router's call, and up to 2 more for a question about the story's past. With StoryArc mode off and Agent Mode on, it's the planner's call. That's why step 1 above matters: with **Search memory on each reply** still on, every message pays for 2 searches.
 

@@ -66,7 +66,8 @@ export const DEFAULT_RRF_K = 60;
  * @param {string} searchText - Query text
  * @param {number} topK - Number of results to return
  * @param {object} settings - VectFox settings
- * @param {object} options - Hybrid search options
+ * @param {object} options - Hybrid search options; `signal` cancels every request of the search, and once it fires
+ *   no fallback runs
  * @returns {Promise<{hashes: number[], metadata: object[]}>}
  */
 export async function hybridSearch(collectionId, searchText, topK, settings, options = {}) {
@@ -85,6 +86,7 @@ export async function hybridSearch(collectionId, searchText, topK, settings, opt
         textWeight = settings.hybrid_text_weight ?? 0.5,
         rrfK = settings.hybrid_rrf_k || DEFAULT_RRF_K,
         queryVector = null,
+        signal = null,
     } = options;
 
     // Check if backend supports native hybrid search and user prefers it
@@ -97,8 +99,10 @@ export async function hybridSearch(collectionId, searchText, topK, settings, opt
                 textWeight,
                 fusionMethod,
                 rrfK,
-            }, queryVector);
+            }, queryVector, { signal });
         } catch (error) {
+            // A search its signal cancelled is over: no fallback request.
+            if (signal?.aborted) throw error;
             // THE single fallback for the hybrid path. Backends must not degrade
             // internally — QdrantBackend.hybridQuery used to retry vector-only on
             // its own before this catch ran, so one failure cost three HTTP calls
@@ -117,7 +121,7 @@ export async function hybridSearch(collectionId, searchText, topK, settings, opt
         searchText,
         topK,
         settings,
-        { fusionMethod, vectorWeight, textWeight, rrfK, queryVector }
+        { fusionMethod, vectorWeight, textWeight, rrfK, queryVector, signal }
     );
 }
 
@@ -139,6 +143,7 @@ async function clientSideHybridSearch(backend, collectionId, searchText, topK, s
         textWeight,
         rrfK,
         queryVector,
+        signal,
     } = options;
 
     // Fetch more results for fusion (need candidates from both methods)
@@ -155,7 +160,8 @@ async function clientSideHybridSearch(backend, collectionId, searchText, topK, s
             searchText,
             expandedTopK,
             settings,
-            queryVector
+            queryVector,
+            { signal }
         );
         log.verbose(`[HybridSearch] Raw vector results:`, vectorResults ? `hashes=${vectorResults.hashes?.length}, metadata=${vectorResults.metadata?.length}` : 'null');
     } catch (error) {
@@ -163,8 +169,8 @@ async function clientSideHybridSearch(backend, collectionId, searchText, topK, s
         // exactly like a collection with no matching chunks, with no log, no toast
         // and no error. Every caller of queryCollection already catches — see
         // src/features/eventbase/eventbase-search.js, src/features/eventbase/eventbase-retrieval.js,
-        // src/features/eventbase/agentic-retrieval.js.
-        log.error(`[HybridSearch] Vector query failed for ${collectionId}:`, error);
+        // src/features/eventbase/agentic-retrieval.js. One its signal cancelled is no failure of the query.
+        if (!signal?.aborted) log.error(`[HybridSearch] Vector query failed for ${collectionId}:`, error);
         throw error;
     }
 

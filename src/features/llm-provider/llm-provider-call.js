@@ -12,7 +12,8 @@
  * it stopped (completion-finish.js), and classify a reply with no text the same
  * way. Each call that was sent is reported once it ends, with the feature that
  * made it, and its request, on either path, is sent with a signal that carries
- * VectFox's mark while the PublicAPI page's switch is on (llm-call-report.js).
+ * VectFox's mark while the PublicAPI page's switch is on (llm-call-report.js), and
+ * that the caller's own signal cancels, as a timed run's end does (src/shared/timed-run.js).
  * Plus the LLM-output JSON-array parser both extraction features use.
  *
  * DESIGN — neutral core, feature policy at the edge.
@@ -49,7 +50,7 @@ import {
     LLM_CALL_CONNECTIONS, LLM_CALL_FEATURES, LLM_CALL_OUTCOMES, isLlmCallFeature, outcomeOfFailedCall, ownRequestSignal,
     reportLlmCallFinished,
 } from './llm-call-report.js';
-import { readErrorBody } from '../../shared/server-error-text.js';
+import { readErrorBody, redactUrl } from '../../shared/server-error-text.js';
 
 /**
  * Neutral error from a shared LLM call. Callers switch on `kind` to map this
@@ -264,6 +265,9 @@ export function resolveModelParameterStyle(settings = {}) {
  *        reasoning model's thinking off entirely. From resolveModelParameterStyle.
  * @param {string} [opts.connectionProfileId] the profile a CONNECTION_PROFILE_PROVIDER call runs on
  * @param {string} [opts.connectionProfilePage] the page that chooses that profile, named when it cannot be used
+ * @param {AbortSignal|null} [opts.signal] cancels the call beside its own time limit: its step's signal in a timed run.
+ *        A call it cancelled throws the signal's reason, raises no toast and is reported `cancelled`; one it had
+ *        cancelled already sends nothing and is not reported
  * @returns {Promise<{content: string, finishReason: string|null, cutReason: string|null, usage: object|null, data: any}>}
  *          `cutReason` says why the provider cut a reply that has text, null when the model finished it. The caller
  *          decides what a cut reply is worth, since only it knows whether part of its answer is any use.
@@ -289,10 +293,12 @@ export async function postChatCompletion({
     reasoningEffort = null,
     connectionProfileId = '',
     connectionProfilePage = '',
+    signal = null,
 }) {
     if (!isLlmCallFeature(feature)) {
         throw new TypeError(`postChatCompletion: feature '${feature}' is not one an LLM call reports (${Object.values(LLM_CALL_FEATURES).join(', ')})`);
     }
+    signal?.throwIfAborted();
     // What the route sent, filled in as it sends: the connection the request left on, and the tokens of any reply read.
     const sending = { route: null, sentAt: 0, usage: null };
     try {
@@ -300,17 +306,17 @@ export async function postChatCompletion({
             ? await _postOnConnectionProfile({
                 feature, messages, maxTokens, temperature, timeoutMs, responseFormat, contextLabel,
                 shouldNotifyProviderFailure, shouldNotifyUpstreamRejection, sendTemperature, tokenLimitParameter,
-                reasoningEffort, connectionProfileId, connectionProfilePage,
+                reasoningEffort, connectionProfileId, connectionProfilePage, signal,
             }, sending)
             : await _postOnManualConnection({
                 feature, messages, model, provider, vllmUrl, maxTokens, temperature, timeoutMs, responseFormat,
                 contextLabel, authBranch, shouldNotifyProviderFailure, shouldNotifyUpstreamRejection, sendTemperature,
-                tokenLimitParameter, reasoningEffort,
+                tokenLimitParameter, reasoningEffort, signal,
             }, sending);
         _reportSentCall(feature, sending, LLM_CALL_OUTCOMES.ok);
         return result;
     } catch (error) {
-        _reportSentCall(feature, sending, outcomeOfFailedCall(error));
+        _reportSentCall(feature, sending, outcomeOfFailedCall(error, signal));
         throw error;
     }
 }
@@ -334,12 +340,12 @@ function _reportSentCall(feature, sending, outcome) {
 
 /**
  * The manual branch of postChatCompletion: OpenRouter, or vLLM and Custom at their URL, through SillyTavern's proxy, on
- * the signal ownRequestSignal makes.
+ * the signal ownRequestSignal makes. A request the caller's signal cancelled rejects with the signal's reason.
  */
 async function _postOnManualConnection({
     feature, messages, model, provider, vllmUrl, maxTokens, temperature, timeoutMs, responseFormat, contextLabel,
     authBranch, shouldNotifyProviderFailure, shouldNotifyUpstreamRejection, sendTemperature, tokenLimitParameter,
-    reasoningEffort,
+    reasoningEffort, signal,
 }, sending) {
     const label = _providerLabel(provider);
 
@@ -377,7 +383,7 @@ async function _postOnManualConnection({
         method: 'POST',
         headers: getRequestHeaders(),
         body: JSON.stringify(requestBody),
-        signal: ownRequestSignal(timeoutMs, feature),
+        signal: ownRequestSignal(timeoutMs, feature, signal),
     });
 
     if (!response.ok) {
@@ -398,9 +404,10 @@ async function _postOnManualConnection({
         }
 
         if (isConnectionError(errText)) {
-            if (shouldNotifyProviderFailure) notifyConnectionError(contextLabel, vllmUrl || null, errText);
+            const shownUrl = vllmUrl ? redactUrl(vllmUrl) : '';
+            if (shouldNotifyProviderFailure) notifyConnectionError(contextLabel, shownUrl || null, errText);
             throw new LlmCallError(
-                `${contextLabel}: couldn't reach ${vllmUrl || label} — ${errText}`,
+                `${contextLabel}: couldn't reach ${shownUrl || label} — ${errText}`,
                 { kind: 'connection', status: response.status, provider },
             );
         }
@@ -460,15 +467,33 @@ export function describeChatConnectionProfile(profileId, { feature, page }) {
 }
 
 /**
+ * A connection as a timed run names the model call that goes over it (src/shared/timed-run.js): the provider and model
+ * on a manual connection, the profile's name and model on a SillyTavern connection profile.
+ *
+ * @param {{provider: string, model?: string, connectionProfileId?: string}} connection - From resolveLlmConnection
+ * @returns {string}
+ */
+export function llmConnectionLabel(connection) {
+    const model = String(connection.model ?? '').trim();
+    if (connection.provider === CONNECTION_PROFILE_PROVIDER) {
+        const profile = isConnectionManagerAvailable() ? findConnectionProfile(connection.connectionProfileId) : null;
+        const name = `profile "${profile?.name || '(unnamed)'}"`;
+        return model ? `${name} (${model})` : name;
+    }
+    return model ? `${connection.provider} (${model})` : connection.provider;
+}
+
+/**
  * The profile branch of postChatCompletion: SillyTavern sends the request on the profile, with its URL and key, and
  * VectFox sends only its messages, the closed set of override keys and the signal ownRequestSignal makes, which
  * SillyTavern hands to its fetch as is. A failure is classified by the rules of connection plan §4; a reply with no
- * text goes through the manual path's own handling.
+ * text goes through the manual path's own handling. A request the caller's signal cancelled rejects with the signal's
+ * reason, unclassified: SillyTavern wraps the cancel as a failed request, which is no failure of the profile.
  */
 async function _postOnConnectionProfile({
     feature, messages, maxTokens, temperature, timeoutMs, responseFormat, contextLabel, shouldNotifyProviderFailure,
     shouldNotifyUpstreamRejection, sendTemperature, tokenLimitParameter, reasoningEffort, connectionProfileId,
-    connectionProfilePage,
+    connectionProfilePage, signal,
 }, sending) {
     const check = checkConnectionProfile(connectionProfileId, { feature: contextLabel, page: connectionProfilePage || 'VectFox' });
     if (!check.ok) throw new LlmCallError(check.reason, { kind: 'model_config', provider: CONNECTION_PROFILE_PROVIDER });
@@ -483,9 +508,10 @@ async function _postOnConnectionProfile({
     let data;
     try {
         data = await sendConnectionProfileRequest(profile, messages, request.maxTokens, {
-            signal: ownRequestSignal(timeoutMs, feature), overridePayload: request.overridePayload,
+            signal: ownRequestSignal(timeoutMs, feature, signal), overridePayload: request.overridePayload,
         });
     } catch (error) {
+        if (signal?.aborted) throw signal.reason;
         const failure = classifyConnectionProfileFailure(error, { feature: contextLabel, profileName: profile.name, model, storesKey });
         if (failure.kind === 'rethrow') throw failure.cause;
         log.warn(`[${contextLabel}] ${failure.message}`);

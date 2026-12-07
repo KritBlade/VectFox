@@ -11,23 +11,38 @@ import { getChatUUID } from '../../shared/collection-ids.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import { isInvalidModelConfigError, notifyInvalidModel } from '../../shared/model-config-notifier.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
+import { describeRunEnd, describeRunSteps, settleWithinRun, startTimedRun } from '../../shared/timed-run.js';
 import { isBackendAvailable } from '../vector-backend/index.js';
 import { collectionInUse, showNoCollectionInUse } from './eventbase-chat-collections.js';
 import { pauseCollectionAutoSync } from './eventbase-store.js';
 import {
-    EVENT_WINDOWS_UNREAD, countUnfinishedWindows, getAutoSyncWindowSize, notifyUnfinishedWindows, runEventBaseIngestion,
+    EVENT_WINDOWS_UNREAD, SLOW_EXTRACTION_ADVICE, countUnfinishedWindows, getAutoSyncWindowSize, notifyUnfinishedWindows,
+    runEventBaseIngestion,
 } from './eventbase-workflow.js';
 
 /** Chats already told that auto-sync left windows undone, so a failing provider does not toast on every turn. */
 const chatsWarnedOfUnfinishedWindows = new Set();
 
+/**
+ * Chats already told that auto-sync stopped before a reply, until a run before a reply finishes in time, so an
+ * extraction model always slower than the Retrieval timeout says it once.
+ */
+const chatsToldOfStopBeforeReply = new Set();
+
 /** What starts the auto-sync a reply runs before its prompt is built (runAutoSyncBeforeReply). */
 const BEFORE_REPLY_TRIGGER = 'BEFORE_REPLY';
+
+/** The timed run of auto-sync before a reply, as its messages name it (describeRunEnd). */
+const AUTO_SYNC_RUN_NAME = 'Auto-sync';
 
 /** What starts an auto-sync that shows no popup: the user's own message and a reply on its way, so never mid-generation. */
 const TRIGGERS_WITHOUT_POPUP = new Set(['MESSAGE_SENT', BEFORE_REPLY_TRIGGER]);
 
-/** The auto-sync run going on, which any auto-sync asked for meanwhile joins, so two runs never read the chat at once. */
+/**
+ * The auto-sync run going on, which any auto-sync asked for meanwhile joins, so two runs never read the chat at once:
+ * its end, and its timed run when it runs before a reply.
+ * @type {{ending: Promise<void>, run: import('../../shared/timed-run.js').TimedRun|null}|null}
+ */
 let autoSyncRunGoingOn = null;
 
 /**
@@ -38,9 +53,11 @@ let autoSyncRunGoingOn = null;
  *
  * @param {object} settings - VectFox settings
  * @param {string|null} [triggerEvent] - The SillyTavern event that scheduled this sync
+ * @param {import('../../shared/timed-run.js').TimedRun|null} [run] - Auto-sync before a reply's run, which tells its
+ *   own end (runAutoSyncBeforeReply)
  * @returns {Promise<void>}
  */
-async function synchronizeChat(settings, triggerEvent = null) {
+async function synchronizeChat(settings, triggerEvent = null, run = null) {
     log.lifecycle(`[AutoSync] synchronizeChat: invoked (trigger=${triggerEvent || 'unknown'})`);
 
     if (!isVectFoxEnabled(settings)) {
@@ -97,6 +114,7 @@ async function synchronizeChat(settings, triggerEvent = null) {
             // Auto-sync reads its own windows (turns × 2) with no overlap, not the dialog's window size.
             windowSizeOverride: getAutoSyncWindowSize(settings),
             windowOverlapOverride: 0,
+            run,
         });
     } catch (error) {
         // The collection's events, which its record left windows to, could not be read: the next turn tries again.
@@ -114,6 +132,17 @@ async function synchronizeChat(settings, triggerEvent = null) {
     }
     log.lifecycle('[AutoSync] runEventBaseIngestion result:', result);
 
+    // A run before a reply that ended has told why itself. A model the provider refused, which ended it, still turns
+    // auto-sync off for the collection, with its sticky popup.
+    if (run && !run.isCurrent()) {
+        const failure = run.endReason()?.error;
+        if (isInvalidModelConfigError(failure)) {
+            notifyInvalidModel(failure.message);
+            pauseCollectionAutoSync(activeCollection.registryKey);
+        }
+        return;
+    }
+
     if (countUnfinishedWindows(result) === 0) {
         chatsWarnedOfUnfinishedWindows.delete(uuid);
     } else if (!chatsWarnedOfUnfinishedWindows.has(uuid)) {
@@ -124,52 +153,105 @@ async function synchronizeChat(settings, triggerEvent = null) {
 }
 
 /**
- * Auto-sync, one run at a time: the run going on, or else a new one. src/index.js runs it after chat events.
+ * Auto-sync, one run at a time: the run going on, or else a new one. src/index.js runs it after chat events. A run
+ * before a reply whose time is up only finishes the insert it has on its way, so it is not joined: a new run starts
+ * once it ends, and reads what it left (§3.7 of reply-search-steps-and-cancel.md).
  *
  * @param {object} settings - VectFox settings
  * @param {string|null} [triggerEvent] - The SillyTavern event that scheduled this sync
+ * @param {{run?: import('../../shared/timed-run.js').TimedRun|null}} [options] - run: auto-sync before a reply's timed
+ *   run (runAutoSyncBeforeReply)
  * @returns {Promise<void>}
  */
-export function runAutoSync(settings, triggerEvent = null) {
-    autoSyncRunGoingOn ??= synchronizeChat(settings, triggerEvent).finally(() => {
-        autoSyncRunGoingOn = null;
+export function runAutoSync(settings, triggerEvent = null, { run = null } = {}) {
+    const goingOn = autoSyncRunGoingOn;
+    if (goingOn && (!goingOn.run || goingOn.run.isCurrent())) return goingOn.ending;
+    const ending = (async () => {
+        if (goingOn) {
+            try {
+                await goingOn.ending;
+            } catch (_lateFailure) {
+                // EXPECTED: the run before a reply that is ending failed after its run ended, and settleWithinRun has
+                // logged that late failure.
+            }
+        }
+        await synchronizeChat(settings, triggerEvent, run);
+    })().finally(() => {
+        if (autoSyncRunGoingOn?.ending === ending) autoSyncRunGoingOn = null;
     });
-    return autoSyncRunGoingOn;
+    autoSyncRunGoingOn = { ending, run };
+    return ending;
+}
+
+/** Wait until no auto-sync is going on, a failed one logged. */
+async function waitForAutoSyncGoingOn() {
+    while (autoSyncRunGoingOn) {
+        try {
+            await autoSyncRunGoingOn.ending;
+        } catch (error) {
+            log.warn('[AutoSync] The run going on when the reply began failed, so the reply runs its own:', error);
+        }
+    }
+}
+
+/**
+ * Tell how auto-sync before a reply ended before its work did: the step that failed, the steps still running at the
+ * limit, or the auto-sync it was still waiting for. The console line gives every step's time; the yellow toast shows
+ * once a chat until a run before a reply finishes in time. A model the provider refused gets its sticky popup instead
+ * (synchronizeChat).
+ *
+ * @param {import('../../shared/timed-run.js').TimedRun} run
+ * @param {{uuid: string|null, isWaitingForAnotherRun: boolean}} when - The chat, and whether the run was still waiting
+ *   for an auto-sync going on
+ */
+function tellStopBeforeReply(run, { uuid, isWaitingForAnotherRun }) {
+    const end = run.endReason();
+    const message = isWaitingForAnotherRun
+        ? `${AUTO_SYNC_RUN_NAME} stopped at its ${(run.timeLimitMs / 1000).toFixed(1)} s limit while it waited for the auto-sync already reading the chat, so it read nothing itself. ${SLOW_EXTRACTION_ADVICE}`
+        : describeRunEnd(run);
+    log.warn(`[AutoSync] ${message} The reply still goes out, with the messages auto-sync did not read in its prompt. Steps: ${describeRunSteps(run)}.`);
+    if (isInvalidModelConfigError(end?.error) || chatsToldOfStopBeforeReply.has(uuid)) return;
+    chatsToldOfStopBeforeReply.add(uuid);
+    globalThis.toastr?.warning(
+        `${message} The reply still goes out, with the messages auto-sync did not read in its prompt; auto-sync reads them after the reply.`,
+        'VectFox — auto-sync before the reply',
+        { timeOut: 15000, extendedTimeOut: 5000 },
+    );
 }
 
 /**
  * Auto-sync before a reply's prompt is built, so ghosting can take out the turn the user's message just settled:
- * auto-sync holds the latest turn back until a newer message comes, and the message just sent is that one. A run going
- * on read the chat without it, so this waits for that run, then runs. It waits at most `timeoutMs`: a run still going
- * on then carries on, and the messages it has not read stay in this prompt. A run that fails leaves them there too.
+ * auto-sync holds the latest turn back until a newer message comes, and the message just sent is that one. It runs in
+ * a timed run of its own under the Retrieval timeout (§3.7 of reply-search-steps-and-cancel.md): it waits while an
+ * auto-sync is going on, which read the chat without the message just sent, then runs with the run, whose steps are
+ * its extraction calls and inserts. The reply waits for it no longer than the limit. When a step fails, or the limit
+ * passes, the run stops: its extraction calls are cancelled, an insert on its way finishes with its window record, and
+ * nothing else of it starts (tellStopBeforeReply says why). The messages it did not read stay in the prompt, and the
+ * auto-sync after the reply reads them.
  *
  * @param {object} settings - VectFox settings
- * @param {number} timeoutMs - The longest wait, the Retrieval timeout
- * @returns {Promise<boolean>} Whether auto-sync ended within it
+ * @param {number} timeLimitMs - The run's limit, the Retrieval timeout
+ * @returns {Promise<void>} Never rejects
  */
-export async function runAutoSyncBeforeReply(settings, timeoutMs) {
-    const autoSyncEnd = (async () => {
-        const runWithoutTheMessage = autoSyncRunGoingOn;
-        if (runWithoutTheMessage) {
-            try {
-                await runWithoutTheMessage;
-            } catch (error) {
-                log.warn('[AutoSync] The run going on when the reply began failed, so the reply runs its own:', error);
-            }
-        }
-        await runAutoSync(settings, BEFORE_REPLY_TRIGGER);
-    })().then(() => true, (error) => {
-        log.warn('[AutoSync] Auto-sync before the reply failed, so the messages it did not read stay in the prompt:', error);
-        return true;
-    });
-    let timer;
-    const bound = new Promise((resolve) => {
-        timer = setTimeout(() => resolve(false), timeoutMs);
-    });
+export async function runAutoSyncBeforeReply(settings, timeLimitMs) {
+    const uuid = getChatUUID();
+    const run = startTimedRun({ name: AUTO_SYNC_RUN_NAME, timeLimitMs });
+    let isWaitingForAnotherRun = true;
+    const working = (async () => {
+        await waitForAutoSyncGoingOn();
+        isWaitingForAnotherRun = false;
+        // A run whose time went in the wait starts nothing.
+        if (!run.isCurrent()) return;
+        await runAutoSync(settings, BEFORE_REPLY_TRIGGER, { run });
+    })();
     try {
-        return await Promise.race([autoSyncEnd, bound]);
+        await settleWithinRun(run, working, 'AutoSync');
+        chatsToldOfStopBeforeReply.delete(uuid);
+    } catch (error) {
+        if (run.endReason()) tellStopBeforeReply(run, { uuid, isWaitingForAnotherRun });
+        else log.warn('[AutoSync] Auto-sync before the reply failed, so the messages it did not read stay in the prompt:', error);
     } finally {
-        clearTimeout(timer);
+        run.end();
     }
 }
 

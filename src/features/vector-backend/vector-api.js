@@ -10,7 +10,8 @@
  * - insertVectorItems() - POST embeddings to backend
  * - queryCollection() - POST query to find similar vectors
  * - queryMultipleCollections() - POST query across multiple collections
- * - searchCollectionsTogether() - fused searches over several collections of one shared Qdrant collection, each in one request
+ * - getQueryVectors() - several query texts embedded in one request, for searchCollectionsTogether
+ * - searchCollectionsTogether() - one fused search over several collections of one shared Qdrant collection, in one request
  * - deleteVectorItems() - DELETE specific hashes
  * - purgeVectorIndex() - DELETE entire collection
  * - purgeAllVectorIndexes() - DELETE all collections
@@ -176,9 +177,14 @@ const isRateLimited = error => RATE_LIMIT_SIGNAL.test(String(error?.message ?? e
  * lands on a healthy upstream: an attempt that hung for 120s has succeeded in 1.1s when
  * the identical payload was resent.
  *
- * Safety: same input → deterministic embedding → same hash → Qdrant upsert idempotent on
- * point ID. Whichever attempt wins, the data is correct. Late-arriving losers harmlessly
- * upsert the same point with identical data.
+ * Safety: every attempt sends the same items, so whichever wins, the same points are stored.
+ * An attempt that did not win is not harmless, though: writing after the caller has moved
+ * on, it can bring back a point the caller has since deleted, or undo an edit (GitHub issue
+ * #25). So each attempt gets a signal that aborts once the race settles: an attempt still
+ * waiting to be sent, as Standard sends a collection's inserts one at a time, is never sent,
+ * and one in flight is cancelled in the browser. A server already embedding one may still
+ * write it, so Similharity orders a collection's writes: a delete, edit or purge that
+ * arrives after an insert takes the points it removes out of that insert.
  *
  * Two triggers, one ordered sequence of hedges:
  *   - the fixed schedule (t = i × thresholdMs) covers an attempt that hangs rather than
@@ -207,7 +213,8 @@ const isRateLimited = error => RATE_LIMIT_SIGNAL.test(String(error?.message ?? e
  * hedge-fatal, as a race that ran past a slot already spent its waiting; the user resumes
  * with Continue. See InternalProject/Vectfox/plans/executed/embedding-resilience-hedge-and-diagnostics.md §6.
  *
- * @param {Function} fn - Async function to call (each invocation must be safe to repeat)
+ * @param {(raceSignal: AbortSignal) => Promise<*>} fn - Async function to call (each invocation must be safe to
+ *   repeat), given a signal that aborts once the race settles
  * @param {number} thresholdMs - Time between attempts (e.g., 15000)
  * @param {number} maxHedges - Number of hedges to fire after primary (e.g., 3)
  * @param {object} ctx - { debugOn, batchIdx, totalBatches, provider } for logging
@@ -219,11 +226,14 @@ export async function callWithHedge(fn, thresholdMs, maxHedges, ctx) {
         const timers = [];
         const errors = [];
         const { debugOn, batchIdx, totalBatches, provider } = ctx || {};
+        // Every attempt's signal: aborted when the race settles, before the caller hears the outcome.
+        const raceEnd = new AbortController();
 
         const settle = (kind, val) => {
             if (settled) return;
             settled = true;
             for (const t of timers) clearTimeout(t);
+            raceEnd.abort();
             kind === 'ok' ? resolve(val) : reject(val);
         };
 
@@ -281,7 +291,7 @@ export async function callWithHedge(fn, thresholdMs, maxHedges, ctx) {
         const fire = (attemptIdx) => {
             const start = performance.now();
             attemptsInFlight++;
-            fn().then(
+            fn(raceEnd.signal).then(
                 (r) => {
                     attemptsInFlight--;
                     if (settled) return; // someone else already won
@@ -521,16 +531,18 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
                 );
                 try {
                     if (abortSignal?.aborted) throw Object.assign(new Error('Vectorization stopped by user'), { name: 'AbortError' });
-                    const insertCall = () => backend.insertVectorItems(collectionId, batch, settings, abortSignal);
+                    const insertCall = signal => backend.insertVectorItems(collectionId, batch, settings, signal);
                     if (hedgeEnabled) {
-                        await callWithHedge(insertCall, hedgeAfterMs, HEDGE_MAX_COUNT, {
+                        // Each attempt stops on the user's Stop or on the end of its race, whichever comes first.
+                        const hedgedInsertCall = raceSignal => insertCall(abortSignal ? AbortSignal.any([abortSignal, raceSignal]) : raceSignal);
+                        await callWithHedge(hedgedInsertCall, hedgeAfterMs, HEDGE_MAX_COUNT, {
                             debugOn,
                             batchIdx,
                             totalBatches: batches.length,
                             provider: settings.embedding_provider,
                         });
                     } else {
-                        await insertCall();
+                        await insertCall(abortSignal);
                     }
                     if (attemptCount > 1) {
                         const elapsed = ((performance.now() - attemptStart) / 1000).toFixed(1);
@@ -624,16 +636,17 @@ export async function deleteVectorItems(collectionId, hashes, settings) {
  * immediate retry usually meets the same failure. A second failure throws, because
  * every route needs the vector and no fallback could succeed without it. An
  * invalid-model error is not retried: it fails the same way every time and must
- * reach the sticky model-config popup.
+ * reach the sticky model-config popup. Nor is a request its signal cancelled.
  *
  * @param {object} backend - VectorBackend instance (see embedQuery)
  * @param {string} searchText - Text to embed
  * @param {object} settings - VectFox settings
+ * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request, and the retry with it
  * @returns {Promise<number[]|null>} The vector, or null when the backend can only
  *   embed per request (Standard without the Similharity plugin)
  */
-export async function getQueryVector(backend, searchText, settings) {
-    return embedWithOneRetry(() => backend.embedQuery(searchText, settings));
+export async function getQueryVector(backend, searchText, settings, { signal = null } = {}) {
+    return embedWithOneRetry(() => backend.embedQuery(searchText, settings, { signal }), signal);
 }
 
 /** How long a failed query embedding waits before its one retry. */
@@ -641,42 +654,58 @@ export const QUERY_EMBEDDING_RETRY_PAUSE_MS = 1000;
 
 /**
  * A query embedding, tried again once after QUERY_EMBEDDING_RETRY_PAUSE_MS when it fails for any reason but a wrong
- * configuration, which no retry fixes.
+ * configuration, which no retry fixes. Once `signal` fires there is no retry, and the pause before one ends with it.
  * @template T
  * @param {() => Promise<T>} embed
+ * @param {AbortSignal|null} [signal] - The request's signal
  * @returns {Promise<T>}
  */
-async function embedWithOneRetry(embed) {
+async function embedWithOneRetry(embed, signal = null) {
     try {
         return await embed();
     } catch (error) {
-        if (error?.code === 'invalid_model_config') throw error;
+        if (error?.code === 'invalid_model_config' || signal?.aborted) throw error;
         log.warn(`VectFox: query embedding failed, retrying once in ${QUERY_EMBEDDING_RETRY_PAUSE_MS} ms — ${error?.message || error}`);
-        await new Promise(resolve => setTimeout(resolve, QUERY_EMBEDDING_RETRY_PAUSE_MS));
+        await waitUnlessAborted(QUERY_EMBEDDING_RETRY_PAUSE_MS, signal);
+        signal?.throwIfAborted();
         return await embed();
     }
 }
 
 /**
- * Search several collections of one shared Qdrant collection together, one fused search for each text, as LoreBase
- * searches every book taking part in a reply (§4.5 of InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md): the
- * texts embedded in one request, retried once as getQueryVector retries, then their searches sent at once, each
- * reading every collection listed in one request (QdrantBackend.hybridQueryCollections).
- * @param {string[]} collectionIds - The collections, each a tenant of the shared collection the settings name
+ * Several query texts embedded in one request on the Qdrant backend, for searchCollectionsTogether, tried again once
+ * as getQueryVector is (embedWithOneRetry).
  * @param {string[]} searchTexts - Each within the embedding provider's piece size
- * @param {number} topK - How many points each search returns
- * @param {object} settings - VectFox settings, with "One shared collection" on, as a request's copy sets it
- * @returns {Promise<Array<Array<{hash: number, score: number, metadata: object}>>>} Each text's points, best first
- * @throws {Error} When an embedding or a search fails; a wrong embedding setup with `code: 'invalid_model_config'`
+ * @param {object} settings - VectFox settings
+ * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request, and the retry with it
+ * @returns {Promise<number[][]>} One vector for each text, in their order
+ * @throws {Error} When the embedding fails twice; a wrong embedding setup at once, with `code: 'invalid_model_config'`
  */
-export async function searchCollectionsTogether(collectionIds, searchTexts, topK, settings) {
+export async function getQueryVectors(searchTexts, settings, { signal = null } = {}) {
     const backend = await getBackendForCollection('qdrant', settings);
-    const vectors = await embedWithOneRetry(() => backend.embedQueries(searchTexts, settings));
+    return embedWithOneRetry(() => backend.embedQueries(searchTexts, settings, { signal }), signal);
+}
+
+/**
+ * One fused search over several collections of one shared Qdrant collection, in one request, as LoreBase searches
+ * every book taking part in a reply with each of its texts (§4.5 of InternalProject/Vectfox/plans/executed/
+ * lorebook-multi-vector.md), the text's vector from getQueryVectors (QdrantBackend.hybridQueryCollections).
+ * @param {string[]} collectionIds - The collections, each a tenant of the shared collection the settings name
+ * @param {string} searchText
+ * @param {number} topK - How many points the search returns
+ * @param {object} settings - VectFox settings, with "One shared collection" on, as a request's copy sets it
+ * @param {number[]} queryVector - The text's embedding
+ * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
+ * @returns {Promise<Array<{hash: number, score: number, metadata: object}>>} The text's points, best first
+ * @throws {Error} When the search fails
+ */
+export async function searchCollectionsTogether(collectionIds, searchText, topK, settings, queryVector, { signal = null } = {}) {
+    const backend = await getBackendForCollection('qdrant', settings);
     const queryStart = Date.now();
     try {
-        const searches = await Promise.all(searchTexts.map((text, index) => backend.hybridQueryCollections(collectionIds, text, topK, settings, vectors[index])));
+        const points = await backend.hybridQueryCollections(collectionIds, searchText, topK, settings, queryVector, { signal });
         recordQuery('qdrant', Date.now() - queryStart);
-        return searches;
+        return points;
     } catch (error) {
         recordError('qdrant', error);
         throw error;
@@ -693,9 +722,11 @@ export async function searchCollectionsTogether(collectionIds, searchTexts, topK
  * @param {object} settings VectFox settings object
  * @param {number[]|null} [queryVector] - The query's embedding when the caller already has
  *   it (e.g. one vector shared by several collections); otherwise embedded here
+ * @param {{signal?: AbortSignal|null}} [request] - signal: cancels every request of the query, its embedding's
+ *   included: its timed run's step signal (src/shared/timed-run.js)
  * @returns {Promise<{ hashes: number[], metadata: object[]}>} - Hashes and metadata of the results
  */
-export async function queryCollection(collectionId, searchText, topK, settings, queryVector = null) {
+export async function queryCollection(collectionId, searchText, topK, settings, queryVector = null, { signal = null } = {}) {
     // Canonical routing (Doc/technical/collection_helper.md): resolveBackendForCollection accepts either form
     //   (registry-key "backend:id" or bare ID) and returns the backend label
     //   plus the BARE collectionId for downstream calls. Falls back to
@@ -715,7 +746,7 @@ export async function queryCollection(collectionId, searchText, topK, settings, 
     // of re-embedding the text.
     if (!queryVector) {
         try {
-            queryVector = await getQueryVector(backend, searchText, settings);
+            queryVector = await getQueryVector(backend, searchText, settings, { signal });
         } catch (error) {
             recordError(actualBackendName, error);
             throw error;
@@ -739,7 +770,7 @@ export async function queryCollection(collectionId, searchText, topK, settings, 
         }
         const queryStart = Date.now();
         try {
-            const result = await hybridSearch(bareCollectionId, searchText, topK, settings, { queryVector });
+            const result = await hybridSearch(bareCollectionId, searchText, topK, settings, { queryVector, signal });
             const queryLatency = Date.now() - queryStart;
             recordQuery(actualBackendName, queryLatency);
             if (log.enabled('lifecycle')) {
@@ -761,7 +792,7 @@ export async function queryCollection(collectionId, searchText, topK, settings, 
     const queryStart = Date.now();
     let rawResults;
     try {
-        rawResults = await backend.queryCollection(bareCollectionId, searchText, overfetchAmount, settings, queryVector);
+        rawResults = await backend.queryCollection(bareCollectionId, searchText, overfetchAmount, settings, queryVector, { signal });
         const queryLatency = Date.now() - queryStart;
         recordQuery(actualBackendName, queryLatency);
         if (log.enabled('lifecycle')) {
@@ -1007,7 +1038,7 @@ export async function purgeVectorIndex(collectionId, settings) {
  * not from a stale collection.model field.
  * @param {string} collectionId - Collection ID
  * @param {object} settings - VectFox settings (must include vector_backend + source)
- * @param {object} options - {offset, limit, includeVectors}
+ * @param {object} options - {offset, limit, includeVectors, signal}: signal cancels the request
  * @returns {Promise<{items: Array<{hash, text, metadata}>, total: number}>}
  */
 export async function listChunks(collectionId, settings, options = {}) {

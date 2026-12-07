@@ -94,7 +94,7 @@ The 1 thing a rolling summary gets right is that it always keeps the latest turn
 
 ## What goes into the prompt
 
-Before each reply, VectFox searches with your recent messages, ranks what it finds, and puts the best events into the prompt. Where they go is set on the **Core** page, under **Injection**.
+Before each reply, VectFox searches with your recent messages, ranks what it finds, and puts the best events into the prompt. It searches with them as your **Text Cleaning** leaves them, so the junk it strips doesn't steer the search. Where they go is set on the **Core** page, under **Injection**.
 
 The **RAG** page sets the text around them. **Context prompt** goes before the events, like "The following may be relevant to your conversation with {{user}}", and macros work there. **XML tag** wraps them in a tag, so the AI can tell them apart from the rest of the prompt.
 
@@ -113,7 +113,7 @@ Most people never touch these. They're on the **ChatHistory** page.
 <details>
 <summary>How the events get written</summary>
 
-The **EventBase extraction** card:
+The **EventBase extraction** card, all but **Wait for each batch** in the **Advanced** view:
 
 - **Min importance to store**: events the model rates below this are dropped before they're stored.
 - **Max events per window**: the most events 1 window can give. A filler scene gives fewer, or none.
@@ -129,21 +129,21 @@ The **EventBase extraction prompt** card holds the prompt itself, if you really 
 <details>
 <summary>Which events come back</summary>
 
-The **EventBase retrieval** card:
+The **EventBase retrieval** card, all but **Injection format** in the **Advanced** view:
 
 - **Events per reply**: how many go into the prompt for each reply, after the ranking.
 - **Min importance to retrieve**: events rated below this never come back.
 - **Similarity threshold**: events less similar to the search than this are dropped. 0 keeps them all.
 - **Injection format**, above.
 
-The **EventBase re-rank weights** card sets how each event scores. The 4 weights add up to 1:
+The **EventBase re-rank weights** card, in the **Advanced** view, sets how each event scores. The 4 weights add up to 1:
 
 - **Cosine**: how close the event is to the search.
 - **Importance**: the importance the model gave it.
 - **Persist**: a bonus for events the model expects to matter later.
 - **Recency**: newer events score higher.
 
-On the **Core** page, the **Retrieval** card has a few more: **Query depth**, how many recent messages make up the search text, **Start after**, how long a chat has to be before memories go in, and **Skip visible events**, which drops events from the last few messages, since the AI still reads those itself.
+On the **Core** page, the **Retrieval** card has a few more, in the **Advanced** view: **Query depth**, how many recent messages make up the search text, **Start after**, how long a chat has to be before memories go in, and **Skip visible events**, which drops events from the last few messages, since the AI still reads those itself.
 
 </details>
 

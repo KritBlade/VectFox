@@ -42,7 +42,10 @@ vi.mock('../../../../extensions.js', () => ({ getContext: vi.fn(() => ({ chat: [
 vi.mock('../../../../world-info.js', () => ({ getWorldInfoSettings: vi.fn(() => ({})), getSortedEntries: vi.fn(async () => []) }));
 vi.mock('../../../../utils.js', () => ({}));
 vi.mock('../src/features/vector-backend/backend-registry.js', () => ({ getBackend: vi.fn(async () => ({ listChunks: mocks.listChunks })) }));
-vi.mock('../src/shared/collection-ids.js', () => ({ getChatUUID: mocks.getChatUUID }));
+vi.mock('../src/shared/collection-ids.js', () => ({
+    getChatUUID: mocks.getChatUUID,
+    resolveBackendForCollection: (id) => ({ backend: null, collectionId: id }),
+}));
 vi.mock('../src/features/eventbase/eventbase-store.js', () => ({
     messageReadCheckOf: vi.fn(), messageReadCheckAsItStands: vi.fn(), loadEventWindows: vi.fn(),
 }));
@@ -63,7 +66,8 @@ import {
     applyGhosting, loadMessagesReadForGhosting, messagesReadForGhosting, runSummarizerInjection, buildSummarizerInjection,
     refreshWorldInfoEntryDepthCache,
 } from '../src/features/eventbase/summarizer-injection.js';
-import { runBoundedRetrieval } from '../src/features/vector-backend/index.js';
+import { RunEndedError, runWithinTimeLimit, startTimedRun } from '../src/shared/timed-run.js';
+import { resetRetrievalFailureNotifications } from '../src/shared/model-config-notifier.js';
 import { getSortedEntries, getWorldInfoSettings } from '../../../../world-info.js';
 import { getContext } from '../../../../extensions.js';
 import { loadEventWindows, messageReadCheckAsItStands, messageReadCheckOf } from '../src/features/eventbase/eventbase-store.js';
@@ -82,6 +86,10 @@ const SETTINGS = (over = {}) => ({
 });
 const ev = (swe, text, extra = {}) => ({ text, metadata: { eventbase: true, source_window_end: swe, ...extra } });
 const lastInjected = () => mocks.setExtensionPrompt.mock.calls.at(-1);
+/** The Summarizer's read as the reply step runs it, in a run with no time limit. */
+const runSummarizer = (settings, inUse = null) => runSummarizerInjection(settings, inUse, startTimedRun({ name: 'Summarizer read', timeLimitMs: null }));
+/** Ghosting's read as the reply step runs it, in a run with no time limit. */
+const loadGhostingReads = (settings, inUse) => loadMessagesReadForGhosting(settings, inUse, startTimedRun({ name: 'Ghosting read', timeLimitMs: null }));
 // SillyTavern's prompt copy of a chat, as its interceptors get it: the chat less its hidden messages (a hidden one with
 // tool calls stays while tool calling is on), each copy numbered by its place in that list.
 const promptOf = (chat, isToolCallingOn = false) => chat
@@ -105,7 +113,7 @@ beforeEach(() => {
 
 describe('runSummarizerInjection', () => {
     it('clears the slot and no-ops when disabled', async () => {
-        const r = await runSummarizerInjection(SETTINGS({ summarizer_injection_enabled: false }));
+        const r = await runSummarizer(SETTINGS({ summarizer_injection_enabled: false }));
         expect(r.injected).toBe(0);
         expect(mocks.setExtensionPrompt).toHaveBeenCalledWith('3_vectfox_summarizer', '', 1, 4, false);
         expect(mocks.listChunks).not.toHaveBeenCalled();
@@ -113,14 +121,14 @@ describe('runSummarizerInjection', () => {
 
     it('clears the slot when no chat is open', async () => {
         mocks.collectionInUse.mockReturnValue({ collection: null, reason: 'no-chat', collections: [], lockedElsewhere: [] });
-        const r = await runSummarizerInjection(SETTINGS());
+        const r = await runSummarizer(SETTINGS());
         expect(r.injected).toBe(0);
         expect(lastInjected()).toEqual(['3_vectfox_summarizer', '', 1, 4, false]);
     });
 
     it('clears the slot, reading nothing, while the chat has collections and none in use', async () => {
         mocks.collectionInUse.mockReturnValue({ collection: null, reason: 'none-in-use', collections: [{ registryKey: 'k' }], lockedElsewhere: [] });
-        const r = await runSummarizerInjection(SETTINGS());
+        const r = await runSummarizer(SETTINGS());
         expect(r.injected).toBe(0);
         expect(lastInjected()[1]).toBe('');
         expect(mocks.listChunks).not.toHaveBeenCalled();
@@ -128,14 +136,14 @@ describe('runSummarizerInjection', () => {
 
     it('clears the slot, reading nothing, while the collection in use is paused', async () => {
         mocks.collectionInUse.mockReturnValue({ ...IN_USE, collection: { ...IN_USE.collection, isPaused: true } });
-        const r = await runSummarizerInjection(SETTINGS());
+        const r = await runSummarizer(SETTINGS());
         expect(r.injected).toBe(0);
         expect(mocks.listChunks).not.toHaveBeenCalled();
     });
 
     it('reads the collection the reply step resolved, asking the route nothing', async () => {
         mocks.listChunks.mockResolvedValue({ items: [ev(2, 'X')] });
-        const r = await runSummarizerInjection(SETTINGS(), { ...IN_USE, collection: { ...IN_USE.collection, collectionId: 'c2' } });
+        const r = await runSummarizer(SETTINGS(), { ...IN_USE, collection: { ...IN_USE.collection, collectionId: 'c2' } });
         expect(r.injected).toBe(1);
         expect(mocks.collectionInUse).not.toHaveBeenCalled();
         expect(mocks.listChunks.mock.calls[0][0]).toBe('c2');
@@ -143,7 +151,7 @@ describe('runSummarizerInjection', () => {
 
     it('clears when the collection has no events', async () => {
         mocks.listChunks.mockResolvedValue({ items: [] });
-        const r = await runSummarizerInjection(SETTINGS());
+        const r = await runSummarizer(SETTINGS());
         expect(r.injected).toBe(0);
         expect(lastInjected()[1]).toBe('');
     });
@@ -152,7 +160,7 @@ describe('runSummarizerInjection', () => {
         mocks.listChunks.mockResolvedValue({ items: [
             ev(2, '[MOVE] A'), ev(8, '[TALK] D'), ev(4, '[MOVE] B'), ev(6, 'C'),
         ] });
-        const r = await runSummarizerInjection(SETTINGS({ summarizer_injection_count: 3 }));
+        const r = await runSummarizer(SETTINGS({ summarizer_injection_count: 3 }));
         expect(r.injected).toBe(3);
         const [tag, text] = lastInjected();
         expect(tag).toBe('3_vectfox_summarizer');
@@ -163,21 +171,21 @@ describe('runSummarizerInjection', () => {
     it('events sharing a source_window_end (multiple per turn) share one recency label', async () => {
         // Two events at 2119 (same turn) + one at 2113. Both 2119s must read "latest turn".
         mocks.listChunks.mockResolvedValue({ items: [ev(2119, 'A'), ev(2113, 'C'), ev(2119, 'B')] });
-        const r = await runSummarizerInjection(SETTINGS({ summarizer_injection_count: 10 }));
+        const r = await runSummarizer(SETTINGS({ summarizer_injection_count: 10 }));
         expect(r.injected).toBe(3);
         expect(lastInjected()[1]).toBe('<VectFoxSummarizer>\n(2 turns ago) C\n(latest turn) B\n(latest turn) A\n</VectFoxSummarizer>');
     });
 
     it('injects all when fewer events than N exist (no padding)', async () => {
         mocks.listChunks.mockResolvedValue({ items: [ev(2, 'X'), ev(4, 'Y')] });
-        const r = await runSummarizerInjection(SETTINGS({ summarizer_injection_count: 10 }));
+        const r = await runSummarizer(SETTINGS({ summarizer_injection_count: 10 }));
         expect(r.injected).toBe(2);
         expect(lastInjected()[1]).toBe('<VectFoxSummarizer>\n(2 turns ago) X\n(latest turn) Y\n</VectFoxSummarizer>');
     });
 
     it('clamps count to 50', async () => {
         mocks.listChunks.mockResolvedValue({ items: Array.from({ length: 60 }, (_, i) => ev(i, 'e' + i)) });
-        const r = await runSummarizerInjection(SETTINGS({ summarizer_injection_count: 999 }));
+        const r = await runSummarizer(SETTINGS({ summarizer_injection_count: 999 }));
         expect(r.injected).toBe(50);
         // open tag + 50 summary lines + close tag
         expect(lastInjected()[1].split('\n').length).toBe(52);
@@ -185,7 +193,7 @@ describe('runSummarizerInjection', () => {
 
     it('ignores non-eventbase items (e.g. metadata:{} from standard+no-plugin)', async () => {
         mocks.listChunks.mockResolvedValue({ items: [{ text: 'hash-only', metadata: {} }, ev(2, 'real')] });
-        const r = await runSummarizerInjection(SETTINGS());
+        const r = await runSummarizer(SETTINGS());
         expect(r.injected).toBe(1);
         expect(lastInjected()[1]).toBe('<VectFoxSummarizer>\n(latest turn) real\n</VectFoxSummarizer>');
     });
@@ -437,22 +445,39 @@ describe('loadMessagesReadForGhosting', () => {
     });
 
     it('lists the windows the events of the collection in use show, while ghosting is on', async () => {
-        await loadMessagesReadForGhosting(GHOSTING, IN_USE);
+        await loadGhostingReads(GHOSTING, IN_USE);
         expect(loadEventWindows).toHaveBeenCalledWith('k', GHOSTING);
     });
 
     it('lists nothing while ghosting or Summarizer Injection is off, or the collection in use is paused, or none is in use', async () => {
-        await loadMessagesReadForGhosting({ ...GHOSTING, eventbase_ghost_enabled: false }, IN_USE);
-        await loadMessagesReadForGhosting({ ...GHOSTING, summarizer_injection_enabled: false }, IN_USE);
-        await loadMessagesReadForGhosting(GHOSTING, { ...IN_USE, collection: { ...IN_USE.collection, isPaused: true } });
-        await loadMessagesReadForGhosting(GHOSTING, { collection: null, reason: 'none-in-use', collections: [], lockedElsewhere: [] });
+        await loadGhostingReads({ ...GHOSTING, eventbase_ghost_enabled: false }, IN_USE);
+        await loadGhostingReads({ ...GHOSTING, summarizer_injection_enabled: false }, IN_USE);
+        await loadGhostingReads(GHOSTING, { ...IN_USE, collection: { ...IN_USE.collection, isPaused: true } });
+        await loadGhostingReads(GHOSTING, { collection: null, reason: 'none-in-use', collections: [], lockedElsewhere: [] });
         expect(loadEventWindows).not.toHaveBeenCalled();
+    });
+
+    // Every reader of the windows shares the one listing, so the run's end stops the wait, never the listing.
+    it('waits for the shared listing as a step of its run, which hands the listing no signal', async () => {
+        let settleListing;
+        loadEventWindows.mockReturnValue(new Promise(resolve => { settleListing = resolve; }));
+        const run = startTimedRun({ name: 'Ghosting read', timeLimitMs: null });
+        const read = loadMessagesReadForGhosting(GHOSTING, IN_USE, run);
+
+        await vi.waitFor(() => expect(run.runningSteps()).toHaveLength(1));
+        expect(run.runningSteps()[0]).toMatchObject({ kind: 'database-listing', label: 'listing the chat\'s events', detail: 'Standard' });
+        expect(loadEventWindows).toHaveBeenCalledWith('k', GHOSTING);
+        run.end();
+        settleListing({ isRead: true });
+
+        await expect(read).rejects.toBeInstanceOf(RunEndedError);
+        expect(run.finishedSteps().map(step => step.outcome)).toEqual(['cancelled']);
     });
 
     it('says in the console that the turn goes by the window record alone when the listing fails', async () => {
         loadEventWindows.mockResolvedValue({ isRead: false, problem: 'the database did not answer' });
         const domain = vi.spyOn(log, 'domain');
-        await loadMessagesReadForGhosting(GHOSTING, IN_USE);
+        await loadGhostingReads(GHOSTING, IN_USE);
         expect(domain).toHaveBeenCalledWith('injection', 'lifecycle', expect.stringContaining('goes by the window record alone'));
         domain.mockRestore();
     });
@@ -627,41 +652,59 @@ describe('applyGhosting in batches', () => {
     });
 });
 
-// The reply step bounds the injection (runBoundedRetrieval): one whose read settles past its bound leaves the slot as
-// the reply step emptied it, as the reply went without it (GitHub issue #28).
-describe('runSummarizerInjection in its bounded run', () => {
-    const BOUND = { contextLabel: 'Summarizer', sourceName: 'recent event summaries', timeoutMessage: 'Summarizer injection timed out', timeoutMs: 15000 };
+// The reply step runs the injection in a timed run (runWithinTimeLimit): its listing is a step of it, and one that
+// settles after the run ended leaves the slot as the reply step emptied it, as the reply went without it (GitHub
+// issue #28).
+describe('runSummarizerInjection in its timed run', () => {
+    const RUN = { name: 'Summarizer read', contextLabel: 'Summarizer', sourceName: 'recent event summaries', timeLimitMs: 15000 };
 
     beforeEach(() => {
         vi.useFakeTimers();
         globalThis.toastr = { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn() };
+        resetRetrievalFailureNotifications();
     });
     afterEach(() => {
         vi.useRealTimers();
     });
 
-    it('injects nothing when its read settles past its bound', async () => {
+    it('cancels its listing at the time limit, says which step was running, and injects nothing when the listing answers later', async () => {
         let settleRead;
-        mocks.listChunks.mockReturnValue(new Promise(resolve => { settleRead = resolve; }));
+        let listingSignal;
+        mocks.listChunks.mockImplementation((_collectionId, _settings, { signal }) => {
+            listingSignal = signal;
+            return new Promise(resolve => { settleRead = resolve; });
+        });
         let injection;
-        const reply = runBoundedRetrieval(boundedRun => (injection = runSummarizerInjection(SETTINGS(), IN_USE, boundedRun)), BOUND);
+        const reply = runWithinTimeLimit(run => (injection = runSummarizerInjection(SETTINGS(), IN_USE, run)), RUN);
 
         await vi.advanceTimersByTimeAsync(15000);
         await reply;
+        expect(listingSignal.aborted).toBe(true);
         settleRead({ items: [ev(2, 'The duel at the mill')] });
 
-        expect(await injection).toEqual({ injected: 0 });
+        await expect(injection).rejects.toBeInstanceOf(RunEndedError);
         expect(mocks.setExtensionPrompt).not.toHaveBeenCalled();
         expect(globalThis.toastr.error).toHaveBeenCalledTimes(1);
+        expect(globalThis.toastr.error.mock.calls[0][0]).toContain('Summarizer read stopped at its 15.0 s limit while listing the chat\'s events on Qdrant was still running.');
     });
 
-    it('injects what it read inside its bound', async () => {
+    it('injects what it read inside its time limit', async () => {
         mocks.listChunks.mockResolvedValue({ items: [ev(2, 'The duel at the mill')] });
         let injection;
-        await runBoundedRetrieval(boundedRun => (injection = runSummarizerInjection(SETTINGS(), IN_USE, boundedRun)), BOUND);
+        await runWithinTimeLimit(run => (injection = runSummarizerInjection(SETTINGS(), IN_USE, run)), RUN);
 
         expect(await injection).toEqual({ injected: 1 });
         expect(lastInjected()[1]).toContain('The duel at the mill');
         expect(globalThis.toastr.error).not.toHaveBeenCalled();
+    });
+
+    it('ends its run when the listing fails, injecting nothing, and says which step failed', async () => {
+        mocks.listChunks.mockRejectedValue(new Error('Qdrant answered 500'));
+
+        await runWithinTimeLimit(run => runSummarizerInjection(SETTINGS(), IN_USE, run), RUN);
+
+        expect(mocks.setExtensionPrompt).not.toHaveBeenCalled();
+        expect(globalThis.toastr.error).toHaveBeenCalledTimes(1);
+        expect(globalThis.toastr.error.mock.calls[0][0]).toContain('Summarizer read stopped, as listing the chat\'s events on Qdrant failed: Qdrant answered 500.');
     });
 });

@@ -338,6 +338,15 @@ describe('titles, a keys file, and one book', () => {
         expect(seen).toEqual([BOOK]);
     });
 
+    it('reads the keys on the signal it is handed, as a pick does when its run may end', async () => {
+        stored = { [BOOK]: { 0: ['lighthouse'] } };
+        const controller = new AbortController();
+        await keysModule.readBookKeys([BOOK], { signal: controller.signal });
+        const [url, init] = globalThis.fetch.mock.calls.at(-1);
+        expect(url).toBe('/api/plugins/similharity/lorebase/keys/read');
+        expect(init.signal).toBe(controller.signal);
+    });
+
     it('deletes one book\'s keys alone, forgets them and their descriptions, and keeps another book\'s', async () => {
         stored = { [BOOK]: { 0: ['lighthouse'] }, 'Desert Atlas': { 5: ['dunes'] } };
         storedDescriptions = { [BOOK]: { 0: 'The lighthouse.' }, 'Desert Atlas': { 5: 'The dunes.' } };

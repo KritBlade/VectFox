@@ -25,7 +25,10 @@ const host = vi.hoisted(() => ({
     calls: [],
     insertFailure: null,
     isPurgeRefused: false,
+    // A reply's search: each search's answer in the order they are sent, the embedding's failure, and whether it waits.
     searchAnswer: null,
+    embeddingFailure: null,
+    isEmbeddingHeld: false,
 }));
 
 vi.mock('../src/sillytavern/log.js', () => ({ log: { error: vi.fn(), warn: vi.fn(), lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn() } }));
@@ -38,11 +41,14 @@ vi.mock('../src/sillytavern/events.js', () => ({
     event_types: { WORLDINFO_UPDATED: 'worldinfo_updated' },
 }));
 vi.mock('../src/sillytavern/world-info.js', () => ({ loadWorldInfo: async bookName => host.books[bookName] }));
-vi.mock('../src/shared/model-config-notifier.js', () => ({ notifyInvalidModel: vi.fn() }));
+vi.mock('../src/shared/model-config-notifier.js', () => ({
+    notifyInvalidModel: vi.fn(), isInvalidModelConfigError: error => error?.code === 'invalid_model_config', notifyRetrievalFailure: vi.fn(),
+}));
 vi.mock('../src/features/lorebase/lorebase-keys.js', () => ({
     pruneBookKeys: vi.fn(async (bookName) => { host.calls.push({ action: 'prune keys', bookName }); }),
 }));
 vi.mock('../src/features/embedding/index.js', () => ({
+    embeddingProviderLabel: settings => `${settings.embedding_provider} (${settings.embedding_model ?? 'baai/bge-m3'})`,
     getModelFromSettings: settings => settings.embedding_model ?? 'baai/bge-m3',
     // A piece size of 8 words, so a long message is cut to its newest words.
     searchPieceTokensOf: () => 8,
@@ -85,9 +91,18 @@ vi.mock('../src/features/vector-backend/index.js', async () => {
             host.calls.push({ action: 'purge', target: qdrantTarget(collectionId, settings), isShared: Boolean(settings.qdrant_multitenancy) });
             return !host.isPurgeRefused;
         }),
-        searchCollectionsTogether: vi.fn(async (collectionIds, texts, topK, settings) => {
-            host.calls.push({ action: 'search', collectionIds, texts, topK, collection: qdrantTarget(collectionIds[0], settings).collectionId });
-            return host.searchAnswer ?? texts.map(() => []);
+        // A reply's search, as the vector API sends it: the texts embedded in one request, then one search for each,
+        // every request on the signal it is handed. A request held here waits for its signal and rejects with its reason.
+        getQueryVectors: vi.fn(async (texts, settings, { signal }) => {
+            host.calls.push({ action: 'embed', texts, signal });
+            if (host.isEmbeddingHeld) await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+            if (host.embeddingFailure) throw host.embeddingFailure;
+            return texts.map((_, index) => [index, 1]);
+        }),
+        searchCollectionsTogether: vi.fn(async (collectionIds, text, topK, settings, queryVector, { signal }) => {
+            const answer = host.searchAnswer?.[host.calls.filter(call => call.action === 'search').length] ?? [];
+            host.calls.push({ action: 'search', collectionIds, text, topK, queryVector, signal, collection: qdrantTarget(collectionIds[0], settings).collectionId });
+            return answer;
         }),
     };
 });
@@ -123,6 +138,8 @@ beforeEach(async () => {
     host.insertFailure = null;
     host.isPurgeRefused = false;
     host.searchAnswer = null;
+    host.embeddingFailure = null;
+    host.isEmbeddingHeld = false;
     globalThis.toastr = { warning: vi.fn() };
     vectors = await import('../src/features/lorebase/lorebase-vectors.js');
     core = await import('../src/features/lorebase/lorebase-vectors-core.js');
@@ -217,24 +234,63 @@ describe("a reply's search", () => {
         { name: 'Wren', text: 'Who keeps it tonight?' },
     ];
 
-    it('searches both texts, the longer cut to its newest words, over every book in the collection LoreBase reads now', async () => {
+    const pickRun = (timeLimitMs = null) => startTimedRun({ name: "LoreBase's pick", timeLimitMs });
+    let startTimedRun;
+    let describeRunEnd;
+    beforeEach(async () => {
+        ({ describeRunEnd, startTimedRun } = await import('../src/shared/timed-run.js'));
+    });
+
+    it('embeds both texts in one request, the longer cut to its newest words, then searches each over every book in the collection LoreBase reads now', async () => {
         host.searchAnswer = [[{ score: 0.4, metadata: { lorebookName: 'Wren Journal', entryUid: '3' } }], []];
-        const pool = await vectors.searchReplyPool([{ bookName: BOOK }, { bookName: 'Wren Journal' }], contents, messages, SETTINGS);
+        const run = pickRun();
+        const pool = await vectors.searchReplyPool([{ bookName: BOOK }, { bookName: 'Wren Journal' }], contents, messages, SETTINGS, run);
 
-        const searches = host.calls.filter(call => call.action === 'search');
-        expect(searches).toEqual([{
-            action: 'search',
-            collectionIds: [core.loreBaseBookCollectionId(BOOK, 'heron'), core.loreBaseBookCollectionId('Wren Journal', 'heron')],
-            texts: ['Who keeps it tonight?', expect.stringMatching(/the long storm took the old keeper\.$/u)],
-            topK: 400,
-            collection: 'vf_lorebase_heron',
-        }]);
+        const [embedding] = host.calls.filter(call => call.action === 'embed');
+        expect(embedding.texts).toEqual(['Who keeps it tonight?', expect.stringMatching(/the long storm took the old keeper\.$/u)]);
         // Cut by characters, as the trials cut it, so it may start inside a word.
-        expect(searches[0].texts[1].split(/\s+/).length).toBeLessThanOrEqual(8);
+        expect(embedding.texts[1].split(/\s+/).length).toBeLessThanOrEqual(8);
+        const searches = host.calls.filter(call => call.action === 'search');
+        const books = [core.loreBaseBookCollectionId(BOOK, 'heron'), core.loreBaseBookCollectionId('Wren Journal', 'heron')];
+        expect(searches.map(({ collectionIds, text, topK, queryVector, collection }) => ({ collectionIds, text, topK, queryVector, collection }))).toEqual([
+            { collectionIds: books, text: embedding.texts[0], topK: 400, queryVector: [0, 1], collection: 'vf_lorebase_heron' },
+            { collectionIds: books, text: embedding.texts[1], topK: 400, queryVector: [1, 1], collection: 'vf_lorebase_heron' },
+        ]);
         expect(pool).toEqual([{ ...contents[1], searchRank: 1 }]);
+        // Each request is a step of the pick's run, on its own signal.
+        expect([embedding, ...searches].every(call => call.signal instanceof AbortSignal && !call.signal.aborted)).toBe(true);
+        expect(run.finishedSteps().map(step => `${step.label} on ${step.detail}: ${step.outcome}`)).toEqual([
+            'embedding the search texts for LoreBase on openrouter (baai/bge-m3): ok',
+            'searching the lorebooks for LoreBase on Qdrant: ok',
+            'searching the lorebooks for LoreBase on Qdrant: ok',
+        ]);
 
-        await vectors.searchReplyPool([{ bookName: BOOK }], contents, messages, { ...SETTINGS, qdrant_multitenancy: true });
-        expect(host.calls.filter(call => call.action === 'search')[1].collection).toBe('vectfox_main');
+        await vectors.searchReplyPool([{ bookName: BOOK }], contents, messages, { ...SETTINGS, qdrant_multitenancy: true }, pickRun());
+        expect(host.calls.filter(call => call.action === 'search')[2].collection).toBe('vectfox_main');
+    });
+
+    it('ends the run when the embedding fails, naming it, and sends no search', async () => {
+        host.embeddingFailure = new Error("Query embedding via 'openrouter' failed: 503 Service Unavailable");
+        const run = pickRun();
+        await expect(vectors.searchReplyPool([{ bookName: BOOK }], contents, messages, SETTINGS, run)).rejects.toBe(host.embeddingFailure);
+        expect(describeRunEnd(run)).toBe("LoreBase's pick stopped, as embedding the search texts for LoreBase on openrouter (baai/bge-m3) failed: "
+            + "Query embedding via 'openrouter' failed: 503 Service Unavailable. Test connection under Embedding on the Core page tests it.");
+        expect(host.calls.filter(call => call.action === 'search')).toEqual([]);
+    });
+
+    it("cancels the embedding when the run's time limit passes, and sends no search", async () => {
+        vi.useFakeTimers();
+        host.isEmbeddingHeld = true;
+        const run = pickRun(45000);
+        const searching = vectors.searchReplyPool([{ bookName: BOOK }], contents, messages, SETTINGS, run);
+        const settled = searching.then(() => 'resolved', error => error.name);
+        await vi.advanceTimersByTimeAsync(45000);
+
+        expect(await settled).toBe('RunEndedError');
+        expect(host.calls.find(call => call.action === 'embed').signal.aborted).toBe(true);
+        expect(describeRunEnd(run)).toBe("LoreBase's pick stopped at its 45.0 s limit while embedding the search texts for LoreBase on openrouter (baai/bge-m3) "
+            + 'was still running. Pick a faster embedding model, or raise Retrieval timeout (Advanced view) on the Core page.');
+        expect(host.calls.filter(call => call.action === 'search')).toEqual([]);
     });
 });
 
@@ -253,12 +309,21 @@ describe('where the vectors live (Q6)', () => {
     });
 
     it('reads every point of a book once a session, and again when asked to', async () => {
+        expect(vectors.booksWithUnreadVectors([BOOK, 'Wren Journal'], SETTINGS)).toEqual([BOOK, 'Wren Journal']);
         await vectors.bookVectors([BOOK], SETTINGS);
         await vectors.bookVectors([BOOK], SETTINGS);
         expect(host.calls.filter(call => call.action === 'list')).toHaveLength(1);
         expect(host.calls[0].limit).toBe(Number.MAX_SAFE_INTEGER);
+        expect(vectors.booksWithUnreadVectors([BOOK, 'Wren Journal'], SETTINGS)).toEqual(['Wren Journal']);
         await vectors.readBookVectors([BOOK], SETTINGS);
         expect(host.calls.filter(call => call.action === 'list')).toHaveLength(2);
+    });
+
+    it("lists a book's points on the signal it is handed", async () => {
+        const { listChunks } = await import('../src/features/vector-backend/index.js');
+        const controller = new AbortController();
+        await vectors.readBookVectors([BOOK], SETTINGS, { signal: controller.signal });
+        expect(vi.mocked(listChunks).mock.calls.at(-1)[2]).toEqual({ limit: Number.MAX_SAFE_INTEGER, signal: controller.signal });
     });
 });
 

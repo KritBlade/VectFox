@@ -20,12 +20,14 @@ const QDRANT_BACKEND = 'qdrant';
  * @param {string} path - Under /lorebase, as 'keys/read' or 'books'
  * @param {object} body
  * @param {string} what - What the call does, for its error, as "read LoreBase's keys"
+ * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request, not the connection's start, which every
+ *   call shares
  * @returns {Promise<object>} The route's answer
  * @throws {Error} When Qdrant cannot be reached, or the route refuses the call
  */
-export async function postLoreBaseRoute(path, body, what) {
+export async function postLoreBaseRoute(path, body, what, { signal = null } = {}) {
     await getBackend(extension_settings.vectfox, QDRANT_BACKEND);
-    const response = await fetch(`${LOREBASE_ROUTE}/${path}`, { method: 'POST', headers: getRequestHeaders(), body: JSON.stringify(body) });
+    const response = await fetch(`${LOREBASE_ROUTE}/${path}`, { method: 'POST', headers: getRequestHeaders(), body: JSON.stringify(body), signal });
     if (!response.ok) {
         const detail = await readErrorBody(response, response.statusText);
         throw new Error(`Similharity could not ${what} (HTTP ${response.status}): ${detail}`);

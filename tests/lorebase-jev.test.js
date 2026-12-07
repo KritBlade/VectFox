@@ -4,8 +4,9 @@
  * sends Similharity's decisions route the profile's source, URL, model and key ID, never a key; each setup that cannot
  * run says what is wrong, then what that costs (connectionConsequence, a stand-in here: lorebase-connection.test.js
  * covers it); a refusal says what Similharity answered; each request is sent with LoreBase's time limit on a signal
- * that carries VectFox's mark; each call is reported once it ends, as LoreBase's, with no key ID; and Test connection
- * asks one made-up question. The real profile wrapper reads a stand-in for SillyTavern's context.
+ * that carries VectFox's mark, joined with the caller's, as a pick's run hands it; each call is reported once it ends,
+ * as LoreBase's, with no key ID, one the caller's signal ended as cancelled; and Test connection asks one made-up
+ * question. The real profile wrapper reads a stand-in for SillyTavern's context.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -113,6 +114,17 @@ describe("the signal of Jev's requests", () => {
         expect(Object.getOwnPropertySymbols(init)).toEqual([]);
         expect(Object.keys(init)).toEqual(['method', 'headers', 'body', 'signal']);
     });
+
+    it("joins the caller's signal with the time limit, so a pick's run cancels the request when it ends", async () => {
+        const controller = new AbortController();
+        await askJev(resolveJevConnection({ lorebase_jev_connection_profile_id: 'p-or' }), STATE, QUESTIONS, { signal: controller.signal });
+        const [, init] = fetch.mock.calls[0];
+        expect(init.signal.aborted).toBe(false);
+        const ended = new Error("LoreBase's pick has ended (time-limit)");
+        controller.abort(ended);
+        expect(init.signal.aborted).toBe(true);
+        expect(init.signal.reason).toBe(ended);
+    });
 });
 
 describe("the report of Jev's calls", () => {
@@ -144,6 +156,16 @@ describe("the report of Jev's calls", () => {
             { outcome: 'failed', usage: null },
             { outcome: 'timed-out', usage: null },
         ]);
+    });
+
+    it("says a call its caller's signal ended was cancelled", async () => {
+        const controller = new AbortController();
+        const ended = new Error("LoreBase's pick has ended (time-limit)");
+        globalThis.fetch = vi.fn(async (_url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason))));
+        const asking = askJev(connection(), STATE, QUESTIONS, { signal: controller.signal });
+        controller.abort(ended);
+        await expect(asking).rejects.toBe(ended);
+        expect(reports.map(({ outcome }) => outcome)).toEqual(['cancelled']);
     });
 
     it('reports no tokens when Jev counted none', async () => {

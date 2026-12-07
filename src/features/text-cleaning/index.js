@@ -1,5 +1,5 @@
-// features/text-cleaning — the cleaning rules applied to text before it is vectorized or extracted (presets,
-// custom patterns, reasoning and game-system block stripping), and their editor.
+// features/text-cleaning — the cleaning rules applied to text before it is vectorized, extracted or searched with
+// (presets, custom patterns, reasoning and game-system block stripping), and their editor.
 //
 // The dialog loads on its first open, so the pipelines that clean text never load it. Everything else here is a
 // re-export. Code outside this folder imports the feature here, never its files (.dependency-cruiser.cjs).

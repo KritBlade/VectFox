@@ -6,6 +6,8 @@ Why does that matter? Because a fork falls behind every time I push an update, a
 
 And why not just import the files? Because files move. When I reorganize VectFox, an extension that imports one of its files by path breaks on that update. So does one that expects VectFox's folder to be called `VectFox`. The object stays at the same name no matter where the files go, and no matter which folder VectFox is installed in.
 
+Before you start, pick the **Advanced** view at the foot of VectFox's page list, or on a phone in the row under the page tabs. Some settings this page names, like **Search memory on each reply** and the Retrieval timeout, show only there.
+
 ## What's on this page
 
 - [Words this page uses](#words-this-page-uses): EventBase, events, collections, windows, runs and summarizers
@@ -68,7 +70,7 @@ Once you have the object, `await VectFox.whenReady()` does the same wait as a pr
 
 | Name | What it gives you |
 |---|---|
-| `apiVersion` | The API's version, like `'1.5.0'`. See Versions below |
+| `apiVersion` | The API's version, like `'1.6.0'`. See Versions below |
 | `extensionVersion` | VectFox's own version from its manifest, like `'3.6.249'`, once VectFox is ready. `null` before that, or when VectFox could not read its manifest (the console says why) |
 | `isReady()` | `true` once VectFox has finished starting up |
 | `whenReady()` | A promise that resolves when VectFox has finished starting up. It's the same promise every time you ask |
@@ -131,7 +133,7 @@ Think of calling a shop. "Sold out" and "we're closed" are normal answers, not a
 | `'no-chat'` | No chat is open. From `listEvents`, `listCollections` and `search`, it can also mean the chat you named isn't the open one, and from an `entityLore` call, that another chat opened while it waited |
 | `'no-collection'` | A chat is open, but it uses no EventBase collection. From `listEvents`, it can also mean the collection you named isn't the chat's you named, and from `search`, that the chat has none to search, of its own or locked to it |
 | `'backend-unsupported'` | The chat's events live somewhere with no change numbers, so there's no feed to read, `updateEvent` and `deleteEvents` don't write there, and `search` doesn't search there either. See Reading EventBase. From the `loreBase` calls, it means VectFox isn't on Qdrant, the one place LoreBase keeps its keys and vectors |
-| `'read-failed'` | The read didn't get through, like Qdrant being down or SillyTavern having just restarted. From `search`, a search that failed, like the embedding provider failing. The console says why. Ask again in a bit |
+| `'read-failed'` | The read didn't get through, like Qdrant being down or SillyTavern having just restarted. From `search`, a search that failed, like the embedding provider failing, or that ran past a reply search's time limit. The console says why. Ask again in a bit |
 | `'declined'` | The user said no to this write, or to your extension's writes this page load. See Writing to VectFox |
 | `'no-event'` | The collection holds no event with the `eventId` you named. It may have gone since you read it, so read the feed again |
 | `'write-failed'` | The write didn't get through, like Qdrant being down, the embedding provider failing, LoreBase's model not set yet, or an Entity-Lore run that couldn't save the chat's lorebook. The console says why. Ask again in a bit |
@@ -454,7 +456,7 @@ The same as a reply's search. That's an embedding call for the text, more for a 
 - `'no-chat'`: no chat is open, or the one you named isn't.
 - `'backend-unsupported'`: VectFox isn't on Qdrant, where events keep the IDs and change numbers `events` gives.
 - `'no-collection'`: the open chat has no collection to search, of its own or locked to it.
-- `'read-failed'`: a search didn't get through, like the embedding provider or Qdrant failing. The console says why. Ask again in a bit.
+- `'read-failed'`: a search didn't get through, like the embedding provider or Qdrant failing. Or it took longer than a reply's search may: the Retrieval timeout on the Core page, in the Advanced view, plus Agent Mode's or StoryArc's timeouts when one is on. Then it stops there, so your `await` never waits longer, and its requests still running are cancelled. The console says why, naming the step that failed or was too slow. Ask again in a bit.
 
 `search` only rejects for a call that can't be right, with a `TypeError`: a request that's there but isn't an object, a `text` that isn't a string, or a `chatId` that's empty or isn't a string.
 
@@ -858,7 +860,7 @@ VectFox does its work in a generation interceptor, the step SillyTavern runs rig
 | A quiet generation, like another extension's background job | No | No |
 | A send of slash commands only | Nothing runs | Nothing runs |
 
-EventBase memory is the search, Summarizer Injection and ghosting, each one when the user has it on. The search has its own switch, **Search memory on each reply** on the Core page, for a user who places `/vf-search`'s memory in the prompt themselves. LoreBase lore is LoreBase's pick from the lorebook entries selected for it.
+EventBase memory is the search, Summarizer Injection and ghosting, each one when the user has it on. The search has its own switch, **Search memory on each reply** on the Core page, in the Advanced view, for a user who places `/vf-search`'s memory in the prompt themselves. LoreBase lore is LoreBase's pick from the lorebook entries selected for it.
 
 A reply gets everything. VectFox searches the chat's events, sends the most recent ones, takes out the messages it has already read, and LoreBase picks the lore for the scene.
 
@@ -902,7 +904,7 @@ VectFox makes its own LLM calls: EventBase reading the chat, Agent Mode planning
 | `provider` | The provider, like `'openrouter'` or `'custom'` |
 | `model` | The model, `null` when none is named |
 | `durationMs` | From sending the request to its end, in milliseconds |
-| `outcome` | `'ok'` for a reply with text, `'timed-out'` when its time limit passed first, `'failed'` for anything else |
+| `outcome` | `'ok'` for a reply with text, `'timed-out'` when its time limit passed first, `'cancelled'` when VectFox stopped it as the search or pick it was part of ended, like a reply's memory search or LoreBase's pick at its time limit, `'failed'` for anything else. A cancelled call may still be billed for what the provider had started |
 | `usage` | `{ promptTokens, completionTokens, totalTokens, cachedTokens }`, only when the reply reported its tokens. A reply that came back with no text can still carry them, since those tokens were spent |
 
 There's no key and no key ID in it, ever.

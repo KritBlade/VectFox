@@ -4,8 +4,8 @@
  * The settings panel's AgentMode page on GUI-DNA (src/features/settings-panel/agentmode-page-markup.js): every control
  * keeps the id settings-panel.js wires it by, both provider rows start hidden for the wiring to show, each holds a
  * masked key box with its delete button, the two short ranges have a slider on their box's limits while the timeouts
- * and the token cap are boxes held to the limits the retrieval path clamps to, and the page is drawn from GUI-DNA
- * alone.
+ * and the token cap are boxes held to the limits the retrieval path clamps to, the two ranges, the token cap and the
+ * Timeouts card show only in the Advanced view, and the page is drawn from GUI-DNA alone.
  */
 /* global document -- this file runs under the jsdom environment */
 
@@ -72,6 +72,11 @@ describe('AgentMode page markup', () => {
         }
         expect(limitsOf('VectFox_agentic_max_tokens')).toEqual([String(AGENTIC_MAX_TOKENS_MIN), String(AGENTIC_MAX_TOKENS_MAX), '256']);
         expect(document.getElementById('VectFox_agentic_retrieval_enabled').getAttribute('role')).toBe('switch');
+    });
+
+    it('shows the two ranges, the token cap and the Timeouts card only in the Advanced view', () => {
+        const advanced = [...document.querySelectorAll('.is-advanced')].map(box => (box.matches('.vfx-card') ? box.querySelector('.vfx-card-title').textContent : box.querySelector('input[id]').id));
+        expect(advanced).toEqual(['VectFox_agentic_max_queries', 'VectFox_agentic_chat_depth', 'VectFox_agentic_max_tokens', 'Timeouts']);
     });
 
     it('draws only GUI-DNA classes, with the old value readouts gone', () => {
