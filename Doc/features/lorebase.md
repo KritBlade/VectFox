@@ -369,6 +369,10 @@ So when you close Choose entries with new entries on, VectFox asks to write them
 
 The Generate buttons on the **LoreBase books** card write whatever is missing later. **Generate all** writes both. **Generate keys** writes just the missing keys, and **Generate vectors** just the missing vectors. Generate vectors never calls the LoreBase model, so it costs almost nothing. It's the one to press after you switch your embedding model.
 
+If your new embedding model makes vectors of another size, like 4,096 dimensions where the old one made 1,024, the new vectors can't sit beside the old ones. So when Generate vectors meets them, VectFox asks to delete every LoreBase vector of your account, and tells you how many parts of how many lorebooks that is. Press **Delete and write again**, and it writes them all again with your new model. Your keys and selections stay, so that's no LoreBase model call either. With **One shared collection** on, your LoreBase vectors share a collection with your chat memory, so VectFox can't delete them for you. Switch back to the model you used instead.
+
+Don't delete `vectfox_lorebase_keys` in Qdrant yourself. It holds your keys, not vectors, so a new embedding model never needs it gone, and deleting it loses every key LoreBase wrote. Export them first if you want a copy.
+
 Each book's row on the card tells you where its selection in use here stands, like `313 selected, 313 with keys, 300 with vectors`. Its pill says what that means: **Ready**, or what the rest still need, like `13 need vectors`. While a run writes the book, the pill counts along, like `Vectorizing, 120 of 313`. If some entries failed, it says how many, and the line under the numbers gives the first reason. After you switch your embedding model, it says **Vectors from another embedding model**.
 
 Under the books, one line adds up the books locked to this chat, like `2 books locked here: 312 entries ready, 40 entries waiting for keys or vectors.` So a book that still waits shows right there, while LoreBase goes on with the rest.

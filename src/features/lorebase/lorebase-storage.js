@@ -7,7 +7,9 @@
  * (storedCountsOfBooks); reads where each entry of one book stands, selected or not (readBookEntryStates); runs the progress
  * panel's writing of keys, vectors or both (writeMissing), and Regenerate keys, one run at a time, brought to the front
  * with its Stop, which drops what is not yet sent, telling the books card the book it writes and how far it is
- * (onWritingProgress); and deletes every book's keys or vectors (deleteStored). For the Database Browser it reads a Keys row and
+ * (onWritingProgress); deletes every book's keys or vectors (deleteStored); and, once a run met vectors of another size
+ * than the embedding model makes, deletes the account's own collection and writes them again (deleteVectorsAndWriteAgain,
+ * asked by lorebase-vector-size.js). For the Database Browser it reads a Keys row and
  * Vectors rows for each book, the list's and the leftovers' (loreBaseStorageRows, §3.2), exports a row as a file, finds
  * the row a file the global Import takes goes to (loreBaseImportRow), plans and writes a file's import onto what matches
  * (§3.3), and deletes one row. It exports a book as one lorebook file, SillyTavern's lorebook with its keys, vectors and
@@ -55,7 +57,7 @@ import {
 } from './lorebase-storage-core.js';
 import { isLoreBaseBackend } from './lorebase-switch.js';
 import {
-    bookVectors, currentEmbeddingModelKey, deleteTenantPoints, entriesWithPoints, forgetBookVectors, forgetVectorWriteFailures, hasStoredCurrentVectors,
+    bookVectors, currentEmbeddingModelKey, deleteAccountVectorCollection, deleteTenantPoints, entriesWithPoints, forgetBookVectors, forgetVectorWriteFailures, hasStoredCurrentVectors,
     importBookPoints, loreBaseVectorsCollection, pruneBookVectors, readBookVectors, readTenantPoints, showVectorFailures, vectorStateOf,
     withBookEditsHeld, writeBookVectors,
 } from './lorebase-vectors.js';
@@ -77,8 +79,11 @@ let panelRun = null;
 /**
  * Call `listener` as a writing run on the progress panel (Generate keys, Generate vectors, Generate all, turning
  * LoreBase on, closing the selection screen, Regenerate keys) starts, with `{count, outcome: null}`, and as it ends,
- * with `{count, outcome}`, the outcome the run returns. A run with nothing to write makes no call.
- * @param {(run: {count: number, outcome: WritingRunOutcome|null}) => void} listener
+ * with `{count, outcome, vectorSizeMismatch}`: the outcome the run returns, and the vectors of another size than the
+ * embedding model makes it met in the account's own collection, or null (writeBookVectors). A run with nothing to
+ * write makes no call.
+ * @param {(run: {count: number, outcome: WritingRunOutcome|null, vectorSizeMismatch?: {collection: string,
+ *   storedSize: number|null, modelSize: number|null}|null}) => void} listener
  * @returns {() => void} Stops the calls
  */
 export function onWritingRunChange(listener) {
@@ -438,11 +443,13 @@ async function runOnPanel(settings, { books, count, unreadBooks = 0 }, { kinds, 
             outcome.vectorsWritten += result.written;
             outcome.failed += result.failures.length;
             outcome.stopped += result.stopped;
-            showVectorFailures(bookName, result.failures);
+            // Vectors of another size in the account's own collection get the question after the run, which a toast
+            // would cover, so those failures stay on the panel alone.
+            showVectorFailures(bookName, run.vectorSizeMismatch ? result.failures.filter(failure => failure.detail !== run.vectorProblem) : result.failures);
         }
         outcome.chatLock = lockKeyedBooks(lockPlace, keyedBookNames);
         progressTracker.complete(!outcome.failed && !outcome.stopped, writtenSummary(outcome));
-        tellRunListeners({ count, outcome: { ...outcome } });
+        tellRunListeners({ count, outcome: { ...outcome }, vectorSizeMismatch: run.vectorSizeMismatch ?? null });
     } finally {
         panelRun = null;
         tellProgressListeners(null);
@@ -490,7 +497,8 @@ export async function regenerateKeysOfEntries(bookName, entries, settings) {
 /**
  * What Similharity lists of this SillyTavern user's LoreBase keys and vectors (`/lorebase/books`): each book's keys,
  * and every tenant of its vectors in either Qdrant collection. The one read of it: the Database Browser's rows, which
- * books have Remove from LoreBase, what it deletes, and Delete all.
+ * books have Remove from LoreBase, what it deletes, Delete all, and what writing the vectors again at a new size
+ * deletes (collectionHoldings).
  * @returns {Promise<{keys: Array<{book: string, entryCount: number}>, vectors: Array<{book: string|null, collection: string,
  *   tenant: string, pointCount: number}>}>}
  * @throws {Error} When Similharity cannot list them
@@ -540,6 +548,37 @@ export async function deleteStored(kinds, settings) {
         log.lifecycle(`LoreBase: Delete all deleted the vectors of ${vectors.length} tenants`);
     }
     return kinds.includes(KEYS) ? deleteAllKeys() : 0;
+}
+
+/**
+ * What one Qdrant collection holds of this SillyTavern user's LoreBase vectors (listLoreBaseStorage): how many book
+ * tenants, and how many parts in all. Reads only.
+ * @param {string} collection - The Qdrant collection
+ * @returns {Promise<{bookCount: number, partCount: number}>}
+ * @throws {Error} When Similharity cannot list them
+ */
+export async function collectionHoldings(collection) {
+    const tenants = (await listLoreBaseStorage()).vectors.filter(tenant => tenant.collection === collection);
+    return { bookCount: tenants.length, partCount: tenants.reduce((sum, tenant) => sum + tenant.pointCount, 0) };
+}
+
+/**
+ * After a run met vectors of another size than the embedding model makes in the account's own collection
+ * (lorebase-vector-size.js): delete that collection with every book's vectors in it (deleteAccountVectorCollection),
+ * then write the selected entries' vectors again under the progress panel, as Generate vectors does (writeMissing).
+ * Keys, selections and locks stay. Refused while LoreBase writes and off Qdrant, as Delete all is.
+ * @param {object} settings - VectFox settings
+ * @returns {Promise<WritingRunOutcome>}
+ * @throws {Error} While LoreBase writes, off Qdrant, with "One shared collection" on, or when Similharity cannot delete
+ *   the collection or read what the entries lack
+ */
+export async function deleteVectorsAndWriteAgain(settings) {
+    refuseWhileWriting();
+    const offQdrant = qdrantProblem(settings);
+    if (offQdrant) throw new Error(offQdrant);
+    await deleteAccountVectorCollection(settings);
+    forgetVectorWriteFailures();
+    return writeMissing(settings, [VECTORS]);
 }
 
 /**

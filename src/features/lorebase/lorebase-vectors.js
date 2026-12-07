@@ -37,6 +37,7 @@ import { pruneBookKeys } from './lorebase-keys.js';
 import { writingFailuresMessage } from './lorebase-keys-core.js';
 import { entryTitle } from './lorebase-splitter.js';
 import { isLoreBaseBackend, isLoreBaseSwitchedOn } from './lorebase-switch.js';
+import { vectorSizeMismatchDetail } from './lorebase-vector-size-core.js';
 import {
     PARTS_PER_SEAT, bookVectorWork, embeddingModelKey, entryPoints, hasCurrentVectors, hasOtherModelVectors, loreBaseAccountCollection,
     loreBaseBookCollectionId, newestWithin, pointBatches, searchPool, searchTextsOf, storedPointsOf, uidsWithStoredVectors,
@@ -337,11 +338,15 @@ async function deleteStoredPoints(bookName, hashes, settings) {
  * `run`, whose stop leaves the batches not yet sent, each of their entries stopped; `onEntryDone` is called with each
  * entry done, and null or its failure. Never throws: a failed batch fails its entries, each named; a wrong embedding
  * setup, which fails every batch the same way, fails every entry left in the run at once and raises the sticky popup.
+ * Vectors of another size than the embedding model makes say where they are and the way out
+ * (vectorSizeMismatchDetail); in the account's own collection a run raises no popup but keeps the mismatch in
+ * `run.vectorSizeMismatch`, and asks to delete them and write them again once it ends (lorebase-vector-size.js).
  * @param {string} bookName
  * @param {object[]} decidedEntries - Every entry LoreBase decides in the book now
  * @param {object[]} entriesToWrite - Those whose vectors to write
  * @param {object} settings - VectFox settings
- * @param {{run?: {isStopped: boolean, vectorProblem?: string|null}, onEntryDone?: (entry: object, failure: object|null) => void}} [options]
+ * @param {{run?: {isStopped: boolean, vectorProblem?: string|null, vectorSizeMismatch?: object|null},
+ *   onEntryDone?: (entry: object, failure: object|null) => void}} [options]
  * @returns {Promise<{written: number, failures: Array<{title: string, detail: string}>, stopped: number}>}
  */
 export async function writeBookVectors(bookName, decidedEntries, entriesToWrite, settings, { run = null, onEntryDone = null } = {}) {
@@ -407,10 +412,13 @@ export async function writeBookVectors(bookName, decidedEntries, entriesToWrite,
             for (const entry of entries) onEntryDone?.(entry, null);
             settle(entries);
         } catch (error) {
-            const detail = String(error?.message || error);
+            const sizeMismatch = error?.vectorSizeMismatch ?? null;
+            const isAccountCollection = sizeMismatch?.collection === loreBaseAccountCollection(getCurrentUserHandle());
+            const detail = sizeMismatch ? vectorSizeMismatchDetail(sizeMismatch, { isAccountCollection }) : String(error?.message || error);
             log.warn(`LoreBase: the vectors of ${entries.length} entries in lorebook "${bookName}" could not be written:`, error);
             if (error?.code === 'invalid_model_config') {
-                notifyInvalidModel(error.message);
+                if (run && isAccountCollection) run.vectorSizeMismatch = sizeMismatch;
+                else notifyInvalidModel(detail);
                 setupProblem = detail;
                 if (run) run.vectorProblem = detail;
             }
@@ -538,6 +546,28 @@ export async function deleteTenantPoints(tenant, collection, settings) {
     if (!isDeleted) throw new Error(`Similharity could not delete the vectors of ${tenant} in ${collection}. The console says why.`);
     storedVectors.clear();
     log.lifecycle(`LoreBase: deleted the vectors of ${tenant} in ${collection}`);
+}
+
+/**
+ * Delete the account's own LoreBase collection, vf_lorebase_<account>, with every book's vectors in it, so the next
+ * write makes it again at the size the embedding model set now makes; and forget what this session read of the books'
+ * vectors. Only while LoreBase reads it, with "One shared collection" off: vectfox_main holds chat memory too, so
+ * LoreBase never deletes it.
+ * @param {object} settings - VectFox settings
+ * @returns {Promise<string>} The collection deleted
+ * @throws {Error} With "One shared collection" on, or when Similharity cannot delete it
+ */
+export async function deleteAccountVectorCollection(settings) {
+    const collection = loreBaseVectorsCollection(settings);
+    if (collection === MULTITENANCY_COLLECTION) {
+        throw new Error(`"One shared collection" is on, so LoreBase's vectors are in ${MULTITENANCY_COLLECTION} with your chat memory, `
+            + 'which LoreBase never deletes. Nothing was deleted.');
+    }
+    const isDeleted = await purgeVectorIndex(collection, { ...settings, qdrant_multitenancy: false, qdrant_shared_collection: null });
+    if (!isDeleted) throw new Error(`Similharity could not delete ${collection}. The console says why.`);
+    storedVectors.clear();
+    log.lifecycle(`LoreBase: deleted ${collection}, every LoreBase vector of this account`);
+    return collection;
 }
 
 /**
