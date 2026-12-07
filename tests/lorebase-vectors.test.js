@@ -3,8 +3,10 @@
  * plans/executed/lorebook-multi-vector.md): every book of an account a tenant inside vectfox_main while "One shared collection"
  * is on and inside the account's own collection while it is off (Q6); what Qdrant holds read once a session and kept
  * current by what is written and deleted; writes in batches of whole entries, stored before the stale points are
- * deleted; a wrong embedding setup fails the rest of a run at once; a stop leaves the batches not yet sent; the points
- * of entries no longer selected deleted; Delete all; what the session knew of one book's vectors and failures
+ * deleted; a wrong embedding setup fails the rest of a run at once; vectors of another size, each entry saying the way
+ * out, kept for the run to ask about in the account's own collection and raising the popup in vectfox_main; a stop
+ * leaves the batches not yet sent; the points of entries no longer selected deleted; the account's own collection
+ * deleted whole, never vectfox_main; Delete all; what the session knew of one book's vectors and failures
  * forgotten once Remove from LoreBase deletes them; an edit SillyTavern saves written again in the background, after the
  * keys of the entries the book no longer holds are deleted (pruneBookKeys, tests/lorebase-keys.test.js), but not while a
  * lorebook file's import holds the book, which brings it up to date once after, failed or not; and,
@@ -388,6 +390,33 @@ describe('writing vectors', () => {
         expect(notifyInvalidModel).toHaveBeenCalledTimes(1);
     });
 
+    it('keeps vectors of another size in the account\'s own collection for the run to ask about, raising no popup, each entry saying the way out', async () => {
+        const { notifyInvalidModel } = await import('../src/shared/model-config-notifier.js');
+        const mismatch = { collection: 'vf_lorebase_heron', storedSize: 1024, modelSize: 4096 };
+        host.insertFailure = () => Object.assign(new Error('Embedding: size'), { code: 'invalid_model_config', vectorSizeMismatch: mismatch });
+        const run = { isStopped: false, vectorProblem: null };
+        const result = await vectors.writeBookVectors(BOOK, [lighthouse, buoy, pier], [lighthouse, buoy, pier], SETTINGS, { run });
+        expect(inserted()).toHaveLength(1);
+        expect(run.vectorSizeMismatch).toEqual(mismatch);
+        expect(notifyInvalidModel).not.toHaveBeenCalled();
+        expect(result.failures).toHaveLength(3);
+        expect(result.failures[0].detail).toBe("LoreBase's vectors in vf_lorebase_heron are size 1024, and your embedding model makes size 4096, so none were written. "
+            + 'Press Generate vectors and agree to delete them: VectFox writes them again with your embedding model. '
+            + 'Keep vectfox_lorebase_keys in Qdrant: it holds your keys, not vectors.');
+    });
+
+    it('raises the popup for vectors of another size in vectfox_main, which LoreBase never deletes, and keeps nothing for the run', async () => {
+        const { notifyInvalidModel } = await import('../src/shared/model-config-notifier.js');
+        host.insertFailure = () => Object.assign(new Error('Embedding: size'), {
+            code: 'invalid_model_config', vectorSizeMismatch: { collection: 'vectfox_main', storedSize: 1024, modelSize: 4096 },
+        });
+        const run = { isStopped: false, vectorProblem: null };
+        await vectors.writeBookVectors(BOOK, [buoy], [buoy], { ...SETTINGS, qdrant_multitenancy: true }, { run });
+        expect(run.vectorSizeMismatch).toBeUndefined();
+        expect(notifyInvalidModel).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(notifyInvalidModel).mock.calls[0][0]).toContain('switch back to the embedding model you used');
+    });
+
     it('sends one batch alone on a wrong embedding setup with no run, as an edit writes, raising the popup once', async () => {
         const { notifyInvalidModel } = await import('../src/shared/model-config-notifier.js');
         host.insertFailure = () => Object.assign(new Error('Embedding: vector size mismatch'), { code: 'invalid_model_config' });
@@ -464,6 +493,22 @@ describe('deleting vectors', () => {
         ]);
         await vectors.bookVectors([BOOK], SETTINGS);
         expect(host.calls.at(-1).action).toBe('list');
+    });
+
+    it("deletes the account's own collection whole, and forgets what it held so the next read finds it empty", async () => {
+        await vectors.writeBookVectors(BOOK, [buoy], [buoy], SETTINGS);
+        host.calls = [];
+        expect(await vectors.deleteAccountVectorCollection(SETTINGS)).toBe('vf_lorebase_heron');
+        expect(host.calls).toEqual([{ action: 'purge', target: { collectionId: 'vf_lorebase_heron', filters: {} }, isShared: false }]);
+        await vectors.bookVectors([BOOK], SETTINGS);
+        expect(host.calls.at(-1).action).toBe('list');
+    });
+
+    it('never deletes vectfox_main, which holds chat memory too, and says so when Similharity refuses the delete', async () => {
+        await expect(vectors.deleteAccountVectorCollection({ ...SETTINGS, qdrant_multitenancy: true })).rejects.toThrow(/One shared collection" is on.*Nothing was deleted/);
+        expect(host.calls).toEqual([]);
+        host.isPurgeRefused = true;
+        await expect(vectors.deleteAccountVectorCollection(SETTINGS)).rejects.toThrow('Similharity could not delete vf_lorebase_heron. The console says why.');
     });
 });
 

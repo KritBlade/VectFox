@@ -118,6 +118,7 @@ vi.mock('../src/sillytavern/vector-storage.js', () => ({
 vi.mock('../src/features/lorebase/lorebase-tester.js', () => ({
     initializeLoreBaseTester: vi.fn(), keepReplyScan: vi.fn(), recordReplyReport: vi.fn(),
 }));
+vi.mock('../src/features/lorebase/lorebase-vector-size.js', () => ({ followVectorSizeMismatches: vi.fn() }));
 vi.mock('../src/features/lorebase/lorebase-jev.js', () => ({
     JEV_PROFILE_SETTING: 'lorebase_jev_connection_profile_id',
     resolveJevConnection: () => host.jevConnection,

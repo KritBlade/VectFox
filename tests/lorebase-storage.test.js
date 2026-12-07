@@ -4,10 +4,13 @@
  * each book's selected entries have keys and vectors; where each entry of one book stands, selected or not, for the
  * public API's readBook; the progress panel's run of keys, vectors or both (§4.3 of
  * InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md), each entry counted once, whose Stop drops what is not yet
- * sent, telling its run listeners as it starts and ends, and Regenerate keys there; one run at a time. A run that
+ * sent, telling its run listeners as it starts and ends, with the vectors of another size it met in the account's own
+ * collection, and Regenerate keys there; one run at a time. A run that
  * writes missing keys reads where to lock as it starts and then locks the books it wrote keys for there (§6.1); a run
  * of vectors alone and Regenerate keys lock nothing. Delete deletes every book's vectors, keys or both, never while
- * LoreBase writes, when it brings the panel up. For the Database Browser (§3.2, §3.3): its rows from Similharity's
+ * LoreBase writes, when it brings the panel up. What one collection holds is counted, and the account's own collection
+ * deleted, then every selected entry's vectors written again, keys kept; never off Qdrant or while LoreBase writes.
+ * For the Database Browser (§3.2, §3.3): its rows from Similharity's
  * listing and the books with a record, each with its selected count; the row a file the global Import takes goes to; a
  * row's keys or vectors exported; a file's import planned onto what matches, an unselected entry's parts included, and
  * written, a vectors file of another model embedded again for the selected entries; a row deleted; and an import or a
@@ -32,7 +35,7 @@ import { oneSelectionRecord } from './lorebase-book-record.js';
 
 const host = vi.hoisted(() => ({
     connection: { ok: true }, ask: null, panel: null, lockPlace: null, vectorized: new Set(), vectorFailures: new Set(),
-    worldNames: [], listing: { keys: [], vectors: [] }, tenantPoints: [], getBackend: null, savedBooks: {}, heldBooks: [],
+    worldNames: [], listing: { keys: [], vectors: [] }, tenantPoints: [], getBackend: null, savedBooks: {}, heldBooks: [], sizeMismatch: null,
 }));
 
 vi.mock('../src/sillytavern/log.js', () => ({ log: { warn: vi.fn(), error: vi.fn(), lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn() } }));
@@ -87,6 +90,7 @@ vi.mock('../src/features/lorebase/lorebase-chat-books.js', () => ({
     lockKeyedBooks: vi.fn((place, keyedBookNames) => (place && keyedBookNames.length ? { chatId: place.chatId, bookNames: keyedBookNames } : null)),
 }));
 // An entry has its vectors once host.vectorized holds "book/uid"; writing adds it, and an entry in host.vectorFailures fails.
+// With host.sizeMismatch, every entry fails as vectors of another size in the account's own collection fail a run.
 vi.mock('../src/features/lorebase/lorebase-vectors.js', async () => {
     const core = await import('../src/features/lorebase/lorebase-vectors-core.js');
     const noVectorsOf = async bookNames => new Map(bookNames.map(bookName => [bookName, new Map()]));
@@ -101,6 +105,10 @@ vi.mock('../src/features/lorebase/lorebase-vectors.js', async () => {
             for (const { point } of writes) host.vectorized.add(`${bookName}/${point.uid}`);
         }),
         deleteTenantPoints: vi.fn(async () => {}),
+        deleteAccountVectorCollection: vi.fn(async () => {
+            host.vectorized.clear();
+            return 'vf_lorebase_heron';
+        }),
         forgetBookVectors: vi.fn(),
         bookVectors: vi.fn(noVectorsOf),
         readBookVectors: vi.fn(noVectorsOf),
@@ -111,6 +119,11 @@ vi.mock('../src/features/lorebase/lorebase-vectors.js', async () => {
             for (const entry of entries) {
                 if (run?.isStopped) {
                     result.stopped += 1;
+                } else if (host.sizeMismatch) {
+                    if (run) run.vectorSizeMismatch = host.sizeMismatch;
+                    const failure = { title: entry.comment, detail: 'vectors of another size' };
+                    result.failures.push(failure);
+                    onEntryDone?.(entry, failure);
                 } else if (host.vectorFailures.has(String(entry.uid))) {
                     const failure = { title: entry.comment, detail: 'upstream timeout' };
                     result.failures.push(failure);
@@ -200,6 +213,7 @@ beforeEach(async () => {
     host.importLockPlace = null;
     host.vectorized = new Set();
     host.vectorFailures = new Set();
+    host.sizeMismatch = null;
     host.panel = {
         show: vi.fn(), updateCurrentItem: vi.fn(), updateProgress: vi.fn(), updateEmbeddingProgress: vi.fn(), addError: vi.fn(), complete: vi.fn(),
         reopen: vi.fn(), stop: null,
@@ -214,7 +228,7 @@ beforeEach(async () => {
     lockKeyedBooks.mockClear();
     const vectorsModule = await import('../src/features/lorebase/lorebase-vectors.js');
     for (const name of ['bookVectors', 'readBookVectors', 'hasStoredCurrentVectors', 'writeBookVectors', 'forgetVectorWriteFailures', 'showVectorFailures',
-        'readTenantPoints', 'importBookPoints', 'deleteTenantPoints', 'forgetBookVectors', 'pruneBookVectors']) {
+        'readTenantPoints', 'importBookPoints', 'deleteTenantPoints', 'deleteAccountVectorCollection', 'forgetBookVectors', 'pruneBookVectors']) {
         vectorsModule[name].mockClear();
     }
 });
@@ -478,7 +492,16 @@ describe('writing on the progress panel', () => {
         const seen = [];
         storage.onWritingRunChange(run => seen.push(run));
         await storage.writeMissing(QDRANT, kinds.BOTH_KINDS);
-        expect(seen).toEqual([{ count: 2, outcome: null }, { count: 2, outcome: outcomeOf({ keysWritten: 2, unreadBooks: 1 }) }]);
+        expect(seen).toEqual([{ count: 2, outcome: null }, { count: 2, outcome: outcomeOf({ keysWritten: 2, unreadBooks: 1 }), vectorSizeMismatch: null }]);
+    });
+
+    it('tells its run listeners, as it ends, the vectors of another size it met in the account\'s own collection', async () => {
+        await selectBooks({ isVectorized: false });
+        host.sizeMismatch = { collection: 'vf_lorebase_heron', storedSize: 1024, modelSize: 4096 };
+        const seen = [];
+        storage.onWritingRunChange(run => seen.push(run));
+        await storage.writeMissing(QDRANT, [kinds.VECTORS]);
+        expect(seen.at(-1)).toEqual({ count: 3, outcome: outcomeOf({ failed: 3, unreadBooks: 1 }), vectorSizeMismatch: host.sizeMismatch });
     });
 
     it('tells its progress listeners the book it writes now, the kind, and its entries done of those to write, then nothing once it ends', async () => {
@@ -661,6 +684,36 @@ describe('deleting', () => {
         expect(host.panel.reopen).toHaveBeenCalledTimes(1);
         expect(deleteTenantPoints).not.toHaveBeenCalled();
         expect(routeCalls.some(call => call.url.endsWith('/delete'))).toBe(false);
+        answer(answerWith(['lighthouse']));
+        await writing;
+    });
+
+    it("counts the book tenants and parts one collection holds, for the question before it is deleted", async () => {
+        host.listing = { keys: [], vectors: LISTED_TENANTS };
+        expect(await storage.collectionHoldings('vf_lorebase_heron')).toEqual({ bookCount: 2, partCount: 7 });
+        expect(await storage.collectionHoldings('vectfox_main')).toEqual({ bookCount: 1, partCount: 2 });
+    });
+
+    it("deletes the account's own collection, forgets the failures, then writes every selected entry's vectors again, keys left as they are", async () => {
+        await selectBooks();
+        const { deleteAccountVectorCollection, forgetVectorWriteFailures, writeBookVectors } = await import('../src/features/lorebase/lorebase-vectors.js');
+        expect(await storage.deleteVectorsAndWriteAgain(QDRANT)).toEqual(outcomeOf({ vectorsWritten: 3, unreadBooks: 1 }));
+        expect(deleteAccountVectorCollection).toHaveBeenCalledWith(QDRANT);
+        expect(deleteAccountVectorCollection.mock.invocationCallOrder[0]).toBeLessThan(writeBookVectors.mock.invocationCallOrder[0]);
+        expect(forgetVectorWriteFailures).toHaveBeenCalledTimes(1);
+        expect(host.panel.show).toHaveBeenCalledWith('LoreBase vectors', 3, 'Entries', { unitLabel: 'Entries' });
+        expect(stored).toEqual({ [BOOK]: { 0: ['old keys'] } });
+    });
+
+    it('deletes no collection off Qdrant, nor while LoreBase writes', async () => {
+        const { deleteAccountVectorCollection } = await import('../src/features/lorebase/lorebase-vectors.js');
+        await expect(storage.deleteVectorsAndWriteAgain({ vector_backend: 'standard' })).rejects.toThrow('Choose Qdrant as the vector backend');
+        let answer;
+        host.ask = vi.fn(() => new Promise(resolve => { answer = resolve; }));
+        const writing = keysModule.writeKeys(BOOK, [entry(0, 'Lighthouse')], QDRANT);
+        await vi.waitFor(() => expect(host.ask).toHaveBeenCalled());
+        await expect(storage.deleteVectorsAndWriteAgain(QDRANT)).rejects.toThrow(STILL_WRITING);
+        expect(deleteAccountVectorCollection).not.toHaveBeenCalled();
         answer(answerWith(['lighthouse']));
         await writing;
     });

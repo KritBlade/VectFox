@@ -896,17 +896,30 @@ describe('QdrantBackend', () => {
             expect(registrar).toHaveBeenCalledWith(buildRegistryKey('vf_chat_abc123', defaultSettings));
         });
 
-        it('stops with the configuration error, naming both sizes, when the collection holds another vector size', async () => {
+        it('stops with the configuration error, naming the Qdrant collection and both sizes, when it holds another vector size', async () => {
             fetchMock.mockResolvedValueOnce(mockFetchError(500, JSON.stringify({ error: 'Vector dimension error: expected dim: 1024, got 768' })));
 
             const insert = backend.insertVectorItems('vf_chat_abc123', sampleItems, defaultSettings);
 
             await expect(insert).rejects.toMatchObject({
                 code: 'invalid_model_config',
-                message: 'Embedding: this collection holds vectors of size 1024, but the current embedding model makes size 768, so nothing was stored. '
+                message: 'Embedding: the Qdrant collection vf_chat_abc123 holds vectors of size 1024, but the current embedding model makes size 768, so nothing was stored. '
                     + 'Don\'t change the embedding model: a different vector size means re-vectorizing the whole collection. Switch back to the model you were using.',
+                vectorSizeMismatch: { collection: 'vf_chat_abc123', storedSize: 1024, modelSize: 768 },
             });
             expect(registrar).not.toHaveBeenCalled();
+        });
+
+        it('names the shared Qdrant collection a tenant lives in when its size differs', async () => {
+            fetchMock.mockResolvedValueOnce(mockFetchError(500, JSON.stringify({ error: 'Vector dimension error: expected dim: 1024, got 4096' })));
+
+            const insert = backend.insertVectorItems('vf_lorebase_qdrant_heron_harbor_atlas_1', sampleItems,
+                { ...defaultSettings, qdrant_multitenancy: true, qdrant_shared_collection: 'vf_lorebase_heron' });
+
+            await expect(insert).rejects.toMatchObject({
+                message: expect.stringMatching(/^Embedding: the Qdrant collection vf_lorebase_heron holds vectors of size 1024, but the current embedding model makes size 4096/),
+                vectorSizeMismatch: { collection: 'vf_lorebase_heron', storedSize: 1024, modelSize: 4096 },
+            });
         });
 
         it('stops with the configuration error, naming both CJK tokenizers, when the collection was made with another', async () => {
@@ -1135,7 +1148,7 @@ describe('QdrantBackend', () => {
 
             expect(result).toEqual({ hashes: [], metadata: [] });
             expect(globalThis.toastr.error).toHaveBeenCalledWith(
-                'Embedding: this collection holds vectors of size 1024, but the current embedding model makes size 768, so this search found nothing. '
+                'Embedding: the Qdrant collection test-collection holds vectors of size 1024, but the current embedding model makes size 768, so this search found nothing. '
                     + 'Don\'t change the embedding model: a different vector size means re-vectorizing the whole collection. Switch back to the model you were using.',
                 'VectFox — configuration invalid',
                 { timeOut: 0, extendedTimeOut: 0 },

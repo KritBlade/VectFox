@@ -72,18 +72,30 @@ function _isDimensionMismatch(errorBody) {
 const VECTOR_SIZE_MISMATCH_OUTCOME = Object.freeze({ insert: 'nothing was stored', search: 'this search found nothing' });
 
 /**
- * The message for a collection whose vector size differs from what the embedding model makes, read from Qdrant's
- * error text, such as "Vector dimension error: expected dim: 1024, got 768".
+ * A vector size mismatch as Qdrant's error text gives it, such as "Vector dimension error: expected dim: 1024, got
+ * 768": the Qdrant collection it happened in, the size its vectors have, and the size the embedding model makes, each
+ * null when the text does not say.
  *
  * @param {string} errorBody
+ * @param {string} collection - The Qdrant collection the request named
+ * @returns {{collection: string, storedSize: number|null, modelSize: number|null}}
+ */
+function _vectorSizeMismatchOf(errorBody, collection) {
+    const sizes = /expected dim[: ]+(\d+)[^0-9]+(\d+)/i.exec(errorBody);
+    return { collection, storedSize: sizes ? Number(sizes[1]) : null, modelSize: sizes ? Number(sizes[2]) : null };
+}
+
+/**
+ * The message for a Qdrant collection whose vector size differs from what the embedding model makes, naming it.
+ *
+ * @param {{collection: string, storedSize: number|null, modelSize: number|null}} mismatch - From _vectorSizeMismatchOf
  * @param {string} outcome - What the mismatch stopped, from VECTOR_SIZE_MISMATCH_OUTCOME
  * @returns {string}
  */
-function _vectorSizeMismatchMessage(errorBody, outcome) {
-    const sizes = /expected dim[: ]+(\d+)[^0-9]+(\d+)/i.exec(errorBody);
-    const mismatch = sizes
-        ? `this collection holds vectors of size ${sizes[1]}, but the current embedding model makes size ${sizes[2]}`
-        : 'this collection holds vectors of another size than the current embedding model makes';
+function _vectorSizeMismatchMessage({ collection, storedSize, modelSize }, outcome) {
+    const mismatch = storedSize && modelSize
+        ? `the Qdrant collection ${collection} holds vectors of size ${storedSize}, but the current embedding model makes size ${modelSize}`
+        : `the Qdrant collection ${collection} holds vectors of another size than the current embedding model makes`;
     return `Embedding: ${mismatch}, so ${outcome}. Don't change the embedding model: a different vector size means re-vectorizing the whole collection. Switch back to the model you were using.`;
 }
 
@@ -110,9 +122,13 @@ async function _tokenizerMismatchMessage(errorBody) {
         + `so nothing was stored. Set the CJK tokenizer back to "${madeWith}", or delete this collection and vectorize it again.`;
 }
 
-/** Tells the user a search met a vector size mismatch, in the sticky toast a wrong configuration raises. */
-function _warnDimensionMismatch(errorBody) {
-    const message = _vectorSizeMismatchMessage(errorBody, VECTOR_SIZE_MISMATCH_OUTCOME.search);
+/**
+ * Tells the user a search met a vector size mismatch, in the sticky toast a wrong configuration raises.
+ * @param {string} errorBody
+ * @param {string} collection - The Qdrant collection the search named
+ */
+function _warnDimensionMismatch(errorBody, collection) {
+    const message = _vectorSizeMismatchMessage(_vectorSizeMismatchOf(errorBody, collection), VECTOR_SIZE_MISMATCH_OUTCOME.search);
     log.error('[VectFox] Vector size mismatch:', message);
     notifyInvalidModel(message);
 }
@@ -393,10 +409,13 @@ export class QdrantBackend extends VectorBackend {
             if (!response.ok) {
                 const errorBody = await readErrorBody(response, 'No response body');
 
-                // Configuration errors, so auto-sync pauses and the sticky toast shows them.
+                // Configuration errors, so auto-sync pauses and the sticky toast shows them. A size mismatch also
+                // carries where it happened and both sizes, which LoreBase reads to offer its own way out.
                 if (_isDimensionMismatch(errorBody)) {
-                    const err = new Error(_vectorSizeMismatchMessage(errorBody, VECTOR_SIZE_MISMATCH_OUTCOME.insert));
+                    const vectorSizeMismatch = _vectorSizeMismatchOf(errorBody, actualCollectionId);
+                    const err = new Error(_vectorSizeMismatchMessage(vectorSizeMismatch, VECTOR_SIZE_MISMATCH_OUTCOME.insert));
                     err.code = 'invalid_model_config';
+                    err.vectorSizeMismatch = vectorSizeMismatch;
                     throw err;
                 }
                 if (_isTokenizerMismatch(errorBody)) {
@@ -876,7 +895,7 @@ export class QdrantBackend extends VectorBackend {
         });
         if (!response.ok) {
             const errorBody = await readErrorBody(response, '(no body)');
-            if (_isDimensionMismatch(errorBody)) _warnDimensionMismatch(errorBody);
+            if (_isDimensionMismatch(errorBody)) _warnDimensionMismatch(errorBody, actualCollectionId);
             throw new Error(`[Qdrant] Hybrid query of ${collectionIds.length} collections in ${actualCollectionId} failed: ${response.status} ${response.statusText} - ${errorBody.slice(0, 500)}`);
         }
         const data = await response.json();
@@ -1053,7 +1072,7 @@ export class QdrantBackend extends VectorBackend {
             // Deliberate dead end, NOT a fallback: a vector size mismatch fails
             // identically on every path, so retrying vector-only would just burn
             // another round-trip. _warnDimensionMismatch tells the user.
-            _warnDimensionMismatch(errorBody);
+            _warnDimensionMismatch(errorBody, actualCollectionId);
             return { hashes: [], metadata: [] };
         }
         log.warn(`[Qdrant timing] hybridQuery FAILED after ${failMs}ms (HTTP ${response.status}). Server said: ${errorBody.slice(0, 500)}`);
@@ -1170,7 +1189,7 @@ export class QdrantBackend extends VectorBackend {
             const errorBody = await readErrorBody(response, '(no body)');
             const failMs = (performance.now() - tNetStart).toFixed(1);
             if (_isDimensionMismatch(errorBody)) {
-                _warnDimensionMismatch(errorBody);
+                _warnDimensionMismatch(errorBody, actualCollectionId);
                 return { hashes: [], metadata: [] };
             }
             log.warn(`[Qdrant timing] hybrid+rerank FAILED after ${failMs}ms (HTTP ${response.status}), falling back to hybridQuery.${embedHint} Server said: ${errorBody.slice(0, 500)}`);
