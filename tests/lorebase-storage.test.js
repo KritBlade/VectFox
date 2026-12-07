@@ -120,7 +120,7 @@ vi.mock('../src/features/lorebase/lorebase-vectors.js', async () => {
                 if (run?.isStopped) {
                     result.stopped += 1;
                 } else if (host.sizeMismatch) {
-                    if (run) run.vectorSizeMismatch = host.sizeMismatch;
+                    if (run) Object.assign(run, { vectorSizeMismatch: host.sizeMismatch, vectorProblem: 'vectors of another size' });
                     const failure = { title: entry.comment, detail: 'vectors of another size' };
                     result.failures.push(failure);
                     onEntryDone?.(entry, failure);
@@ -502,6 +502,15 @@ describe('writing on the progress panel', () => {
         storage.onWritingRunChange(run => seen.push(run));
         await storage.writeMissing(QDRANT, [kinds.VECTORS]);
         expect(seen.at(-1)).toEqual({ count: 3, outcome: outcomeOf({ failed: 3, unreadBooks: 1 }), vectorSizeMismatch: host.sizeMismatch });
+    });
+
+    it('lists vectors of another size on the panel alone, with no toast to cover the question after the run', async () => {
+        await selectBooks({ isVectorized: false });
+        const { showVectorFailures } = await import('../src/features/lorebase/lorebase-vectors.js');
+        host.sizeMismatch = { collection: 'vf_lorebase_heron', storedSize: 1024, modelSize: 4096 };
+        await storage.writeMissing(QDRANT, [kinds.VECTORS]);
+        expect(host.panel.addError).toHaveBeenCalledWith('Lighthouse: vectors of another size');
+        expect(showVectorFailures.mock.calls.map(([bookName, failures]) => [bookName, failures])).toEqual([[BOOK, []], ['Desert Atlas', []]]);
     });
 
     it('tells its progress listeners the book it writes now, the kind, and its entries done of those to write, then nothing once it ends', async () => {

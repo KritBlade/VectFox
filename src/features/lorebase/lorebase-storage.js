@@ -443,7 +443,9 @@ async function runOnPanel(settings, { books, count, unreadBooks = 0 }, { kinds, 
             outcome.vectorsWritten += result.written;
             outcome.failed += result.failures.length;
             outcome.stopped += result.stopped;
-            showVectorFailures(bookName, result.failures);
+            // Vectors of another size in the account's own collection get the question after the run, which a toast
+            // would cover, so those failures stay on the panel alone.
+            showVectorFailures(bookName, run.vectorSizeMismatch ? result.failures.filter(failure => failure.detail !== run.vectorProblem) : result.failures);
         }
         outcome.chatLock = lockKeyedBooks(lockPlace, keyedBookNames);
         progressTracker.complete(!outcome.failed && !outcome.stopped, writtenSummary(outcome));
