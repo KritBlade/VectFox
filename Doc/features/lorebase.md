@@ -82,7 +82,7 @@ Then it gathers the entries you turned on that are ready, with their keys and ve
 
 ### Fast and Cheap [Jev]
 
-Jev is a small model that only answers yes or no questions, with how sure it is. It answers in under a second, for a fraction of what a normal model costs. It runs on a profile of its own, in the model card's **Jev** group: a Custom one with the model `jev-latest`, on OpenRouter's URL or on Typesafe's own. [Jev, for LoreBase](../getting-started/first-setup.md#jev-for-lorebase) has both.
+Jev is a small model that only answers yes or no questions, with how sure it is. It answers in under a second, for a fraction of what a normal model costs. It runs on a profile of its own, in the model card's **Jev** group: a Custom one with the model `jev-latest`, on OpenRouter's URL or on Typesafe's own. Google's Gemini Decision, `gemini-decision-1` on Google's API, answers the same questions and can take Jev's place. [Jev, for LoreBase](../getting-started/first-setup.md#jev-for-lorebase) has all three.
 
 1. **The search, only above 100 entries.** When the books locked here have more than 100 ready entries in all, a search narrows them down to 100 first. It searches with your last message and the one before it, usually the AI's last reply, both in 1 request to your embedding model. An entry scores by its best part, and the 100 best stay. With 100 entries or fewer, there's no search, and Jev gets all of them.
 2. **Jev's questions.** Jev reads the scene, and one question per entry, made from its title and its keys:

@@ -147,7 +147,7 @@ export function connectionProfileKeyIdField(profile) {
 }
 
 // The profiles Jev runs on: SillyTavern's Chat Completion sources whose key Similharity sends only where SillyTavern
-// does, OpenRouter's to OpenRouter and Custom's to the profile's own URL.
+// does, OpenRouter's to OpenRouter and Custom's to the profile's own host.
 const DECISIONS_SOURCES = new Set(['openrouter', 'custom']);
 
 /**

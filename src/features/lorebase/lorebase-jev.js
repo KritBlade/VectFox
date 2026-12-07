@@ -1,9 +1,10 @@
 /**
  * LoreBase's Fast and Cheap [Jev] choice, its connection (plan D16 and §5.6 of InternalProject/Vectfox/plans/
  * executed/lorebook-semantic-overhaul-passage-index.md): Jev runs on the SillyTavern profile chosen on its own row of the
- * WorldInfo page, an OpenRouter or Custom profile naming Jev's model. VectFox sends Similharity the profile's source,
- * URL, model and key ID, never a key; Similharity reads the key on SillyTavern's server and asks Jev at the URL's
- * `/systemone`, sending a key only where SillyTavern sends it.
+ * WorldInfo page, an OpenRouter or Custom profile naming a decisions model: Jev, or Gemini Decision on a Custom profile
+ * whose URL is on Google's API host. VectFox sends Similharity the profile's source, URL, model and key ID, never a key;
+ * Similharity reads the key on SillyTavern's server and asks Jev at the URL's `/systemone`, or Google's Decisions API,
+ * sending a key only where SillyTavern sends it.
  */
 import { connectionProfileDecisionsFields, findConnectionProfile } from '../../sillytavern/connection-profiles.js';
 import { getRequestHeaders } from '../../sillytavern/requests.js';
@@ -38,7 +39,7 @@ export function resolveJevConnection(settings) {
     const fields = connectionProfileDecisionsFields(profile);
     if (!fields) return cannotRun(`Jev's profile "${profile.name}" is neither an OpenRouter nor a Custom profile.`, WHERE_TO_FIX);
     if (!fields.model) {
-        return cannotRun(`Jev's profile "${profile.name}" names no model: set jev-latest.`);
+        return cannotRun(`Jev's profile "${profile.name}" names no model: set jev-latest, or gemini-decision-1 on Google's API.`);
     }
     if (fields.source === 'custom' && !fields.apiUrl) return cannotRun(`Jev's Custom profile "${profile.name}" names no URL.`);
     return { ok: true, fields, profileName: profile.name || null };
