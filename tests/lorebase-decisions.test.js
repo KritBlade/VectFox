@@ -1,8 +1,9 @@
 // Tests LoreBase's decisions route (lorebase-decisions.js): an OpenRouter profile's key goes only to OpenRouter's API
-// and a Custom profile's only to its own URL, each read by the profile's key ID; the request carries the model, the
-// state and the questions; the reply's chances of yes, tokens and cost come back; a refusal names its status and a
-// hint, never the server's reply; and a malformed request is refused before anything is sent. SillyTavern's key
-// lookup and fetch are stand-ins.
+// and a Custom profile's only to its own host, each read by the profile's key ID; the request carries the model, the
+// state and the questions, in System One's format or, on Google's API host, in Google's Decisions API's; the reply's
+// chances of yes, tokens and cost come back; a refusal names its status and a hint, never the server's reply; a block
+// by Google's input filter names the filter's reason alone; and a malformed request is refused before anything is
+// sent. SillyTavern's key lookup and fetch are stand-ins.
 //
 //   node --test tests/
 
@@ -120,7 +121,60 @@ test("with no caller's signal, Jev's request goes on its time limit", async () =
     assert.equal(sent[0].init.signal.aborted, false);
 });
 
-test('an OpenRouter profile always asks at OpenRouter, and a Custom one at its URL', () => {
-    assert.equal(decisionsEndpoint('openrouter', ''), 'https://openrouter.ai/api/v1/systemone');
-    assert.equal(decisionsEndpoint('custom', 'https://api.typesafe.ai/v1'), 'https://api.typesafe.ai/v1/systemone');
+test('an OpenRouter profile always asks at OpenRouter, a Custom one at its URL, and one on Google\'s API host at its Decisions API', () => {
+    assert.equal(decisionsEndpoint('openrouter', '').url, 'https://openrouter.ai/api/v1/systemone');
+    assert.equal(decisionsEndpoint('custom', 'https://api.typesafe.ai/v1').url, 'https://api.typesafe.ai/v1/systemone');
+    for (const apiUrl of ['https://generativelanguage.googleapis.com/v1beta/openai/', 'https://generativelanguage.googleapis.com', 'http://generativelanguage.googleapis.com/v1beta/decisions']) {
+        assert.equal(decisionsEndpoint('custom', apiUrl).url, 'https://generativelanguage.googleapis.com/v1beta/decisions');
+    }
+    assert.equal(decisionsEndpoint('custom', 'https://proxy.example/generativelanguage.googleapis.com').url, 'https://proxy.example/generativelanguage.googleapis.com/systemone');
+});
+
+const GOOGLE_REQUEST = {
+    source: 'custom', apiUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/', model: 'models/gemini-decision-1',
+    secretId: 'gemini-paid', state: STATE, questions: QUESTIONS, directories: {},
+};
+const GOOGLE_REPLY = {
+    answers: { e1: { type: 'noul', noul: 0.94, confidence: 0.94 } },
+    usage: { total_input_tokens: 324, input_tokens_by_modality: [{ modality: 'text', tokens: 324 }], total_output_tokens: 0, total_tokens: 324 },
+};
+
+test("a Custom profile on Google's API host asks Google's Decisions API, its key in x-goog-api-key, the state as input and the model's bare ID", async () => {
+    const { host, sent } = hostWith({ keys: { 'api_key_custom/gemini-paid': 'google-key-value' }, reply: { ok: true, status: 200, json: GOOGLE_REPLY } });
+    const answer = await askDecisions(GOOGLE_REQUEST, host);
+
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].url, 'https://generativelanguage.googleapis.com/v1beta/decisions');
+    assert.equal(sent[0].init.headers['x-goog-api-key'], 'google-key-value');
+    assert.equal(sent[0].init.headers.Authorization, undefined);
+    assert.deepEqual(JSON.parse(sent[0].init.body), { model: 'gemini-decision-1', input: STATE, questions: QUESTIONS });
+    // Google's reply states no cost.
+    assert.deepEqual(answer, { yes: { e1: 0.94 }, inputTokens: 324, usd: null });
+});
+
+test("a block by Google's input filter names its reason and never the reply's message, in a 400 or in a reply with no answers", async () => {
+    const message = 'Request blocked due to safety violations. Key AIzaSyA0123456789abcdefghijklmnop was used.';
+    const replies = [
+        { ok: false, status: 400, statusText: 'Bad Request', text: JSON.stringify({ error: { code: 'safety', message } }) },
+        { ok: true, status: 200, json: { answers: {}, prompt_feedback: { block_reason: 'prohibited_content', block_reason_message: message } } },
+    ];
+    for (const [reply, reason] of [[replies[0], 'safety'], [replies[1], 'prohibited_content']]) {
+        const { host } = hostWith({ reply });
+        await assert.rejects(
+            askDecisions(GOOGLE_REQUEST, host),
+            error => error.message === `Jev on Google: Google's input filter blocked the request (${reason}), so no question was answered.`,
+        );
+    }
+});
+
+test("Google's other refusals name their status and hints, never the reply", async () => {
+    const reply = {
+        ok: false, status: 404, statusText: 'Not Found',
+        text: JSON.stringify({ error: { code: 404, message: 'models/gemini-decision-9 is not found for API version v1beta', status: 'NOT_FOUND' } }),
+    };
+    const { host } = hostWith({ reply });
+    await assert.rejects(
+        askDecisions(GOOGLE_REQUEST, host),
+        error => error.message === 'Jev on Google: 404 Not Found (the server says the model was not found or is not valid)',
+    );
 });

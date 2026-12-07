@@ -1,6 +1,6 @@
 {
   "name": "similharity",
-  "version": "4.0.3",
+  "version": "4.0.4",
   "description": "Vector database backend extensions for Similharity - Qdrant and enhanced Vectra with full metadata storage",
   "main": "index.js",
   "type": "module",

@@ -1609,8 +1609,9 @@ async function getVectorsForSource(source, texts, model, directories, req, signa
 
     /**
      * POST /api/plugins/similharity/lorebase/decisions
-     * LoreBase's Fast and cheap choice: one request to Jev, a decisions model, on the SillyTavern profile chosen for it
-     * (lorebase-decisions.js). The key is read here by its ID and goes only where SillyTavern sends that key.
+     * LoreBase's Fast and cheap choice: one request to a decisions model, Jev or Gemini Decision, on the SillyTavern
+     * profile chosen for it (lorebase-decisions.js). The key is read here by its ID and goes only where SillyTavern
+     * sends that key.
      * Body: { source: 'openrouter'|'custom', apiUrl?, model, secret_id?, state, questions }.
      * Response: { yes: { [question]: number }, inputTokens, usd }.
      */

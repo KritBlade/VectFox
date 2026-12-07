@@ -533,7 +533,11 @@ Deletes the requesting user's keys: those of some entries of one book (`uids`, w
 
 #### `POST /lorebase/decisions`
 
-LoreBase's Fast and cheap choice asks Jev, a decisions model, whether the next reply needs each selected entry, on the SillyTavern connection profile chosen for it. The request names the profile's source, its URL for a Custom profile, its model and its key's ID; the key is read here and goes only where SillyTavern sends it: an OpenRouter key to `https://openrouter.ai/api/v1/systemone`, a Custom key to the profile's own URL with `/systemone`.
+LoreBase's Fast and cheap choice asks a decisions model, Jev or Gemini Decision, whether the next reply needs each selected entry, on the SillyTavern connection profile chosen for it. The request names the profile's source, its URL for a Custom profile, its model and its key's ID; the key is read here and goes only where SillyTavern sends it:
+
+- An OpenRouter key goes to `https://openrouter.ai/api/v1/systemone`, in Jev's format, as a Bearer token.
+- A Custom key goes to the profile's own URL with `/systemone`, in Jev's format, as a Bearer token.
+- A Custom profile whose URL is on `generativelanguage.googleapis.com` sends its key to Google's Decisions API, `https://generativelanguage.googleapis.com/v1beta/decisions`, in `x-goog-api-key`. The state goes as Google's `input`, and a model named `models/gemini-decision-1` goes as `gemini-decision-1`. Google's reply states no cost, so `usd` is `null`.
 
 **Request Body:**
 ```json
@@ -546,7 +550,7 @@ LoreBase's Fast and cheap choice asks Jev, a decisions model, whether the next r
 }
 ```
 
-**Response:** `{ "yes": { "e1": 0.34 }, "inputTokens": 120, "usd": 0.000014 }`. A malformed request answers 400; a refusal answers 502 with its status and a fixed hint, never the server's reply.
+**Response:** `{ "yes": { "e1": 0.34 }, "inputTokens": 120, "usd": 0.000014 }`. A malformed request answers 400; a refusal answers 502 with its status and a fixed hint, never the server's reply. A request that Google's input filter blocks answers 502 naming the filter's reason, such as `safety`.
 
 ---
 
