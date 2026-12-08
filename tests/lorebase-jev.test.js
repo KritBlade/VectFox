@@ -22,6 +22,7 @@ const { askJev, resolveJevConnection, testJevConnection } = await import('../src
 const { setLlmCallFinishedListener, setOwnRequestMarker } = await import('../src/features/llm-provider/llm-call-report.js');
 const { markOwnRequest } = await import('../src/features/public-api/public-api-core.js');
 const { CALL_TIMEOUT_MS } = await import('../src/features/lorebase/lorebase-reply-core.js');
+const { INPUT_FILTER_REFUSAL } = await import('../src/features/lorebase/lorebase-jev-core.js');
 
 const PROFILES = [
     { id: 'p-or', name: 'Jev on OpenRouter', api: 'openrouter', model: 'typesafe/jev-1.14', 'secret-id': 'or-jev' },
@@ -94,6 +95,21 @@ describe("Jev's connection", () => {
         globalThis.fetch = vi.fn(async () => ({ ok: false, status: 502, statusText: 'Bad Gateway', text: async () => '{"error":"Jev on OpenRouter: 401 Unauthorized (the server refused the API key)"}' }));
         await expect(askJev({ fields: { source: 'openrouter', model: 'typesafe/jev-1.14' }, profileName: 'Jev on OpenRouter' }, STATE, QUESTIONS))
             .rejects.toThrow('Jev could not answer through Similharity (HTTP 502): {"error":"Jev on OpenRouter: 401 Unauthorized (the server refused the API key)"}');
+    });
+
+    it("marks a request Google's input filter blocked with the filter's reason, and no other failure", async () => {
+        const failureOf = async reply => {
+            globalThis.fetch = vi.fn(async () => ({ ok: false, status: 502, statusText: 'Bad Gateway', text: async () => reply }));
+            const gemini = { fields: { source: 'custom', model: 'models/gemini-decision-1', apiUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' }, profileName: 'Gemini Decision' };
+            return askJev(gemini, STATE, QUESTIONS).catch(error => error);
+        };
+        const blocked = await failureOf(`{"error":"Jev on Google: Google's input filter blocked the request (prohibited_content), so no question was answered."}`);
+        expect(blocked).toMatchObject({ kind: INPUT_FILTER_REFUSAL, filterReason: 'prohibited_content' });
+        expect(blocked.message).toBe(`Jev could not answer through Similharity (HTTP 502): {"error":"Jev on Google: Google's input filter blocked the request (prohibited_content), so no question was answered."}`);
+
+        const refused = await failureOf('{"error":"Jev on Google: 403 Forbidden (the server refused the API key)"}');
+        expect(refused.kind).toBeUndefined();
+        expect(refused.filterReason).toBeUndefined();
     });
 });
 

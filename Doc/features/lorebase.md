@@ -82,7 +82,7 @@ Then it gathers the entries you turned on that are ready, with their keys and ve
 
 ### Fast and Cheap [Jev]
 
-Jev is a small model that only answers yes or no questions, with how sure it is. It answers in under a second, for a fraction of what a normal model costs. It runs on a profile of its own, in the model card's **Jev** group: a Custom one with the model `jev-latest`, on OpenRouter's URL or on Typesafe's own. Google's Gemini Decision, `models/gemini-decision-1` on Google's API, answers the same questions and can take Jev's place. [Jev, for LoreBase](../getting-started/first-setup.md#jev-for-lorebase) has all three.
+Jev is a small model that only answers yes or no questions, with how sure it is. It answers in under a second, for a fraction of what a normal model costs. It runs on a profile of its own, in the model card's **Jev** group: a Custom one with the model `jev-latest`, on OpenRouter's URL or on Typesafe's own. Google's Gemini Decision, `models/gemini-decision-1` on Google's API, answers the same questions, but it isn't for adult chats. Google's input filter refuses explicit scenes, so those replies get none of your LoreBase entries. In my test on an adult chat, it refused 3 of 14 scenes, which Jev all answered. On the scenes it did answer, it found less of the lore they needed than Jev did. [Jev, for LoreBase](../getting-started/first-setup.md#jev-for-lorebase) has all three.
 
 1. **The search, only above 100 entries.** When the books locked here have more than 100 ready entries in all, a search narrows them down to 100 first. It searches with your last message and the one before it, usually the AI's last reply, both in 1 request to your embedding model. An entry scores by its best part, and the 100 best stay. With 100 entries or fewer, there's no search, and Jev gets all of them.
 2. **Jev's questions.** Jev reads the scene, and one question per entry, made from its title and its keys:
@@ -124,7 +124,7 @@ High Accuracy never searches, so it never uses the vectors. Every entry still ne
 
 ### When a call fails
 
-The reply goes on without that lore, and a toast tells you which step failed or was too slow, and what to check. A failed search, Jev call or pick leaves out every entry you turned on, for that reply. Jev and the LoreBase model get 30 seconds to answer, and the whole pick gets your **Retrieval timeout**, on the Core page in the **Advanced** view, plus 30 seconds, so a stuck search or call never holds your reply longer than that. Regenerating the message tries again.
+The reply goes on without that lore, and a toast tells you which step failed or was too slow, and what to check. A failed search, Jev call or pick leaves out every entry you turned on, for that reply. Jev and the LoreBase model get 30 seconds to answer, and the whole pick gets your **Retrieval timeout**, on the Core page in the **Advanced** view, plus 30 seconds, so a stuck search or call never holds your reply longer than that. Regenerating the message tries again. The one exception is Google's input filter on Gemini Decision: it refuses the same messages again, so its toast tells you to switch to Jev instead.
 
 ### Which one to choose
 

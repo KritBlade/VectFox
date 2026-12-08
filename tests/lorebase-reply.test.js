@@ -166,6 +166,8 @@ const { choicePopup } = await import('../src/sillytavern/popup.js');
 const { turnOffVectorStorageWorldInfo } = await import('../src/sillytavern/vector-storage.js');
 const { initializeLoreBaseTester, keepReplyScan, recordReplyReport } = await import('../src/features/lorebase/lorebase-tester.js');
 const { askJev } = await import('../src/features/lorebase/lorebase-jev.js');
+const { INPUT_FILTER_REFUSAL } = await import('../src/features/lorebase/lorebase-jev-core.js');
+const { inputFilterRefusalMessage } = await import('../src/features/lorebase/lorebase-reply-core.js');
 const { searchReplyPool } = await import('../src/features/lorebase/lorebase-vectors.js');
 const { initializeLoreBase, prepareLoreBesideRetrieval, prepareLoreForReply, tryLoreBasePick } = await import('../src/features/lorebase/lorebase-reply.js');
 const { followGenerations } = await import('../src/shared/last-generation.js');
@@ -662,6 +664,17 @@ describe('a turn whose call fails goes on without that lore (D14)', () => {
         const lore = await prepareLoreForReply('normal', settings);
         expect(lore).toMatchObject({ picks: [], failure: { detail: 'its answer could not be read' } });
         expect(globalThis.toastr.warning.mock.calls[0][0]).toMatch(/Details: its answer could not be read$/u);
+    });
+
+    it("tells a Jev request Google's input filter blocked as such, with no advice to regenerate, and the reply still goes", async () => {
+        askJev.mockRejectedValueOnce(Object.assign(new Error('Jev could not answer through Similharity (HTTP 502): blocked'),
+            { kind: INPUT_FILTER_REFUSAL, filterReason: 'prohibited_content' }));
+        const lore = await prepareLoreForReply('normal', { ...settings, lorebase_accuracy: 'fast' });
+        expect(lore).toMatchObject({ picks: [], sentPicks: [] });
+        expect(globalThis.toastr.warning).toHaveBeenCalledTimes(1);
+        expect(globalThis.toastr.warning).toHaveBeenCalledWith(inputFilterRefusalMessage('prohibited_content'),
+            'VectFox — LoreBase left lore out', { timeOut: 30000, extendedTimeOut: 10000 });
+        expect(notifyInvalidModel).not.toHaveBeenCalled();
     });
 
     it('sends a model the provider refuses to the configuration toast, since regenerating cannot fix it', async () => {

@@ -17,7 +17,21 @@ export const JEV_PICK_CUT = 0.25;
 /** The search's seats (§5 of lorebook-multi-vector.md): Jev is asked about the search's this many best entries, and
  * about every entry when the books taking part have no more, as a search would then keep them all. */
 export const POOL_SEATS = 100;
+/** The kind of askJev's error when Google's input filter blocked Jev's request, which regenerating sends again. */
+export const INPUT_FILTER_REFUSAL = 'input_filter_refusal';
+// Similharity's words for a request Google's input filter blocked, with the filter's reason (blockedError in its
+// lorebase-decisions.js).
+const INPUT_FILTER_WORDS = /Google's input filter blocked the request \(([a-z_]+)\)/u;
 const CHAT_INTRO = "The chat so far. The last message is the user's; the next reply answers it.";
+
+/**
+ * The filter's reason when Similharity's answer to a failed request says Google's input filter blocked it.
+ * @param {string} detail - Similharity's answer
+ * @returns {string|null} Such as `prohibited_content`; null for any other failure
+ */
+export function inputFilterReasonOf(detail) {
+    return INPUT_FILTER_WORDS.exec(detail)?.[1] ?? null;
+}
 
 /**
  * Jev's state: the scene after the line that opens the pick's, as T22 sent it.

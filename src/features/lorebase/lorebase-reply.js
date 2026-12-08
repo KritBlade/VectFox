@@ -33,13 +33,13 @@ import { loadDecidedEntries, renameLoreBookCharacter, renameLoreBookChat } from 
 import { chatBookNames, lockTarget, selectionInUseHere } from './lorebase-chat-books.js';
 import { askOnLoreBase } from './lorebase-connection.js';
 import { JEV_PROFILE_SETTING, askJev } from './lorebase-jev.js';
-import { JEV_PICK_CUT, loreForReplyByJev } from './lorebase-jev-core.js';
+import { INPUT_FILTER_REFUSAL, JEV_PICK_CUT, loreForReplyByJev } from './lorebase-jev-core.js';
 import { pickLimitOf, tableOfContents } from './lorebase-pick-core.js';
 import { holdLoreForNextScan, initializeLoreBaseDelivery } from './lorebase-delivery.js';
 import { readBookKeys, storedDescriptionsOf } from './lorebase-keys.js';
 import {
-    CALL_TIMEOUT_MS, callFailureDetail, isReplyGeneration, leftOutLoreMessage, loreBaseAccuracyOf, loreBudgetOf, loreForReply, pickedEntryOf,
-    unreadyEntriesNotice, wholeEntryTokens,
+    CALL_TIMEOUT_MS, callFailureDetail, inputFilterRefusalMessage, isReplyGeneration, leftOutLoreMessage, loreBaseAccuracyOf, loreBudgetOf,
+    loreForReply, pickedEntryOf, unreadyEntriesNotice, wholeEntryTokens,
 } from './lorebase-reply-core.js';
 import { sceneText } from './lorebase-scene-core.js';
 import { sceneMessagesFromChat } from './lorebase-scene.js';
@@ -217,7 +217,8 @@ function showLeftOutLoreToast(message) {
     globalThis.toastr?.warning(message, 'VectFox — LoreBase left lore out', { timeOut: 30000, extendedTimeOut: 10000 });
 }
 
-// A failed call that regenerating cannot fix: a model the provider does not know, or an embedding setup that cannot run.
+// A failed call on a setup that cannot run, for the sticky popup: a model the provider does not know, or an embedding
+// setup that cannot run.
 const isConfigurationFailure = failure => failure.error?.kind === 'model_config' || failure.error?.code === 'invalid_model_config';
 
 /**
@@ -244,6 +245,7 @@ function reportReplyLore(lore, books, seconds) {
     if (!lore.failure) return;
     log.warn('LoreBase: the pick failed:', lore.failure.error ?? lore.failure.detail);
     if (isConfigurationFailure(lore.failure)) notifyInvalidModel(lore.failure.error.message);
+    else if (lore.failure.error?.kind === INPUT_FILTER_REFUSAL) showLeftOutLoreToast(inputFilterRefusalMessage(lore.failure.error.filterReason));
     else showLeftOutLoreToast(leftOutLoreMessage(lore.failure.detail));
 }
 

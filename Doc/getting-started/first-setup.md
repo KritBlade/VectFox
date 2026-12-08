@@ -114,7 +114,7 @@ Ollama embedding runs through SillyTavern itself, so it doesn't need the Similha
 
 ### Jev, for LoreBase
 
-LoreBase's **Fast and Cheap [Jev]** asks Jev, on a profile of its own. You pick it in the **Jev** group of the **LoreBase model** card, on the **WorldInfo** page. Jev runs on OpenRouter or on Typesafe's own server. Google's Gemini Decision answers the same questions on Google's API and can take Jev's place. All three are Custom profiles:
+LoreBase's **Fast and Cheap [Jev]** asks Jev, on a profile of its own. You pick it in the **Jev** group of the **LoreBase model** card, on the **WorldInfo** page. Jev runs on OpenRouter or on Typesafe's own server. Google's Gemini Decision answers the same questions on Google's API and can take Jev's place, except on adult chats (below). All three are Custom profiles:
 
 | Profile | Custom Endpoint (Base URL) | Custom API Key | Model ID |
 | --- | --- | --- | --- |
@@ -124,7 +124,7 @@ LoreBase's **Fast and Cheap [Jev]** asks Jev, on a profile of its own. You pick 
 
 For all three, **API** is Chat Completion and **Chat Completion Source** is Custom (OpenAI-compatible). For Jev, type the model ID in **Enter a Model ID**, as **Available Models** stays empty: Jev isn't a chat model. For Gemini Decision, **Available Models** lists `models/gemini-decision-1`, so pick it there.
 
-VectFox sends Jev its questions at `/systemone`, so Jev's URL can end in it, like these, or stop right before it. For Gemini Decision, any URL on `generativelanguage.googleapis.com` works: VectFox asks Google's Decisions API there, and needs Similharity 4.0.4 or newer for it. Google's input filter can refuse a chat it finds unsafe, and that reply's pick then fails with a toast naming the filter's reason. Neither model chats, so SillyTavern's **Test Message** fails on these. Use **Test connection** in the **Jev** group instead.
+VectFox sends Jev its questions at `/systemone`, so Jev's URL can end in it, like these, or stop right before it. For Gemini Decision, any URL on `generativelanguage.googleapis.com` works: VectFox asks Google's Decisions API there, and needs Similharity 4.0.4 or newer for it. Gemini Decision isn't for adult chats: Google's input filter refuses explicit scenes, such as sex scenes. That reply then gets none of your LoreBase entries, and a toast names the filter's reason. Regenerating sends the same messages and is refused again, so for an adult chat, use Jev. Neither model chats, so SillyTavern's **Test Message** fails on these. Use **Test connection** in the **Jev** group instead.
 
 ### NanoGPT
 

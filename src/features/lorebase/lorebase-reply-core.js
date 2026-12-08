@@ -318,6 +318,18 @@ export function leftOutLoreMessage(detail) {
         + `Regenerate the message to try again. Details: ${detail.slice(0, DETAIL_CHARACTERS)}`;
 }
 
+/**
+ * The toast for a turn whose pick Google's input filter blocked, on Gemini Decision: regenerating sends the same
+ * messages, so it names the profile that answers instead.
+ * @param {string} filterReason - The filter's reason, such as `prohibited_content`
+ * @returns {string}
+ */
+export function inputFilterRefusalMessage(filterReason) {
+    return `Google's input filter refused LoreBase's request for this reply (${filterReason}), so none of the entries selected `
+        + 'for LoreBase go in. Regenerating sends the same messages, which it refuses again. Jev on OpenRouter or Typesafe '
+        + 'does not go through that filter: choose such a profile in the Jev group of the LoreBase model card on the WorldInfo page.';
+}
+
 /** The toast for selected entries a reply leaves out because they have no keys or vectors yet, with where to write them. */
 function unreadyEntriesMessage(unreadyBooks) {
     const total = unreadyBooks.reduce((sum, { count }) => sum + count, 0);

@@ -13,6 +13,7 @@ import {
     LLM_CALL_CONNECTIONS, LLM_CALL_FEATURES, LLM_CALL_OUTCOMES, outcomeOfFailedCall, ownRequestSignal, reportLlmCallFinished,
 } from '../llm-provider/index.js';
 import { connectionConsequence } from './lorebase-connection.js';
+import { INPUT_FILTER_REFUSAL, inputFilterReasonOf } from './lorebase-jev-core.js';
 import { CALL_TIMEOUT_MS } from './lorebase-reply-core.js';
 
 const DECISIONS_ROUTE = '/api/plugins/similharity/lorebase/decisions';
@@ -54,8 +55,8 @@ export function resolveJevConnection(settings) {
  * @param {Record<string, {type: string, instructions: string}>} questions
  * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the call, as a reply's pick does when its run ends
  * @returns {Promise<{yes: Record<string, number>, inputTokens: number|null, usd: number|null}>}
- * @throws {Error} What Similharity answered, a TimeoutError when it has not answered in time, or the caller's signal's
- *   reason
+ * @throws {Error} What Similharity answered, of kind INPUT_FILTER_REFUSAL with the filterReason when Google's input
+ *   filter blocked the request; a TimeoutError when it has not answered in time; or the caller's signal's reason
  */
 export async function askJev(jev, state, questions, { signal = null } = {}) {
     const sentAt = performance.now();
@@ -79,7 +80,9 @@ export async function askJev(jev, state, questions, { signal = null } = {}) {
         });
         if (!response.ok) {
             const detail = await readErrorBody(response, response.statusText);
-            throw new Error(`Jev could not answer through Similharity (HTTP ${response.status}): ${detail}`);
+            const failure = new Error(`Jev could not answer through Similharity (HTTP ${response.status}): ${detail}`);
+            const filterReason = inputFilterReasonOf(detail);
+            throw filterReason ? Object.assign(failure, { kind: INPUT_FILTER_REFUSAL, filterReason }) : failure;
         }
         answer = await response.json();
     } catch (error) {
