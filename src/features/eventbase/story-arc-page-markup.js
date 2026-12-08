@@ -206,15 +206,6 @@ function maxTokensCard() {
     </section>`;
 }
 
-function debugCard() {
-    return `<section class="vfx-card">
-        ${cardHeader({ icon: 'fa-bug', title: 'Debug', description: 'Console detail for StoryArc. Errors and warnings always show.' })}
-        <div class="vfx-card-body">
-            ${switchRow({ id: 'VectFox_story_arc_debug', title: 'Route rules', description: 'Each turn\'s Route rule, and the search text with other names.' })}
-        </div>
-    </section>`;
-}
-
 function connectionCard() {
     const provider = select({
         id: 'VectFox_story_arc_link_provider',
@@ -288,7 +279,7 @@ export function storyArcPageMarkup({ notice = '' } = {}) {
         ${subTabs({
             id: STORY_ARC_TABS_ID,
             tabs: [
-                { tab: 'main', icon: 'fa-sliders', text: 'Main', body: modeCard() + blockSizeCard() + maxTokensCard() + debugCard() + connectionCard() },
+                { tab: 'main', icon: 'fa-sliders', text: 'Main', body: modeCard() + blockSizeCard() + maxTokensCard() + connectionCard() },
                 { tab: 'linkgraph', icon: 'fa-diagram-project', text: 'LinkGraph', body: storyWebCard() },
                 { tab: 'entity', icon: 'fa-users', text: 'Entity', body: entityCard() },
             ],

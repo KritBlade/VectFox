@@ -116,6 +116,7 @@ export async function retrieveEventsForTurn(params) {
  */
 async function _retrieveWithStoryArc(params) {
     const { settings } = params;
+    const startedAt = performance.now();
     const linkConnection = resolveStoryLinkLlmConfig(settings);
 
     // The router, the pre-search and what a recipe reads all start now, so any turn that takes a block
@@ -146,7 +147,7 @@ async function _retrieveWithStoryArc(params) {
         storyArc.ruleName = isOrdinary && isBlockKept ? STORY_ROUTE_RULE.ORDINARY_TURN : recalled.ruleName;
         storyArc.cutRuleName = isBlockKept ? recalled.cutRuleName : '';
         storyArc.finalCount = isBlockKept ? recalled.events.length : 0;
-        log.domain('story_arc', 'lifecycle', `[VectFox-StoryArc] rule=${storyArc.ruleName} cut=${storyArc.cutRuleName || 'none'} shape=${storyArc.shape} subject="${storyArc.subject}" block=${recalled.blockShape} threads=${recalled.pickedThreadCount} events=${storyArc.finalCount}`);
+        _logStoryArcTurn(storyArc, startedAt, recalled);
         if (isBlockKept) {
             return {
                 events: recalled.events,
@@ -157,12 +158,28 @@ async function _retrieveWithStoryArc(params) {
             };
         }
     } else {
-        log.domain('story_arc', 'lifecycle', `[VectFox-StoryArc] rule=${storyArc.ruleName} shape=${storyArc.shape}`);
+        _logStoryArcTurn(storyArc, startedAt);
     }
 
     const kept = { events: preSearch.events, debug: { ...preSearch.debug, storyArc } };
     // A router that failed cost the turn StoryArc's block, which the turn reports as it does Agent Mode's planner.
     return routerFailureMessage ? _withFailedSearch(kept, routerFailureMessage) : kept;
+}
+
+/**
+ * A StoryArc turn in the console: its Route rule and time, at Lifecycle; the route's shape and subject, and the block
+ * when a recipe ran, at Verbose.
+ *
+ * @param {{ruleName: string, cutRuleName: string, shape: string, subject: string, finalCount: number}} storyArc
+ * @param {number} startedAt - performance.now() when the turn's StoryArc search started
+ * @param {{blockShape: string, pickedThreadCount: number}|null} [recalled] - From retrieveStoryRecipeEvents, when it ran
+ */
+function _logStoryArcTurn(storyArc, startedAt, recalled = null) {
+    log.lifecycle(`[VectFox-StoryArc] searched in ${((performance.now() - startedAt) / 1000).toFixed(1)} s: rule ${storyArc.ruleName}`);
+    const block = recalled
+        ? ` cut=${storyArc.cutRuleName || 'none'} block=${recalled.blockShape} threads=${recalled.pickedThreadCount} events=${storyArc.finalCount}`
+        : '';
+    log.verbose(`[VectFox-StoryArc] rule=${storyArc.ruleName} shape=${storyArc.shape} subject="${storyArc.subject}"${block}`);
 }
 
 /**

@@ -76,7 +76,7 @@ describe('Action page', () => {
             ${panelPageMarkup('action', actionPageMarkup(), { status: masterSwitchPillsMarkup() })}
             ${panelPageMarkup('core', '<section class="vfx-card"></section>')}
         </div>`;
-        settings = { enabled: true, embedding_provider: 'openrouter', debug_domain: { story_arc: true } };
+        settings = { enabled: true, embedding_provider: 'openrouter', debug_domain: { qdrant: true } };
         host.extensionSettings.vectfox = settings;
         actions = { refreshAutoSyncCheckbox: vi.fn(), runNetworkStartup: vi.fn() };
         ({ wireActionPage } = await import('../src/features/settings-panel/action-page.js'));
@@ -222,7 +222,7 @@ describe('Action page', () => {
             if (domain) expect(host.extensionSettings.vectfox.debug_domain[domain], id).toBe(true);
             else expect(host.extensionSettings.vectfox[setting], id).toBe(true);
         }
-        expect(host.extensionSettings.vectfox.debug_domain.story_arc).toBe(true);
+        expect(host.extensionSettings.vectfox.debug_domain.qdrant).toBe(true);
         $('#VectFox_debug_domain_raw_llm').prop('checked', false).trigger('change');
         expect(host.extensionSettings.vectfox.debug_domain.raw_llm).toBe(false);
     });

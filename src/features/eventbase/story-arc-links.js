@@ -367,7 +367,7 @@ export async function linkNewStoryEvents({ collectionId, newEventIds, settings }
         const newIds = new Set(newEventIds);
         const newEvents = inTimelineOrder(events.filter(event => newIds.has(event.event_id)));
         if (!shouldLinkNewEvents(events.filter(event => !newIds.has(event.event_id)))) {
-            log.domain('story_arc', 'lifecycle', `[VectFox-StoryArc] ${collectionId} has had no link pass, so its ${newEvents.length} new events wait for Regenerate links`);
+            log.verbose(`[VectFox-StoryArc] ${collectionId} has had no link pass, so its ${newEvents.length} new events wait for Regenerate links`);
             return;
         }
         const ordered = inTimelineOrder(events);

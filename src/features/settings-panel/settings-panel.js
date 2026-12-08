@@ -777,15 +777,6 @@ function bindSettingsEvents(settings, callbacks) {
     bindNumberSetting(settings, { id: 'VectFox_story_arc_block_scale', key: 'story_arc_block_scale', initial: settings.story_arc_block_scale });
     bindNumberSetting(settings, { id: 'VectFox_story_arc_max_tokens', key: 'story_arc_max_tokens', initial: resolveStoryArcMaxTokens(settings), isInteger: true });
 
-    $('#VectFox_story_arc_debug')
-        .prop('checked', settings.debug_domain?.story_arc || false)
-        .on('change', function() {
-            if (!settings.debug_domain) settings.debug_domain = {};
-            settings.debug_domain.story_arc = $(this).prop('checked');
-            Object.assign(extension_settings.vectfox, settings);
-            saveSettingsDebounced();
-        });
-
     wireStoryArcPage(settings);
 
     $('#VectFox_story_arc_regenerate_links').on('click', async function() {

@@ -8,7 +8,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { POOL_SEATS, jevPicks, jevQuestions, jevState, loreForReplyByJev } from '../src/features/lorebase/lorebase-jev-core.js';
+import { JEV_PICK_CUT, POOL_SEATS, jevPicks, jevQuestions, jevState, loreForReplyByJev } from '../src/features/lorebase/lorebase-jev-core.js';
 import { tableOfContents } from '../src/features/lorebase/lorebase-pick-core.js';
 import { wholeEntryTokens } from '../src/features/lorebase/lorebase-reply-core.js';
 import { sceneText } from '../src/features/lorebase/lorebase-scene-core.js';
@@ -90,6 +90,16 @@ describe('a reply on Fast and Cheap [Jev]', () => {
         expect(lore.sentPicks).toEqual([{ bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', hasFrame: false, jevChance: 0.64 }]);
         expect(lore.failure).toBeNull();
         expect(lore.pickSeconds).toEqual(expect.any(Number));
+    });
+
+    it('keeps every entry Jev rated, the ones under the cut too, best first, for the console', async () => {
+        const ask = async () => ({ yes: { e1: 0.2, e2: 0.64 } });
+        const lore = await loreForReplyByJev({ scene, books, ask, searchPool: noSearch, loreBudget: 3000 });
+        expect(lore.jevRatings).toEqual([
+            { bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', yes: 0.64, searchRank: undefined },
+            { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', yes: 0.2, searchRank: undefined },
+        ]);
+        expect(JEV_PICK_CUT).toBe(0.25);
     });
 
     it("counts an entry's tokens as the splitter counts its parts, against the budget", async () => {

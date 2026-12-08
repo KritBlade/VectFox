@@ -256,6 +256,9 @@ const secondsSince = startedAt => (performance.now() - startedAt) / 1000;
  *   each with Jev's chance of yes, for the reply lore list
  * @property {{detail: string, error?: unknown}|null} failure - The failed pick, which sends no lore, or null; `error`
  *   is what the call threw, and an answer that could not be read has none
+ * @property {Array<{bookName: string, uid: number, title: string, yes: number, searchRank?: number}>} [jevRatings] - On
+ *   Fast and Cheap [Jev], every entry Jev rated, with its chance of yes, best first, for the console; empty when Jev was
+ *   not asked, absent when the pick failed and on High Accuracy
  */
 
 /**

@@ -112,8 +112,9 @@ It has 3 tabs: **Main** for the switch and the settings, **LinkGraph** to see yo
 - **Regenerate links**, and **Events at once**, above. The line under it says how many of this chat's events the link model has decided, and how many of them got links. Once every event is decided, the line turns green and the links are done, even if some events got no link. The **Database Browser** shows the same count under each chat's collection, and can export each chat's links to a file and import them back, so you never pay to link the same chat twice.
 - **Block size**, above.
 - **Max tokens**: the most each call on the link model may write, thinking included, from 1,000 to 32,000, 9,000 by default. Raise it when a thinking model runs out of tokens before its answer.
-- **Route rules**, under **Debug**: logs each turn's route, so you can see what StoryArc did and why.
 - **API connection**: the link model, which writes the links, routes each message, picks threads and cuts the blocks.
+
+To see what StoryArc did and why, set **Verbosity** on the **Action** page. **Lifecycle** logs each turn's route and how long its search took, **Verbose** adds what the router asked for and the block it got, and **Trace** adds the text it searched with.
 
 ### LinkGraph
 

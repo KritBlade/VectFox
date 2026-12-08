@@ -43,7 +43,6 @@ describe('storyArcPageMarkup', () => {
         'VectFox_story_arc_regenerate_links',
         'VectFox_story_arc_link_status',
         'VectFox_story_arc_link_pill',
-        'VectFox_story_arc_debug',
         'VectFox_story_arc_block_scale',
         'VectFox_story_arc_max_tokens',
     ])('holds the control %s', (id) => {
@@ -69,7 +68,10 @@ describe('storyArcPageMarkup', () => {
         expect(range).toContain('step="500"');
         expect(mainPanel).toContain('id="VectFox_story_arc_max_tokens"');
         expect(mainPanel.indexOf('id="VectFox_story_arc_block_scale"')).toBeLessThan(mainPanel.indexOf('id="VectFox_story_arc_max_tokens"'));
-        expect(mainPanel.indexOf('id="VectFox_story_arc_max_tokens"')).toBeLessThan(mainPanel.indexOf('id="VectFox_story_arc_debug"'));
+    });
+
+    it('holds no Route rules switch: StoryArc logs on the Action page\'s Verbosity', () => {
+        expect(markup).not.toContain('VectFox_story_arc_debug');
     });
 
     it('holds every element the page paints', () => {

@@ -33,7 +33,7 @@ import { loadDecidedEntries, renameLoreBookCharacter, renameLoreBookChat } from 
 import { chatBookNames, lockTarget, selectionInUseHere } from './lorebase-chat-books.js';
 import { askOnLoreBase } from './lorebase-connection.js';
 import { JEV_PROFILE_SETTING, askJev } from './lorebase-jev.js';
-import { loreForReplyByJev } from './lorebase-jev-core.js';
+import { JEV_PICK_CUT, loreForReplyByJev } from './lorebase-jev-core.js';
 import { pickLimitOf, tableOfContents } from './lorebase-pick-core.js';
 import { holdLoreForNextScan, initializeLoreBaseDelivery } from './lorebase-delivery.js';
 import { readBookKeys, storedDescriptionsOf } from './lorebase-keys.js';
@@ -196,6 +196,17 @@ function noticeUnreadyEntries(unreadyBooks) {
     if (message) showLeftOutLoreToast(message);
 }
 
+/** Jev's call in the console: how many it rated and how many passed the cut, at Verbose; each rating, at Trace. */
+function reportJevRatings(lore, isNamingBooks) {
+    const aboveCut = lore.jevRatings.filter(rating => rating.yes > JEV_PICK_CUT).length;
+    log.verbose(`LoreBase: Jev rated ${lore.jevRatings.length} entries in ${lore.pickSeconds.toFixed(1)} s, ${aboveCut} above ${JEV_PICK_CUT}`);
+    if (!log.enabled('trace')) return;
+    const lines = lore.jevRatings.map(({ bookName, title, yes, searchRank }) => `  ${yes.toFixed(2)} "${title}"`
+        + (isNamingBooks ? ` in "${bookName}"` : '')
+        + (Number.isFinite(searchRank) ? `, search rank ${searchRank}` : ''));
+    log.trace(`LoreBase: Jev's ratings, best first:\n${lines.join('\n')}`);
+}
+
 function showLeftOutLoreToast(message) {
     // toastr is SillyTavern's page global, absent where no page is loaded.
     globalThis.toastr?.warning(message, 'VectFox — LoreBase left lore out', { timeOut: 30000, extendedTimeOut: 10000 });
@@ -204,12 +215,19 @@ function showLeftOutLoreToast(message) {
 // A failed call that regenerating cannot fix: a model the provider does not know, or an embedding setup that cannot run.
 const isConfigurationFailure = failure => failure.error?.kind === 'model_config' || failure.error?.code === 'invalid_model_config';
 
-/** The turn's outcome in the console, and a toast for the lore it left out. */
+/**
+ * The turn's outcome in the console, and a toast for the lore it left out: how many were picked, at Lifecycle; the
+ * search, Jev's call and the picks by title, at Verbose; every entry Jev rated, at Trace.
+ */
 function reportReplyLore(lore, books, seconds) {
-    const titles = lore.picks.map(pick => `"${pick.title}"`).join(', ') || 'none';
-    log.lifecycle(`LoreBase: picked ${lore.picks.length} of ${lore.contentCount} selected entries in ${seconds.toFixed(1)} s: ${titles}`);
+    log.lifecycle(`LoreBase: picked ${lore.picks.length} of ${lore.contentCount} selected entries in ${seconds.toFixed(1)} s`);
     if (Number.isFinite(lore.search?.poolCount)) {
         log.verbose(`LoreBase: the search kept ${lore.search.poolCount} of ${lore.contentCount} entries for Jev in ${lore.search.seconds.toFixed(1)} s`);
+    }
+    if (lore.jevRatings?.length) reportJevRatings(lore, books.length > 1);
+    if (lore.picks.length) {
+        const picks = lore.picks.map(pick => `"${pick.title}"${Number.isFinite(pick.yes) ? ` ${pick.yes.toFixed(2)}` : ''}`);
+        log.verbose(`LoreBase: picks, most needed first: ${picks.join(', ')}`);
     }
     if (lore.unreadItemCount) log.warn(`LoreBase: the pick named ${lore.unreadItemCount} item(s) not in its table of contents, which were skipped`);
     if (lore.sentPicks.length) {

@@ -284,6 +284,7 @@ export function hasStoredCurrentVectors(bookName, entry, settings) {
 export async function searchReplyPool(books, contents, messages, settings, run) {
     const pieceTokens = searchPieceTokensOf(settings);
     const texts = searchTextsOf(messages).map(text => newestWithin(text, pieceTokens, searchTokens)).filter(Boolean);
+    texts.forEach((text, index) => log.trace(`LoreBase: search text ${index + 1} of ${texts.length}: ${text}`));
     const collectionIds = books.map(book => bookCollectionIdOf(book.bookName));
     const requestSettings = vectorSettings(settings);
     const vectors = await run.step({
