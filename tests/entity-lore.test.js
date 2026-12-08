@@ -65,7 +65,7 @@ const host = vi.hoisted(() => ({
     chatMetadata: { integrity: 'harbor-uuid' },
 }));
 
-vi.mock('../src/sillytavern/log.js', () => ({ log: { warn: vi.fn(), error: vi.fn(), lifecycle: vi.fn(), verbose: vi.fn() } }));
+vi.mock('../src/sillytavern/log.js', () => ({ log: { warn: vi.fn(), error: vi.fn(), lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn(), enabled: () => true } }));
 // The open chat's metadata, its UUID the one the change listeners are told.
 vi.mock('../src/sillytavern/chat.js', () => ({ getContext: () => ({ name1: 'Wren' }), getCurrentChatId: () => host.chatId, chat_metadata: host.chatMetadata }));
 vi.mock('../src/sillytavern/events.js', () => ({
@@ -1214,7 +1214,7 @@ describe('names in another book the chat loads (E1 to E3 of entity-lore-names-ac
         expect(createLorebookEntry.mock.calls.map(([, fields]) => fields.comment)).toEqual(['Tamsin']);
         expect(host.books['Harbor Atlas'].entries[1]).toEqual(YSOLDE);
         expect(host.loreBaseKeys['Harbor Atlas'][1]).toEqual(['Ysolde', 'harbor witch', 'Isolde']);
-        expect(log.lifecycle).toHaveBeenCalledWith(expect.stringContaining('Isolde same_as [NPC] Ysolde in "Harbor Atlas"'));
+        expect(log.trace).toHaveBeenCalledWith(expect.stringContaining('Isolde same_as [NPC] Ysolde in "Harbor Atlas"'));
         expect((await readEntityLoreCharacters()).states.find(each => each.name === 'Isolde')).toMatchObject({
             state: 'in_lorebook', lorebookEntry: { bookName: 'Harbor Atlas', uid: '1', title: '[NPC] Ysolde', isDecidedHere: false, isConstant: false },
         });
@@ -1349,7 +1349,7 @@ describe("the name check's second ask, shown the other books' keys (E5 of entity
         expect(record().entries['the ferryman']).toMatchObject({ state: 'not_named' });
         expect(createLorebookEntry.mock.calls.map(([, fields]) => fields.comment)).toEqual(['Tamsin']);
         expect(host.loreBaseKeys['Harbor Atlas'][2]).toEqual(['Orla', 'harbor pilot', 'Ren']);
-        expect(log.lifecycle).toHaveBeenCalledWith(expect.stringContaining('Ren same_as [NPC] Orla Vance in "Harbor Atlas" (second ask)'));
+        expect(log.trace).toHaveBeenCalledWith(expect.stringContaining('Ren same_as [NPC] Orla Vance in "Harbor Atlas" (second ask)'));
     });
 
     it('asks no second time when the first ask answers no name named, or no other book has a key to show', async () => {

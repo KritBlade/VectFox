@@ -193,10 +193,8 @@ async function _buildStats(collectionId, settings) {
  * Clear the cache. Pass a collectionId to clear just one collection, or omit
  * to clear everything. Call after re-indexing or major collection edits.
  *
- * Logs are Trace level — the auto-invalidation path fires on every
- * insert/delete/purge and would otherwise spam the console. Raise verbosity
- * to Trace when manually force-refreshing in DevTools to confirm the call
- * did something.
+ * Logs at Verbose what it removed and the cache size, on every call: the
+ * insert, delete and purge paths call it too.
  */
 export function clearCorpusStatsCache(collectionId) {
     const sizeBefore = _cache.size;
@@ -209,8 +207,8 @@ export function clearCorpusStatsCache(collectionId) {
         _inflight.clear();
     }
     if (collectionId) {
-        log.trace(`[CorpusStats] Manual clear: ${hadEntry ? 'removed' : 'no entry for'} "${collectionId}" (cache size: ${sizeBefore} → ${_cache.size})`);
+        log.verbose(`[CorpusStats] Manual clear: ${hadEntry ? 'removed' : 'no entry for'} "${collectionId}" (cache size: ${sizeBefore} → ${_cache.size})`);
     } else {
-        log.trace(`[CorpusStats] Manual clear: removed all ${sizeBefore} cached collection(s)`);
+        log.verbose(`[CorpusStats] Manual clear: removed all ${sizeBefore} cached collection(s)`);
     }
 }

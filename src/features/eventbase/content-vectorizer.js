@@ -645,7 +645,7 @@ async function runEventBaseBackfill({ source, startFromMessage, endAtMessage = n
             // As on the open chat: Vectorize forgets what was read, and skipTipFallback keeps the Qdrant tip from
             // fast-forwarding past it.
             if (resetCaches) await prepareForFreshExtraction(buildRegistryKey(archiveCollectionId, settings));
-            log.lifecycle(`[EventBase] Archive upload route — collection: ${archiveCollectionId}, messages: ${messages.length}`);
+            log.verbose(`[EventBase] Archive upload route — collection: ${archiveCollectionId}, messages: ${messages.length}`);
 
             result = await runEventBaseIngestion({ messages, startFromMessage, endAtMessage, chatUUID, settings, abortSignal: signal, parallelWindows, collectionIdOverride: archiveCollectionId, skipTipFallback: resetCaches, windowSizeOverride: windowSize });
         } else {

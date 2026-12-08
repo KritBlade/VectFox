@@ -605,7 +605,7 @@ export async function importCollection(exportData, settings, options = {}) {
     const targetHandle = sanitizeHandleId(getContext()?.name1);
     if (collectionId !== sourceId) {
         const srcLabel = normalizeBackendForId(exportData.embedding?.backend || '?');
-        log.lifecycle(`VectFox Import: remapped collection ID (backend ${srcLabel} → ${normalizeBackendForId(settings.vector_backend)}, handle → ${targetHandle}): "${sourceId}" → "${collectionId}"`);
+        log.verbose(`VectFox Import: remapped collection ID (backend ${srcLabel} → ${normalizeBackendForId(settings.vector_backend)}, handle → ${targetHandle}): "${sourceId}" → "${collectionId}"`);
     }
 
     const chunks = exportData.chunks || [];
@@ -682,10 +682,10 @@ export async function importCollection(exportData, settings, options = {}) {
         if (options.overwrite) {
             try {
                 await purgeVectorIndex(collectionId, settings);
-                log.lifecycle(`VectFox Import: Purged existing collection ${collectionId}`);
+                log.verbose(`VectFox Import: Purged existing collection ${collectionId}`);
             } catch (e) {
-                // Collection might not exist, that's fine - log at debug level
-                log.trace(`VectFox Import: Could not purge ${collectionId} (may not exist):`, e.message);
+                // Collection might not exist, that's fine - log at verbose
+                log.verbose(`VectFox Import: Could not purge ${collectionId} (may not exist):`, e.message);
             }
         }
 
@@ -811,7 +811,7 @@ export async function importCollection(exportData, settings, options = {}) {
             try {
                 await purgeVectorIndex(collectionId, settings);
             } catch (cleanupErr) {
-                log.trace(`VectFox Import: cleanup purge after stop failed:`, cleanupErr?.message);
+                log.warn(`VectFox Import: purging "${collectionId}" after the stop failed, so it may hold part of the import:`, cleanupErr);
             }
             progressTracker.complete(false, 'Import stopped');
         } else {

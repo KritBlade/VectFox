@@ -248,10 +248,10 @@ export async function migrateLegacyApiKeys() {
     // listed in the post-migration "deleted" log, something is filtering it
     // out before migration runs (defaults merge, etc.).
     const apiKeyFieldsBefore = Object.keys(vf).filter(k => k.includes('api_key'));
-    log.lifecycle(`[VectFox migrate] START. vf has ${apiKeyFieldsBefore.length} *api_key* field(s):`, apiKeyFieldsBefore);
+    log.verbose(`[VectFox migrate] START. vf has ${apiKeyFieldsBefore.length} *api_key* field(s):`, apiKeyFieldsBefore);
     if (apiKeyFieldsBefore.length > 0) {
         // Show length only (never log the actual key value)
-        log.lifecycle(`[VectFox migrate] *api_key* field details:`, apiKeyFieldsBefore.map(k => {
+        log.verbose(`[VectFox migrate] *api_key* field details:`, apiKeyFieldsBefore.map(k => {
             const v = vf[k];
             return {
                 field: k,
@@ -412,22 +412,23 @@ export async function migrateLegacyApiKeys() {
     }
 
     if (mutated) {
-        log.lifecycle(`[VectFox migrate] mutated=true → calling await saveSettings() (synchronous)`);
+        log.verbose(`[VectFox migrate] mutated=true → calling await saveSettings() (synchronous)`);
         // Synchronous save, not debounced: a reload before a debounced save
         // flushes would leave the deleted legacy fields in settings.json
         // although extension_settings.vectfox is clean in memory.
         await saveSettings();
-        log.lifecycle(`[VectFox migrate] saveSettings() returned. Disk should be in sync with memory now.`);
+        log.verbose(`[VectFox migrate] saveSettings() returned. Disk should be in sync with memory now.`);
     } else {
-        log.lifecycle(`[VectFox migrate] mutated=false → skipping saveSettings(). If settings.json has stale fields, they will NOT be cleared by this migration run (in-memory state was already clean).`);
+        log.verbose(`[VectFox migrate] mutated=false → skipping saveSettings(). If settings.json has stale fields, they will NOT be cleared by this migration run (in-memory state was already clean).`);
     }
 
     // Diagnostic: what's left in vf after migration?
     const apiKeyFieldsAfter = Object.keys(vf).filter(k => k.includes('api_key'));
-    log.lifecycle(`[VectFox migrate] END. vf has ${apiKeyFieldsAfter.length} *api_key* field(s) remaining:`, apiKeyFieldsAfter);
+    log.verbose(`[VectFox migrate] END. vf has ${apiKeyFieldsAfter.length} *api_key* field(s) remaining:`, apiKeyFieldsAfter);
 
     if (moves.length > 0) {
-        log.lifecycle(`[VectFox migrate] Migration complete:\n  - ${moves.join('\n  - ')}`);
+        log.lifecycle(`[VectFox migrate] Migration complete: ${moves.length} change(s)`);
+        log.verbose(`[VectFox migrate] Migration changes:\n  - ${moves.join('\n  - ')}`);
         // Refresh in-memory secret_state if we wrote OpenRouter or CUSTOM
         try { await readSecretState(); } catch (error) { log.warn('[VectFox migrate] secret_state refresh failed:', error); }
     } else {

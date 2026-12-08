@@ -103,10 +103,9 @@ export async function settleTokenizerMismatch(settings, actualCollectionId) {
  * @returns {Promise<'revert'|'settings'|'cancel'>}
  */
 async function askAboutMismatch(mismatch, actualCollectionId) {
-    const debugLog = log.enabled('lifecycle');
-    if (debugLog) log.lifecycle(`[TokenizerLock] Mismatch: collection=${mismatch.saved}, current=${mismatch.current} — prompting user`);
+    log.verbose(`[TokenizerLock] Mismatch: collection=${mismatch.saved}, current=${mismatch.current} — prompting user`);
     const choice = await askTokenizerMismatchQuestion(mismatch, actualCollectionId);
-    if (debugLog) log.lifecycle(`[TokenizerLock] User chose: ${choice}`);
+    log.lifecycle(`[TokenizerLock] User chose: ${choice}`);
     if (choice === 'revert') {
         await applyTokenizerRevert(mismatch.saved);
         return choice;

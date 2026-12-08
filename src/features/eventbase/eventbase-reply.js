@@ -126,32 +126,32 @@ export async function runEventBaseReplyStep(chat, settings, type) {
     try {
         clearInterceptorPrompts(settings);
         if (isQuietPrompt(type, lastGenerationPastCommands())) {
-            log.trace('VectFox: a quiet prompt gets no memory');
+            log.verbose('VectFox: a quiet prompt gets no memory');
             return;
         }
 
         if (!isVectFoxEnabled(settings)) {
-            log.trace('VectFox: master switch OFF — skipping retrieval/injection');
+            log.verbose('VectFox: master switch OFF — skipping retrieval/injection');
             return;
         }
 
         log.lifecycle(`🐰 VectFox: reply step (type: ${type}, chat length: ${chat?.length || 0})`);
 
         if (!getCurrentChatId() || !Array.isArray(chat)) {
-            log.trace('VectFox: No chat selected');
+            log.verbose('VectFox: No chat selected');
             return;
         }
 
         const minChatLength = settings.min_chat_length ?? 0;
         if (minChatLength > 0 && chat.length < minChatLength) {
             log.warn(`⚠️ VectFox: Not enough messages to inject memory (${chat.length} < ${minChatLength})`);
-            log.lifecycle(`   💡 You need at least ${minChatLength} messages before memory injection starts`);
+            log.verbose(`   💡 You need at least ${minChatLength} messages before memory injection starts`);
             return;
         }
 
         // Search memory on each reply off: no search text, so the reply searches nothing and sends no memory block.
         const isSearchingOnReply = settings.should_search_eventbase_on_reply !== false;
-        if (!isSearchingOnReply) log.trace('VectFox: Search memory on each reply is off, so this reply searches no EventBase memory');
+        if (!isSearchingOnReply) log.verbose('VectFox: Search memory on each reply is off, so this reply searches no EventBase memory');
         const queryText = isSearchingOnReply ? buildSearchQuery(chat, settings) : '';
         // The chat's collection for the whole reply, from the one route every reader asks.
         const inUse = collectionInUse(settings);

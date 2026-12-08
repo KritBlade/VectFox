@@ -349,7 +349,7 @@ async function _checkFarBehindTip(registryKey, settings, knownTip) {
     const collectionTip = _tipOfPositions(positions);
     if (collectionTip <= knownTip) return knownTip; // the backlog is real
     if (_isReExtractionUnfinished(positions, knownTip)) {
-        log.lifecycle(`[EventBase VectorizationTip] tip ${knownTip} is an unfinished re-extraction in ${collectionId}, keeping it`);
+        log.verbose(`[EventBase VectorizationTip] tip ${knownTip} is an unfinished re-extraction in ${collectionId}, keeping it`);
         return knownTip;
     }
     clearWindowCache(registryKey);
@@ -424,7 +424,7 @@ export async function insertEvents(events, settings, abortSignal, collectionId) 
     // the bad apple. Logged BEFORE the call so the preceding console lines
     // tell us the exact payload that the next "FAILED after 120s" refers to.
     // Format: len + first 80 chars (enough to identify, short enough to scan).
-    // Per-item → Trace. Guarded so the preview loop is skipped when off.
+    // The previews → Trace. Guarded so the preview loop is skipped when off.
     if (log.enabled('trace')) {
         log.trace(`[EventBase] Preparing embedding batch — ${embedTexts.length} item(s):`);
         for (let i = 0; i < embedTexts.length; i++) {
@@ -497,7 +497,7 @@ export async function insertEvents(events, settings, abortSignal, collectionId) 
     const registryKey = `${registryBackend}:${collectionId}`;
     registerCollection(registryKey);
 
-    log.lifecycle(`[EventBase] Insert complete for collection "${collectionId}"`);
+    log.verbose(`[EventBase] Insert complete for collection "${collectionId}"`);
 }
 
 // ---------------------------------------------------------------------------
@@ -658,7 +658,7 @@ export function capAutoSyncMarker(registryKey, messages, { windowSize, step, has
     let movedMarker = messageCount;
     while (movedMarker > earliestUnreadEnd && !isMessageKnown(hashFn(messages[movedMarker - 1]), isMessageRead)) movedMarker--;
     writeEventBaseProgress(registryKey, { autoSyncStartMarker: movedMarker });
-    log.lifecycle(`[EventBase] AutoSyncMarker ${marker} is past the chat's ${messageCount} messages: moved to ${movedMarker}`);
+    log.verbose(`[EventBase] AutoSyncMarker ${marker} is past the chat's ${messageCount} messages: moved to ${movedMarker}`);
     return movedMarker;
 }
 
@@ -821,7 +821,7 @@ export function shouldUseTipFallback({ skipTipFallback, hasCollection, hasWindow
 export async function prepareForFreshExtraction(registryKey) {
     if (!registryKey) return { skipTipFallback: true };
     clearExtractionCaches(registryKey);
-    log.lifecycle(`[EventBase] prepareForFreshExtraction: caches cleared for ${registryKey} (skipTipFallback will be propagated)`);
+    log.verbose(`[EventBase] prepareForFreshExtraction: caches cleared for ${registryKey} (skipTipFallback will be propagated)`);
     return { skipTipFallback: true };
 }
 
@@ -1132,7 +1132,7 @@ async function _readEventWindows(registryKey, settings) {
         return { isRead: false, problem: String(error?.message ?? error) };
     }
     if (!isListingWithPayload(items)) {
-        log.lifecycle(`[EventBase] The events of ${registryKey} came back without their payload, so they show no window`);
+        log.verbose(`[EventBase] The events of ${registryKey} came back without their payload, so they show no window`);
         return { isRead: false, problem: 'its events came back without their payload', isWithoutPayload: true };
     }
     if ((_eventWindowGenerations.get(registryKey) ?? 0) !== generation) {
@@ -1154,7 +1154,7 @@ function _trimWindowRecord(registryKey, eventFingerprints) {
     const kept = windowsOnlyOnTheRecord(windows, eventFingerprints);
     if (kept.length === windows.length) return;
     writeEventBaseProgress(registryKey, { extractedWindows: kept.length > 0 ? kept : undefined, isTrimmed: true });
-    log.lifecycle(`[EventBase] The record of ${registryKey} keeps ${kept.length} of its ${windows.length} windows: its events show the rest`);
+    log.verbose(`[EventBase] The record of ${registryKey} keeps ${kept.length} of its ${windows.length} windows: its events show the rest`);
 }
 
 /** Forget the windows a collection's events showed, and any load of them under way. */
@@ -1179,7 +1179,7 @@ export function keepWindowsOfRemovedEvents(collectionId, events, settings) {
     if (fingerprints.size === 0) return;
     const registryKey = buildRegistryKey(collectionId, settings);
     for (const fingerprint of fingerprints) markWindowExtracted(fingerprint.split(','), registryKey);
-    log.lifecycle(`[EventBase] ${fingerprints.size} window(s) of the events removed from ${registryKey} stay read, on its record`);
+    log.verbose(`[EventBase] ${fingerprints.size} window(s) of the events removed from ${registryKey} stay read, on its record`);
 }
 
 /**

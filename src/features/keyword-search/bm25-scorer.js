@@ -111,7 +111,7 @@ async function ensureJiebaTwLoaded() {
 
     jiebaTwLoadPromise = (async () => {
         // Per-stage timing so a slow/blocked network call tells us WHICH stage
-        // is the choke point (WASM module JS / WASM binary / dict CDN fetch).
+        // is the choke point (WASM module JS / WASM binary / dict fetch).
         // All four fail-paths go through this same try/catch and surface the
         // stage name in the warn so debugging is one log line, not three.
         const _now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -123,7 +123,7 @@ async function ensureJiebaTwLoaded() {
             stage = `WASM module import (${JIEBA_TW_WASM_MODULE_URL})`;
             const tModStart = _now();
             const mod = await import(JIEBA_TW_WASM_MODULE_URL);
-            log.lifecycle(`[VectFox CJK] Jieba TW: WASM module imported in ${_ms(tModStart)}ms`);
+            log.verbose(`[VectFox CJK] Jieba TW: WASM module imported in ${_ms(tModStart)}ms`);
 
             if (typeof mod.default !== 'function') {
                 log.warn('[VectFox CJK] Jieba TW module loaded but init() is unavailable');
@@ -134,22 +134,22 @@ async function ensureJiebaTwLoaded() {
             stage = `WASM binary init (${JIEBA_TW_WASM_BINARY_URL})`;
             const tWasmStart = _now();
             await mod.default({ module_or_path: JIEBA_TW_WASM_BINARY_URL });
-            log.lifecycle(`[VectFox CJK] Jieba TW: WASM binary initialized in ${_ms(tWasmStart)}ms`);
+            log.verbose(`[VectFox CJK] Jieba TW: WASM binary initialized in ${_ms(tWasmStart)}ms`);
 
             if (typeof mod.with_dict !== 'function' || typeof mod.cut !== 'function') {
                 log.warn('[VectFox CJK] Jieba TW module missing with_dict() or cut()');
                 return false;
             }
 
-            // Stage 3 — fetch the TW dictionary text (large, ~5 MB). This was
-            // the original timeout source; log start/finish + bytes so a slow
-            // CDN is obvious from the log alone.
+            // Stage 3 — fetch the TW dictionary text (large, ~5 MB) from
+            // src/vendor/jieba/; its start and finish are logged with the size,
+            // so a stalled server read shows in the log alone.
             stage = `dict fetch (${JIEBA_TW_DICT_URL})`;
             const tFetchStart = _now();
-            log.lifecycle(`[VectFox CJK] Jieba TW: fetching TW dictionary from ${JIEBA_TW_DICT_URL} (30s timeout)…`);
+            log.verbose(`[VectFox CJK] Jieba TW: fetching TW dictionary from ${JIEBA_TW_DICT_URL} (30s timeout)…`);
             const resp = await fetch(JIEBA_TW_DICT_URL, { signal: AbortSignal.timeout(30000) });
             if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
-            log.lifecycle(`[VectFox CJK] Jieba TW: dict HTTP response in ${_ms(tFetchStart)}ms (status=${resp.status})`);
+            log.verbose(`[VectFox CJK] Jieba TW: dict HTTP response in ${_ms(tFetchStart)}ms (status=${resp.status})`);
 
             // Stage 4 — read the response body (streaming download time goes
             // here on slow networks; the HTTP status above can return quickly
@@ -157,13 +157,13 @@ async function ensureJiebaTwLoaded() {
             stage = 'dict body read';
             const tBodyStart = _now();
             const dictText = await resp.text();
-            log.lifecycle(`[VectFox CJK] Jieba TW: dict body read in ${_ms(tBodyStart)}ms (${dictText.length.toLocaleString()} chars)`);
+            log.verbose(`[VectFox CJK] Jieba TW: dict body read in ${_ms(tBodyStart)}ms (${dictText.length.toLocaleString()} chars)`);
 
             // Stage 5 — apply dict to the loaded WASM tokenizer
             stage = 'with_dict() apply';
             const tApplyStart = _now();
             mod.with_dict(dictText);
-            log.lifecycle(`[VectFox CJK] Jieba TW: with_dict() applied in ${_ms(tApplyStart)}ms`);
+            log.verbose(`[VectFox CJK] Jieba TW: with_dict() applied in ${_ms(tApplyStart)}ms`);
 
             jiebaTwCutFunction = mod.cut;
             log.lifecycle(`[VectFox CJK] Jieba TW tokenizer ready (total ${_ms(tStart)}ms)`);

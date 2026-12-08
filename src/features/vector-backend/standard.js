@@ -127,22 +127,22 @@ export class StandardBackend extends VectorBackend {
         // Detect the plugin through the session-cached probe, so a no-plugin install
         // sends one /health request in total (at most one 404 in the browser console),
         // not one per backend or screen.
-        log.lifecycle('VectFox DEBUG: Checking plugin availability...');
+        log.verbose('VectFox DEBUG: Checking plugin availability...');
         try {
             this.pluginAvailable = await checkPluginAvailable();
-            log.lifecycle('VectFox DEBUG: Plugin available:', this.pluginAvailable);
+            log.verbose('VectFox DEBUG: Plugin available:', this.pluginAvailable);
 
             if (this.pluginAvailable) {
                 await fetch('/api/plugins/similharity/backend/init/vectra', {
                     method: 'POST',
                     headers: getRequestHeaders(),
                 });
-                log.lifecycle('VectFox: Standard backend initialized (plugin available)');
+                log.verbose('VectFox: Standard backend initialized (plugin available)');
             } else {
-                log.lifecycle('VectFox: Standard backend initialized (native ST API only - health check failed)');
+                log.verbose('VectFox: Standard backend initialized (native ST API only - health check failed)');
             }
         } catch (e) {
-            log.lifecycle('VectFox: Standard backend initialized (native ST API only - error:', e.message, ')');
+            log.warn('VectFox: Standard backend initialized (native ST API only - error:', e.message, ')');
             this.pluginAvailable = false;
         }
         
@@ -276,7 +276,7 @@ export class StandardBackend extends VectorBackend {
         // Debug: Log first chunk's keywords if any
         if (chunksWithKeywords > 0) {
             const firstChunkWithKeywords = items.find(item => chunkPayload(item).keywords.length > 0);
-            log.verbose(`VectFox DEBUG: First chunk keywords:`, chunkPayload(firstChunkWithKeywords).keywords);
+            log.trace(`VectFox DEBUG: First chunk keywords:`, chunkPayload(firstChunkWithKeywords).keywords);
         }
 
         // Warn if chunks are unusually large (potential OOM risk)
@@ -313,7 +313,7 @@ export class StandardBackend extends VectorBackend {
                     };
                     // Debug: Log first item's metadata
                     if (item === items[0] && item.keywords?.length > 0) {
-                        log.verbose(`VectFox DEBUG: First item metadata being sent:`, mappedItem.metadata);
+                        log.trace(`VectFox DEBUG: First item metadata being sent:`, mappedItem.metadata);
                     }
                     return mappedItem;
                 }),

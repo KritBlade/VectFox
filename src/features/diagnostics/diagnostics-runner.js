@@ -54,7 +54,7 @@ import { cleanupTestCollections } from '../collections/index.js';
  * @returns {Promise<object>} Diagnostics results
  */
 export async function runDiagnostics(settings, includeProductionTests = false) {
-    log.lifecycle('VectFox Diagnostics: Running health checks...');
+    log.verbose('VectFox Diagnostics: Running health checks...');
 
     // The running VectFox's version, from its manifest.json.
     let extensionVersion = 'Unknown';
@@ -73,7 +73,7 @@ export async function runDiagnostics(settings, includeProductionTests = false) {
     // Clear the registry and lock-index entries a diagnostic collection left behind
     const testCollectionsCleaned = cleanupTestCollections(isDiagnosticCollection);
     if (testCollectionsCleaned > 0) {
-        log.lifecycle(`VectFox Diagnostics: Cleaned ${testCollectionsCleaned} ghost test collections from registry`);
+        log.verbose(`VectFox Diagnostics: Cleaned ${testCollectionsCleaned} ghost test collections from registry`);
     }
 
     const categories = {
@@ -172,10 +172,11 @@ export async function runDiagnostics(settings, includeProductionTests = false) {
         timestamp: new Date().toISOString()
     };
 
-    log.lifecycle('VectFox Diagnostics: Complete', results);
-    log.trace('VectFox Diagnostics: Version object:', results.version);
-    log.trace('VectFox Diagnostics: Extension version in results:', results.version.extension);
-    log.trace('VectFox Diagnostics: Plugin version in results:', results.version.plugin);
+    log.verbose('VectFox Diagnostics: Complete');
+    log.trace('VectFox Diagnostics: results:', results);
+    log.verbose('VectFox Diagnostics: Version object:', results.version);
+    log.verbose('VectFox Diagnostics: Extension version in results:', results.version.extension);
+    log.verbose('VectFox Diagnostics: Plugin version in results:', results.version.plugin);
 
     return results;
 }

@@ -159,7 +159,7 @@ export function setCollectionMeta(collectionId, data) {
     };
 
     saveSettingsDebounced();
-    log.trace(`VectFox: Updated metadata for collection ${collectionId}`);
+    log.verbose(`VectFox: Updated metadata for collection ${collectionId}`);
 }
 
 /**
@@ -173,7 +173,7 @@ export function deleteCollectionMeta(collectionId) {
         delete extension_settings.vectfox.collections[collectionId];
         _updateChatLockIndex(collectionId, null, '*');
         saveSettingsDebounced();
-        log.lifecycle(`VectFox: Deleted metadata for collection ${collectionId}`);
+        log.verbose(`VectFox: Deleted metadata for collection ${collectionId}`);
     }
 }
 
@@ -256,7 +256,7 @@ export function migrateOldEnabledKeys() {
                     ...createDefaultCollectionMeta(),
                     enabled: enabled !== false,
                 };
-                log.lifecycle(`VectFox: Migrated enabled key for ${collectionId}`);
+                log.verbose(`VectFox: Migrated enabled key for ${collectionId}`);
             }
 
             keysToDelete.push(key);
@@ -309,7 +309,7 @@ export function cleanupOrphanedMeta(actualCollectionIds) {
         delete extension_settings.vectfox.collections[collectionId];
         // Its chat locks go with it, so chat_lock_index keeps no entry for them.
         _updateChatLockIndex(collectionId, null, '*');
-        log.trace(`VectFox: Removed orphaned metadata for ${collectionId}`);
+        log.verbose(`VectFox: Removed orphaned metadata for ${collectionId}`);
     }
 
     if (orphaned.length > 0) {
@@ -403,7 +403,8 @@ export function setCollectionLock(collectionId, chatId) {
 
     setCollectionMeta(collectionId, update);
     _updateChatLockIndex(collectionId, chatId === null ? null : chatId, chatId === null ? '*' : null);
-    log.lifecycle(`VectFox: Collection ${collectionId} locks updated:`, update.lockedToChatIds);
+    log.verbose(`VectFox: Collection ${collectionId} locks updated`);
+    log.trace(`VectFox: Collection ${collectionId} chat locks:`, update.lockedToChatIds);
 }
 
 /**
@@ -419,7 +420,7 @@ export function removeCollectionLock(collectionKey, chatId) {
         lockedToChatId: null, // Clear old format
     });
     _updateChatLockIndex(collectionKey, null, chatId);
-    log.lifecycle(`VectFox: Removed chat ${chatId} from collection ${collectionKey} locks`);
+    log.verbose(`VectFox: Removed chat ${chatId} from collection ${collectionKey} locks`);
 }
 
 /**
@@ -528,7 +529,8 @@ export function setCollectionCharacterLock(collectionId, characterId) {
 
     update.lockedToCharacterIds = locks;
     setCollectionMeta(collectionId, update);
-    log.lifecycle(`VectFox: Collection ${collectionId} character locks updated:`, update.lockedToCharacterIds);
+    log.verbose(`VectFox: Collection ${collectionId} character locks updated`);
+    log.trace(`VectFox: Collection ${collectionId} character locks:`, update.lockedToCharacterIds);
 }
 
 /**
@@ -541,7 +543,7 @@ export function removeCollectionCharacterLock(collectionKey, characterId) {
     setCollectionMeta(collectionKey, {
         lockedToCharacterIds: characterLocksOf(getCollectionMeta(collectionKey)).filter(id => String(id) !== String(characterId)),
     });
-    log.lifecycle(`VectFox: Removed character ${characterId} from collection ${collectionKey} locks`);
+    log.verbose(`VectFox: Removed character ${characterId} from collection ${collectionKey} locks`);
 }
 
 /**
@@ -655,6 +657,6 @@ export function ensureCollectionMeta(collectionId, initialData = {}) {
             ...initialData,
         };
         saveSettingsDebounced();
-        log.lifecycle(`VectFox: Created metadata for new collection ${collectionId}`);
+        log.verbose(`VectFox: Created metadata for new collection ${collectionId}`);
     }
 }

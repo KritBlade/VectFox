@@ -123,7 +123,7 @@ export function mountSettingsPanel(containerId, settings, callbacks) {
     // The Action page's health pill answers once at load; while VectFox is off, switching it on probes.
     if (isVectFoxEnabled()) void refreshHealthPill();
 
-    log.lifecycle('VectFox UI: settings panel mounted');
+    log.verbose('VectFox UI: settings panel mounted');
 }
 
 /** Every page of the panel, with what runs as it shows or hides (panel-shell.js). */
@@ -388,7 +388,7 @@ function bindSettingsEvents(settings, callbacks) {
             const { setCollectionAutoSync } = await import('../collections/index.js');
             let status = await getChatAutoSyncStatus(settings);
             const chatId = getCurrentChatId();
-            log.lifecycle(`[AutoSync][checkbox] ${enabling ? 'CHECK' : 'UNCHECK'} → status.state=${status.state}, chatId=${chatId || '(none)'}, collection=${status.registryKey || status.collectionId || '(none)'}`);
+            log.verbose(`[AutoSync][checkbox] ${enabling ? 'CHECK' : 'UNCHECK'} → status.state=${status.state}, chatId=${chatId || '(none)'}, collection=${status.registryKey || status.collectionId || '(none)'}`);
 
             if (status.state === 'no-chat') {
                 toastr.warning('Open a chat first before enabling auto-sync');
@@ -421,7 +421,7 @@ function bindSettingsEvents(settings, callbacks) {
                     }
                     if (forkChoice === 'forked') {
                         status = await getChatAutoSyncStatus(settings);
-                        log.lifecycle(`[AutoSync][checkbox] forked → status.state=${status.state}, collection=${status.registryKey || status.collectionId || '(none)'}`);
+                        log.verbose(`[AutoSync][checkbox] forked → status.state=${status.state}, collection=${status.registryKey || status.collectionId || '(none)'}`);
                         if (status.state === 'no-collection') {
                             log.error('[AutoSync][checkbox] fork finished but collectionInUse still finds no collection of this chat');
                             toastr.error('The forked EventBase is not recognized as this chat\'s collection. Check the console log.', 'Auto-sync not enabled');

@@ -61,19 +61,19 @@ async function synchronizeChat(settings, triggerEvent = null, run = null) {
     log.lifecycle(`[AutoSync] synchronizeChat: invoked (trigger=${triggerEvent || 'unknown'})`);
 
     if (!isVectFoxEnabled(settings)) {
-        log.lifecycle('[AutoSync] BAIL: VectFox master switch OFF');
+        log.verbose('[AutoSync] BAIL: VectFox master switch OFF');
         return;
     }
 
     const chatId = getCurrentChatId();
     if (!chatId) {
-        log.lifecycle('[AutoSync] BAIL: no chatId');
+        log.verbose('[AutoSync] BAIL: no chatId');
         return;
     }
 
     const uuid = getChatUUID();
     if (!uuid) {
-        log.lifecycle('[AutoSync] BAIL: no chatUUID');
+        log.verbose('[AutoSync] BAIL: no chatUUID');
         return;
     }
 
@@ -81,23 +81,23 @@ async function synchronizeChat(settings, triggerEvent = null, run = null) {
     // another of the chat's collections, from another persona or backend, never writes.
     const inUse = collectionInUse(settings, { chatUUID: uuid, chatId });
     const chatCollections = [...inUse.collections, ...inUse.lockedElsewhere];
-    log.lifecycle(`[AutoSync] uuid=${uuid}, in use: ${inUse.collection?.registryKey ?? inUse.reason}, `
+    log.verbose(`[AutoSync] uuid=${uuid}, in use: ${inUse.collection?.registryKey ?? inUse.reason}, `
         + `autoSyncFlags=[${chatCollections.map(({ registryKey, isAutoSyncOn }) => `${registryKey}=${isAutoSyncOn}`).join(', ')}]`);
     const activeCollection = inUse.collection;
     if (!activeCollection) {
         if (chatCollections.some(collection => collection.isAutoSyncOn)) showNoCollectionInUse(inUse, 'auto-sync wrote nothing for this message');
-        log.lifecycle(`[AutoSync] BAIL: no collection in use (${inUse.reason})`);
+        log.verbose(`[AutoSync] BAIL: no collection in use (${inUse.reason})`);
         return;
     }
     if (!activeCollection.isAutoSyncOn) {
-        log.lifecycle(`[AutoSync] BAIL: auto-sync is off for ${activeCollection.registryKey}`);
+        log.verbose(`[AutoSync] BAIL: auto-sync is off for ${activeCollection.registryKey}`);
         return;
     }
 
     // Story order: a summary a message source answers for reads as the messages it stands for, so the chat's message
     // numbers and its windows stay where they were when a summarizer replaces messages.
     const messages = storyMessages();
-    log.lifecycle(`[AutoSync] calling runEventBaseIngestion: messages=${messages.length}`);
+    log.verbose(`[AutoSync] calling runEventBaseIngestion: messages=${messages.length}`);
     let result;
     try {
         result = await runEventBaseIngestion({
@@ -130,7 +130,8 @@ async function synchronizeChat(settings, triggerEvent = null, run = null) {
         }
         throw error;
     }
-    log.lifecycle('[AutoSync] runEventBaseIngestion result:', result);
+    log.lifecycle(`[AutoSync] runEventBaseIngestion result: ${result.eventsExtracted} events from ${result.windowsProcessed} windows, ${result.windowsSkipped ?? 0} skipped`);
+    log.trace('[AutoSync] runEventBaseIngestion result:', result);
 
     // A run before a reply that ended has told why itself. A model the provider refused, which ended it, still turns
     // auto-sync off for the collection, with its sticky popup.

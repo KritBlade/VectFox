@@ -53,7 +53,7 @@ async function _invalidateCorpusStats(collectionId, reason) {
     try {
         const mod = await import('./corpus-stats.js');
         mod.clearCorpusStatsCache(collectionId);
-        log.trace(`[CorpusStats] Invalidated cache for ${collectionId} (${reason})`);
+        log.verbose(`[CorpusStats] Invalidated cache for ${collectionId} (${reason})`);
     } catch (err) {
         log.warn(`[CorpusStats] Cache invalidation failed for ${collectionId}:`, err);
     }
@@ -301,7 +301,7 @@ export async function callWithHedge(fn, thresholdMs, maxHedges, ctx) {
                         log.warn(`VectFox: hedge — ${label(attemptIdx)} WON for batch ${batchIdx}/${totalBatches} via ${provider} after ${elapsed}s (${describeHedgeCause(attemptIdx)})`);
                     } else {
                         const elapsed = ((performance.now() - start) / 1000).toFixed(1);
-                        log.lifecycle(`VectFox: hedge — primary WON for batch ${batchIdx}/${totalBatches} via ${provider} after ${elapsed}s`);
+                        log.verbose(`VectFox: hedge — primary WON for batch ${batchIdx}/${totalBatches} via ${provider} after ${elapsed}s`);
                     }
                     settle('ok', r);
                 },
@@ -515,7 +515,7 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
         const hedgeAfterMs = hedgeEnabled ? rawHedgeAfterMs : 0;
 
         if (hedgeEnabled) {
-            log.lifecycle(`VectFox: hedge enabled — threshold ${hedgeAfterMs}ms, max ${HEDGE_MAX_COUNT} hedges, total budget ${((HEDGE_MAX_COUNT + 1) * hedgeAfterMs) / 1000}s per insert call`);
+            log.verbose(`VectFox: hedge enabled — threshold ${hedgeAfterMs}ms, max ${HEDGE_MAX_COUNT} hedges, total budget ${((HEDGE_MAX_COUNT + 1) * hedgeAfterMs) / 1000}s per insert call`);
         }
 
         // One batch's retries and logs: each batch gets its own attempt counter and timing, and
@@ -687,6 +687,19 @@ export async function getQueryVectors(searchTexts, settings, { signal = null } =
 }
 
 /**
+ * Whether a query takes the hybrid path, and on which side: Qdrant's own when the backend offers it and Prefer native
+ * is on, else VectFox's client-side hybrid when Keyword scoring is Hybrid.
+ *
+ * @param {object|null} backend
+ * @param {object} settings - VectFox settings
+ * @returns {'native'|'client-side'|null} null when the query takes no hybrid path
+ */
+function hybridSideOf(backend, settings) {
+    if (backend?.supportsHybridSearch?.() === true && settings.hybrid_native_prefer !== false) return 'native';
+    return settings.keyword_scoring_method === 'hybrid' ? 'client-side' : null;
+}
+
+/**
  * One fused search over several collections of one shared Qdrant collection, in one request, as LoreBase searches
  * every book taking part in a reply with each of its texts (§4.5 of InternalProject/Vectfox/plans/executed/
  * lorebook-multi-vector.md), the text's vector from getQueryVectors (QdrantBackend.hybridQueryCollections).
@@ -759,24 +772,22 @@ export async function queryCollection(collectionId, searchText, topK, settings, 
     //         built at insert from its text and keywords (QdrantBackend.hybridQuery)
     //   A2 — client-side hybrid over ANN candidates (standard backend, method = 'hybrid')
     //   A1 — BM25 re-rank of ANN top-K (standard backend default, method = 'bm25')
-    const nativeHybridAvailable = backend?.supportsHybridSearch?.() === true;
-    const preferNative = settings.hybrid_native_prefer !== false;
-    const useHybridPath = (nativeHybridAvailable && preferNative) || settings.keyword_scoring_method === 'hybrid';
+    const hybridSide = hybridSideOf(backend, settings);
 
-    if (useHybridPath) {
-        if (log.enabled('lifecycle')) {
-            const reason = nativeHybridAvailable && preferNative ? 'native' : 'client-side';
-            log.verbose(`[VectFox] Hybrid search (${reason}), dispatching to hybrid search module`);
-        }
+    if (hybridSide) {
+        log.verbose(`[VectFox] Hybrid search (${hybridSide}), dispatching to hybrid search module`);
         const queryStart = Date.now();
         try {
             const result = await hybridSearch(bareCollectionId, searchText, topK, settings, { queryVector, signal });
             const queryLatency = Date.now() - queryStart;
             recordQuery(actualBackendName, queryLatency);
-            if (log.enabled('lifecycle')) {
-                const scores = (result.metadata || []).map(m => (m.score ?? 0).toFixed(4));
+            if (log.enabled('verbose')) {
                 const fusionMethod = (settings.hybrid_fusion_method || 'rrf').toUpperCase();
-                log.verbose(`[VectFox] Hybrid search (${fusionMethod}) response: ${result.hashes?.length ?? 0} result(s) in ${queryLatency}ms, scores=[${scores.join(', ')}]`);
+                log.verbose(`[VectFox] Hybrid search (${fusionMethod}) response: ${result.hashes?.length ?? 0} result(s) in ${queryLatency}ms`);
+                if (log.enabled('trace')) {
+                    const scores = (result.metadata || []).map(m => (m.score ?? 0).toFixed(4));
+                    log.trace(`[VectFox] Hybrid search (${fusionMethod}) response scores=[${scores.join(', ')}]`);
+                }
             }
             return result;
         } catch (error) {
@@ -795,9 +806,10 @@ export async function queryCollection(collectionId, searchText, topK, settings, 
         rawResults = await backend.queryCollection(bareCollectionId, searchText, overfetchAmount, settings, queryVector, { signal });
         const queryLatency = Date.now() - queryStart;
         recordQuery(actualBackendName, queryLatency);
-        if (log.enabled('lifecycle')) {
+        log.verbose(`[EventBase] Embedding search response: ${rawResults.hashes?.length ?? 0} result(s) in ${queryLatency}ms`);
+        if (log.enabled('trace')) {
             const scores = (rawResults.metadata || []).map(m => (m.score ?? 0).toFixed(4));
-            log.verbose(`[EventBase] Embedding search response: ${rawResults.hashes?.length ?? 0} result(s) in ${queryLatency}ms, scores=[${scores.join(', ')}]`);
+            log.trace(`[EventBase] Embedding search response scores=[${scores.join(', ')}]`);
         }
     } catch (error) {
         // VEC-18: Record query error
@@ -815,10 +827,10 @@ export async function queryCollection(collectionId, searchText, topK, settings, 
 
     let finalResults = await scoreResults(resultsForBoost, searchText, topK, settings, bareCollectionId);
 
-    if (log.enabled('trace')) {
+    if (log.enabled('verbose')) {
         const idfMode = settings.bm25_use_corpus_idf ? 'corpus-IDF' : 'local-IDF';
         finalResults.forEach((r, i) => {
-            log.trace(`[VectFox] #${i + 1} final=${r.score?.toFixed(4)} vector=${r.vectorScore?.toFixed(4) ?? 'n/a'} bm25=${r.bm25Score?.toFixed(4) ?? 'n/a'} (A1 BM25 re-rank, ${idfMode})`);
+            log.verbose(`[VectFox] #${i + 1} final=${r.score?.toFixed(4)} vector=${r.vectorScore?.toFixed(4) ?? 'n/a'} bm25=${r.bm25Score?.toFixed(4) ?? 'n/a'} (A1 BM25 re-rank, ${idfMode})`);
         });
     }
 
@@ -864,8 +876,9 @@ async function scoreResults(resultsForBoost, searchText, topK, settings, collect
         try {
             const mod = await import('./corpus-stats.js');
             corpusStats = await mod.getCorpusStats(collectionId, settings);
-            if (!corpusStats && log.enabled('lifecycle')) {
-                log.warn(`[VectFox] Corpus-IDF disabled for ${collectionId}: getCorpusStats returned null (plugin unavailable or /chunks/list failed). Falling back to local-IDF BM25.`);
+            // Null is the normal no-plugin path, so it logs at verbose, not as a warning on every search.
+            if (!corpusStats) {
+                log.verbose(`[VectFox] Corpus-IDF disabled for ${collectionId}: getCorpusStats returned null (plugin unavailable or /chunks/list failed). Falling back to local-IDF BM25.`);
             }
         } catch (err) {
             log.warn(`[VectFox] Corpus-IDF unavailable for ${collectionId}, falling back to local-IDF BM25. Reason: ${err?.message || err}`);
@@ -913,15 +926,10 @@ export async function queryMultipleCollections(collectionIds, searchText, topK, 
     // Three-case routing (mirrors queryCollection):
     //   A3/A2 — native or client-side hybrid per collection
     //   A1    — BM25 re-rank after bulk ANN (below)
-    const nativeHybridAvailable = backend?.supportsHybridSearch?.() === true;
-    const preferNative = settings.hybrid_native_prefer !== false;
-    const useHybridPath = (nativeHybridAvailable && preferNative) || settings.keyword_scoring_method === 'hybrid';
+    const hybridSide = hybridSideOf(backend, settings);
 
-    if (useHybridPath) {
-        if (log.enabled('lifecycle')) {
-            const reason = nativeHybridAvailable && preferNative ? 'native' : 'client-side';
-            log.verbose(`[VectFox] Hybrid search (${reason}) for multi-collection query`);
-        }
+    if (hybridSide) {
+        log.verbose(`[VectFox] Hybrid search (${hybridSide}) for multi-collection query`);
         const processedResults = {};
         for (const collectionId of collectionIds) {
             try {

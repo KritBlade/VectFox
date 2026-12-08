@@ -121,7 +121,7 @@ export async function findEventBaseForkSource(settings) {
         const chunks = await fetchPortableChunks(collectionId, settings);
         const sharedPrefixLength = measureSharedPrefix(branchHashes, collectSourceMessageHashes(chunks));
         const copyableCount = selectChunksBeforeSplit(chunks, sharedPrefixLength).length;
-        log.lifecycle(`[EventBase][fork] locked collection ${collectionId}: shares ${sharedPrefixLength}/${messages.length} messages, ${copyableCount}/${chunks.length} events before the split`);
+        log.verbose(`[EventBase][fork] locked collection ${collectionId}: shares ${sharedPrefixLength}/${messages.length} messages, ${copyableCount}/${chunks.length} events before the split`);
         if (copyableCount === 0) continue;
         return {
             source: {

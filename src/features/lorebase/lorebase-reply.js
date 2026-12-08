@@ -196,10 +196,15 @@ function noticeUnreadyEntries(unreadyBooks) {
     if (message) showLeftOutLoreToast(message);
 }
 
-/** Jev's call in the console: how many it rated and how many passed the cut, at Verbose; each rating, at Trace. */
+/**
+ * Jev's call in the console: how many it rated, how many passed the cut and how many of those the lore budget left
+ * out, at Verbose; each rating, at Trace.
+ */
 function reportJevRatings(lore, isNamingBooks) {
     const aboveCut = lore.jevRatings.filter(rating => rating.yes > JEV_PICK_CUT).length;
-    log.verbose(`LoreBase: Jev rated ${lore.jevRatings.length} entries in ${lore.pickSeconds.toFixed(1)} s, ${aboveCut} above ${JEV_PICK_CUT}`);
+    const leftOut = aboveCut - lore.picks.length;
+    log.verbose(`LoreBase: Jev rated ${lore.jevRatings.length} entries in ${lore.pickSeconds.toFixed(1)} s, ${aboveCut} above ${JEV_PICK_CUT}`
+        + (leftOut > 0 ? `; the lore budget left out ${leftOut} of them` : ''));
     if (!log.enabled('trace')) return;
     const lines = lore.jevRatings.map(({ bookName, title, yes, searchRank }) => `  ${yes.toFixed(2)} "${title}"`
         + (isNamingBooks ? ` in "${bookName}"` : '')

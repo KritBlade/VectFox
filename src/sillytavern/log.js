@@ -6,12 +6,13 @@
  *
  * Spec: InternalProject/Vectfox/plans/executed/logging-levels-and-classification.md
  *
- * Levels are chosen by CALL FREQUENCY, not by topic:
+ * A gated line's level is chosen by WHAT IT HOLDS:
  *   error / warn          — always on, never gated
- *   lifecycle             — O(1)/run major state changes  (verbosity >= 1)
- *   verbose               — per-batch / per-window timing  (verbosity >= 2)
- *   trace                 — per-item detail                (verbosity >= 3)
+ *   lifecycle             — that an operation ran, with a few stats       (verbosity >= 1)
+ *   verbose               — every other short fact: steps, timings, counts (verbosity >= 2)
+ *   trace                 — the content: text sent and received            (verbosity >= 3)
  *   domain(name, level)   — subsystem deep-dive, independent of verbosity
+ * A line holding a fact and content is split: the fact at verbose, the content at trace.
  *
  * Defaults are static, and the per-feature debug flags in the settings (`eventbase_debug_logging`,
  * `debug_vectorizing_log`, ...) are not read here. Use the Diagnostics UI (verbosity dropdown + domain
@@ -47,11 +48,11 @@ export const log = {
     error: (...args) => console.error(...args),
     /** Recovered-from anomaly (hedge fired, retry succeeded, fallback used). Always on. */
     warn: (...args) => console.warn(...args),
-    /** O(1)/run major state changes. Gated: verbosity >= lifecycle. */
+    /** That an operation ran, with a few stats: one line an operation. Gated: verbosity >= lifecycle. */
     lifecycle: (...args) => { if (getVerbosity() >= VERBOSITY_LEVELS.lifecycle) console.log(...args); },
-    /** Per-batch / per-window timing. NEVER per-item. Gated: verbosity >= verbose. */
+    /** Every other short fact: steps, timings, counts, rules. Never long text. Gated: verbosity >= verbose. */
     verbose: (...args) => { if (getVerbosity() >= VERBOSITY_LEVELS.verbose) console.log(...args); },
-    /** Per-item detail (embed previews, progress-bar pixels). Gated: verbosity >= trace. */
+    /** The content: the text sent or received, previews, full lists of values. Gated: verbosity >= trace. */
     trace: (...args) => { if (getVerbosity() >= VERBOSITY_LEVELS.trace) console.log(...args); },
     /**
      * Subsystem deep-dive. Fires only when the matching `debug_domain.<name>`

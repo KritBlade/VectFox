@@ -821,11 +821,14 @@ async function checkNames(job, due) {
             await keyWrittenEntry(job, answer.sameAs, answer.name);
         }
         saveRecord(job);
-        const answerText = each => `${each.name} ${each.answer}${each.sameAs ? ` ${each.sameAs}` : ''}`
-            + `${booksOfLinks.has(each.name) ? ` in "${booksOfLinks.get(each.name)}"` : ''}`
-            + `${each.keptApartFrom ? ` (answered same_as ${each.keptApartFrom}, which it is kept apart from)` : ''}`
-            + `${keyedAnswers.has(each.name) ? ' (second ask)' : ''}`;
-        log.lifecycle(`${LOG} The name check: ${answers.map(answerText).join(', ')}`);
+        log.verbose(`${LOG} The name check: ${counted(answers.length, 'answer', 'answers')}`);
+        if (log.enabled('trace')) {
+            const answerText = each => `${each.name} ${each.answer}${each.sameAs ? ` ${each.sameAs}` : ''}`
+                + `${booksOfLinks.has(each.name) ? ` in "${booksOfLinks.get(each.name)}"` : ''}`
+                + `${each.keptApartFrom ? ` (answered same_as ${each.keptApartFrom}, which it is kept apart from)` : ''}`
+                + `${keyedAnswers.has(each.name) ? ' (second ask)' : ''}`;
+            log.trace(`${LOG} The name check's answers: ${answers.map(answerText).join(', ')}`);
+        }
         return true;
     } catch (error) {
         failCall(job, step, error);
@@ -870,14 +873,22 @@ const linkText = ({ name, lorebookEntry }) => `${name} (${lorebookEntry.title} i
 async function keyLinkedEntries(links) {
     if (!links.length) return;
     if (isLoreBaseWriting()) {
-        log.lifecycle(`${LOG} LoreBase is writing, so ${counted(links.length, 'linked name joins', 'linked names join')} LoreBase's keys at the next run`);
+        log.verbose(`${LOG} LoreBase is writing, so ${counted(links.length, 'linked name joins', 'linked names join')} LoreBase's keys at the next run`);
         return;
     }
     try {
         const outcomes = await setNamesInLoreBaseKeys(links.map(({ name, lorebookEntry }) => ({ bookName: lorebookEntry.bookName, uid: lorebookEntry.uid, name, isHeld: true })));
-        const withOutcome = outcome => links.filter((_, index) => outcomes[index] === outcome).map(linkText).join(', ');
-        if (outcomes.includes('changed')) log.lifecycle(`${LOG} Linked names added to their entries' LoreBase keys: ${withOutcome('changed')}`);
-        if (outcomes.includes('no_keys')) log.verbose(`${LOG} Linked names whose entries have no LoreBase keys yet, which they join once LoreBase writes them: ${withOutcome('no_keys')}`);
+        const withOutcome = outcome => links.filter((_, index) => outcomes[index] === outcome);
+        const added = withOutcome('changed');
+        const waiting = withOutcome('no_keys');
+        if (added.length) {
+            log.verbose(`${LOG} Linked names added to their entries' LoreBase keys: ${added.length}`);
+            if (log.enabled('trace')) log.trace(`${LOG} Linked names added to their entries' LoreBase keys: ${added.map(linkText).join(', ')}`);
+        }
+        if (waiting.length) {
+            log.verbose(`${LOG} Linked names whose entries have no LoreBase keys yet, which they join once LoreBase writes them: ${waiting.length}`);
+            if (log.enabled('trace')) log.trace(`${LOG} Linked names whose entries have no LoreBase keys yet: ${waiting.map(linkText).join(', ')}`);
+        }
     } catch (error) {
         log.warn(`${LOG} The linked names could not be added to their entries' LoreBase keys; the next run tries again:`, error);
     }
@@ -904,7 +915,7 @@ async function writeOneEntry(job, pick) {
     const isUpdate = pick.state === ENTITY_STATE.catchUpDue || pick.state === ENTITY_STATE.rewriteDue;
     const events = eventsToRead(job.chat, job.record, pick);
     if (!events.length) {
-        log.lifecycle(`${LOG} ${pick.name}: no event names them since their entry was last written, so its catch-up waits`);
+        log.verbose(`${LOG} ${pick.name}: no event names them since their entry was last written, so its catch-up waits`);
         return;
     }
     let written;
@@ -1061,7 +1072,7 @@ async function chatBook(job) {
         bookName = await createLorebook(npcBookName(job.run.chatId));
         job.record = withBookName(job.record, bookName);
         saveRecord(job);
-        log.lifecycle(`${LOG} Made the lorebook "${bookName}" for this chat`);
+        log.verbose(`${LOG} Made the lorebook "${bookName}" for this chat`);
     }
     if (isRunChatOpen && !chatBookNames().includes(bookName)) await addLoreBookToChat(bookName, ADD_TO_CHAT);
     return bookName;
@@ -1080,7 +1091,7 @@ async function saveUpdatedEntry(job, pick, otherNames, { content, lastReadEventS
     if (!entry || (!pick.isEditAccepted && entryContentHash(entry.content) !== written?.contentHash)) return;
     const isCatchUp = pick.state === ENTITY_STATE.catchUpDue;
     if (isLoreBaseWriting()) {
-        log.lifecycle(`${LOG} ${pick.name}: LoreBase is writing, so its ${isCatchUp ? 'catch-up' : 'rewrite'} waits for the next run`);
+        log.verbose(`${LOG} ${pick.name}: LoreBase is writing, so its ${isCatchUp ? 'catch-up' : 'rewrite'} waits for the next run`);
         return;
     }
     await chatBook(job);
@@ -1109,7 +1120,7 @@ async function writeLoreBaseKeysAndVectors(job) {
     if (!bookName || !world_names.includes(bookName)) return;
     const waitReason = isLoreBaseWriting() ? 'LoreBase is writing' : getCurrentChatId() !== job.run.chatId ? 'another chat is open' : '';
     if (waitReason) {
-        log.lifecycle(`${LOG} ${waitReason}, so the keys and vectors of "${bookName}" wait for the next run`);
+        log.verbose(`${LOG} ${waitReason}, so the keys and vectors of "${bookName}" wait for the next run`);
         return;
     }
     try {

@@ -409,7 +409,7 @@ export function isDuplicateEvent(candidate, accepted, settings) {
     if (!candidate._rerankApplied && !accepted._rerankApplied) {
         const similarity = _candidateSimScore(candidate);
         if (similarity >= DUPLICATE_SCORE_OVERRIDE) {
-            log.trace(`[EventBase] Dedup: "${candidate.event_type}" ESCAPED dedup via score override (sim=${similarity.toFixed(3)} >= ${DUPLICATE_SCORE_OVERRIDE}, windows ${hasTiming ? Math.abs(acceptedEnd - candidateEnd) + ' msgs' : '?'} apart)`);
+            log.verbose(`[EventBase] Dedup: "${candidate.event_type}" ESCAPED dedup via score override (sim=${similarity.toFixed(3)} >= ${DUPLICATE_SCORE_OVERRIDE}, windows ${hasTiming ? Math.abs(acceptedEnd - candidateEnd) + ' msgs' : '?'} apart)`);
             return false;
         }
     }
@@ -442,7 +442,7 @@ export function removeEventsVisibleInContext(events, { chatLength, settings, ski
         const windowEnd = e.source_window_end ?? -1;
         const inRecentContext = windowEnd >= visibleThreshold;
         if (inRecentContext) {
-            log.trace(`[EventBase] Dedup-depth skip: event "${e.event_type}" source_window_end=${windowEnd} is within last ${dedupDepth} messages (threshold=${visibleThreshold})`);
+            log.verbose(`[EventBase] Dedup-depth skip: event "${e.event_type}" source_window_end=${windowEnd} is within last ${dedupDepth} messages (threshold=${visibleThreshold})`);
         }
         return !inRecentContext;
     });
@@ -621,7 +621,7 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
         recency: settings.eventbase_rerank_w_recency ?? DEFAULT_WEIGHTS.recency,
     });
     if (cosineInactive) {
-        log.lifecycle(`[EventBase] Cosine weight coerced to 0 (Standard backend, plugin unavailable). Effective weights:`, rerankWeights);
+        log.verbose(`[EventBase] Cosine weight coerced to 0 (Standard backend, plugin unavailable). Effective weights:`, rerankWeights);
     }
     const halfLife = !chatLength || chatLength === 0 ? 40 : Math.max(40, chatLength * 0.20);
     const dedupDepthForFilter = settings.deduplication_depth ?? 0;
@@ -635,10 +635,10 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
         applyContextDedupFilter: !skipContextDedup,
     };
 
-    if (log.enabled('lifecycle')) {
+    if (log.enabled('verbose')) {
         const method = ebSettings.keyword_scoring_method;
         const nativePrefer = settings.hybrid_native_prefer !== false;
-        log.lifecycle(`[EventBase] Retrieval start — topK overfetch=${topK}, minImportance=${minImportance}, method=${method}, nativePrefer=${nativePrefer}, liveCollections=${liveCollectionIds?.length || 0}, nativeRerank=${useNativeRerank}${compareMode ? ' (compare ON)' : ''}`);
+        log.verbose(`[EventBase] Retrieval start — topK overfetch=${topK}, minImportance=${minImportance}, method=${method}, nativePrefer=${nativePrefer}, liveCollections=${liveCollectionIds?.length || 0}, nativeRerank=${useNativeRerank}${compareMode ? ' (compare ON)' : ''}`);
     }
 
     // 1. Dual vector query against each locked live EventBase collection.
@@ -819,9 +819,9 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
         const repeated = dedupedEvents.find(accepted => isDuplicateEvent(candidate, accepted, settings));
         if (!repeated) {
             dedupedEvents.push(candidate);
-        } else if (log.enabled('trace')) {
+        } else if (log.enabled('verbose')) {
             const hasTiming = typeof repeated.source_window_end === 'number' && typeof candidate.source_window_end === 'number';
-            log.trace(`[EventBase] Dedup: "${candidate.event_type}" suppressed (sim=${_candidateSimScore(candidate).toFixed(3)}${candidate._rerankApplied ? ' [formula]' : ''}, ${hasTiming ? `windows ${Math.abs(repeated.source_window_end - candidate.source_window_end)} msgs apart` : 'no timing info'})`);
+            log.verbose(`[EventBase] Dedup: "${candidate.event_type}" suppressed (sim=${_candidateSimScore(candidate).toFixed(3)}${candidate._rerankApplied ? ' [formula]' : ''}, ${hasTiming ? `windows ${Math.abs(repeated.source_window_end - candidate.source_window_end)} msgs apart` : 'no timing info'})`);
         }
     }
 
@@ -837,9 +837,9 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
     const finalEvents = contextDedupedEvents.slice(0, finalTopK);
 
     log.lifecycle(`[EventBase] Final events after dedup + trim: ${finalEvents.length}`);
-    if (log.enabled('trace')) {
+    if (log.enabled('verbose')) {
         finalEvents.forEach((e, i) => {
-            log.trace(`  [${i}] type=${e.event_type} imp=${e.importance} score=${e._finalScore?.toFixed(3)} persist=${e.should_persist}`);
+            log.verbose(`  [${i}] type=${e.event_type} imp=${e.importance} score=${e._finalScore?.toFixed(3)} persist=${e.should_persist}`);
         });
     }
 
