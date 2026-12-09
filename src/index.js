@@ -143,9 +143,8 @@ const defaultSettings = {
     embedding_vllm_url_override: false,
     rate_limit_calls: 60,
     rate_limit_interval: 60, // seconds
-    // Summarizer (EventBase extraction) + Agent Mode planner share ONE
-    // chat-completions rate budget, independent of the embedding limit above.
-    // 0 = no throttle. See src/features/eventbase/generation-rate-limiter.js.
+    // The model call rate limit, held on each model connection apart, independent of the embedding limit above.
+    // 0 = no limit. See src/features/llm-provider/model-call-queue.js.
     generation_rate_limit_calls: 0,
     generation_rate_limit_interval: 60, // seconds
 

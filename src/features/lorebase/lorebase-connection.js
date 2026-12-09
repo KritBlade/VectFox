@@ -10,6 +10,7 @@ import { log } from '../../sillytavern/log.js';
 import {
     LLM_CALL_FEATURES,
     describeConnectionProblem,
+    modelCallQueueOf,
     parseJsonArrayFromLlm,
     postChatCompletion,
     resolveConnectionProfileId,
@@ -90,26 +91,33 @@ export function describeLoreBaseConnectionProblem(reason, problem, settings) {
 }
 
 /**
- * One call on LoreBase's connection, its answer's entries read as the trials read them: the pick, or an entry's keys. A request's onUsage is handed the call's token counts, as the provider reported them, once it answers.
+ * One call on LoreBase's connection, in its turn there (modelCallQueueOf), its answer's entries read as the trials read
+ * them: the pick, or an entry's keys. A request's onUsage is handed the call's token counts, as the provider reported
+ * them, once it answers.
  * @param {{model: string, provider: string, vllmUrl?: string, connectionProfileId?: string, connectionProfilePage?: string,
  *   parameterStyle: object}} connection - From resolveLoreBaseLlmConfig, ok
- * @param {{asStep?: (call: (signal: AbortSignal|null) => Promise<string>) => Promise<string>}} [options] - asStep runs
- *   the call, handing it the signal its request takes: a reply's pick runs it as a step of the pick's run
- *   (src/shared/timed-run.js), and reads its answer after the step; by default the call runs alone, with no signal
+ * @param {{asStep?: (call: (signal: AbortSignal|null) => Promise<string>) => Promise<string>, runSignal?: AbortSignal|null}}
+ *   [options] - asStep runs the call, handing it the signal its request takes: a reply's pick runs it as a step of the
+ *   pick's run (src/shared/timed-run.js), and reads its answer after the step; by default the call runs alone, with no
+ *   signal. runSignal is the signal of the run the call is a step of, the pick's: it ends the wait for its turn, which
+ *   comes before the step, and makes the call urgent, as the reply waits on it
  * @returns {(messages: Array<{role: string, content: string}>, request: {maxTokens: number, reasoningEffort: string|null,
  *   identKeys: string[], onUsage?: (usage: {prompt_tokens: number|null, cached_tokens: number|null}|null) => void}) =>
  *   Promise<unknown[]>}
  */
-export function askOnLoreBase(connection, { asStep = call => call(null) } = {}) {
+export function askOnLoreBase(connection, { asStep = call => call(null), runSignal = null } = {}) {
     return async (messages, { maxTokens, reasoningEffort, identKeys, onUsage = null }) => {
-        const answer = await asStep(signal => callOnLoreBase(connection, messages, { maxTokens, reasoningEffort, timeoutMs: CALL_TIMEOUT_MS, contextLabel: LOREBASE, onUsage, signal }));
+        const answer = await modelCallQueueOf(connection).run(
+            () => asStep(signal => callOnLoreBase(connection, messages, { maxTokens, reasoningEffort, timeoutMs: CALL_TIMEOUT_MS, contextLabel: LOREBASE, onUsage, signal })),
+            { signal: runSignal, isUrgent: Boolean(runSignal) },
+        );
         return parseJsonArrayFromLlm(answer, { label: LOREBASE, identKeys });
     };
 }
 
 /**
- * A call on LoreBase's connection whose answer is text: Entity-Lore's entries and notes, which take longer to write
- * than a pick, so the caller sets how long a call may take.
+ * A call on LoreBase's connection, in its turn there (modelCallQueueOf), whose answer is text: Entity-Lore's entries and
+ * notes, which take longer to write than a pick, so the caller sets how long a call may take.
  * @param {object} connection - From resolveLoreBaseLlmConfig, `ok`
  * @param {{timeoutMs: number, contextLabel: string}} call - How long a call may take, and whose calls they are
  * @returns {(messages: Array<{role: string, content: string}>, request: {maxTokens: number, reasoningEffort: string|null})
@@ -117,7 +125,8 @@ export function askOnLoreBase(connection, { asStep = call => call(null) } = {}) 
  *   throws when the call fails
  */
 export function askTextOnLoreBase(connection, { timeoutMs, contextLabel }) {
-    return (messages, { maxTokens, reasoningEffort }) => callOnLoreBase(connection, messages, { maxTokens, reasoningEffort, timeoutMs, contextLabel });
+    return (messages, { maxTokens, reasoningEffort }) => modelCallQueueOf(connection)
+        .run(() => callOnLoreBase(connection, messages, { maxTokens, reasoningEffort, timeoutMs, contextLabel }));
 }
 
 /**

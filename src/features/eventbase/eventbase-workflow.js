@@ -21,12 +21,11 @@ import { cleanText } from '../text-cleaning/index.js';
 import { searchArchiveEvents } from './eventbase-retrieval.js';
 import { EVENTBASE_PROMPT_TAG } from '../../shared/constants.js';
 import { EventBaseFatalError, EventBaseExtractionError } from './eventbase-schema.js';
-import { extractEvents, extractionConnectionLabel } from './eventbase-extractor.js';
+import { extractEvents, extractionCallQueue, extractionConnectionLabel } from './eventbase-extractor.js';
 import { vectorDatabaseOf } from './eventbase-search.js';
 import { readStoryLanguage } from './story-language.js';
 import { hashSourceMessage, sourceMessageHashes } from './eventbase-message-hash.js';
 import { chatWindowsOf, windowsInStretch } from './eventbase-window-grid-core.js';
-import { generationRateLimiter, generationRateLimitSettings } from './generation-rate-limiter.js';
 import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncFirstWindowStart, loadEventWindows, hasReadWindows } from './eventbase-store.js';
 import { retrieveEventsForTurn } from './agentic-retrieval.js';
 import { collectionInUse, noCollectionInUseText, resolveEventBaseRunTarget, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
@@ -288,6 +287,8 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     const CONCURRENCY = Math.min(8, Math.max(1, parallelWindows));
     // The EventBase model's connection, which each extraction call's step names in a run before a reply.
     const extractionConnection = run ? extractionConnectionLabel(settings) : '';
+    // Where each extraction call waits its turn on that connection, under the model call rate limit.
+    const extractionCalls = extractionCallQueue(settings);
 
     // Coordinator mode: pipelined (default) vs serial (opt-in via the "Wait for
     // each batch" switch on the ChatHistory page).
@@ -619,8 +620,8 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                 // A window read again with no event found replaces only the events written before this.
                 const readStartedAt = Date.now();
                 try {
-                    // Throttle extraction (summarization LLM) calls. Shares one
-                    // budget with Agent Mode via generationRateLimiter. 0 = off.
+                    // The call waits its turn on the EventBase model's connection,
+                    // urgent in auto-sync before a reply, which the reply waits on.
                     // The wait ends with the run or the user's Stop, outside the
                     // call's step, so the call's own limits start with the call.
                     const extract = signal => extractEvents({
@@ -632,13 +633,11 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                         storyLanguage,
                         signal,
                     });
-                    rawEvents = await generationRateLimiter.execute(
+                    rawEvents = await extractionCalls.run(
                         () => (run
                             ? run.step({ ...EXTRACTION_CALL_STEP, label: `the extraction call for ${messagesNamed(win.start, win.end)}`, detail: extractionConnection }, extract)
                             : extract(null)),
-                        generationRateLimitSettings(settings),
-                        'extraction',
-                        abortSignal,
+                        { signal: abortSignal, isUrgent: Boolean(run) },
                     );
                     const extractMs = performance.now() - extractStart;
                     log.verbose(`[EventBase concurrency] Window ${wIdx}: LLM extract done in ${extractMs.toFixed(0)}ms (finished at +${(performance.now() - batchStartedAt).toFixed(1)}ms from batch start)`);

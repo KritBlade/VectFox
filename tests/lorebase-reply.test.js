@@ -27,6 +27,8 @@ const host = vi.hoisted(() => ({
     books: {},
     settings: { vectfox: {} },
     connection: null,
+    // Each wait for a turn on a model connection: the connection, and the signal that ends the wait.
+    connectionQueueRuns: [],
     isWorldInfoSearchOn: false,
     // Every entry has keys but these ("book/uid"), and a read of the keys fails with this error when one is set.
     unkeyedUids: new Set(),
@@ -97,6 +99,12 @@ vi.mock('../src/features/llm-provider/index.js', async () => {
         postChatCompletion: vi.fn(),
         // A profile named by its ID, as the run's message names the connection.
         llmConnectionLabel: connection => `profile "${connection.connectionProfileId}" (${connection.model})`,
+        modelCallQueueOf: connection => ({
+            run: (call, options = {}) => {
+                host.connectionQueueRuns.push({ connection, signal: options.signal ?? null, isUrgent: options.isUrgent ?? false });
+                return call();
+            },
+        }),
     };
 });
 vi.mock('../src/features/text-cleaning/index.js', () => ({
@@ -578,9 +586,13 @@ describe('the books taking part (D11)', () => {
 });
 
 describe("the calls on LoreBase's connection", () => {
-    it('sends no temperature, and the pick alone, at low effort, its picks whole', async () => {
+    it('sends no temperature, and the pick alone, at low effort, its picks whole, after its urgent turn on the connection', async () => {
+        host.connectionQueueRuns.length = 0;
         postChatCompletion.mockResolvedValueOnce(pickOf(2));
         const lore = await prepareLoreForReply('normal', settings);
+
+        // The wait for its turn comes before the pick's step, goes ahead of calls no one waits on, and the pick's run ends it.
+        expect(host.connectionQueueRuns).toEqual([{ connection: expect.objectContaining({ connectionProfileId: 'p-harbor' }), signal: expect.any(AbortSignal), isUrgent: true }]);
 
         expect(postChatCompletion).toHaveBeenCalledTimes(1);
         const [[pickRequest]] = postChatCompletion.mock.calls;

@@ -27,6 +27,7 @@ vi.mock('../src/features/llm-provider/index.js', async () => {
         sendConnectionTest: (...args) => sendConnectionTestMock(...args),
         postChatCompletion: (...args) => postChatCompletionMock(...args),
         parseJsonArrayFromLlm: text => JSON.parse(text),
+        modelCallQueueOf: () => ({ run: call => call() }),
     };
 });
 // LoreBase's calls, which this file does not send, read their answers through these.

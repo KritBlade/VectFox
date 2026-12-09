@@ -20,6 +20,7 @@ import {
     LLM_CALL_FEATURES,
     LlmCallError,
     llmConnectionLabel,
+    modelCallQueueOf,
     parseJsonArrayFromLlm,
     postChatCompletion,
     resolveLlmConnection,
@@ -282,6 +283,21 @@ export function extractionConnectionLabel(settings) {
         page: 'Core',
     });
     return connection.ok ? llmConnectionLabel(connection) : provider;
+}
+
+/**
+ * The queue the EventBase model's calls wait their turn in (modelCallQueueOf): that of the connection chosen in Core →
+ * EventBase model.
+ *
+ * @param {object} settings - VectFox settings
+ * @returns {import('../../shared/call-queue.js').CallQueue}
+ */
+export function extractionCallQueue(settings) {
+    return modelCallQueueOf({
+        provider: (settings.chat_provider || 'openrouter').toLowerCase(),
+        vllmUrl: settings.chat_vllm_url,
+        connectionProfileId: settings.chat_connection_profile_id,
+    });
 }
 
 /**

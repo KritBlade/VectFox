@@ -19,17 +19,17 @@
  */
 
 import { fetchPortableChunks } from '../collections/index.js';
+import { CallQueue } from '../../shared/call-queue.js';
 import { exportFileHeader } from '../../shared/export-file-header.js';
 import { resolveStoryArcMaxTokens } from '../../shared/retrieval-budget.js';
 import { searchEventCollection } from './eventbase-search.js';
 import { isInvalidModelConfigError, notifyInvalidModel } from '../../shared/model-config-notifier.js';
-import { LLM_CALL_FEATURES, readOpenRouterModelPrice } from '../llm-provider/index.js';
+import { LLM_CALL_FEATURES, modelCallQueueOf, readOpenRouterModelPrice } from '../llm-provider/index.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
 import { log } from '../../sillytavern/log.js';
 import { callLlmForJson, resolveStoryLinkLlmConfig } from './agentic-retrieval.js';
 import { collectionInUse, noCollectionInUseText } from './eventbase-chat-collections.js';
 import { writeStoredFields } from './eventbase-write-turns.js';
-import { generationRateLimiter, generationRateLimitSettings } from './generation-rate-limiter.js';
 import { isStoryArcActive } from './story-arc-core.js';
 import {
     LINK_NEAREST_COUNT,
@@ -65,22 +65,18 @@ const LINK_WRITES_AT_ONCE = LINK_PARALLEL_CALLS_MAX;
 /** Hits a new event's candidates come from. Older events far outnumber newer ones, so few hits are lost as later events. */
 const NEW_EVENT_POOL_SIZE = 40;
 
-/** One LLM decision, without storing it. Events with nothing earlier need no call. */
+/** One LLM decision, without storing it, in its turn on the link model's connection. Events with nothing earlier need no call. */
 async function _decideLinks(event, candidates, llmConnection, settings) {
     if (!candidates.length) return { links: [], droppedCount: 0 };
-    const reply = await generationRateLimiter.execute(
-        () => callLlmForJson({
-            systemPrompt: STORY_LINK_PROMPT,
-            userMessage: buildStoryLinkMessage(event, candidates),
-            llmConnection,
-            timeoutMs: LINK_TIMEOUT_MS,
-            maxTokens: resolveStoryArcMaxTokens(settings),
-            contextLabel: 'StoryArc links',
-            feature: LLM_CALL_FEATURES.storyArc,
-        }),
-        generationRateLimitSettings(settings),
-        'story-links',
-    );
+    const reply = await modelCallQueueOf(llmConnection).run(() => callLlmForJson({
+        systemPrompt: STORY_LINK_PROMPT,
+        userMessage: buildStoryLinkMessage(event, candidates),
+        llmConnection,
+        timeoutMs: LINK_TIMEOUT_MS,
+        maxTokens: resolveStoryArcMaxTokens(settings),
+        contextLabel: 'StoryArc links',
+        feature: LLM_CALL_FEATURES.storyArc,
+    }));
     return readStoryLinks(reply, candidates);
 }
 
@@ -122,7 +118,7 @@ async function _tryTwice(work, description) {
 }
 
 /**
- * Decide and store events' links in parallel, each stored as it finishes. A failed
+ * Decide and store events' links, `parallelCalls` events at once, each stored as it finishes. A failed
  * event stays undecided. Stops on an invalid model, which it reports, or a run of failures.
  *
  * @param {object} params
@@ -140,7 +136,6 @@ async function _tryTwice(work, description) {
 async function _linkEvents({ events, parallelCalls, findCandidates, collectionId, llmConnection, settings, shouldStop = () => false, onEventFailed, onEventFinished = () => {} }) {
     const tally = { finishedCount: 0, linkedCount: 0, failedCount: 0, droppedLinkCount: 0, stopReason: '' };
     let consecutiveFailures = 0;
-    let next = 0;
     const linkOneEvent = async (event) => {
         const candidates = await findCandidates(event);
         const label = `The event at message ${event.source_window_start}`;
@@ -149,30 +144,29 @@ async function _linkEvents({ events, parallelCalls, findCandidates, collectionId
         await _tryTwice(() => _storeEventLinks(collectionId, event, decision.links, settings), `${label}: storing its links`);
         return decision;
     };
-    const runWorker = async () => {
-        while (next < events.length && !shouldStop() && !tally.stopReason) {
-            const event = events[next++];
-            try {
-                const { links, droppedCount } = await linkOneEvent(event);
-                tally.linkedCount += links.length > 0 ? 1 : 0;
-                tally.droppedLinkCount += droppedCount;
-                consecutiveFailures = 0;
-            } catch (err) {
-                tally.failedCount++;
-                consecutiveFailures++;
-                onEventFailed(event, err);
-                if (isInvalidModelConfigError(err)) {
-                    notifyInvalidModel(err.message);
-                    tally.stopReason = err.message;
-                } else if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-                    tally.stopReason = `${MAX_CONSECUTIVE_FAILURES} events failed in a row. Last error: ${err?.message || err}`;
-                }
+    const linkInTurn = async (event) => {
+        if (shouldStop() || tally.stopReason) return;
+        try {
+            const { links, droppedCount } = await linkOneEvent(event);
+            tally.linkedCount += links.length > 0 ? 1 : 0;
+            tally.droppedLinkCount += droppedCount;
+            consecutiveFailures = 0;
+        } catch (err) {
+            tally.failedCount++;
+            consecutiveFailures++;
+            onEventFailed(event, err);
+            if (isInvalidModelConfigError(err)) {
+                notifyInvalidModel(err.message);
+                tally.stopReason = err.message;
+            } else if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+                tally.stopReason = `${MAX_CONSECUTIVE_FAILURES} events failed in a row. Last error: ${err?.message || err}`;
             }
-            tally.finishedCount++;
-            onEventFinished(tally);
         }
+        tally.finishedCount++;
+        onEventFinished(tally);
     };
-    await Promise.all(Array.from({ length: Math.min(parallelCalls, events.length) }, runWorker));
+    const eventsAtOnce = new CallQueue({ callsAtOnce: parallelCalls });
+    await Promise.all(events.map(event => eventsAtOnce.run(() => linkInTurn(event))));
     return tally;
 }
 
@@ -533,30 +527,28 @@ async function _storeLinksOnEvents(writes, collectionId, settings, wording) {
     let writtenCount = 0;
     let failedCount = 0;
     let consecutiveFailures = 0;
-    let next = 0;
     progressTracker.show(wording.title, writes.length, 'Events', { unitLabel: 'Events' });
     progressTracker.setCancelHandler(() => { isStopRequested = true; });
-    const runWorker = async () => {
-        while (next < writes.length && !isStopRequested && !stopReason) {
-            const { event, links } = writes[next++];
-            try {
-                await _tryTwice(() => _storeEventLinks(collectionId, event, links, settings), `The event at message ${event.source_window_start}: storing its links`);
-                writtenCount++;
-                consecutiveFailures = 0;
-            } catch (err) {
-                failedCount++;
-                consecutiveFailures++;
-                progressTracker.addError(`Message ${event.source_window_start}: ${err?.message || err}`);
-                if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-                    stopReason = `${MAX_CONSECUTIVE_FAILURES} events failed in a row. Last error: ${err?.message || err}`;
-                }
+    const storeInTurn = async ({ event, links }) => {
+        if (isStopRequested || stopReason) return;
+        try {
+            await _tryTwice(() => _storeEventLinks(collectionId, event, links, settings), `The event at message ${event.source_window_start}: storing its links`);
+            writtenCount++;
+            consecutiveFailures = 0;
+        } catch (err) {
+            failedCount++;
+            consecutiveFailures++;
+            progressTracker.addError(`Message ${event.source_window_start}: ${err?.message || err}`);
+            if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+                stopReason = `${MAX_CONSECUTIVE_FAILURES} events failed in a row. Last error: ${err?.message || err}`;
             }
-            progressTracker.updateEmbeddingProgress(writtenCount + failedCount, writes.length);
-            progressTracker.updateProgress(writtenCount + failedCount, `${writtenCount} events ${wording.doneWord}, ${failedCount} failed`);
         }
+        progressTracker.updateEmbeddingProgress(writtenCount + failedCount, writes.length);
+        progressTracker.updateProgress(writtenCount + failedCount, `${writtenCount} events ${wording.doneWord}, ${failedCount} failed`);
     };
+    const writesAtOnce = new CallQueue({ callsAtOnce: LINK_WRITES_AT_ONCE });
     try {
-        await Promise.all(Array.from({ length: Math.min(LINK_WRITES_AT_ONCE, writes.length) }, runWorker));
+        await Promise.all(writes.map(write => writesAtOnce.run(() => storeInTurn(write))));
         const outcome = `${writtenCount} of ${writes.length} events ${wording.doneWord}, ${failedCount} failed`;
         log.lifecycle(`[VectFox-StoryArc] ${wording.logName} on ${collectionId}: ${outcome}${stopReason ? `. Stopped: ${stopReason}` : ''}`);
         if (stopReason) {

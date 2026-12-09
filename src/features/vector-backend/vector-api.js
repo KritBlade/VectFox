@@ -60,6 +60,8 @@ async function _invalidateCorpusStats(collectionId, reason) {
     }
 }
 import { retry } from '../../shared/retry.js';
+import { CallQueue } from '../../shared/call-queue.js';
+import { extension_settings } from '../../sillytavern/settings.js';
 import { waitUnlessAborted } from '../../shared/abortable-wait.js';
 import {
     RETRY_MAX_ATTEMPTS,
@@ -86,62 +88,32 @@ async function withHealthInvalidation(operation, settings) {
     }
 }
 
+/** @type {Map<string, CallQueue>} */
+const embeddingQueueByConnection = new Map();
+
 /**
- * Rate limiter that respects user settings dynamically.
+ * The queue an embedding connection's inserts wait their turn in, each request one call of the embedding API rate limit
+ * of Core → Embedding (rate_limit_calls per rate_limit_interval seconds, 0: no limit), which holds on each connection
+ * apart: the embedding provider, and its SillyTavern connection profile when it has one.
+ * @param {object} settings - VectFox settings
+ * @returns {CallQueue}
  */
-export class DynamicRateLimiter {
-    constructor() {
-        this.timestamps = [];
+function embeddingCallQueueOf(settings) {
+    const key = [settings.embedding_provider, settings.embedding_connection_profile_id].filter(Boolean).join(' profile ');
+    let queue = embeddingQueueByConnection.get(key);
+    if (!queue) {
+        queue = new CallQueue({
+            limitsOf: () => ({
+                callsPerWindow: extension_settings.vectfox?.rate_limit_calls || 0,
+                windowSeconds: extension_settings.vectfox?.rate_limit_interval || 60,
+            }),
+            onWindowFull: (waitMs, waitingCount) => log.verbose(`VectFox: the embedding rate limit is reached on ${key}: `
+                + `${waitingCount} request(s) wait, the first for ${Math.ceil(waitMs / 1000)} s`),
+        });
+        embeddingQueueByConnection.set(key, queue);
     }
-
-    /**
-     * Executes a function if rate limits allow, or waits until they do.
-     * @param {Function} fn Function to execute
-     * @param {object} settings Settings containing rate_limit_calls and rate_limit_interval
-     * @param {string} [label] Optional source tag for the "rate limit reached" log
-     *   (e.g. 'embedding', 'extraction', 'agent') so logs are distinguishable now
-     *   that more than one limiter instance exists.
-     * @param {AbortSignal|null} [abortSignal] A stop: it ends a wait for the limit at once, with an
-     *   AbortError, and a stopped call takes no place in the window.
-     * @returns {Promise<any>} Result of the function
-     */
-    async execute(fn, settings, label = '', abortSignal = null) {
-        const maxCalls = settings.rate_limit_calls || 0; // 0 = disabled
-        const intervalMs = (settings.rate_limit_interval || 60) * 1000;
-
-        if (maxCalls <= 0) {
-            return await fn();
-        }
-        if (abortSignal?.aborted) {
-            throw Object.assign(new Error('Stopped by user while waiting for the rate limit'), { name: 'AbortError' });
-        }
-
-        // Clean up old timestamps
-        const now = Date.now();
-        this.timestamps = this.timestamps.filter(t => now - t < intervalMs);
-
-        if (this.timestamps.length >= maxCalls) {
-            // Calculate wait time
-            const oldest = this.timestamps[0];
-            const waitTime = (oldest + intervalMs) - now;
-
-            if (waitTime > 0) {
-                log.verbose(`VectFox: Rate limit reached${label ? ` [${label}]` : ''}. Waiting ${Math.round(waitTime / 1000)}s...`);
-                await waitUnlessAborted(waitTime + 100, abortSignal); // Add small buffer
-            }
-
-            // Recursive call to re-check, which also ends a wait a stop cut short
-            return this.execute(fn, settings, label, abortSignal);
-        }
-
-        // Add timestamp and execute
-        this.timestamps.push(Date.now());
-        return await fn();
-    }
+    return queue;
 }
-
-// Global rate limiter instance
-const dynamicRateLimiter = new DynamicRateLimiter();
 
 /**
  * Helper to batch array into chunks
@@ -492,7 +464,8 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
         const localGpuSources = new Set(['transformers', 'ollama', 'llamacpp', 'koboldcpp']);
         const isLocalGpuSource = localGpuSources.has(settings.embedding_provider);
         const configuredBatchSize = settings.insert_batch_size || 50;
-        const hasRateLimit = !isLocalGpuSource && settings.rate_limit_calls > 0;
+        const { rate_limit_calls: rateLimitCalls = 0, rate_limit_interval: rateLimitSeconds = 60 } = extension_settings.vectfox ?? {};
+        const hasRateLimit = !isLocalGpuSource && rateLimitCalls > 0;
 
         // A smaller insert_batch_size is the rescue on a bad provider day: a smaller request comes
         // back sooner, and a text that fails takes fewer others with it. Doc/technical/dev_helper.md,
@@ -500,7 +473,7 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
         const BATCH_SIZE = isLocalGpuSource ? 1 : configuredBatchSize;
         const batches = chunkArray(items, BATCH_SIZE);
 
-        log.verbose(`VectFox: Processing ${items.length} items in ${batches.length} batch(es) of up to ${BATCH_SIZE}${hasRateLimit ? ` with rate limit (Max ${settings.rate_limit_calls} calls / ${settings.rate_limit_interval}s)` : ''}`);
+        log.verbose(`VectFox: Processing ${items.length} items in ${batches.length} batch(es) of up to ${BATCH_SIZE}${hasRateLimit ? ` with rate limit (Max ${rateLimitCalls} calls / ${rateLimitSeconds}s)` : ''}`);
 
         if (abortSignal?.aborted) throw Object.assign(new Error('Vectorization stopped by user'), { name: 'AbortError' });
 
@@ -573,10 +546,11 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
             }, RETRY_CONFIG);
         };
 
-        // Every POST takes one call of the embedding API rate limit when one is set, and a wait for
-        // the limit ends when the run is stopped.
-        const sendRequest = processBatch => (hasRateLimit
-            ? dynamicRateLimiter.execute(processBatch, settings, 'embedding', abortSignal)
+        // Every POST waits its turn on the embedding connection, one call of its rate limit, and a wait for its turn
+        // ends when the run is stopped. A local provider's requests wait for nothing.
+        const embeddingCalls = isLocalGpuSource ? null : embeddingCallQueueOf(settings);
+        const sendRequest = processBatch => (embeddingCalls
+            ? embeddingCalls.run(processBatch, { signal: abortSignal })
             : processBatch());
 
         // One POST at a time.

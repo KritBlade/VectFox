@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../src/sillytavern/requests.js', () => ({ getRequestHeaders: () => ({}) }));
 vi.mock('../src/sillytavern/chat.js', () => ({ getContext: () => ({}), getCurrentChatId: () => null, chat_metadata: {} }));
+vi.mock('../src/sillytavern/settings.js', () => ({ extension_settings: { vectfox: {} } }));
 vi.mock('../src/sillytavern/log.js', () => ({
     log: { warn: vi.fn(), error: vi.fn(), verbose: vi.fn(), lifecycle: vi.fn(), trace: vi.fn(), enabled: () => false },
 }));

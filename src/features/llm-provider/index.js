@@ -4,7 +4,8 @@
 // from the EventBase model; the fixed message each consumer's Test connection sends; a model's price on OpenRouter; and
 // the report of each call that ended, LoreBase's Jev calls through Similharity included, to a listener set at start-up,
 // and the signal each call's request is sent with, handed to a marker set at start-up that may mark it and cancelled by
-// the caller's own signal; and a connection's name for the timed run of a reply's memory search.
+// the caller's own signal; a connection's name for the timed run of a reply's memory search; and each connection's
+// queue, where its calls wait their turn under the model call rate limit.
 //
 // Re-exports only. Code outside this folder imports the feature here, never its files (.dependency-cruiser.cjs).
 export { resolveConnectionProfileId } from './connection-profile-core.js';
@@ -21,6 +22,7 @@ export {
     setOwnRequestMarker,
 } from './llm-call-report.js';
 export { describeConnectionProblem, resolveLlmConnection, shownVllmUrl } from './llm-connection.js';
+export { modelCallQueueOf } from './model-call-queue.js';
 export { validateLLMConfig } from './llm-config-validation.js';
 export { readOpenRouterModelPrice } from './openrouter-model-price.js';
 export {

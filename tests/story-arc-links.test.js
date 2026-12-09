@@ -36,6 +36,7 @@ vi.mock('../src/shared/collection-ids.js', () => ({
 vi.mock('../src/features/llm-provider/index.js', async () => ({
     LLM_CALL_FEATURES: (await vi.importActual('../src/features/llm-provider/llm-call-report.js')).LLM_CALL_FEATURES,
     readOpenRouterModelPrice: (await vi.importActual('../src/features/llm-provider/openrouter-model-price.js')).readOpenRouterModelPrice,
+    modelCallQueueOf: () => ({ run: call => call() }),
 }));
 
 const callLlmForJsonMock = vi.fn();
@@ -58,10 +59,6 @@ vi.mock('../src/features/eventbase/story-arc-retrieval.js', () => ({
     listStoryEvents: (...args) => listStoryEventsMock(...args),
 }));
 
-vi.mock('../src/features/eventbase/generation-rate-limiter.js', () => ({
-    generationRateLimiter: { execute: (run) => run() },
-    generationRateLimitSettings: () => ({}),
-}));
 
 const notifyInvalidModelMock = vi.fn();
 vi.mock('../src/shared/model-config-notifier.js', () => ({

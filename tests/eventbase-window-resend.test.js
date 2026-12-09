@@ -37,6 +37,7 @@ vi.mock('../src/features/eventbase/eventbase-schema.js', () => ({
     EventBaseExtractionError: class extends Error {}, buildEmbedText: (e) => e.summary,
 }));
 vi.mock('../src/features/eventbase/eventbase-extractor.js', () => ({
+    extractionCallQueue: () => ({ run: call => call() }),
     extractEvents: vi.fn(async ({ messages, windowStart, windowEnd }) => {
         state.sends.push(windowStart);
         const sendNumber = state.sends.filter(start => start === windowStart).length;
@@ -45,7 +46,6 @@ vi.mock('../src/features/eventbase/eventbase-extractor.js', () => ({
         return [{ event_id: `event-${windowStart}`, importance: 5, summary: messages.map(m => m.mes).join(' | '), source_window_start: windowStart, source_window_end: windowEnd }];
     }),
 }));
-vi.mock('../src/features/eventbase/generation-rate-limiter.js', () => ({ generationRateLimiter: { execute: (run) => run() }, generationRateLimitSettings: () => ({}) }));
 // The chat's collections: the run's collection is put in use in the chat (eventbase-collection-in-use.test.js holds the rule).
 vi.mock('../src/features/eventbase/eventbase-chat-collections.js', async () => {
     const { setCollectionMeta } = await import('../src/features/collections/collection-metadata.js');

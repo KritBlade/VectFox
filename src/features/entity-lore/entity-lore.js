@@ -61,6 +61,7 @@ import { eventSource, event_types } from '../../sillytavern/events.js';
 import { confirmPopup } from '../../sillytavern/popup.js';
 import { extension_settings } from '../../sillytavern/settings.js';
 import { createLorebook, createLorebookEntry, loadWorldInfo, saveLorebookEntry, world_names } from '../../sillytavern/world-info.js';
+import { CallQueue } from '../../shared/call-queue.js';
 import { chatMessages } from '../../shared/chat-messages.js';
 import { getChatUUID } from '../../shared/collection-ids.js';
 import { counted } from '../../shared/counted.js';
@@ -118,9 +119,10 @@ const changeListeners = new Set();
 // What StoryArc's Entity tab changed of the names during a run, merges and splits, each made the record's once the run
 // ends, as the run saves the record it read.
 const nameChangesAfterRun = [];
-// The changes to a chat's record made outside a run, one at a time (inTurn): StoryArc's merges and splits, Allow again,
-// Lock and Unlock. A run, Run now's count and the card read the record once those under way are made.
-const recordTurn = { last: Promise.resolve() };
+// The changes to a chat's record made outside a run, one at a time: StoryArc's merges and splits, Allow again, Lock and
+// Unlock. A run, Run now's count and the card read the record once those under way are made. A change never waits for
+// its own turn, which would wait for it.
+const recordChanges = new CallQueue({ callsAtOnce: 1 });
 const storedRecordOf = collectionKey => readEntityLoreRecord(getCollectionMeta(collectionKey).entityLore);
 
 /**
@@ -287,7 +289,7 @@ async function changeChatRecord(change) {
     if (activeRun) return { problem: WRITING_ALREADY };
     const { collection } = collectionInUse(extension_settings.vectfox);
     if (!collection) return { problem: 'This chat has no collection in use.' };
-    return inTurn(recordTurn, () => change(collection.registryKey));
+    return recordChanges.run(() => change(collection.registryKey));
 }
 
 /**
@@ -476,8 +478,9 @@ async function runEntityLore(settings, scope) {
         eventSource.removeListener(event_types.CHAT_CHANGED, stop);
         activeRun = null;
     }
-    for (const adopt of nameChangesAfterRun.splice(0)) void inTurn(recordTurn, adopt);
-    await recordTurn.last;
+    for (const adopt of nameChangesAfterRun.splice(0)) void recordChanges.run(adopt);
+    // In its turn, so after the changes queued before it.
+    await recordChanges.run(() => {});
     tellRunEnded();
     tellChanged(run.chatUUID);
     if (isRunAgain) {
@@ -493,7 +496,7 @@ async function runEntityLore(settings, scope) {
  */
 function adoptNameChange(adopt) {
     if (activeRun) nameChangesAfterRun.push(adopt);
-    else void inTurn(recordTurn, adopt);
+    else void recordChanges.run(adopt);
 }
 
 /** A collection's record and its book's entries, or null while the record names no book SillyTavern holds. */
@@ -608,7 +611,7 @@ async function saveKeyedWithout(book, uid, name) {
 
 /**
  * The open chat's characters as Entity-Lore sees them: its collection in use and stored events, StoryArc's merges and
- * people, the record, once the changes to it under way are made (recordTurn), its book's entries, what excludes a name
+ * people, the record, once the changes to it under way are made (recordChanges), its book's entries, what excludes a name
  * here, and each person's state (§4.2, statesOf). A record whose book is gone starts over (D13), and each entry gone
  * from its book reads as deleted (§6).
  * @param {object} settings - VectFox settings
@@ -621,7 +624,8 @@ async function readChatEntities(settings) {
     const { registryKey, events } = story;
     const merges = readEntityMerges([registryKey]);
     const rows = listEntities(events, merges, 'people');
-    await recordTurn.last;
+    // In its turn, so after the changes queued before it.
+    await recordChanges.run(() => {});
     let record = storedRecordOf(registryKey);
     let bookEntries = [];
     if (record.bookName && !world_names.includes(record.bookName)) {
@@ -724,7 +728,9 @@ async function writeDueEntries(settings, run, scope) {
         ask: askTextOnLoreBase(resolveLoreBaseLlmConfig(settings), { timeoutMs: CALL_TIMEOUT_MS, contextLabel: CONTEXT_LABEL }),
         writeName: buildEntityNameWriter(chat.merges, chat.events),
         languageName: chineseScriptNameOf(readStoryLanguage(chatMessages(), settings)),
-        bookTurn: { last: Promise.resolve() },
+        // The run's saves of its book, one at a time, as each saves a loaded copy of the whole book. A save never
+        // waits for its own turn, which would wait for it.
+        bookSaves: new CallQueue({ callsAtOnce: 1 }),
     };
     if (JSON.stringify(job.record) !== JSON.stringify(storedRecordOf(chat.registryKey))) saveRecord(job);
     const planned = scope.pickFrom(chat.states);
@@ -759,18 +765,16 @@ async function writeOnPanel(job, { planned, due, scope }) {
         advance();
         for (let skipped = planned.length - picks.length; skipped > 0; skipped -= 1) advance();
     }
-    const queue = [...picks];
     let position = 0;
-    const writeNext = async () => {
-        while (queue.length && !run.isStopped) {
-            const pick = queue.shift();
-            position += 1;
-            progressTracker.updateCurrentItem(`${PICK_DOING[pick.state]} ${pick.name}, ${position} of ${picks.length}`);
-            await writeOneEntry(job, pick);
-            advance();
-        }
+    const writeInTurn = async (pick) => {
+        if (run.isStopped) return;
+        position += 1;
+        progressTracker.updateCurrentItem(`${PICK_DOING[pick.state]} ${pick.name}, ${position} of ${picks.length}`);
+        await writeOneEntry(job, pick);
+        advance();
     };
-    await Promise.all(Array.from({ length: ENTRIES_AT_ONCE }, writeNext));
+    const entriesAtOnce = new CallQueue({ callsAtOnce: ENTRIES_AT_ONCE });
+    await Promise.all(picks.map(pick => entriesAtOnce.run(() => writeInTurn(pick))));
     const summary = job.outcome.bookProblem ? `${runOutcomeText(outcome)}. ${job.outcome.bookProblem}` : runOutcomeText(outcome);
     const isClean = !outcome.failed && !outcome.bookProblem;
     progressTracker.complete(isClean, summary);
@@ -898,7 +902,7 @@ async function keyLinkedEntries(links) {
 async function keyWrittenEntry(job, title, name) {
     const written = recordOfName(job.record, title);
     if (written?.state !== RECORD_STATE.written || !job.record.bookName) return;
-    await inTurn(job.bookTurn, async () => {
+    await job.bookSaves.run(async () => {
         const entry = Object.values((await loadWorldInfo(job.record.bookName))?.entries ?? {}).find(each => String(each.uid) === written.uid);
         if (!entry) return;
         const keys = entryKeysOf({ name: title, otherNames: [name] }, entry.key ?? []);
@@ -930,7 +934,7 @@ async function writeOneEntry(job, pick) {
         failCall(job, pick.name, error);
         return;
     }
-    await inTurn(job.bookTurn, () => (isUpdate ? saveUpdatedEntry(job, pick, otherNames, written) : saveNewEntry(job, pick, otherNames, written)))
+    await job.bookSaves.run(() => (isUpdate ? saveUpdatedEntry(job, pick, otherNames, written) : saveNewEntry(job, pick, otherNames, written)))
         .catch((error) => {
             job.outcome.bookProblem = `The lorebook could not be saved: ${String(error?.message ?? error).slice(0, 200)}`;
             log.error(`${LOG} ${pick.name}: the lorebook could not be saved, so the run stops:`, error);
@@ -948,21 +952,6 @@ function failCall(job, what, error) {
         return;
     }
     log.warn(`${LOG} ${what}:`, error);
-}
-
-/**
- * Run a step after the steps before it in a turn, one at a time: a run's saves of its book, as each saves a loaded copy
- * of the whole book (`job.bookTurn`), or the changes to the record made outside a run (recordTurn). A step never waits
- * for its own turn, which would wait for it.
- * @param {{last: Promise<unknown>}} turn
- * @param {() => unknown} step
- * @returns {Promise<unknown>} The step's own outcome, its failure the caller's to handle
- */
-function inTurn(turn, step) {
-    const done = turn.last.then(step);
-    // EXPECTED: the caller handles the step's failure on `done`; the turn only waits for the step to end.
-    turn.last = done.catch(() => {});
-    return done;
 }
 
 /** Every event naming any of `names`, each once, oldest first (§4.4). */

@@ -18,6 +18,7 @@
 import { log } from '../../sillytavern/log.js';
 import { extension_settings } from '../../sillytavern/settings.js';
 import { loadWorldInfo } from '../../sillytavern/world-info.js';
+import { CallQueue } from '../../shared/call-queue.js';
 import { notifyInvalidModel } from '../../shared/model-config-notifier.js';
 import { PLUGIN_UPDATE_INSTRUCTIONS, similharityStanding } from '../../shared/similharity-plugin.js';
 import { noteLoreBookChanged } from './lorebase-book-changes.js';
@@ -42,8 +43,11 @@ const readBookNames = new Set();
 // Entries being written or whose writing failed: book name -> uid -> {status: 'writing'} | {status: 'failed', detail}.
 const writeStates = new Map();
 const stateListeners = new Set();
-const queue = [];
-let runningCalls = 0;
+// The entries whose keys are being written or wait their turn, Entries at once at a time: read each time an entry may
+// start, so a change applies as calls end.
+const keyCalls = new CallQueue({ limitsOf: () => ({ callsAtOnce: keyCallsAtOnceOf(extension_settings.vectfox?.lorebase_key_calls_at_once) }) });
+// Each bulk run's stop (stopKeyRun), which ends the wait of its entries not yet sent.
+const runStops = new WeakMap();
 
 const mapOf = (maps, bookName) => {
     if (!maps.has(bookName)) maps.set(bookName, new Map());
@@ -208,17 +212,19 @@ async function writeOne({ bookName, entry, ask, failures, onEntryDone }) {
     onEntryDone?.(failure, entry);
 }
 
-/** Send queued entries while fewer than Entries at once are running; read each time, so a change applies as calls end. */
-function runQueue() {
-    while (runningCalls < keyCallsAtOnceOf(extension_settings.vectfox?.lorebase_key_calls_at_once) && queue.length) {
-        const job = queue.shift();
-        runningCalls += 1;
-        void writeOne(job).finally(() => {
-            runningCalls -= 1;
-            job.done();
-            runQueue();
-        });
+/**
+ * The signal a bulk run's stop aborts, aborted already for a run stopped before.
+ * @param {{isStopped: boolean}} run
+ * @returns {AbortSignal}
+ */
+function stopSignalOf(run) {
+    let stop = runStops.get(run);
+    if (!stop) {
+        stop = new AbortController();
+        runStops.set(run, stop);
     }
+    if (run.isStopped) stop.abort();
+    return stop.signal;
 }
 
 /**
@@ -226,7 +232,7 @@ function runQueue() {
  * @returns {boolean}
  */
 export function isWritingKeys() {
-    return runningCalls + queue.length > 0;
+    return keyCalls.size > 0;
 }
 
 /**
@@ -236,15 +242,7 @@ export function isWritingKeys() {
  */
 export function stopKeyRun(run) {
     run.isStopped = true;
-    const dropped = queue.filter(job => job.run === run);
-    if (!dropped.length) return;
-    queue.splice(0, queue.length, ...queue.filter(job => job.run !== run));
-    for (const job of dropped) {
-        mapOf(writeStates, job.bookName).delete(String(job.entry.uid));
-        job.stopTally.stopped += 1;
-        job.done();
-    }
-    for (const bookName of new Set(dropped.map(job => job.bookName))) tellListeners(bookName);
+    runStops.get(run)?.abort();
 }
 
 function showKeyFailures(bookName, failures) {
@@ -291,10 +289,15 @@ export async function writeKeys(bookName, entries, settings, { isRegenerating = 
     const ask = askOnLoreBase(resolveLoreBaseLlmConfig(settings));
     const failures = [];
     const stopTally = { stopped: 0 };
-    await Promise.all(wanted.map(entry => new Promise(done => {
-        queue.push({ bookName, entry, ask, failures, done, run, stopTally, onEntryDone });
-        runQueue();
-    })));
+    const stop = run ? stopSignalOf(run) : null;
+    const leaveOnStop = (entry, error) => {
+        if (!stop?.aborted || error?.name !== 'AbortError') throw error;
+        mapOf(writeStates, bookName).delete(String(entry.uid));
+        stopTally.stopped += 1;
+        tellListeners(bookName);
+    };
+    await Promise.all(wanted.map(entry => keyCalls.run(() => writeOne({ bookName, entry, ask, failures, onEntryDone }), { signal: stop })
+        .catch(error => leaveOnStop(entry, error))));
     showKeyFailures(bookName, failures);
     const written = wanted.length - failures.length - stopTally.stopped;
     log.lifecycle(`LoreBase: wrote the keys of ${written} of ${wanted.length} entries in lorebook "${bookName}"`

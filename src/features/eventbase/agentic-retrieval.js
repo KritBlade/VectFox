@@ -38,6 +38,7 @@ import {
     LLM_CALL_FEATURES,
     describeConnectionProblem,
     llmConnectionLabel,
+    modelCallQueueOf,
     postChatCompletion,
     resolveConnectionProfileId,
     resolveInheritedConnection,
@@ -47,7 +48,6 @@ import {
     shownVllmUrl,
     LlmCallError,
 } from '../llm-provider/index.js';
-import { generationRateLimiter, generationRateLimitSettings } from './generation-rate-limiter.js';
 import { resolveAgenticPlannerTimeoutMs, resolveAgenticQueryTimeoutMs, resolveAgenticMaxTokens, resolveStoryArcMaxTokens } from '../../shared/retrieval-budget.js';
 import { ORDINARY_TURN_ROUTE, STORY_ROUTER_PROMPT, STORY_ROUTE_RULE, THREAD_PICK_PROMPT, buildBlockCutMessage, buildBlockCutPrompt, buildStoryRouterMessage, buildThreadPickMessage, hasRecipe, isOrdinaryTurn, isStoryArcActive, listStoryThreads, readBlockCut, readStoryRoute, readThreadPick } from './story-arc-core.js';
 import { retrieveStoryRecipeEvents, startStoryRecipeReads } from './story-arc-retrieval.js';
@@ -317,12 +317,9 @@ async function _searchPlannedQueries(params) {
     let plannerFailure = null;
     const tLlmStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     try {
-        // Throttle the planner LLM call. Shares one budget with EventBase
-        // extraction via generationRateLimiter (same chat-completions provider).
-        // 0 = off. The gate waits BEFORE the call and outside its step, the wait
-        // ending with the run, so the call's own limit (Planner timeout) starts
-        // with the call.
-        plan = await generationRateLimiter.execute(
+        // The planner waits its turn on its connection BEFORE the call and outside its step, the wait ending with the
+        // run, so the call's own limit (Planner timeout) starts with the call. As the turn waits on it, it is urgent.
+        plan = await modelCallQueueOf(llmConnection).run(
             () => run.step({
                 kind: STEP_KINDS.modelCall,
                 label: 'Agent Mode\'s planner',
@@ -346,13 +343,11 @@ async function _searchPlannedQueries(params) {
                 feature: LLM_CALL_FEATURES.agentMode,
                 signal,
             })),
-            generationRateLimitSettings(settings),
-            'agent',
-            run.signal,
+            { signal: run.signal, isUrgent: true },
         );
     } catch (error) {
-        // The run ended while the planner waited for the rate budget, which ends the wait with the limiter's own
-        // AbortError, or while it ran: either way the search reports the run's end alone.
+        // The run ended while the planner waited its turn, which ends the wait with the queue's own AbortError, or
+        // while it ran: either way the search reports the run's end alone.
         throw run.isCurrent() ? error : run.signal.reason;
     }
     if (plannerFailure) {
@@ -535,9 +530,9 @@ async function _askStoryLlm({ settings, run, label, nextStep, call, read }) {
     let failure = null;
     let reply;
     try {
-        // The gate waits before the call and outside its step, the wait ending with the run, so the call's own limit
-        // starts with the call.
-        reply = await generationRateLimiter.execute(
+        // The call waits its turn on its connection before the call and outside its step, the wait ending with the
+        // run, so the call's own limit starts with the call. As the turn waits on it, it is urgent.
+        reply = await modelCallQueueOf(call.llmConnection).run(
             () => run.step({
                 kind: STEP_KINDS.modelCall,
                 label,
@@ -550,13 +545,11 @@ async function _askStoryLlm({ settings, run, label, nextStep, call, read }) {
                 },
                 fallback: null,
             }, signal => callLlmForJson({ ...call, timeoutMs, feature: LLM_CALL_FEATURES.storyArc, signal })),
-            generationRateLimitSettings(settings),
-            'agent',
-            run.signal,
+            { signal: run.signal, isUrgent: true },
         );
     } catch (error) {
-        // The run ended while the call waited for the rate budget, which ends the wait with the limiter's own
-        // AbortError, or while it ran: either way the search reports the run's end alone.
+        // The run ended while the call waited its turn, which ends the wait with the queue's own AbortError, or while
+        // it ran: either way the search reports the run's end alone.
         throw run.isCurrent() ? error : run.signal.reason;
     }
     if (failure) return failedWith(failure);

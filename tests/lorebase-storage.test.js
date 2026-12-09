@@ -570,7 +570,7 @@ describe('writing on the progress panel', () => {
         await vi.waitFor(() => expect(host.ask).toHaveBeenCalledTimes(6));
 
         host.panel.stop();
-        expect(keysModule.keyStateOf(BOOK, '8')).toEqual({ status: 'missing' });
+        await vi.waitFor(() => expect(keysModule.keyStateOf(BOOK, '8')).toEqual({ status: 'missing' }));
         answers.forEach((resolve, index) => resolve(answerWith([`pier ${index}`])));
         expect(await running).toEqual(outcomeOf({ keysWritten: 6, stopped: 3 }));
         expect(host.ask).toHaveBeenCalledTimes(6);

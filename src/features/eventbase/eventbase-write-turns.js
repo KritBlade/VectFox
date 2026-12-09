@@ -10,30 +10,26 @@
  * Visualizer saves alone. A field written between a text edit's read and its
  * write would be put back to what the read held. So, per collection, field
  * writes go on together, and a text edit goes alone: it waits for the field
- * writes under way, and the field writes that come while it runs wait for it.
- * Text edits of one collection go one at a time, in the order they came.
+ * writes under way, and the writes that come after it wait for it. Every write
+ * to a collection takes its turn in the order it came (src/shared/call-queue.js).
  *
  * The turns last as long as the page, and hold within it only.
  * ============================================================================
  */
 
+import { CallQueue } from '../../shared/call-queue.js';
 import { updateChunkMetadata } from '../vector-backend/index.js';
 
-/**
- * Each collection's turn: the field writes under way, the call that tells the text edit waiting for them that they
- * ended, the text edit holding the collection (a promise that settles as it ends), and the end of the last text edit
- * queued.
- * @type {Map<string, {fieldWrites: number, onFieldWritesEnded: (() => void)|null, textEdit: Promise<void>|null, lastTextEdit: Promise<void>}>}
- */
-const turns = new Map();
+/** Each collection's writes, in their turns. @type {Map<string, CallQueue>} */
+const writesByCollection = new Map();
 
-function turnOf(collectionId) {
-    let turn = turns.get(collectionId);
-    if (!turn) {
-        turn = { fieldWrites: 0, onFieldWritesEnded: null, textEdit: null, lastTextEdit: Promise.resolve() };
-        turns.set(collectionId, turn);
+function writesOf(collectionId) {
+    let writes = writesByCollection.get(collectionId);
+    if (!writes) {
+        writes = new CallQueue();
+        writesByCollection.set(collectionId, writes);
     }
-    return turn;
+    return writes;
 }
 
 /**
@@ -44,16 +40,8 @@ function turnOf(collectionId) {
  * @param {() => Promise<T>} write
  * @returns {Promise<T>} What the write answers; its failure is the caller's
  */
-export async function inFieldWriteTurn(collectionId, write) {
-    const turn = turnOf(collectionId);
-    while (turn.textEdit) await turn.textEdit;
-    turn.fieldWrites++;
-    try {
-        return await write();
-    } finally {
-        turn.fieldWrites--;
-        if (turn.fieldWrites === 0) turn.onFieldWritesEnded?.();
-    }
+export function inFieldWriteTurn(collectionId, write) {
+    return writesOf(collectionId).run(write);
 }
 
 /**
@@ -71,27 +59,13 @@ export function writeStoredFields(collectionId, hash, fields, settings) {
 }
 
 /**
- * Run a text edit of a collection's event alone: after the collection's text edits queued before it and the field
- * writes under way, while the field writes that come meanwhile wait for it.
+ * Run a text edit of a collection's event alone: after the collection's writes queued before it, while the writes that
+ * come meanwhile wait for it.
  * @template T
  * @param {string} collectionId
  * @param {() => Promise<T>} edit
  * @returns {Promise<T>} What the edit answers; its failure is the caller's, and ends its turn all the same
  */
-export async function inTextEditTurn(collectionId, edit) {
-    const turn = turnOf(collectionId);
-    const queuedBefore = turn.lastTextEdit;
-    let endTurn;
-    const ended = new Promise(resolve => { endTurn = resolve; });
-    turn.lastTextEdit = ended;
-    await queuedBefore;
-    turn.textEdit = ended;
-    try {
-        while (turn.fieldWrites > 0) await new Promise(resolve => { turn.onFieldWritesEnded = resolve; });
-        return await edit();
-    } finally {
-        turn.onFieldWritesEnded = null;
-        turn.textEdit = null;
-        endTurn();
-    }
+export function inTextEditTurn(collectionId, edit) {
+    return writesOf(collectionId).run(edit, { isAlone: true });
 }

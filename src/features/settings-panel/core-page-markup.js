@@ -180,7 +180,7 @@ function eventModelCard() {
                     { id: 'VectFox_generation_rate_limit_calls', text: 'Max calls', min: 0, placeholder: '0' },
                     { id: 'VectFox_generation_rate_limit_interval', text: 'Per seconds', min: 1, placeholder: '60' },
                 ],
-                hintMarkup: hint({ text: 'Most EventBase model and Agent Mode calls per interval. 0: no limit.' }),
+                hintMarkup: hint({ text: 'Most model calls per interval on each connection, from every feature. 0: no limit.' }),
                 isAdvanced: true,
             })}
             ${switchRow({ id: 'VectFox_should_send_temperature', title: 'Send temperature', description: 'Turn off for a model that answers "Unsupported value: \'temperature\'".' })}

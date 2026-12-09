@@ -284,8 +284,10 @@ async function askForReplyLore(settings, { books, scene, messages }, run) {
     return loreForReply({
         scene,
         books,
-        // Its answer is read after the step, so one that cannot be read leaves the run going and is told as before.
-        ask: askOnLoreBase(model.connection, { asStep: call => callStep(run, pickCall, call) }),
+        // Its answer is read after the step, so one that cannot be read leaves the run going and is told as before. Its
+        // wait for its turn on the connection comes before the step, goes ahead of calls no one waits on, and ends with
+        // the run.
+        ask: askOnLoreBase(model.connection, { asStep: call => callStep(run, pickCall, call), runSignal: run.signal }),
         pickLimit: pickLimitOf(settings.lorebase_pick_limit),
         loreBudget,
     });
