@@ -25,6 +25,7 @@ import { languageModeLabel } from '../keyword-search/index.js';
 import { getRequestHeaders } from '../../sillytavern/requests.js';
 import { log } from '../../sillytavern/log.js';
 import { confirmPopup, openPanelPopup } from '../../sillytavern/popup.js';
+import { readErrorBody } from '../../shared/server-error-text.js';
 import { bindGeneBehaviours } from '../../shared/gui-dna/gene-behaviours.js';
 import { listViewAfterSearchWord } from '../../shared/list-view-on-search.js';
 import {
@@ -153,7 +154,7 @@ async function fetchChunks(collection, limit, settings) {
             ...(limit ? { limit } : {}),
         }),
     });
-    if (!response.ok) throw new Error(`Similharity answered ${response.status} ${response.statusText}`);
+    if (!response.ok) throw new Error(`Similharity answered ${response.status}: ${await readErrorBody(response, response.statusText)}`);
     const data = await response.json();
     const items = data.items || data.chunks || data.results || [];
     const total = Number(data.total ?? data.totalCount ?? data.count ?? collection.chunkCount ?? items.length);
@@ -223,7 +224,7 @@ async function showCollectionRecord(root, session) {
             body: JSON.stringify({ backend: 'qdrant', collectionId }),
         });
         if (!response.ok) {
-            log.verbose(`VectFox Chunk Visualizer: no collection record for ${collectionId} (${response.status})`);
+            log.warn(`VectFox Chunk Visualizer: the collection record of ${collectionId} could not be read (${response.status}): ${await readErrorBody(response)}`);
             return;
         }
         const payload = (await response.json())?.payload;

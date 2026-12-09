@@ -30,8 +30,9 @@ import {
     runEventBaseReplyStep, setEventBaseListeners, setMemoryCutWarning, windowsReadForExport,
 } from './features/eventbase/index.js';
 import { setLlmCallFinishedListener, setOwnRequestMarker } from './features/llm-provider/index.js';
-import { setInsertedCollectionRegistrar, setPurgedCollectionListener } from './features/vector-backend/index.js';
+import { noticeQdrantFailure, setInsertedCollectionRegistrar, setPurgedCollectionListener } from './features/vector-backend/index.js';
 import { migrateLegacyApiKeys } from './shared/api-keys.js';
+import { setFailedReplyListener } from './shared/server-error-text.js';
 import { migration_setting_name_for_connection } from './app/settings-migration-connection-setting-names.js';
 import { migration_embedding_source_key } from './app/settings-migration-embedding-provider-key.js';
 import { migration_remove_semantic_world_info_settings } from './app/settings-migration-semantic-world-info-settings.js';
@@ -99,6 +100,7 @@ setEventBaseListeners({
     onEntityNameSplit,
 });
 setPurgedCollectionListener(announcePurgedCollection);
+setFailedReplyListener(noticeQdrantFailure);
 onLoreBookChange(announceLoreBookChanged);
 onEntityLoreChange(announceEntityLoreChanged);
 setLlmCallFinishedListener(announceLlmCallFinished);

@@ -11,7 +11,7 @@
 import { extension_settings, saveSettingsDebounced } from '../../sillytavern/settings.js';
 import { getContext, characters, getCurrentChatId } from '../../sillytavern/chat.js';
 import { getRequestHeaders } from '../../sillytavern/requests.js';
-import { getSavedHashes, purgeVectorIndex } from '../vector-backend/index.js';
+import { getSavedHashes, noticeQdrantFailure, purgeVectorIndex } from '../vector-backend/index.js';
 import {
     isCollectionEnabled,
     deleteCollectionMeta,
@@ -528,12 +528,14 @@ async function discoverViaPlugin(settings) {
         });
 
         if (!response.ok) {
-            log.warn(`⚠️ VectFox: Plugin collections endpoint failed (status: ${response.status})`);
+            log.warn(`⚠️ VectFox: Plugin collections endpoint failed (status: ${response.status}): ${await readErrorBody(response)}`);
             log.verbose('   💡 Make sure the Similharity plugin is installed and running');
             return [];
         }
 
         const data = await response.json();
+        // Similharity 4.0.5 and later say why Qdrant could not be scanned, so the user hears when it was Qdrant failing.
+        if (data.qdrantError) noticeQdrantFailure(data.qdrantError);
 
         if (data.success && Array.isArray(data.collections)) {
             log.lifecycle(`✅ VectFox: Plugin found ${data.collections.length} collections across all sources`);
@@ -654,9 +656,10 @@ async function discoverViaPlugin(settings) {
             // actually exists. Anything in the registry that was NOT found = stale.
             //
             // EXCEPT: absence from the scan only means "deleted" for backends the
-            // plugin actually reached. `qdrantScanned` is false when the Qdrant
-            // health check failed — the scan then contains zero qdrant collections
-            // not because they were deleted but because the server was unreachable.
+            // plugin actually reached. `qdrantScanned` is false when Qdrant could not
+            // be scanned (Similharity 4.0.5 and later say why in `qdrantError`) — the
+            // scan then contains zero qdrant collections not because they were deleted
+            // but because Qdrant failed or gave no answer.
             // Pruning them here would cascade into cleanupOrphanedMeta() deleting their
             // metadata (chat/character locks, triggers, scope, names) on the next
             // DB-browser refresh, so a transient Qdrant hiccup would permanently
@@ -680,7 +683,7 @@ async function discoverViaPlugin(settings) {
             if (preservedUnverified > 0) {
                 const why = data.qdrantScanned === true
                     ? 'the tenants of the shared Qdrant collection were not listed (Similharity before 3.4.8, or Qdrant before 1.12)'
-                    : 'Qdrant was not reachable during discovery';
+                    : `Qdrant was not scanned during discovery (${data.qdrantError || 'not reachable'})`;
                 log.warn(`VectFox: ${why} — keeping ${preservedUnverified} qdrant registry entr${preservedUnverified === 1 ? 'y' : 'ies'} (and their locks/metadata) instead of pruning. They will re-verify on the next discovery that lists them.`);
             }
             if (staleEntries.length > 0) {
@@ -759,7 +762,7 @@ export async function cleanupCorruptedCollections() {
         });
 
         if (!response.ok) {
-            throw new Error(`Plugin /collections returned ${response.status}`);
+            throw new Error(`Plugin /collections returned ${response.status}: ${await readErrorBody(response)}`);
         }
 
         const data = await response.json();

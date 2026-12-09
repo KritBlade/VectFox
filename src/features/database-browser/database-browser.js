@@ -107,6 +107,7 @@ import {
   queryMultipleCollections,
 } from "../vector-backend/index.js";
 import { getRequestHeaders } from "../../sillytavern/requests.js";
+import { readErrorBody } from "../../shared/server-error-text.js";
 import { getContext } from "../../sillytavern/chat.js";
 import { log } from "../../sillytavern/log.js";
 import { openChunkVisualizer } from "./chunk-visualizer.js";
@@ -1764,7 +1765,7 @@ async function scanKeywords(button) {
           }),
         });
         if (!response.ok) {
-          log.warn(`VectFox: Keyword scan could not list ${collection.id}: HTTP ${response.status}`);
+          log.warn(`VectFox: Keyword scan could not list ${collection.id}: HTTP ${response.status}: ${await readErrorBody(response)}`);
           continue;
         }
 
