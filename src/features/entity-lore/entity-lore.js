@@ -47,7 +47,8 @@
  * invalid model or a failed save of the book ends: every call waits its turn on
  * LoreBase's connection with the run's signal, so none starts after it, an entry's
  * next notes call included, an entry whose last call was sent is written, and the
- * book's keys and vectors wait for the next run.
+ * book's keys and vectors wait for the next run. The panel ends on what the run
+ * did and the names it left due, after "Stopped by you" when Stop ended it.
  *
  * Run now, a row's Write now and Catch up answer once their run ends, with
  * what it wrote, caught up, rewrote and failed; Run now asks its question
@@ -138,8 +139,9 @@ const storedRecordOf = collectionKey => readEntityLoreRecord(getCollectionMeta(c
  */
 
 /**
- * What a run wrote, as its progress panel ended on it: the summary and whether nothing failed, the entries written new,
- * caught up and rewritten, those whose call failed, and why the book could not be saved, which stops the run.
+ * What a run wrote, as its progress panel ended on it: the summary and whether the run finished clean, with nothing
+ * failed, left due or stopped by the user, the entries written new, caught up and rewritten, those whose call failed,
+ * and why the book could not be saved, which stops the run.
  * @typedef {{text: string, isClean: boolean, written: number, caughtUp: number, rewritten: number, failed: number,
  *   bookProblem: string|null}} RunOutcome
  */
@@ -749,18 +751,28 @@ async function writeDueEntries(settings, { run, chatId }, scope) {
 }
 
 /**
- * The run's name check and entries under the progress panel, with its Stop.
- * @returns {Promise<RunOutcome>} The summary the panel ends on, whether nothing failed, and the run's counts
+ * The run's name check and entries under the progress panel, with its Stop. The panel ends on what the run did and the
+ * names it left due without failing them: the new ones the name check gave no answers, those it never reached as the
+ * run had ended, and those whose save waits for the next run; first "Stopped by you" when its Stop ended the run
+ * (runOutcomeText).
+ * @returns {Promise<RunOutcome>} The summary the panel ends on, whether the run finished clean, and the run's counts
  */
 async function writeOnPanel(job, { planned, due, scope }) {
     const { run, outcome } = job;
     let done = 0;
+    let stillDue = 0;
+    let isStoppedByUser = false;
     const advance = () => {
         done += 1;
         progressTracker.updateProgress(done);
     };
     progressTracker.show(CONTEXT_LABEL, (due.length ? 1 : 0) + planned.length, 'Entries', { unitLabel: 'Entries' });
-    progressTracker.setCancelHandler(run.end);
+    // Stop ends the run. Whether it did is kept for the panel's words alone, so a Stop pressed after another end (another
+    // chat, a refused model, the book not saved) is not said to have stopped the run.
+    progressTracker.setCancelHandler(() => {
+        if (run.isCurrent()) isStoppedByUser = true;
+        run.end();
+    });
     let picks = planned;
     if (due.length) {
         progressTracker.updateCurrentItem(`Checking ${counted(due.length, 'name', 'names')}`);
@@ -768,30 +780,37 @@ async function writeOnPanel(job, { planned, due, scope }) {
             picks = scope.pickFrom(statesOf(job.settings, { ...job.chat, record: job.record }));
         } else {
             picks = planned.filter(each => !needsNameCheck(each));
+            // The new entries whose names the check gave no answers, asked about again at the next run.
+            stillDue += planned.length - picks.length;
         }
         advance();
         for (let skipped = planned.length - picks.length; skipped > 0; skipped -= 1) advance();
     }
     let position = 0;
     const writeInTurn = async (pick) => {
-        if (!run.isCurrent()) return;
+        if (!run.isCurrent()) {
+            stillDue += 1;
+            return;
+        }
         position += 1;
         progressTracker.updateCurrentItem(`${PICK_DOING[pick.state]} ${pick.name}, ${position} of ${picks.length}`);
         try {
-            await writeOneEntry(job, pick);
+            if (await writeOneEntry(job, pick)) stillDue += 1;
         } catch (error) {
             // A call the run's end kept from starting sent nothing: the entry stays due, as one not reached.
-            if (error instanceof StoppedWaitingError) return;
-            throw error;
+            if (!(error instanceof StoppedWaitingError)) throw error;
+            stillDue += 1;
+            return;
         }
         advance();
     };
     const entriesAtOnce = new CallQueue({ callsAtOnce: ENTRIES_AT_ONCE });
     await Promise.all(picks.map(pick => entriesAtOnce.run(() => writeInTurn(pick))));
-    const summary = job.outcome.bookProblem ? `${runOutcomeText(outcome)}. ${job.outcome.bookProblem}` : runOutcomeText(outcome);
-    const isClean = !outcome.failed && !outcome.bookProblem;
+    const text = runOutcomeText(outcome, { stillDue, isStoppedByUser });
+    const summary = outcome.bookProblem ? `${text}. ${outcome.bookProblem}` : text;
+    const isClean = !outcome.failed && !outcome.bookProblem && !stillDue && !isStoppedByUser;
     progressTracker.complete(isClean, summary);
-    log.lifecycle(`${LOG} ${summary}${run.isCurrent() ? '' : ' (stopped)'}`);
+    log.lifecycle(`${LOG} ${summary}${run.isCurrent() || isStoppedByUser ? '' : ' (stopped)'}`);
     return { text: summary, isClean, ...outcome };
 }
 
@@ -928,6 +947,8 @@ async function keyWrittenEntry(job, title, name) {
  * Write one entry, new, caught up or rewritten: its text from LoreBase's model, then its save. A catch-up with no event
  * since the entry's last write asks nothing and waits. What fails is logged and counted. A call the run's end kept from
  * starting is thrown (StoppedWaitingError), as it is no failure: the entry is left unwritten and still due.
+ * @returns {Promise<boolean>} Whether the entry is still due after its calls were answered: its save waits for the next
+ *   run (saveNewEntry, saveUpdatedEntry), or the book could not be saved, which ends the run
  */
 async function writeOneEntry(job, pick) {
     const otherNames = [...pick.otherNames, ...namesMatchedTo(job.record, pick.name)];
@@ -935,12 +956,12 @@ async function writeOneEntry(job, pick) {
     const events = eventsToRead(job.chat, job.record, pick);
     if (!events.length) {
         log.verbose(`${LOG} ${pick.name}: no event names them since their entry was last written, so its catch-up waits`);
-        return;
+        return false;
     }
     let written;
     try {
         const standingEntry = isUpdate ? (await bookEntryOf(job, pick.uid))?.content ?? null : null;
-        if (isUpdate && standingEntry === null) return;
+        if (isUpdate && standingEntry === null) return false;
         // A catch-up and a rewrite keep what the entry holds (§5.2), which after a split, or Allow again on a name
         // matched to it, holds that name's events (D17).
         const content = await entryText(job, pick, { otherNames, events, standingEntry: isWrittenAfreshAfter(pick.namesChangedBy) ? null : standingEntry });
@@ -948,13 +969,14 @@ async function writeOneEntry(job, pick) {
     } catch (error) {
         if (error instanceof StoppedWaitingError) throw error;
         failCall(job, pick.name, error);
-        return;
+        return false;
     }
-    await job.bookSaves.run(() => (isUpdate ? saveUpdatedEntry(job, pick, otherNames, written) : saveNewEntry(job, pick, otherNames, written)))
+    return job.bookSaves.run(() => (isUpdate ? saveUpdatedEntry(job, pick, otherNames, written) : saveNewEntry(job, pick, otherNames, written)))
         .catch((error) => {
             job.outcome.bookProblem = `The lorebook could not be saved: ${String(error?.message ?? error).slice(0, 200)}`;
             log.error(`${LOG} ${pick.name}: the lorebook could not be saved, so the run stops:`, error);
             job.run.end();
+            return true;
         });
 }
 
@@ -1034,15 +1056,17 @@ async function bookEntryOf(job, uid) {
  * unlinked it, which only the run's own chat may be; the entry; it joins the selection in use there
  * (selectWrittenEntry); the record. While another chat is open a book that must be made or added waits, and the entry
  * stays due.
+ * @returns {Promise<boolean>} Whether the entry stays due, as its book waits
  */
 async function saveNewEntry(job, pick, otherNames, { content, lastReadEventSortKey }) {
     const bookName = await chatBook(job);
-    if (!bookName) return;
+    if (!bookName) return true;
     const uid = await createLorebookEntry(bookName, { comment: pick.name, keys: entryKeysOf({ name: pick.name, otherNames }), content });
     selectWrittenEntry(job, uid);
     job.record = withWrittenEntry(job.record, pick.name, { uid, writtenAtEvents: pick.eventCount, lastReadEventSortKey, content });
     saveRecord(job);
     job.outcome.written += 1;
+    return false;
 }
 
 /**
@@ -1089,15 +1113,16 @@ async function chatBook(job) {
  * writes its vectors, its keys its names and those it had. An entry the user deleted meanwhile is left gone, and one
  * they edited is left as it is, unless they asked to catch it up or rewrite it anyway (`isEditAccepted`); one LoreBase
  * cannot save while it writes stays due.
+ * @returns {Promise<boolean>} Whether the entry stays due, as LoreBase writes
  */
 async function saveUpdatedEntry(job, pick, otherNames, { content, lastReadEventSortKey }) {
     const entry = await bookEntryOf(job, pick.uid);
     const written = recordOfName(job.record, pick.name);
-    if (!entry || (!pick.isEditAccepted && entryContentHash(entry.content) !== written?.contentHash)) return;
+    if (!entry || (!pick.isEditAccepted && entryContentHash(entry.content) !== written?.contentHash)) return false;
     const isCatchUp = pick.state === ENTITY_STATE.catchUpDue;
     if (isLoreBaseWriting()) {
         log.verbose(`${LOG} ${pick.name}: LoreBase is writing, so its ${isCatchUp ? 'catch-up' : 'rewrite'} waits for the next run`);
-        return;
+        return true;
     }
     await chatBook(job);
     selectWrittenEntry(job, pick.uid);
@@ -1109,6 +1134,7 @@ async function saveUpdatedEntry(job, pick, otherNames, { content, lastReadEventS
     job.updatedUids.push(String(pick.uid));
     if (isCatchUp) job.outcome.caughtUp += 1;
     else job.outcome.rewritten += 1;
+    return false;
 }
 
 function saveRecord(job) {

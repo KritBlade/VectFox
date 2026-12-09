@@ -1096,15 +1096,20 @@ export function splitQuestion({ title, splitName }) {
 
 /**
  * What a run did, for the progress panel and the console (§3's status line): the entries written, caught up and
- * rewritten, and how many failed, whose reasons are in the console.
+ * rewritten, and how many failed, whose reasons are in the console; then the names it left due for the next run, when
+ * it left any; and first "Stopped by you" when the panel's Stop ended it.
  *
  * @param {{written: number, caughtUp: number, rewritten: number, failed: number}} outcome
+ * @param {{stillDue?: number, isStoppedByUser?: boolean}} [end] - stillDue: the names the run left due without failing
+ *   them; isStoppedByUser: the panel's Stop ended the run
  * @returns {string}
  */
-export function runOutcomeText({ written, caughtUp, rewritten, failed }) {
+export function runOutcomeText({ written, caughtUp, rewritten, failed }, { stillDue = 0, isStoppedByUser = false } = {}) {
     const parts = [`${counted(written, 'entry', 'entries')} written`];
     if (caughtUp) parts.push(`${caughtUp} caught up`);
     if (rewritten) parts.push(`${rewritten} rewritten`);
     if (failed) parts.push(`${failed} failed (see the console)`);
-    return parts.join(', ');
+    const done = parts.join(', ');
+    const text = stillDue ? `${done}; ${counted(stillDue, 'name', 'names')} still due` : done;
+    return isStoppedByUser ? `Stopped by you: ${text}` : text;
 }
