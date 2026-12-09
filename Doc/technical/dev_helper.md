@@ -16,6 +16,7 @@ These are my notes on the parts of VectFox's code that don't have a page of thei
 - [How Similharity embeds 1 insert](#how-similharity-embeds-1-insert)
 - [Reading and storing at once](#reading-and-storing-at-once)
 - [Embedding calls that don't get stuck](#embedding-calls-that-dont-get-stuck)
+- [Calls that wait their turn](#calls-that-wait-their-turn)
 - [Tokenizing any language](#tokenizing-any-language)
 - [Agent Mode](#agent-mode)
 - [The Similharity plugin](#the-similharity-plugin)
@@ -213,7 +214,7 @@ They sit in `insertVectorItems` ([vector-api.js](../../src/features/vector-backe
 
 - **A smaller batch is the rescue on a bad day.** At 10, its minimum, a request comes back sooner, inside the hedge's 15 s and SillyTavern's 120 s, and a failing text takes 9 others with it instead of 49. 500 texts are then 50 requests, still under the default rate limit. LoreBase sizes its own batches by the same setting and marks a failed batch's entries failed together, so a smaller size also means fewer of those. EventBase inserts small batches anyway, 2 to 10 events a window.
 - **1 request per text isn't offered.** Similharity measured 8 texts as 8 requests at about 22 s and as 1 request at 3 to 5 s, each request also takes 1 call of the rate limit, and a batch of 10 holds a failing text in almost as well.
-- **The rate limit counts every POST as 1 call,** through `dynamicRateLimiter`, 60 calls every 60 s by default (`rate_limit_calls`, `rate_limit_interval`). A wait for it ends at once when the run is stopped. Local providers send 1 text per request whatever the batch size, and skip the limit. It's independent of the hedge, see the table below.
+- **The rate limit counts every POST as 1 call,** in the embedding connection's queue ([Calls that wait their turn](#calls-that-wait-their-turn)), 60 calls every 60 s by default (`rate_limit_calls`, `rate_limit_interval`). A wait for it ends at once when the run is stopped. Local providers send 1 text per request whatever the batch size, and skip the limit. It's independent of the hedge, see the table below.
 
 **Hedge slow calls,** on at 15,000 ms: when an embedding POST hasn't answered in 15 s, the same request goes out again on a fresh HTTP connection, and the first answer wins. It helps gateways with many upstreams, OpenRouter, or SiliconFlow behind the `vllm` slot, get past a stalled route in seconds instead of SillyTavern's 120 s timeout. Off is 0 ms, and the insert goes out with no hedge around it.
 
@@ -262,7 +263,7 @@ Why searches aren't hedged:
 - The limit is `retrieval_timeout_ms`, on the Core page under Retrieval, read through `resolveRetrievalTimeoutMs()` ([retrieval-budget.js](../../src/shared/retrieval-budget.js)). Its default, `RETRIEVAL_TIMEOUT_DEFAULT_MS = 15000` ([constants.js](../../src/shared/constants.js)), matches the hedge's 15 s, for 1 "too slow" number. EventBase adds more on top on Qdrant (`retrievalModeExtraBudgetMs`, through `resolveEventBaseRetrievalTimeoutMs()`): Agent Mode's planner timeout and search timeout, or with StoryArc mode on, 3 planner timeouts and 1 search timeout.
 - A stall isn't retried. 1 limited try is the right trade, as a stalled search costs 1 turn and fixes itself on the next. A query embedding that FAILS, like a provider's 429 "The engine is currently overloaded", is different: it fails fast, so `getQueryVector` ([vector-api.js](../../src/features/vector-backend/vector-api.js)) tries it once more, then fails the search. Once its signal fires there's no retry, and the 1 s pause before one ends with it. That's the only retry on EventBase's read side, as the query is embedded once and every route and fallback reuses the vector. LoreBase's search embeds its texts the same way, with the same 1 retry (`getQueryVectors`).
 
-StoryArc's router, thread pick and block cut each keep their own limit, the planner timeout, and wait for the generation rate limit before their step, like Agent Mode's planner (`_askStoryLlm` in [agentic-retrieval.js](../../src/features/eventbase/agentic-retrieval.js)). Its recipe reads, the listing and each search's embedding and search, each get the search timeout, and a search's embedding and search share 1 between them ([story-arc-retrieval.js](../../src/features/eventbase/story-arc-retrieval.js)). A failure goes on as before: without the router, the turn keeps the normal search, and a router that failed, or answered with no shape it knows, counts as a failed search, so the yellow toast says the memory is incomplete, as for Agent Mode's planner; without the thread pick, the recipe runs without it; without the block cut, the fixed rule cuts the block; without the listing, the turn keeps the normal search; and a failed search costs its hits, counted for the yellow toast. The recipe reads start beside the router, so a turn that keeps the normal search leaves them unread, and the run's end cancels them.
+StoryArc's router, thread pick and block cut each keep their own limit, the planner timeout, and wait for their turn on the link model's connection before their step, like Agent Mode's planner (`_askStoryLlm` in [agentic-retrieval.js](../../src/features/eventbase/agentic-retrieval.js)). Its recipe reads, the listing and each search's embedding and search, each get the search timeout, and a search's embedding and search share 1 between them ([story-arc-retrieval.js](../../src/features/eventbase/story-arc-retrieval.js)). A failure goes on as before: without the router, the turn keeps the normal search, and a router that failed, or answered with no shape it knows, counts as a failed search, so the yellow toast says the memory is incomplete, as for Agent Mode's planner; without the thread pick, the recipe runs without it; without the block cut, the fixed rule cuts the block; without the listing, the turn keeps the normal search; and a failed search costs its hits, counted for the yellow toast. The recipe reads start beside the router, so a turn that keeps the normal search leaves them unread, and the run's end cancels them.
 
 LoreBase's pick, a reply's or Try a pick's, runs in a timed run of its own, `LoreBase's pick`, under the Retrieval timeout and 1 model call's 30 s more (`pickTimeLimitMs` in [lorebase-reply.js](../../src/features/lorebase/lorebase-reply.js), `CALL_TIMEOUT_MS` in [lorebase-reply-core.js](../../src/features/lorebase/lorebase-reply-core.js)), as the reply waits for it (`prepareLoreBesideRetrieval`). Its steps are reading the books' keys, listing the vectors of the books this session hasn't read, on Fast and Cheap [Jev] above 100 entries the search's embedding (`getQueryVectors`) and each text's search over every book (`searchCollectionsTogether`), and Jev's call or the LoreBase model's, each call keeping its own 30 s. The pick can't go on without any of them, so a failed step ends the run. The pick tells its own end, in LoreBase's yellow toast and the tester's report, with the run's message for its details, so it waits for its work with `settleWithinRun` ([timed-run.js](../../src/shared/timed-run.js)) rather than `runWithinTimeLimit`; Try a pick answers with that message when the run ended before the pick. The LoreBase model's answer is read after its call's step (`askOnLoreBase`'s `asStep`), so an answer it can't read is told as before. Its picks are held for SillyTavern's World Info scan once both halves are done.
 
@@ -297,7 +298,7 @@ Either way the provider's error reaches the retries, which wait. `RETRY_CONFIG` 
 
 The Standard backend, SillyTavern's Vectra through the plugin, can't take many HTTP calls at once: the plugin's answers break under load. 12 parallel POSTs with the hedge gave 2.1 MB 500s of cut-off JSON from the plugin (`[similharity] chunks/insert error: SyntaxError: Unexpected non-whitespace character after JSON at position 2140978`), and a broken Vectra index on disk, most likely from HTTP/2 mixing the answers.
 
-So [standard.js](../../src/features/vector-backend/standard.js) queues its writes: each `insertVectorItems` call is 1 POST, and it waits for the one in flight for its collection, through a chain of promises (`_vectraWriteQueues: Map<collectionId, Promise>`). That covers a run's batches, a hedge copy 15 s after the first call, which would race it otherwise, and callers writing at once. The queue is keyed by `collectionId`, so different collections still run in parallel, and `insertVectorItems`'s callers never see it. So a Standard user can keep every one of these settings at its default without hitting the plugin's bug.
+So [standard.js](../../src/features/vector-backend/standard.js) queues its writes: each `insertVectorItems` call is 1 POST, and it waits for the one in flight for its collection, in that collection's `CallQueue` (`_vectraWriteQueues: Map<collectionId, CallQueue>`). That covers a run's batches, a hedge copy 15 s after the first call, which would race it otherwise, and callers writing at once. The queue is keyed by `collectionId`, so different collections still run in parallel, and `insertVectorItems`'s callers never see it. So a Standard user can keep every one of these settings at its default without hitting the plugin's bug.
 
 </details>
 
@@ -312,6 +313,30 @@ So [standard.js](../../src/features/vector-backend/standard.js) queues its write
 - `InternalProject/Vectfox/plans/executed/embedding-resilience-hedge-and-diagnostics.md`: the design, the failures seen and the acceptance criteria
 
 </details>
+
+## Calls that wait their turn
+
+Every queue of calls in VectFox is 1 class, `CallQueue` in [call-queue.js](../../src/shared/call-queue.js). It starts calls first come, first served, so a call that waits is never passed over, however many calls come after it. An urgent call goes ahead of every waiting call that isn't. Each queue sets its own limits:
+
+| Queue | Its limit | Where |
+| --- | --- | --- |
+| Each model connection's calls: EventBase's extraction, Agent Mode's planner, StoryArc's router, thread pick, block cut and links, LoreBase's pick and keys, and Entity-Lore's entries | **Rate limit** on Core's EventBase model card, `generation_rate_limit_calls` every `generation_rate_limit_interval` s, off by default, 4 places of it kept for a reply's calls | `modelCallQueueOf` in [model-call-queue.js](../../src/features/llm-provider/model-call-queue.js) |
+| Each embedding connection's inserts | **Rate limit** on Core's Embedding card, 60 calls every 60 s by default | `embeddingCallQueueOf` in [vector-api.js](../../src/features/vector-backend/vector-api.js) |
+| A StoryArc link pass | **Events at once**, 1 to 8 | `_linkEvents` in [story-arc-links.js](../../src/features/eventbase/story-arc-links.js) |
+| Links put back from a file, or deleted | 8 at once | `_storeLinksOnEvents`, same file |
+| LoreBase's keys | **Entries at once**, 1 to 8, read again as each call ends | [lorebase-keys.js](../../src/features/lorebase/lorebase-keys.js) |
+| Entity-Lore's entries | 3 at once | `writeOnPanel` in [entity-lore.js](../../src/features/entity-lore/entity-lore.js) |
+| Entity-Lore's saves of its book, and its changes to a chat's record | 1 at a time | same file |
+| EventBase's writes to 1 collection | Field writes together, a text edit alone | [eventbase-write-turns.js](../../src/features/eventbase/eventbase-write-turns.js) |
+| Standard's inserts into 1 collection | 1 at a time, a task between calls | `_queuedInsert` in [standard.js](../../src/features/vector-backend/standard.js) |
+| Lock cleanup's reads of the characters' chat lists | 6 at once | [lock-cleanup.js](../../src/features/settings-panel/lock-cleanup.js) |
+| The public API's questions | 1 at a time | [public-api-questions-core.js](../../src/features/public-api/public-api-questions-core.js) |
+
+- **A connection is what a model card picks:** a SillyTavern connection profile, OpenRouter, whose 1 key all of VectFox's manual OpenRouter calls send, or a vLLM or Custom server at its URL. Every feature's calls on 1 connection count in its window together, and calls on another connection never wait for them. An embedding connection is the embedding provider, with its profile when it has one. Local embedding providers wait for no turn.
+- **A full window** starts its first waiting call as soon as enough calls leave it, and the calls behind it wait behind it. No call is woken to race another for a free place.
+- **A reply's model calls are urgent.** Every call of a timed run is: auto-sync before a reply's extraction, Agent Mode's planner, StoryArc's router, thread pick and block cut, and LoreBase's pick, in a reply or in a search you run. They go ahead of the calls waiting that no one waits on, and those leave 4 places of each window free for them, never more than half the window (`CALLS_KEPT_FOR_REPLIES`, `callsKeptForUrgent`). 4 is the most model calls 1 reply makes on 1 connection: auto-sync's extraction of a new window, then StoryArc's router, thread pick and block cut. A turn without StoryArc makes 2, its extraction and Agent Mode's planner. A reply 1 place short waits until the calls filling the window leave it, 30 to 50 s at a 20-call limit in a simulation with a links pass running, past its memory search's 15 s; with as many places as calls, it never waited. Each place kept costs the work no one waits on 1 call a window: a links pass at a 20-call limit runs 16 calls a minute. LoreBase's High Accuracy pick would be a 5th call on the same connection, but it's meant for a local model on its own connection.
+- **A stop** ends a waiting call's wait at once, with an `AbortError`, and the call takes no place in the window. A call that started runs on, on its own request's signal. A reply's model calls wait before their step of the timed run, so their own time limit starts with the call and the run's end ends the wait.
+- **The limits are read each time a call may start,** so a setting changed during a run applies to the calls still waiting.
 
 ## Tokenizing any language
 
@@ -378,7 +403,7 @@ retrieveEventsForTurn(params)
 
 The result is the normal search's events, then the added ones, with no second ranking. An added event passes the same minimum importance, context filter and duplicate rule as the normal search's.
 
-The planner's call, each query's embedding and each of its searches are steps of the EventBase search's timed run (see The read side's own limit, under Embedding calls that don't get stuck): the planner's call keeps its own limit, `agentic_retrieval_timeout_ms`, and a query's embedding and searches share one `agentic_retrieval_query_timeout_ms` between them, as the run's budget holds 1 search timeout for them. Each failure continues, and the run's end cancels them all. The wait for the generation rate limit runs before the planner's step, so it ends with the run but isn't a step.
+The planner's call, each query's embedding and each of its searches are steps of the EventBase search's timed run (see The read side's own limit, under Embedding calls that don't get stuck): the planner's call keeps its own limit, `agentic_retrieval_timeout_ms`, and a query's embedding and searches share one `agentic_retrieval_query_timeout_ms` between them, as the run's budget holds 1 search timeout for them. Each failure continues, and the run's end cancels them all. The wait for its turn on the planner's connection ([Calls that wait their turn](#calls-that-wait-their-turn)) runs before the planner's step, so it ends with the run but isn't a step.
 
 </details>
 
@@ -424,7 +449,7 @@ Its lines go through `log.domain('agent', level, ...)` with the `[VectFox-Agenti
 10. `Final: <pre> pre-search seats + <added> added from <hits> planner hits`
 11. `Total wall-clock: <ms>ms (LLM=<ms>ms, fanout=<ms>ms)`
 
-The times: the LLM call around `generationRateLimiter.execute`, so the wait for the generation rate limit counts in it, the searches around their `Promise.all`, and the total from the start of `_retrieveWithPlanner` until its seats are chosen, the normal search included. Each step's own time, each search's embedding included, is in the run's console line (`Steps:`), which logs at `verbose`, and whenever the run ends early.
+The times: the LLM call around its connection queue's `run`, so the wait for its turn counts in it, the searches around their `Promise.all`, and the total from the start of `_retrieveWithPlanner` until its seats are chosen, the normal search included. Each step's own time, each search's embedding included, is in the run's console line (`Steps:`), which logs at `verbose`, and whenever the run ends early.
 
 Every failure falls back to the normal search:
 
