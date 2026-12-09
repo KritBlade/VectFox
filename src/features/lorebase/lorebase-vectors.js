@@ -336,21 +336,22 @@ async function deleteStoredPoints(bookName, hashes, settings) {
  * Write the vectors of some of a book's entries: each one's points not stored by the embedding model set now, in
  * batches of whole entries of at most Insert batch size points; then delete what no entry LoreBase decides holds
  * (bookVectorWork). Stored before deleted, so a failure part way leaves extra points, never a hole. A run passes its
- * `run`, whose stop leaves the batches not yet sent, each of their entries stopped; `onEntryDone` is called with each
- * entry done, and null or its failure. Never throws: a failed batch fails its entries, each named; a wrong embedding
- * setup, which fails every batch the same way, fails every entry left in the run at once and raises the sticky popup.
- * Vectors of another size than the embedding model makes say where they are and the way out
- * (vectorSizeMismatchDetail); in the account's own collection a run raises no popup but keeps the mismatch in
- * `run.vectorSizeMismatch`, and asks to delete them and write them again once it ends (lorebase-vector-size.js).
+ * `run` (src/shared/timed-run.js), whose end leaves the batches not yet sent, each of their entries stopped, and its
+ * `vectorSetup`, which keeps what the run's batches found wrong with the embedding setup from book to book;
+ * `onEntryDone` is called with each entry done, and null or its failure. Never throws: a failed batch fails its
+ * entries, each named; a wrong embedding setup, which fails every batch the same way, fails every entry left in the run
+ * at once and raises the sticky popup. Vectors of another size than the embedding model makes say where they are and
+ * the way out (vectorSizeMismatchDetail); in the account's own collection a run raises no popup but keeps the mismatch
+ * in `vectorSetup.sizeMismatch`, and asks to delete them and write them again once it ends (lorebase-vector-size.js).
  * @param {string} bookName
  * @param {object[]} decidedEntries - Every entry LoreBase decides in the book now
  * @param {object[]} entriesToWrite - Those whose vectors to write
  * @param {object} settings - VectFox settings
- * @param {{run?: {isStopped: boolean, vectorProblem?: string|null, vectorSizeMismatch?: object|null},
- *   onEntryDone?: (entry: object, failure: object|null) => void}} [options]
+ * @param {{run?: import('../../shared/timed-run.js').TimedRun|null, vectorSetup?: {problem: string|null,
+ *   sizeMismatch: object|null}|null, onEntryDone?: (entry: object, failure: object|null) => void}} [options]
  * @returns {Promise<{written: number, failures: Array<{title: string, detail: string}>, stopped: number}>}
  */
-export async function writeBookVectors(bookName, decidedEntries, entriesToWrite, settings, { run = null, onEntryDone = null } = {}) {
+export async function writeBookVectors(bookName, decidedEntries, entriesToWrite, settings, { run = null, vectorSetup = null, onEntryDone = null } = {}) {
     const result = { written: 0, failures: [], stopped: 0 };
     const states = statesOf(bookName);
     const fail = (entries, detail) => {
@@ -393,10 +394,10 @@ export async function writeBookVectors(bookName, decidedEntries, entriesToWrite,
     const collectionId = bookCollectionIdOf(bookName);
     const requestSettings = vectorSettings(settings);
     // A wrong embedding setup fails every batch the same way: once met, here or earlier in the run, no batch is sent.
-    let setupProblem = run?.vectorProblem ?? null;
+    let setupProblem = vectorSetup?.problem ?? null;
     for (const batch of pointBatches(toSend, settings.insert_batch_size || DEFAULT_BATCH_SIZE)) {
         const entries = batch.map(item => item.entry);
-        if (run?.isStopped) {
+        if (run && !run.isCurrent()) {
             result.stopped += entries.length;
             settle(entries);
             continue;
@@ -418,10 +419,10 @@ export async function writeBookVectors(bookName, decidedEntries, entriesToWrite,
             const detail = sizeMismatch ? vectorSizeMismatchDetail(sizeMismatch, { isAccountCollection }) : String(error?.message || error);
             log.warn(`LoreBase: the vectors of ${entries.length} entries in lorebook "${bookName}" could not be written:`, error);
             if (error?.code === 'invalid_model_config') {
-                if (run && isAccountCollection) run.vectorSizeMismatch = sizeMismatch;
+                if (vectorSetup && isAccountCollection) vectorSetup.sizeMismatch = sizeMismatch;
                 else notifyInvalidModel(detail);
                 setupProblem = detail;
-                if (run) run.vectorProblem = detail;
+                if (vectorSetup) vectorSetup.problem = detail;
             }
             fail(entries, detail);
         }

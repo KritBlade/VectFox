@@ -21,6 +21,9 @@
  *     record over,
  *   - a failed call leaves its character due and is counted; a model the provider refuses raises the sticky popup and
  *     stops the run; a chat opened during the run gets no book,
+ *   - once Stop ends the run no call starts, one waiting its turn on LoreBase's connection and a long arc's next notes
+ *     included: that entry stays due and counts no failure, an entry whose call was sent is written, and LoreBase's
+ *     keys and vectors wait for the next run,
  *   - a long arc is written from the notes on each slice, each event with one time, and the book is saved one entry at
  *     a time,
  *   - the card reads each character's state as a run does, saving nothing, with no row for a name StoryArc's Entity tab
@@ -62,7 +65,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const host = vi.hoisted(() => ({
     settings: {}, chatId: '', worldNames: [], books: {}, collectionMeta: {}, events: [], merges: {}, chatBooks: [], characters: [],
     selections: {}, chatChangeHandlers: new Set(), isYes: true, isLoreBaseWriting: false, inUseCollectionId: '', ask: null, loreBaseKeys: {},
-    chatMetadata: { integrity: 'harbor-uuid' },
+    chatMetadata: { integrity: 'harbor-uuid' }, connectionQueue: null,
 }));
 
 vi.mock('../src/sillytavern/log.js', () => ({ log: { warn: vi.fn(), error: vi.fn(), lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn(), enabled: () => true } }));
@@ -143,7 +146,8 @@ vi.mock('../src/features/lorebase/index.js', () => ({
         host.selections[bookName] ??= { id: 'selection-1', selectedEntries: [] };
         return { chatId: host.chatId };
     }),
-    askTextOnLoreBase: vi.fn(() => (...args) => host.ask(...args)),
+    // Each call waits its turn on LoreBase's connection, a real queue, with the signal the run gives it.
+    askTextOnLoreBase: vi.fn((_connection, { signal = null } = {}) => (...args) => host.connectionQueue.run(() => host.ask(...args), { signal })),
     chatBookNames: () => [...host.chatBooks],
     chatCharacters: () => host.characters,
     // LoreBase's delete of one entry with its keys and vectors: from the book, refused while LoreBase writes.
@@ -200,6 +204,7 @@ const {
     onEntityNameSplit, onEntityNamesMerged, onEventBaseRunEnded, readEntityLoreCharacters, runEntityLoreNow, writeEntityLoreEntryNow,
 } = await import('../src/features/entity-lore/index.js');
 const { entryContentHash } = await import('../src/features/entity-lore/entity-lore-core.js');
+const { CallQueue } = await import('../src/shared/call-queue.js');
 
 const CHAT_ID = 'Harbor Tales - 2026-01-01';
 const BOOK = `VectFox NPCs - ${CHAT_ID}`;
@@ -245,6 +250,7 @@ beforeEach(() => {
         collectionMeta: {}, events: [], merges: {}, chatBooks: ['Harbor Atlas'], selections: {}, isYes: true, isLoreBaseWriting: false,
         inUseCollectionId: 'harbor-collection', ask: answering(), loreBaseKeys: {},
         characters: [{ name: 'Keeper Orrin', description: 'Keeper Orrin keeps the lighthouse with his cat, Biscuit.' }],
+        connectionQueue: new CallQueue(),
     });
     host.chatChangeHandlers.clear();
 });
@@ -1464,6 +1470,54 @@ describe('failures (§7)', () => {
         host.isLoreBaseWriting = true;
         await runAfterEventBase();
         expect(createLorebookEntry).toHaveBeenCalledTimes(1);
+        expect(writeMissing).not.toHaveBeenCalled();
+    });
+});
+
+describe('Stop', () => {
+    const pressStop = () => progressTracker.setCancelHandler.mock.calls.at(-1)[0]();
+
+    // The live check on 4.1.19: calls waiting for the rate window still went out after Stop.
+    it("sends no entry whose call waits its turn on LoreBase's connection, leaving it due, writes the one sent, and leaves LoreBase's keys and vectors to the next run", async () => {
+        // Generation rate limit at 2 calls a minute: the name check and Ash's entry start, Bryn's waits its turn.
+        host.connectionQueue = new CallQueue({ limitsOf: () => ({ callsPerWindow: 2, windowSeconds: 60 }) });
+        host.events = [...eventsNaming('Ash', 12), ...eventsNaming('Bryn', 11)];
+        const model = answering();
+        let answerAsh = null;
+        host.ask = vi.fn(messages => (entryNameOf(messages) === 'Ash'
+            ? new Promise((resolve) => { answerAsh = () => resolve(model(messages)); })
+            : model(messages)));
+        onEventBaseRunEnded({ collectionId: 'harbor-collection', eventsAdded: 3 });
+        await vi.waitFor(() => expect(answerAsh).toBeTypeOf('function'));
+        await settle();
+
+        pressStop();
+        answerAsh();
+        await vi.waitFor(() => expect(progressTracker.complete).toHaveBeenCalled());
+        await settle();
+
+        expect(host.ask).toHaveBeenCalledTimes(2);
+        expect(createLorebookEntry.mock.calls.map(([, fields]) => fields.comment)).toEqual(['Ash']);
+        expect(record().entries.Bryn?.state).not.toBe('written');
+        expect(progressTracker.addError).not.toHaveBeenCalled();
+        expect(writeMissing).not.toHaveBeenCalled();
+        expect(log.lifecycle).toHaveBeenCalledWith(expect.stringContaining('(stopped)'));
+    });
+
+    it("sends no more notes and no entry once Stop is pressed during a long arc's first notes, leaving the entry due", async () => {
+        host.events = eventsNaming('Tamsin', 12, `Tamsin works the harbor. ${'The tide turns. '.repeat(200)}`);
+        const model = answering();
+        host.ask = vi.fn(async (messages) => {
+            if (isNotes(messages)) pressStop();
+            return model(messages);
+        });
+        await runAfterEventBase();
+
+        expect(host.ask.mock.calls.filter(([messages]) => isNotes(messages))).toHaveLength(1);
+        expect(host.ask.mock.calls.some(([messages]) => entryNameOf(messages) === 'Tamsin')).toBe(false);
+        expect(createLorebookEntry).not.toHaveBeenCalled();
+        expect(record().entries.Tamsin?.state).not.toBe('written');
+        expect(progressTracker.addError).not.toHaveBeenCalled();
         expect(writeMissing).not.toHaveBeenCalled();
     });
 });

@@ -13,8 +13,10 @@
  *   comes finds room at once though other work keeps the window busy. Never more than half the window, so the other
  *   calls always keep at least half of it.
  * - A call that runs alone starts once the calls running have ended, and the calls queued after it start once it ends.
- * - A call whose signal aborts while it waits leaves the queue at once, rejecting with an AbortError, and takes no
- *   place in the window. A call that has started runs on: its own request's signal is its caller's to give it.
+ * - A call whose signal aborts while it waits leaves the queue at once, and one whose signal has aborted already never
+ *   joins it: either rejects with a StoppedWaitingError, takes no place in the window and never starts. So a job whose
+ *   calls all wait their turn with its stop signal starts none once it is stopped, its retries and later calls
+ *   included. A call that has started runs on: its own request's signal is its caller's to give it.
  *
  * A call that ends hands back its answer before the call its end lets start begins. A queue that waits a task between
  * calls starts that one a task later, so the caller of the call that ended acts on its answer first, as a hedge race
@@ -40,9 +42,16 @@ function callCountOf(value, noLimit) {
     return Number.isFinite(value) && value >= 1 ? Math.floor(value) : noLimit;
 }
 
-/** The error a call gets when its signal ends its wait. */
-function stoppedWaitingError(signal) {
-    return Object.assign(new Error('Stopped while it waited its turn'), { name: 'AbortError', cause: signal.reason });
+/**
+ * What a call rejects with when its signal ended its wait, or had ended before it came: the call never started, so it
+ * sent nothing. Named AbortError, as a cancelled request's error is; its cause is the signal's reason.
+ */
+export class StoppedWaitingError extends Error {
+    /** @param {AbortSignal} signal */
+    constructor(signal) {
+        super('Stopped while it waited its turn', { cause: signal.reason });
+        this.name = 'AbortError';
+    }
 }
 
 export class CallQueue {
@@ -86,16 +95,18 @@ export class CallQueue {
      * @template T
      * @param {() => (T|Promise<T>)} call
      * @param {object} [options]
-     * @param {AbortSignal|null} [options.signal] - Ends the call's wait for its turn; a call that started is not cancelled
+     * @param {AbortSignal|null} [options.signal] - Ends the call's wait for its turn, and refuses a call it has ended
+     *   already; a call that started is not cancelled
      * @param {boolean} [options.isAlone] - The call runs with no other call of the queue running beside it
      * @param {boolean} [options.isUrgent] - Someone waits on the call under a time limit: it goes ahead of the calls
      *   waiting that are not urgent, and may take the places of the window they leave free
-     * @returns {Promise<T>} What the call answers, or its failure; an AbortError when its signal ended its wait
+     * @returns {Promise<T>} What the call answers, or its failure; a StoppedWaitingError when its signal ended its wait
+     *   or had ended before it came
      */
     run(call, { signal = null, isAlone = false, isUrgent = false } = {}) {
         return new Promise((resolve, reject) => {
             if (signal?.aborted) {
-                reject(stoppedWaitingError(signal));
+                reject(new StoppedWaitingError(signal));
                 return;
             }
             const waiter = { isAlone, isUrgent, start: null };
@@ -103,7 +114,7 @@ export class CallQueue {
                 const place = this.#waiting.indexOf(waiter);
                 if (place < 0) return;
                 this.#waiting.splice(place, 1);
-                reject(stoppedWaitingError(signal));
+                reject(new StoppedWaitingError(signal));
                 // The call behind it may start now, beside the calls running, as one that runs alone had to wait.
                 if (place === 0) this.#startWaiting();
             };

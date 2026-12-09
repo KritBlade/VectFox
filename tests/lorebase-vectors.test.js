@@ -330,6 +330,14 @@ describe('where the vectors live (Q6)', () => {
 });
 
 describe('writing vectors', () => {
+    // A LoreBase writing run, as the progress panel's starts it, and what its batches find wrong with the embedding setup.
+    let startTimedRun;
+    const writingRun = () => startTimedRun({ name: 'LoreBase writing', timeLimitMs: null });
+    const noSetupProblem = () => ({ problem: null, sizeMismatch: null });
+    beforeEach(async () => {
+        ({ startTimedRun } = await import('../src/shared/timed-run.js'));
+    });
+
     it("writes each entry's parts with their IDs, text and entry, in batches of whole entries, and keeps them as stored", async () => {
         const done = [];
         const result = await vectors.writeBookVectors(BOOK, [lighthouse, buoy, pier], [lighthouse, buoy, pier], SETTINGS, {
@@ -382,11 +390,11 @@ describe('writing vectors', () => {
     it('fails every entry left in the run at once on a wrong embedding setup, and raises the sticky popup once', async () => {
         const { notifyInvalidModel } = await import('../src/shared/model-config-notifier.js');
         host.insertFailure = () => Object.assign(new Error('Embedding: vector size mismatch'), { code: 'invalid_model_config' });
-        const run = { isStopped: false, vectorProblem: null };
-        const result = await vectors.writeBookVectors(BOOK, [lighthouse, buoy, pier], [lighthouse, buoy, pier], SETTINGS, { run });
+        const vectorSetup = noSetupProblem();
+        const result = await vectors.writeBookVectors(BOOK, [lighthouse, buoy, pier], [lighthouse, buoy, pier], SETTINGS, { run: writingRun(), vectorSetup });
         expect(inserted()).toHaveLength(1);
         expect(result.failures.map(failure => failure.detail)).toEqual(Array(3).fill('Embedding: vector size mismatch'));
-        expect(run.vectorProblem).toBe('Embedding: vector size mismatch');
+        expect(vectorSetup.problem).toBe('Embedding: vector size mismatch');
         expect(notifyInvalidModel).toHaveBeenCalledTimes(1);
     });
 
@@ -394,10 +402,10 @@ describe('writing vectors', () => {
         const { notifyInvalidModel } = await import('../src/shared/model-config-notifier.js');
         const mismatch = { collection: 'vf_lorebase_heron', storedSize: 1024, modelSize: 4096 };
         host.insertFailure = () => Object.assign(new Error('Embedding: size'), { code: 'invalid_model_config', vectorSizeMismatch: mismatch });
-        const run = { isStopped: false, vectorProblem: null };
-        const result = await vectors.writeBookVectors(BOOK, [lighthouse, buoy, pier], [lighthouse, buoy, pier], SETTINGS, { run });
+        const vectorSetup = noSetupProblem();
+        const result = await vectors.writeBookVectors(BOOK, [lighthouse, buoy, pier], [lighthouse, buoy, pier], SETTINGS, { run: writingRun(), vectorSetup });
         expect(inserted()).toHaveLength(1);
-        expect(run.vectorSizeMismatch).toEqual(mismatch);
+        expect(vectorSetup.sizeMismatch).toEqual(mismatch);
         expect(notifyInvalidModel).not.toHaveBeenCalled();
         expect(result.failures).toHaveLength(3);
         expect(result.failures[0].detail).toBe("LoreBase's vectors in vf_lorebase_heron are size 1024, and your embedding model makes size 4096, so none were written. "
@@ -410,9 +418,9 @@ describe('writing vectors', () => {
         host.insertFailure = () => Object.assign(new Error('Embedding: size'), {
             code: 'invalid_model_config', vectorSizeMismatch: { collection: 'vectfox_main', storedSize: 1024, modelSize: 4096 },
         });
-        const run = { isStopped: false, vectorProblem: null };
-        await vectors.writeBookVectors(BOOK, [buoy], [buoy], { ...SETTINGS, qdrant_multitenancy: true }, { run });
-        expect(run.vectorSizeMismatch).toBeUndefined();
+        const vectorSetup = noSetupProblem();
+        await vectors.writeBookVectors(BOOK, [buoy], [buoy], { ...SETTINGS, qdrant_multitenancy: true }, { run: writingRun(), vectorSetup });
+        expect(vectorSetup.sizeMismatch).toBeNull();
         expect(notifyInvalidModel).toHaveBeenCalledTimes(1);
         expect(vi.mocked(notifyInvalidModel).mock.calls[0][0]).toContain('switch back to the embedding model you used');
     });
@@ -426,9 +434,11 @@ describe('writing vectors', () => {
         expect(notifyInvalidModel).toHaveBeenCalledTimes(1);
     });
 
-    it('sends no batch once the run is stopped, and counts its entries stopped', async () => {
-        const run = { isStopped: true, vectorProblem: null };
-        expect(await vectors.writeBookVectors(BOOK, [lighthouse, buoy], [lighthouse, buoy], SETTINGS, { run })).toEqual({ written: 0, failures: [], stopped: 2 });
+    it('sends no batch once the run has ended, and counts its entries stopped', async () => {
+        const run = writingRun();
+        run.end();
+        expect(await vectors.writeBookVectors(BOOK, [lighthouse, buoy], [lighthouse, buoy], SETTINGS, { run, vectorSetup: noSetupProblem() }))
+            .toEqual({ written: 0, failures: [], stopped: 2 });
         expect(inserted()).toEqual([]);
     });
 
@@ -639,7 +649,10 @@ describe("each entry's vectors, as this session knows them (§7.1, §7.3 of lore
 
     it('leaves a stopped entry missing, and forgets every failure once every vector is deleted', async () => {
         selectEntries([lighthouse, buoy]);
-        await vectors.writeBookVectors(BOOK, [lighthouse, buoy], [buoy], SETTINGS, { run: { isStopped: true } });
+        const { startTimedRun } = await import('../src/shared/timed-run.js');
+        const stoppedRun = startTimedRun({ name: 'LoreBase writing', timeLimitMs: null });
+        stoppedRun.end();
+        await vectors.writeBookVectors(BOOK, [lighthouse, buoy], [buoy], SETTINGS, { run: stoppedRun });
         expect(vectors.vectorStateOf(BOOK, buoy, SETTINGS)).toEqual({ status: 'missing' });
         host.insertFailure = () => new Error('the embedding server refused');
         await vectors.writeBookVectors(BOOK, [lighthouse, buoy], [buoy], SETTINGS);

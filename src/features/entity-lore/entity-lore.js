@@ -42,8 +42,12 @@
  * book's keys and vectors after the run, on its own panel, or at the next run
  * while it writes others. A catch-up or a rewrite saves through LoreBase's entry
  * save, which writes its vectors, then has its keys written again. The book's saves go one
- * at a time, as each saves a loaded copy of the whole book. Switching chats or
- * Stop ends a run once the entries under way are written.
+ * at a time, as each saves a loaded copy of the whole book. Each run is a timed run
+ * with no time limit (src/shared/timed-run.js), which switching chats, Stop, an
+ * invalid model or a failed save of the book ends: every call waits its turn on
+ * LoreBase's connection with the run's signal, so none starts after it, an entry's
+ * next notes call included, an entry whose last call was sent is written, and the
+ * book's keys and vectors wait for the next run.
  *
  * Run now, a row's Write now and Catch up answer once their run ends, with
  * what it wrote, caught up, rewrote and failed; Run now asks its question
@@ -61,12 +65,13 @@ import { eventSource, event_types } from '../../sillytavern/events.js';
 import { confirmPopup } from '../../sillytavern/popup.js';
 import { extension_settings } from '../../sillytavern/settings.js';
 import { createLorebook, createLorebookEntry, loadWorldInfo, saveLorebookEntry, world_names } from '../../sillytavern/world-info.js';
-import { CallQueue } from '../../shared/call-queue.js';
+import { CallQueue, StoppedWaitingError } from '../../shared/call-queue.js';
 import { chatMessages } from '../../shared/chat-messages.js';
 import { getChatUUID } from '../../shared/collection-ids.js';
 import { counted } from '../../shared/counted.js';
 import { isInvalidModelConfigError, notifyInvalidModel } from '../../shared/model-config-notifier.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
+import { startTimedRun } from '../../shared/timed-run.js';
 import { getCollectionMeta, setCollectionMeta } from '../collections/index.js';
 import {
     buildEntityNameWriter, chineseScriptNameOf, collectionInUse, eventsNamingEntity, formatStoryLine, holdsName, inTimelineOrder,
@@ -108,7 +113,7 @@ const TOAST_TITLE = 'VectFox Entity-Lore';
 // What the progress panel says a run does to each entry it picks.
 const PICK_DOING = Object.freeze({ [ENTITY_STATE.due]: 'Writing', [ENTITY_STATE.catchUpDue]: 'Catching up', [ENTITY_STATE.rewriteDue]: 'Rewriting' });
 
-/** @type {{isStopped: boolean, chatId: string}|null} */
+/** @type {import('../../shared/timed-run.js').TimedRun|null} */
 let activeRun = null;
 let isRunAgain = false;
 /** @type {{chatId: string, text: string, isClean: boolean}|null} */
@@ -464,25 +469,26 @@ const tellChanged = chatId => tellEach(changeListeners, "Entity-Lore's changes",
  *   the chat could not be read, or it failed
  */
 async function runEntityLore(settings, scope) {
-    const run = { isStopped: false, chatId: getCurrentChatId(), chatUUID: getChatUUID() ?? null };
+    const run = startTimedRun({ name: 'Entity-Lore run', timeLimitMs: null });
+    const chatId = getCurrentChatId();
+    const chatUUID = getChatUUID() ?? null;
     activeRun = run;
-    const stop = () => { run.isStopped = true; };
-    eventSource.on(event_types.CHAT_CHANGED, stop);
+    eventSource.on(event_types.CHAT_CHANGED, run.end);
     let outcome = null;
     try {
-        outcome = await writeDueEntries(settings, run, scope);
-        if (outcome) lastRun = { chatId: run.chatId, text: outcome.text, isClean: outcome.isClean };
+        outcome = await writeDueEntries(settings, { run, chatId }, scope);
+        if (outcome) lastRun = { chatId, text: outcome.text, isClean: outcome.isClean };
     } catch (error) {
         log.error(`${LOG} The run failed:`, error);
     } finally {
-        eventSource.removeListener(event_types.CHAT_CHANGED, stop);
+        eventSource.removeListener(event_types.CHAT_CHANGED, run.end);
         activeRun = null;
     }
     for (const adopt of nameChangesAfterRun.splice(0)) void recordChanges.run(adopt);
     // In its turn, so after the changes queued before it.
     await recordChanges.run(() => {});
     tellRunEnded();
-    tellChanged(run.chatUUID);
+    tellChanged(chatUUID);
     if (isRunAgain) {
         isRunAgain = false;
         if (!entityLoreProblem(settings)) await runEntityLore(settings, wholeRun(ENTRIES_PER_AUTOMATIC_RUN));
@@ -711,21 +717,22 @@ function loreEntryOf(bookName, entry, decidedUids) {
 /**
  * The run's steps on the progress panel: the name check, then each entry, then LoreBase's keys and vectors.
  * @param {object} settings - VectFox settings
- * @param {{isStopped: boolean, chatId: string, chatUUID: string|null}} run
+ * @param {{run: import('../../shared/timed-run.js').TimedRun, chatId: string}} running - The run, which every call
+ *   waits its turn with, and the chat it runs in
  * @param {RunScope} scope
  * @returns {Promise<RunOutcome|null>} What the panel said and the run's counts, null when no entry was due or the chat
  *   could not be read
  */
-async function writeDueEntries(settings, run, scope) {
+async function writeDueEntries(settings, { run, chatId }, scope) {
     const chat = await readChatEntities(settings);
     if (chat.problem) {
         log.verbose(`${LOG} Nothing to write: ${chat.problem}`);
         return null;
     }
     const job = {
-        settings, run, chat, record: chat.record, updatedUids: [],
+        settings, run, chatId, chat, record: chat.record, updatedUids: [],
         outcome: { written: 0, caughtUp: 0, rewritten: 0, failed: 0, bookProblem: null },
-        ask: askTextOnLoreBase(resolveLoreBaseLlmConfig(settings), { timeoutMs: CALL_TIMEOUT_MS, contextLabel: CONTEXT_LABEL }),
+        ask: askTextOnLoreBase(resolveLoreBaseLlmConfig(settings), { timeoutMs: CALL_TIMEOUT_MS, contextLabel: CONTEXT_LABEL, signal: run.signal }),
         writeName: buildEntityNameWriter(chat.merges, chat.events),
         languageName: chineseScriptNameOf(readStoryLanguage(chatMessages(), settings)),
         // The run's saves of its book, one at a time, as each saves a loaded copy of the whole book. A save never
@@ -753,7 +760,7 @@ async function writeOnPanel(job, { planned, due, scope }) {
         progressTracker.updateProgress(done);
     };
     progressTracker.show(CONTEXT_LABEL, (due.length ? 1 : 0) + planned.length, 'Entries', { unitLabel: 'Entries' });
-    progressTracker.setCancelHandler(() => { run.isStopped = true; });
+    progressTracker.setCancelHandler(run.end);
     let picks = planned;
     if (due.length) {
         progressTracker.updateCurrentItem(`Checking ${counted(due.length, 'name', 'names')}`);
@@ -767,10 +774,16 @@ async function writeOnPanel(job, { planned, due, scope }) {
     }
     let position = 0;
     const writeInTurn = async (pick) => {
-        if (run.isStopped) return;
+        if (!run.isCurrent()) return;
         position += 1;
         progressTracker.updateCurrentItem(`${PICK_DOING[pick.state]} ${pick.name}, ${position} of ${picks.length}`);
-        await writeOneEntry(job, pick);
+        try {
+            await writeOneEntry(job, pick);
+        } catch (error) {
+            // A call the run's end kept from starting sent nothing: the entry stays due, as one not reached.
+            if (error instanceof StoppedWaitingError) return;
+            throw error;
+        }
         advance();
     };
     const entriesAtOnce = new CallQueue({ callsAtOnce: ENTRIES_AT_ONCE });
@@ -778,7 +791,7 @@ async function writeOnPanel(job, { planned, due, scope }) {
     const summary = job.outcome.bookProblem ? `${runOutcomeText(outcome)}. ${job.outcome.bookProblem}` : runOutcomeText(outcome);
     const isClean = !outcome.failed && !outcome.bookProblem;
     progressTracker.complete(isClean, summary);
-    log.lifecycle(`${LOG} ${summary}${run.isStopped ? ' (stopped)' : ''}`);
+    log.lifecycle(`${LOG} ${summary}${run.isCurrent() ? '' : ' (stopped)'}`);
     return { text: summary, isClean, ...outcome };
 }
 
@@ -804,7 +817,7 @@ async function checkNames(job, due) {
         let answers = await askNameCheck(job, check, step);
         const keyedAnswers = new Set();
         const named = candidates.filter(candidate => answers.some(each => each.name === candidate.name && each.answer === NAME_CHECK_ANSWER.named));
-        if (named.length && keysByTitle.size && !job.run.isStopped) {
+        if (named.length && keysByTitle.size && job.run.isCurrent()) {
             step = "The name check's second ask";
             progressTracker.updateCurrentItem(`Checking ${counted(named.length, 'name', 'names')} against the keys of the chat's lorebooks`);
             const secondAnswers = await askNameCheck(job, { ...check, candidates: named, keysByTitle }, step);
@@ -835,7 +848,8 @@ async function checkNames(job, due) {
         }
         return true;
     } catch (error) {
-        failCall(job, step, error);
+        // An ask the run's end kept from starting sent nothing, and every name stays due, as after a failed ask.
+        if (!(error instanceof StoppedWaitingError)) failCall(job, step, error);
         return false;
     }
 }
@@ -912,7 +926,8 @@ async function keyWrittenEntry(job, title, name) {
 
 /**
  * Write one entry, new, caught up or rewritten: its text from LoreBase's model, then its save. A catch-up with no event
- * since the entry's last write asks nothing and waits. What fails is logged and counted.
+ * since the entry's last write asks nothing and waits. What fails is logged and counted. A call the run's end kept from
+ * starting is thrown (StoppedWaitingError), as it is no failure: the entry is left unwritten and still due.
  */
 async function writeOneEntry(job, pick) {
     const otherNames = [...pick.otherNames, ...namesMatchedTo(job.record, pick.name)];
@@ -931,6 +946,7 @@ async function writeOneEntry(job, pick) {
         const content = await entryText(job, pick, { otherNames, events, standingEntry: isWrittenAfreshAfter(pick.namesChangedBy) ? null : standingEntry });
         written = { content, lastReadEventSortKey: timelineValueOf(events.at(-1)) };
     } catch (error) {
+        if (error instanceof StoppedWaitingError) throw error;
         failCall(job, pick.name, error);
         return;
     }
@@ -938,17 +954,17 @@ async function writeOneEntry(job, pick) {
         .catch((error) => {
             job.outcome.bookProblem = `The lorebook could not be saved: ${String(error?.message ?? error).slice(0, 200)}`;
             log.error(`${LOG} ${pick.name}: the lorebook could not be saved, so the run stops:`, error);
-            job.run.isStopped = true;
+            job.run.end();
         });
 }
 
-/** A call that failed: a model the provider refuses raises the sticky popup and stops the run; any other is logged. */
+/** A call that failed: a model the provider refuses raises the sticky popup and ends the run; any other is logged. */
 function failCall(job, what, error) {
     job.outcome.failed += 1;
     progressTracker.addError(`${what}: ${String(error?.message ?? error).slice(0, 200)}`);
     if (isInvalidModelConfigError(error)) {
         notifyInvalidModel(error.message);
-        job.run.isStopped = true;
+        job.run.end();
         return;
     }
     log.warn(`${LOG} ${what}:`, error);
@@ -1037,7 +1053,7 @@ async function saveNewEntry(job, pick, otherNames, { content, lastReadEventSortK
  */
 function selectWrittenEntry(job, uid) {
     const { bookName } = job.record;
-    const { chatId } = job.run;
+    const { chatId } = job;
     const inUse = selectionInUse(bookName, { chatId });
     const selection = inUse ?? lockedToChat(bookName, chatId);
     const selected = selectedUidsOf(selection);
@@ -1054,11 +1070,11 @@ function lockedToChat(bookName, chatId) {
 
 /** The book of the run's chat, made and added to the chat as needed; null while another chat is open and it must be. */
 async function chatBook(job) {
-    const isRunChatOpen = getCurrentChatId() === job.run.chatId;
+    const isRunChatOpen = getCurrentChatId() === job.chatId;
     let { bookName } = job.record;
     if (!bookName) {
         if (!isRunChatOpen) return null;
-        bookName = await createLorebook(npcBookName(job.run.chatId));
+        bookName = await createLorebook(npcBookName(job.chatId));
         job.record = withBookName(job.record, bookName);
         saveRecord(job);
         log.verbose(`${LOG} Made the lorebook "${bookName}" for this chat`);
@@ -1101,13 +1117,17 @@ function saveRecord(job) {
 
 /**
  * LoreBase's keys and vectors for the book's entries that lack them, on LoreBase's own panel, then its keys again for
- * each entry caught up or rewritten (§4.6, §5.3). While LoreBase writes others, they wait for the next run, as they do
- * once another chat is open: a key run locks the books it keys to the chat open then.
+ * each entry caught up or rewritten (§4.6, §5.3). They wait for the next run once another chat is open, as a key run
+ * locks the books it keys to the chat open then; once the run has ended, as nothing starts after its Stop; and while
+ * LoreBase writes others.
  */
 async function writeLoreBaseKeysAndVectors(job) {
     const { bookName } = job.record;
     if (!bookName || !world_names.includes(bookName)) return;
-    const waitReason = isLoreBaseWriting() ? 'LoreBase is writing' : getCurrentChatId() !== job.run.chatId ? 'another chat is open' : '';
+    let waitReason = '';
+    if (getCurrentChatId() !== job.chatId) waitReason = 'another chat is open';
+    else if (!job.run.isCurrent()) waitReason = 'the run stopped';
+    else if (isLoreBaseWriting()) waitReason = 'LoreBase is writing';
     if (waitReason) {
         log.verbose(`${LOG} ${waitReason}, so the keys and vectors of "${bookName}" wait for the next run`);
         return;

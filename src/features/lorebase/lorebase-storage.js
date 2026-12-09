@@ -32,6 +32,7 @@ import { counted } from '../../shared/counted.js';
 import { exportFileHeader } from '../../shared/export-file-header.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
+import { startTimedRun } from '../../shared/timed-run.js';
 import {
     addLoreSelections, decidedCountOf, deleteLoreBookRecord, getLoreBook, getLoreSelection, hasSillyTavernBook, loadBookEntries,
     loadDecidableEntries, loadDecidedEntries, loreBookRecordCounts, loreSelectionsOf, selectedLoreBookNames, setLoreBookSelection, setLoreSelectionLock,
@@ -43,7 +44,7 @@ import {
 import { keysWithName } from './lorebase-keys-core.js';
 import {
     deleteAllKeys, deleteBookKeys, hasStoredKeys, isWritingKeys, keyStateOf, pruneBookKeys, readBookKeyRecords, readBookKeys, saveEditedKeys,
-    stopKeyRun, writeImportedKeys, writeKeys,
+    writeImportedKeys, writeKeys,
 } from './lorebase-keys.js';
 import { isEntryReady } from './lorebase-readiness.js';
 import { decidedEntries } from './lorebase-reply-core.js';
@@ -65,8 +66,8 @@ import {
 const uidOf = entry => String(entry.uid);
 const runListeners = new Set();
 const progressListeners = new Set();
-// The run the progress panel shows, while one goes: one at a time, as the panel shows one.
-let panelRun = null;
+// Whether the progress panel shows a run or an import that writes: one at a time, as the panel shows one.
+let isPanelWriting = false;
 
 /**
  * What a writing run did: the entries whose keys it wrote, those whose vectors it wrote, the entries that failed and
@@ -141,7 +142,7 @@ function refuseWhileWriting() {
  * @returns {boolean}
  */
 export function isLoreBaseWriting() {
-    return Boolean(panelRun) || isWritingKeys();
+    return isPanelWriting || isWritingKeys();
 }
 
 /**
@@ -353,7 +354,8 @@ export async function readBookEntryStates(bookName, settings) {
 
 /**
  * Write each book's keys, then its vectors, as `pending` names them, under VectFox's progress panel, brought to the
- * front with its Stop, which drops what is not yet sent; then lock each book it wrote keys for where `lockPlace` says
+ * front with its Stop, which ends the run (src/shared/timed-run.js) and so drops what is not yet sent, an ask included,
+ * while what was sent is written; then lock each book it wrote keys for where `lockPlace` says
  * (lockKeyedBooks), and tell the run listeners as it starts and ends. An entry counts once on the panel's Entries pill,
  * done when the last of what it lacked is written or fails; its bar moves with each entry's keys and each entry's
  * vectors, and the line under its pills names the book, what it writes there and how far it is (writingStepLine). One
@@ -372,8 +374,10 @@ async function runOnPanel(settings, { books, count, unreadBooks = 0 }, { kinds, 
     refuseWhileWriting();
     const outcome = { keysWritten: 0, vectorsWritten: 0, failed: 0, stopped: 0, unreadBooks, chatLock: null };
     if (!count) return outcome;
-    const run = { isStopped: false };
-    panelRun = run;
+    const run = startTimedRun({ name: 'LoreBase writing', timeLimitMs: null });
+    // What the run's vector batches find wrong with the embedding setup, kept from book to book (writeBookVectors).
+    const vectorSetup = { problem: null, sizeMismatch: null };
+    isPanelWriting = true;
     try {
         let done = 0;
         const advance = failure => {
@@ -395,10 +399,10 @@ async function runOnPanel(settings, { books, count, unreadBooks = 0 }, { kinds, 
         };
         const keyedBookNames = [];
         progressTracker.show(writingPanelTitle(kinds), count, 'Entries', { unitLabel: 'Entries' });
-        progressTracker.setCancelHandler(() => stopKeyRun(run));
+        progressTracker.setCancelHandler(run.end);
         tellRunListeners({ count, outcome: null });
         for (const { bookName, decidedEntries = [], keyEntries = [], vectorEntries = [] } of books) {
-            if (run.isStopped) {
+            if (!run.isCurrent()) {
                 outcome.stopped += new Set([...keyEntries, ...vectorEntries].map(uidOf)).size;
                 continue;
             }
@@ -433,6 +437,7 @@ async function runOnPanel(settings, { books, count, unreadBooks = 0 }, { kinds, 
             showStep({ bookName, kind: VECTORS, done: 0, total: vectorsToWrite.length });
             const result = await writeBookVectors(bookName, decidedEntries, vectorsToWrite, settings, {
                 run,
+                vectorSetup,
                 onEntryDone: (_entry, failure) => {
                     vectorsDone += 1;
                     showStep({ bookName, kind: VECTORS, done: vectorsDone, total: vectorsToWrite.length });
@@ -445,13 +450,13 @@ async function runOnPanel(settings, { books, count, unreadBooks = 0 }, { kinds, 
             outcome.stopped += result.stopped;
             // Vectors of another size in the account's own collection get the question after the run, which a toast
             // would cover, so those failures stay on the panel alone.
-            showVectorFailures(bookName, run.vectorSizeMismatch ? result.failures.filter(failure => failure.detail !== run.vectorProblem) : result.failures);
+            showVectorFailures(bookName, vectorSetup.sizeMismatch ? result.failures.filter(failure => failure.detail !== vectorSetup.problem) : result.failures);
         }
         outcome.chatLock = lockKeyedBooks(lockPlace, keyedBookNames);
         progressTracker.complete(!outcome.failed && !outcome.stopped, writtenSummary(outcome));
-        tellRunListeners({ count, outcome: { ...outcome }, vectorSizeMismatch: run.vectorSizeMismatch ?? null });
+        tellRunListeners({ count, outcome: { ...outcome }, vectorSizeMismatch: vectorSetup.sizeMismatch });
     } finally {
-        panelRun = null;
+        isPanelWriting = false;
         tellProgressListeners(null);
     }
     return outcome;
@@ -680,7 +685,7 @@ export async function planImport(row, fileData, settings) {
  * @throws {Error} When Similharity cannot store them
  */
 async function storeFilePointsOnPanel(plan, settings) {
-    panelRun = { isStopped: false };
+    isPanelWriting = true;
     try {
         progressTracker.show(writingPanelTitle([VECTORS]), plan.writes.length, 'Parts', { unitLabel: 'Parts' });
         progressTracker.updateCurrentItem(plan.row.book);
@@ -694,7 +699,7 @@ async function storeFilePointsOnPanel(plan, settings) {
         progressTracker.complete(true, `Wrote the vectors of ${counted(plan.writes.length, 'part')}`);
         return { written: plan.writes.length, failed: 0, isEmbedded: false };
     } finally {
-        panelRun = null;
+        isPanelWriting = false;
     }
 }
 
@@ -712,11 +717,11 @@ export async function writeImport(plan, settings) {
     refuseWhileWriting();
     const { row } = plan;
     if (row.kind === KEYS) {
-        panelRun = { isStopped: false };
+        isPanelWriting = true;
         try {
             return { written: await writeImportedKeys(row.book, plan.writes), failed: 0, isEmbedded: false };
         } finally {
-            panelRun = null;
+            isPanelWriting = false;
         }
     }
     if (!plan.needsEmbedding) return storeFilePointsOnPanel(plan, settings);

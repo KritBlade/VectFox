@@ -660,7 +660,7 @@ async function runEventBaseBackfill({ source, startFromMessage, endAtMessage = n
         // notice, as they are the user's to send again. A stretch read again links its events next, and its verdict
         // ends the panel.
         if (readAgainPlan) {
-            const verdict = await finishReadingAgain({ result, plan: readAgainPlan, settings, shouldStop: () => signal.aborted });
+            const verdict = await finishReadingAgain({ result, plan: readAgainPlan, settings, signal });
             ending = { ...ending, shouldClose: ending.shouldClose && verdict.isSuccess, message: verdict.message };
             if (unfinishedWindowCount > 0 && !signal.aborted) notifyUnfinishedWindows(result);
         } else if (signal.aborted) progressTracker.complete(false, `Stopped — saved ${result.eventsExtracted} events from ${result.windowsProcessed} windows so far`);

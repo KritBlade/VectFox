@@ -3,11 +3,12 @@
  * passed over however many come after it; calls at once; calls per window, the first call waiting starting as soon as
  * the window has room; urgent calls, which go ahead of the others and find the places of the window the others leave
  * free, never more than half of it; a call that runs alone; a stop that ends a call's wait, leaving it no place in the
- * window; the limits read each time a call may start; and a task between calls for the queue that asks for it.
+ * window, and refuses a call that comes after it, a StoppedWaitingError telling either from the call's own failure; the
+ * limits read each time a call may start; and a task between calls for the queue that asks for it.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CallQueue } from '../src/shared/call-queue.js';
+import { CallQueue, StoppedWaitingError } from '../src/shared/call-queue.js';
 
 /** A call that ends when the test says so, and says when it started. */
 function heldCall(name, started) {
@@ -217,15 +218,17 @@ describe('a stop', () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
 
-    it('ends a call\'s wait at once with an AbortError, runs nothing, and leaves it no place in the window', async () => {
+    it('ends a call\'s wait at once with a StoppedWaitingError, runs nothing, and leaves it no place in the window', async () => {
         const queue = new CallQueue({ limitsOf: () => ({ callsPerWindow: 1, windowSeconds: 60 }) });
         await queue.run(async () => 'first');
         const stop = new AbortController();
         const stopped = vi.fn(async () => 'stopped');
-        const outcome = expect(queue.run(stopped, { signal: stop.signal })).rejects.toMatchObject({ name: 'AbortError', cause: 'user-stop' });
+        const waiting = queue.run(stopped, { signal: stop.signal });
+        const outcome = expect(waiting).rejects.toMatchObject({ name: 'AbortError', cause: 'user-stop' });
         await vi.advanceTimersByTimeAsync(1000);
         stop.abort('user-stop');
         await outcome;
+        await expect(waiting).rejects.toBeInstanceOf(StoppedWaitingError);
         expect(stopped).not.toHaveBeenCalled();
         expect(queue.size).toBe(0);
 
@@ -235,11 +238,26 @@ describe('a stop', () => {
         await expect(answer).resolves.toBe('third');
     });
 
-    it('sends nothing for a call whose signal aborted before it came', async () => {
+    // A job's retry or next call after its Stop: refused where it would wait, so no job checks its stop itself.
+    it('sends nothing for a call whose signal aborted before it came, refusing it with a StoppedWaitingError', async () => {
         const queue = new CallQueue();
         const call = vi.fn();
-        await expect(queue.run(call, { signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' });
+        const refused = queue.run(call, { signal: AbortSignal.abort('user-stop') });
+        await expect(refused).rejects.toBeInstanceOf(StoppedWaitingError);
+        await expect(refused).rejects.toMatchObject({ name: 'AbortError', cause: 'user-stop' });
         expect(call).not.toHaveBeenCalled();
+    });
+
+    it("hands back a started call's own failure as it is, never as a StoppedWaitingError, its signal aborted or not", async () => {
+        vi.useRealTimers();
+        const queue = new CallQueue();
+        const stop = new AbortController();
+        const failure = new Error('upstream timeout');
+        const answer = queue.run(async () => {
+            stop.abort();
+            throw failure;
+        }, { signal: stop.signal });
+        await expect(answer).rejects.toBe(failure);
     });
 
     it('leaves a call that started running', async () => {

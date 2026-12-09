@@ -74,8 +74,9 @@ vi.mock('../src/shared/progress-tracker.js', () => ({
         reopen: (...args) => host.panel.reopen(...args),
     },
 }));
+// Each ask waits its turn on LoreBase's connection, a real queue, with the signal the run gives it.
 vi.mock('../src/features/lorebase/lorebase-connection.js', () => ({
-    askOnLoreBase: () => (...args) => host.ask(...args),
+    askOnLoreBase: (_connection, { signal = null } = {}) => (...args) => host.connectionQueue.run(() => host.ask(...args), { signal }),
     resolveLoreBaseLlmConfig: () => host.connection,
     describeLoreBaseConnectionProblem: (reason, problem) => `${problem} Until then the entries selected for LoreBase stay out of replies.`,
 }));
@@ -114,13 +115,13 @@ vi.mock('../src/features/lorebase/lorebase-vectors.js', async () => {
         readBookVectors: vi.fn(noVectorsOf),
         hasStoredCurrentVectors: vi.fn((bookName, entry) => host.vectorized.has(`${bookName}/${entry.uid}`)),
         vectorStateOf: (bookName, entry) => ({ status: host.vectorized.has(`${bookName}/${entry.uid}`) ? 'ready' : 'missing' }),
-        writeBookVectors: vi.fn(async (bookName, decidedEntries, entries, settings, { run = null, onEntryDone = null } = {}) => {
+        writeBookVectors: vi.fn(async (bookName, decidedEntries, entries, settings, { run = null, vectorSetup = null, onEntryDone = null } = {}) => {
             const result = { written: 0, failures: [], stopped: 0 };
             for (const entry of entries) {
-                if (run?.isStopped) {
+                if (run && !run.isCurrent()) {
                     result.stopped += 1;
                 } else if (host.sizeMismatch) {
-                    if (run) Object.assign(run, { vectorSizeMismatch: host.sizeMismatch, vectorProblem: 'vectors of another size' });
+                    if (vectorSetup) Object.assign(vectorSetup, { sizeMismatch: host.sizeMismatch, problem: 'vectors of another size' });
                     const failure = { title: entry.comment, detail: 'vectors of another size' };
                     result.failures.push(failure);
                     onEntryDone?.(entry, failure);
@@ -160,6 +161,10 @@ let routeCalls;
 let storage;
 let keysModule;
 let kinds;
+let CallQueue;
+
+/** LoreBase's connection as Generation rate limit at 1 call a minute leaves it: the first ask starts, the next wait their turn. */
+const fullWindowQueue = () => new CallQueue({ limitsOf: () => ({ callsPerWindow: 1, windowSeconds: 60 }) });
 
 function answerWith(keys) {
     return [{ keys, description: 'A place by the harbor; use when the scene is there.' }];
@@ -219,6 +224,8 @@ beforeEach(async () => {
         reopen: vi.fn(), stop: null,
     };
     host.ask = vi.fn(async messages => answerWith([`keys from ${messages[1].content.split('\n')[2].split(' ')[0]}`]));
+    ({ CallQueue } = await import('../src/shared/call-queue.js'));
+    host.connectionQueue = new CallQueue();
     storage = await import('../src/features/lorebase/lorebase-storage.js');
     keysModule = await import('../src/features/lorebase/lorebase-keys.js');
     kinds = await import('../src/features/lorebase/lorebase-storage-core.js');
@@ -575,6 +582,37 @@ describe('writing on the progress panel', () => {
         expect(await running).toEqual(outcomeOf({ keysWritten: 6, stopped: 3 }));
         expect(host.ask).toHaveBeenCalledTimes(6);
         expect(host.panel.complete).toHaveBeenCalledWith(false, 'Wrote the keys of 6 entries; 3 stopped');
+    });
+
+    // The live check on 4.1.19: the calls waiting for the rate window still went out after Stop.
+    it("Stop drops an ask waiting its turn on LoreBase's connection too, never sending it, and writes the one sent", async () => {
+        host.connectionQueue = fullWindowQueue();
+        const entries = [entry(0, 'Lighthouse'), entry(1, 'Tidewardens'), entry(2, 'Old Pier')];
+        const answers = [];
+        host.ask = vi.fn(() => new Promise(resolve => answers.push(resolve)));
+        const running = storage.writeMissing(QDRANT, kinds.BOTH_KINDS, { pending: { books: [{ bookName: BOOK, keyEntries: entries }], count: 3, unreadBooks: 0 } });
+        await vi.waitFor(() => expect(host.ask).toHaveBeenCalledTimes(1));
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        host.panel.stop();
+        answers[0](answerWith(['lighthouse']));
+        expect(await running).toEqual(outcomeOf({ keysWritten: 1, stopped: 2 }));
+        expect(host.ask).toHaveBeenCalledTimes(1);
+        expect(stored[BOOK]).toEqual({ 0: ['lighthouse'] });
+        expect(keysModule.keyStateOf(BOOK, '1')).toEqual({ status: 'missing' });
+        expect(host.panel.addError).not.toHaveBeenCalled();
+    });
+
+    it('asks an entry no more once stopped, after an answer it could not read, and counts it stopped, not failed', async () => {
+        host.ask = vi.fn(async () => {
+            host.panel.stop();
+            return UNREADABLE;
+        });
+        const outcome = await storage.writeMissing(QDRANT, kinds.BOTH_KINDS, { pending: { books: [{ bookName: BOOK, keyEntries: [entry(0, 'Lighthouse')] }], count: 1, unreadBooks: 0 } });
+        expect(outcome).toEqual(outcomeOf({ stopped: 1 }));
+        expect(host.ask).toHaveBeenCalledTimes(1);
+        expect(host.panel.addError).not.toHaveBeenCalled();
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
     });
 
     it('Stop leaves the vectors of the entries not yet written unsent, each counted stopped', async () => {
