@@ -63,6 +63,7 @@ vi.mock('../src/features/llm-provider/index.js', async () => {
         shownVllmUrl: connection.shownVllmUrl,
         describeConnectionProblem: connection.describeConnectionProblem,
         LlmCallError: class LlmCallError extends Error {},
+        modelCallQueueOf: connection => ({ run: (call, options = {}) => connectionQueueRunMock(call, options, connection) }),
     };
 });
 
@@ -76,11 +77,7 @@ vi.mock('../src/features/embedding/index.js', () => ({
 vi.mock('../src/sillytavern/chat.js', () => ({ getContext: () => ({ chat: chatState.chat }) }));
 vi.mock('../src/shared/api-keys.js', () => ({ getOpenRouterApiKey: () => 'key', getCustomApiKey: () => 'key' }));
 vi.mock('../src/shared/similharity-plugin.js', () => ({ checkPluginAvailable: vi.fn(async () => true) }));
-const rateLimiterExecuteMock = vi.fn();
-vi.mock('../src/features/eventbase/generation-rate-limiter.js', () => ({
-    generationRateLimiter: { execute: (...args) => rateLimiterExecuteMock(...args) },
-    generationRateLimitSettings: () => ({}),
-}));
+const connectionQueueRunMock = vi.fn();
 vi.mock('../src/features/text-cleaning/index.js', () => ({
     stripReasoningBlocks: (text) => text,
     stripGameSystemBlocks: (text) => text,
@@ -157,7 +154,7 @@ beforeEach(() => {
     listChunksMock.mockReset();
     listReturns([]);
     getQueryVectorMock.mockReset().mockResolvedValue([0.1, 0.2, 0.3]);
-    rateLimiterExecuteMock.mockReset().mockImplementation(call => call());
+    connectionQueueRunMock.mockReset().mockImplementation(call => call());
     entityMerges = {};
     pieceState.split = null;
     baseParams.run = searchRun();
@@ -1093,14 +1090,14 @@ describe('retrieveEventsForTurn with StoryArc mode', () => {
             expect(logWarnMock).not.toHaveBeenCalled();
         });
 
-        it('waits for the rate budget outside the router\'s step, the run\'s end stopping the wait with the run\'s own error', async () => {
-            rateLimiterExecuteMock.mockImplementation((call, rateSettings, label, signal) => new Promise((_, reject) => {
-                signal.addEventListener('abort', () => reject(Object.assign(new Error('Stopped by user while waiting for the rate limit'), { name: 'AbortError' })));
+        it('waits its urgent turn on its connection outside the router\'s step, the run\'s end stopping the wait with the run\'s own error', async () => {
+            connectionQueueRunMock.mockImplementation((call, { signal }) => new Promise((_, reject) => {
+                signal.addEventListener('abort', () => reject(Object.assign(new Error('Stopped while it waited its turn'), { name: 'AbortError' })));
             }));
             const run = searchRun();
             const pending = turnIn(run);
-            await vi.waitFor(() => expect(rateLimiterExecuteMock).toHaveBeenCalledTimes(1));
-            expect(rateLimiterExecuteMock.mock.calls[0][3]).toBe(run.signal);
+            await vi.waitFor(() => expect(connectionQueueRunMock).toHaveBeenCalledTimes(1));
+            expect(connectionQueueRunMock.mock.calls[0][1]).toEqual({ signal: run.signal, isUrgent: true });
             expect(run.runningSteps().map(step => step.label)).not.toContain('StoryArc\'s router');
 
             run.end();

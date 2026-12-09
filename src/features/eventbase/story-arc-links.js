@@ -8,6 +8,10 @@
  * the events whose links went into it are decided again. One decision needs only
  * stored vectors and text, not other links, so decisions run in parallel. Each is
  * stored as it finishes, so a stopped pass keeps its work.
+ * Each pass is a run with no time limit (src/shared/timed-run.js), which its Stop,
+ * an invalid model or a run of failures ends. Every decision waits its turn on the
+ * link model's connection with the run's signal, so none starts once the run has
+ * ended, a retry included, and one already sent is stored as it finishes.
  * A collection's links can also be saved to a file, put back, deleted, or moved off the events
  * Compact collection removes, with no LLM call.
  * Every link write goes through writeStoredFields, in its turn with the text
@@ -19,17 +23,18 @@
  */
 
 import { fetchPortableChunks } from '../collections/index.js';
+import { CallQueue, StoppedWaitingError } from '../../shared/call-queue.js';
 import { exportFileHeader } from '../../shared/export-file-header.js';
 import { resolveStoryArcMaxTokens } from '../../shared/retrieval-budget.js';
+import { startTimedRun } from '../../shared/timed-run.js';
 import { searchEventCollection } from './eventbase-search.js';
 import { isInvalidModelConfigError, notifyInvalidModel } from '../../shared/model-config-notifier.js';
-import { LLM_CALL_FEATURES, readOpenRouterModelPrice } from '../llm-provider/index.js';
+import { LLM_CALL_FEATURES, modelCallQueueOf, readOpenRouterModelPrice } from '../llm-provider/index.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
 import { log } from '../../sillytavern/log.js';
 import { callLlmForJson, resolveStoryLinkLlmConfig } from './agentic-retrieval.js';
 import { collectionInUse, noCollectionInUseText } from './eventbase-chat-collections.js';
 import { writeStoredFields } from './eventbase-write-turns.js';
-import { generationRateLimiter, generationRateLimitSettings } from './generation-rate-limiter.js';
 import { isStoryArcActive } from './story-arc-core.js';
 import {
     LINK_NEAREST_COUNT,
@@ -65,22 +70,22 @@ const LINK_WRITES_AT_ONCE = LINK_PARALLEL_CALLS_MAX;
 /** Hits a new event's candidates come from. Older events far outnumber newer ones, so few hits are lost as later events. */
 const NEW_EVENT_POOL_SIZE = 40;
 
-/** One LLM decision, without storing it. Events with nothing earlier need no call. */
-async function _decideLinks(event, candidates, llmConnection, settings) {
+/**
+ * One LLM decision, without storing it, in its turn on the link model's connection. Events with nothing earlier need no
+ * call. The pass's run's signal ends the wait for the turn, and refuses the call once the run has ended
+ * (StoppedWaitingError); a call that started runs on, so its answer is kept.
+ */
+async function _decideLinks(event, candidates, llmConnection, settings, signal) {
     if (!candidates.length) return { links: [], droppedCount: 0 };
-    const reply = await generationRateLimiter.execute(
-        () => callLlmForJson({
-            systemPrompt: STORY_LINK_PROMPT,
-            userMessage: buildStoryLinkMessage(event, candidates),
-            llmConnection,
-            timeoutMs: LINK_TIMEOUT_MS,
-            maxTokens: resolveStoryArcMaxTokens(settings),
-            contextLabel: 'StoryArc links',
-            feature: LLM_CALL_FEATURES.storyArc,
-        }),
-        generationRateLimitSettings(settings),
-        'story-links',
-    );
+    const reply = await modelCallQueueOf(llmConnection).run(() => callLlmForJson({
+        systemPrompt: STORY_LINK_PROMPT,
+        userMessage: buildStoryLinkMessage(event, candidates),
+        llmConnection,
+        timeoutMs: LINK_TIMEOUT_MS,
+        maxTokens: resolveStoryArcMaxTokens(settings),
+        contextLabel: 'StoryArc links',
+        feature: LLM_CALL_FEATURES.storyArc,
+    }), { signal });
     return readStoryLinks(reply, candidates);
 }
 
@@ -100,7 +105,8 @@ function _storeEventLinks(collectionId, event, links, settings) {
 }
 
 /**
- * Run `work`, trying once more after a failure, unless the model is invalid, which no retry can fix.
+ * Run `work`, trying once more after a failure, unless the model is invalid, which no retry can fix, or the call never
+ * started as its run had ended (StoppedWaitingError), which sent nothing.
  *
  * @param {() => Promise<any>} work
  * @param {string} description - What failed, for the log
@@ -114,7 +120,7 @@ async function _tryTwice(work, description) {
             return await work();
         } catch (err) {
             lastError = err;
-            if (isInvalidModelConfigError(err)) break;
+            if (isInvalidModelConfigError(err) || err instanceof StoppedWaitingError) break;
             log.warn(`[VectFox-StoryArc] ${description} failed on attempt ${attempt} of ${LINK_ATTEMPTS}:`, err);
         }
     }
@@ -122,8 +128,10 @@ async function _tryTwice(work, description) {
 }
 
 /**
- * Decide and store events' links in parallel, each stored as it finishes. A failed
- * event stays undecided. Stops on an invalid model, which it reports, or a run of failures.
+ * Decide and store events' links, `parallelCalls` events at once, each stored as it finishes. A failed
+ * event stays undecided. An invalid model, which it reports, or a run of failures ends the run. Once the run has ended,
+ * no event starts, and one whose decision the end kept from starting stays undecided, counted neither finished nor
+ * failed, as it sent nothing.
  *
  * @param {object} params
  * @param {object[]} params.events - The events to link
@@ -132,47 +140,51 @@ async function _tryTwice(work, description) {
  * @param {string} params.collectionId
  * @param {object} params.llmConnection
  * @param {object} params.settings
- * @param {() => boolean} [params.shouldStop] - Checked before each event
+ * @param {import('../../shared/timed-run.js').TimedRun} params.run - The pass's run, with no time limit: its signal ends
+ *   each decision's wait for its turn
  * @param {(event: object, err: Error) => void} params.onEventFailed
  * @param {(tally: object) => void} [params.onEventFinished]
  * @returns {Promise<{finishedCount: number, linkedCount: number, failedCount: number, droppedLinkCount: number, stopReason: string}>}
  */
-async function _linkEvents({ events, parallelCalls, findCandidates, collectionId, llmConnection, settings, shouldStop = () => false, onEventFailed, onEventFinished = () => {} }) {
+async function _linkEvents({ events, parallelCalls, findCandidates, collectionId, llmConnection, settings, run, onEventFailed, onEventFinished = () => {} }) {
     const tally = { finishedCount: 0, linkedCount: 0, failedCount: 0, droppedLinkCount: 0, stopReason: '' };
     let consecutiveFailures = 0;
-    let next = 0;
     const linkOneEvent = async (event) => {
         const candidates = await findCandidates(event);
         const label = `The event at message ${event.source_window_start}`;
-        const decision = await _tryTwice(() => _decideLinks(event, candidates, llmConnection, settings), `${label}: its link decision`);
+        const decision = await _tryTwice(() => _decideLinks(event, candidates, llmConnection, settings, run.signal), `${label}: its link decision`);
         // Only the write is tried again here, so a failed write never pays for a second decision.
         await _tryTwice(() => _storeEventLinks(collectionId, event, decision.links, settings), `${label}: storing its links`);
         return decision;
     };
-    const runWorker = async () => {
-        while (next < events.length && !shouldStop() && !tally.stopReason) {
-            const event = events[next++];
-            try {
-                const { links, droppedCount } = await linkOneEvent(event);
-                tally.linkedCount += links.length > 0 ? 1 : 0;
-                tally.droppedLinkCount += droppedCount;
-                consecutiveFailures = 0;
-            } catch (err) {
-                tally.failedCount++;
-                consecutiveFailures++;
-                onEventFailed(event, err);
-                if (isInvalidModelConfigError(err)) {
-                    notifyInvalidModel(err.message);
-                    tally.stopReason = err.message;
-                } else if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-                    tally.stopReason = `${MAX_CONSECUTIVE_FAILURES} events failed in a row. Last error: ${err?.message || err}`;
-                }
-            }
-            tally.finishedCount++;
-            onEventFinished(tally);
-        }
+    const stopWith = (reason) => {
+        tally.stopReason = reason;
+        run.end();
     };
-    await Promise.all(Array.from({ length: Math.min(parallelCalls, events.length) }, runWorker));
+    const linkInTurn = async (event) => {
+        if (!run.isCurrent()) return;
+        try {
+            const { links, droppedCount } = await linkOneEvent(event);
+            tally.linkedCount += links.length > 0 ? 1 : 0;
+            tally.droppedLinkCount += droppedCount;
+            consecutiveFailures = 0;
+        } catch (err) {
+            if (err instanceof StoppedWaitingError) return;
+            tally.failedCount++;
+            consecutiveFailures++;
+            onEventFailed(event, err);
+            if (isInvalidModelConfigError(err)) {
+                notifyInvalidModel(err.message);
+                stopWith(err.message);
+            } else if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+                stopWith(`${MAX_CONSECUTIVE_FAILURES} events failed in a row. Last error: ${err?.message || err}`);
+            }
+        }
+        tally.finishedCount++;
+        onEventFinished(tally);
+    };
+    const eventsAtOnce = new CallQueue({ callsAtOnce: parallelCalls });
+    await Promise.all(events.map(event => eventsAtOnce.run(() => linkInTurn(event))));
     return tally;
 }
 
@@ -288,16 +300,16 @@ export async function runStoryLinkPass({ collectionId, settings, shouldRelinkDec
     const llmConnection = resolveStoryLinkLlmConfig(settings);
     if (!llmConnection.ok) throw new Error(llmConnection.problem ?? `StoryArc link model is not ready: ${llmConnection.reason}`);
 
-    let isStopRequested = false;
+    const run = startTimedRun({ name: 'StoryArc link pass', timeLimitMs: null });
     progressTracker.show('Linking story events', 0, 'Events', { unitLabel: 'Events' });
-    progressTracker.setCancelHandler(() => { isStopRequested = true; });
+    progressTracker.setCancelHandler(run.end);
     progressTracker.updateProgress(0, 'Reading stored events and their vectors...');
     try {
         const events = await _readEventsWithVectors(collectionId, settings);
         const toLink = shouldRelinkDecided ? events : events.filter(event => !Array.isArray(event.story_links));
 
         progressTracker.show('Linking story events', toLink.length, 'Events', { unitLabel: 'Events' });
-        progressTracker.setCancelHandler(() => { isStopRequested = true; });
+        progressTracker.setCancelHandler(run.end);
 
         const { finishedCount, linkedCount, failedCount, droppedLinkCount, stopReason } = await _linkEvents({
             events: toLink,
@@ -306,7 +318,7 @@ export async function runStoryLinkPass({ collectionId, settings, shouldRelinkDec
             collectionId,
             llmConnection,
             settings,
-            shouldStop: () => isStopRequested,
+            run,
             onEventFailed: (event, err) => progressTracker.addError(`Message ${event.source_window_start}: ${err?.message || err}`),
             onEventFinished: (tally) => {
                 // The panel works out its speed and what is left from this count. Status goes last, since this call replaces it.
@@ -316,19 +328,21 @@ export async function runStoryLinkPass({ collectionId, settings, shouldRelinkDec
         });
 
         const decidedCount = finishedCount - failedCount;
+        // An invalid model or a run of failures ends the run with its reason; Stop ends it with none.
+        const isStopped = !run.isCurrent();
         const outcome = `${decidedCount} of ${toLink.length} events decided, ${linkedCount} with links, ${failedCount} failed`
             + (droppedLinkCount ? `, ${droppedLinkCount} invalid links dropped` : '');
         log.lifecycle(`[VectFox-StoryArc] Link pass on ${collectionId}: ${outcome}${stopReason ? `. Stopped: ${stopReason}` : ''}`);
         if (stopReason) {
             progressTracker.complete(false, `Stopped: ${stopReason} (${outcome})`);
-        } else if (isStopRequested) {
+        } else if (isStopped) {
             progressTracker.complete(false, `Stopped by you: ${outcome}. Press the button again to link the rest.`);
         } else if (failedCount > 0) {
             progressTracker.complete(false, `${outcome}. Press the button again to retry those.`);
         } else {
             progressTracker.complete(true, outcome);
         }
-        return { decidedCount, failedCount, isStopped: isStopRequested || Boolean(stopReason) };
+        return { decidedCount, failedCount, isStopped };
     } catch (err) {
         progressTracker.addError(err?.message || String(err));
         progressTracker.complete(false, 'Link pass failed');
@@ -367,7 +381,7 @@ export async function linkNewStoryEvents({ collectionId, newEventIds, settings }
         const newIds = new Set(newEventIds);
         const newEvents = inTimelineOrder(events.filter(event => newIds.has(event.event_id)));
         if (!shouldLinkNewEvents(events.filter(event => !newIds.has(event.event_id)))) {
-            log.domain('story_arc', 'lifecycle', `[VectFox-StoryArc] ${collectionId} has had no link pass, so its ${newEvents.length} new events wait for Regenerate links`);
+            log.verbose(`[VectFox-StoryArc] ${collectionId} has had no link pass, so its ${newEvents.length} new events wait for Regenerate links`);
             return;
         }
         const ordered = inTimelineOrder(events);
@@ -375,6 +389,8 @@ export async function linkNewStoryEvents({ collectionId, newEventIds, settings }
         const { failedCount, stopReason } = await _linkEvents({
             events: newEvents,
             parallelCalls: NEW_EVENT_PARALLEL_CALLS,
+            // No Stop: only an invalid model or a run of failures ends it.
+            run: startTimedRun({ name: 'StoryArc links of new events', timeLimitMs: null }),
             findCandidates: async (event) => {
                 const earlierEvents = earlierEventsOf(event, ordered);
                 // Link candidates are not retrieval, so no similarity threshold cuts them.
@@ -403,21 +419,22 @@ export async function linkNewStoryEvents({ collectionId, newEventIds, settings }
  * limit, then decide again each event that held a link to an event the run replaced, the new events among its
  * candidates (its D3). Each step has the progress panel to itself, under the title the caller gives it, with its own
  * count, and the caller gives the verdict. Decisions run in parallel, each stored as it finishes, so a stop keeps the
- * work done, and an event that failed or was not reached stays undecided for the StoryArc tab's button. A step that
- * stopped for an invalid model or a run of failures leaves the next one undone.
+ * work done, and an event that failed or was not reached stays undecided for the StoryArc tab's button. Both steps are
+ * one run with no time limit (src/shared/timed-run.js), which the reading's Stop ends as well as an invalid model or a
+ * run of failures: no decision starts after it, and the step it ended leaves the next one undone.
  *
  * @param {object} params
  * @param {string} params.collectionId
  * @param {string[]} params.newEventIds - event_id of each event the run stored
  * @param {string[]} params.eventIdsWithMovedLinks - event_id of each event that held a link to a replaced event
  * @param {object} params.settings
- * @param {() => boolean} params.shouldStop - Checked before each event
+ * @param {AbortSignal} params.signal - The reading's Stop
  * @param {{newEvents: string, movedLinks: string}} params.stepTitles - The progress panel's title for each step
  * @returns {Promise<{newEvents: object, movedLinks: object}>} each step's tally: total, finishedCount, linkedCount,
  *   failedCount, droppedLinkCount and stopReason
  * @throws When the link model is not ready, or the collection's events cannot be read
  */
-export async function linkEventsReadAgain({ collectionId, newEventIds, eventIdsWithMovedLinks, settings, shouldStop, stepTitles }) {
+export async function linkEventsReadAgain({ collectionId, newEventIds, eventIdsWithMovedLinks, settings, signal, stepTitles }) {
     const llmConnection = resolveStoryLinkLlmConfig(settings);
     if (!llmConnection.ok) throw new Error(llmConnection.problem ?? `StoryArc link model is not ready: ${llmConnection.reason}`);
     const events = await _readEventsWithVectors(collectionId, settings);
@@ -427,31 +444,36 @@ export async function linkEventsReadAgain({ collectionId, newEventIds, eventIdsW
         { key: 'newEvents', toLink: events.filter(event => newIds.has(event.event_id)) },
         { key: 'movedLinks', toLink: events.filter(event => movedIds.has(event.event_id) && !newIds.has(event.event_id)) },
     ];
+    const run = startTimedRun({ name: 'StoryArc links after reading again', timeLimitMs: null });
+    if (signal.aborted) run.end();
+    else signal.addEventListener('abort', run.end, { once: true });
     const tallies = {};
-    let earlierStopReason = '';
-    for (const { key, toLink } of steps) {
-        if (shouldStop() || earlierStopReason) {
-            tallies[key] = { total: toLink.length, finishedCount: 0, linkedCount: 0, failedCount: 0, droppedLinkCount: 0, stopReason: '' };
-            continue;
+    try {
+        for (const { key, toLink } of steps) {
+            if (!run.isCurrent()) {
+                tallies[key] = { total: toLink.length, finishedCount: 0, linkedCount: 0, failedCount: 0, droppedLinkCount: 0, stopReason: '' };
+                continue;
+            }
+            progressTracker.show(stepTitles[key], toLink.length, 'Events', { unitLabel: 'Events' });
+            const tally = await _linkEvents({
+                events: toLink,
+                parallelCalls: NEW_EVENT_PARALLEL_CALLS,
+                findCandidates: event => _candidatesFromStoredVectors(event, events),
+                collectionId,
+                llmConnection,
+                settings,
+                run,
+                onEventFailed: (event, err) => progressTracker.addError(`Message ${event.source_window_start}: ${err?.message || err}`),
+                onEventFinished: (stepTally) => {
+                    progressTracker.updateEmbeddingProgress(stepTally.finishedCount, toLink.length);
+                    progressTracker.updateProgress(stepTally.finishedCount, `${stepTally.linkedCount} events linked, ${stepTally.failedCount} failed`);
+                },
+            });
+            tallies[key] = { total: toLink.length, ...tally };
+            log.lifecycle(`[VectFox-StoryArc] ${stepTitles[key]} on ${collectionId}: ${tally.finishedCount - tally.failedCount} of ${toLink.length} decided, ${tally.failedCount} failed${tally.stopReason ? `. Stopped: ${tally.stopReason}` : ''}`);
         }
-        progressTracker.show(stepTitles[key], toLink.length, 'Events', { unitLabel: 'Events' });
-        const tally = await _linkEvents({
-            events: toLink,
-            parallelCalls: NEW_EVENT_PARALLEL_CALLS,
-            findCandidates: event => _candidatesFromStoredVectors(event, events),
-            collectionId,
-            llmConnection,
-            settings,
-            shouldStop,
-            onEventFailed: (event, err) => progressTracker.addError(`Message ${event.source_window_start}: ${err?.message || err}`),
-            onEventFinished: (stepTally) => {
-                progressTracker.updateEmbeddingProgress(stepTally.finishedCount, toLink.length);
-                progressTracker.updateProgress(stepTally.finishedCount, `${stepTally.linkedCount} events linked, ${stepTally.failedCount} failed`);
-            },
-        });
-        tallies[key] = { total: toLink.length, ...tally };
-        earlierStopReason = tally.stopReason;
-        log.lifecycle(`[VectFox-StoryArc] ${stepTitles[key]} on ${collectionId}: ${tally.finishedCount - tally.failedCount} of ${toLink.length} decided, ${tally.failedCount} failed${tally.stopReason ? `. Stopped: ${tally.stopReason}` : ''}`);
+    } finally {
+        signal.removeEventListener('abort', run.end);
     }
     return tallies;
 }
@@ -519,7 +541,9 @@ const LINKS_MOVE_WORDING = Object.freeze({ title: 'Moving StoryArc links', logNa
 /**
  * Store each write's links on its event, a few at a time. Shows progress and a Stop
  * button. Each event stores as it finishes, so a stopped run keeps its work, and
- * running it again finishes it.
+ * running it again finishes it. The writes are a run with no time limit
+ * (src/shared/timed-run.js), which Stop or a run of failures ends: no write starts
+ * after it.
  *
  * @param {{event: object, links: object[]|null}[]} writes
  * @param {string} collectionId
@@ -528,47 +552,47 @@ const LINKS_MOVE_WORDING = Object.freeze({ title: 'Moving StoryArc links', logNa
  * @returns {Promise<{writtenCount: number, failedCount: number, isStopped: boolean}>}
  */
 async function _storeLinksOnEvents(writes, collectionId, settings, wording) {
-    let isStopRequested = false;
+    const run = startTimedRun({ name: `StoryArc ${wording.logName.toLowerCase()}`, timeLimitMs: null });
     let stopReason = '';
     let writtenCount = 0;
     let failedCount = 0;
     let consecutiveFailures = 0;
-    let next = 0;
     progressTracker.show(wording.title, writes.length, 'Events', { unitLabel: 'Events' });
-    progressTracker.setCancelHandler(() => { isStopRequested = true; });
-    const runWorker = async () => {
-        while (next < writes.length && !isStopRequested && !stopReason) {
-            const { event, links } = writes[next++];
-            try {
-                await _tryTwice(() => _storeEventLinks(collectionId, event, links, settings), `The event at message ${event.source_window_start}: storing its links`);
-                writtenCount++;
-                consecutiveFailures = 0;
-            } catch (err) {
-                failedCount++;
-                consecutiveFailures++;
-                progressTracker.addError(`Message ${event.source_window_start}: ${err?.message || err}`);
-                if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-                    stopReason = `${MAX_CONSECUTIVE_FAILURES} events failed in a row. Last error: ${err?.message || err}`;
-                }
+    progressTracker.setCancelHandler(run.end);
+    const storeInTurn = async ({ event, links }) => {
+        if (!run.isCurrent()) return;
+        try {
+            await _tryTwice(() => _storeEventLinks(collectionId, event, links, settings), `The event at message ${event.source_window_start}: storing its links`);
+            writtenCount++;
+            consecutiveFailures = 0;
+        } catch (err) {
+            failedCount++;
+            consecutiveFailures++;
+            progressTracker.addError(`Message ${event.source_window_start}: ${err?.message || err}`);
+            if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+                stopReason = `${MAX_CONSECUTIVE_FAILURES} events failed in a row. Last error: ${err?.message || err}`;
+                run.end();
             }
-            progressTracker.updateEmbeddingProgress(writtenCount + failedCount, writes.length);
-            progressTracker.updateProgress(writtenCount + failedCount, `${writtenCount} events ${wording.doneWord}, ${failedCount} failed`);
         }
+        progressTracker.updateEmbeddingProgress(writtenCount + failedCount, writes.length);
+        progressTracker.updateProgress(writtenCount + failedCount, `${writtenCount} events ${wording.doneWord}, ${failedCount} failed`);
     };
+    const writesAtOnce = new CallQueue({ callsAtOnce: LINK_WRITES_AT_ONCE });
     try {
-        await Promise.all(Array.from({ length: Math.min(LINK_WRITES_AT_ONCE, writes.length) }, runWorker));
+        await Promise.all(writes.map(write => writesAtOnce.run(() => storeInTurn(write))));
+        const isStopped = !run.isCurrent();
         const outcome = `${writtenCount} of ${writes.length} events ${wording.doneWord}, ${failedCount} failed`;
         log.lifecycle(`[VectFox-StoryArc] ${wording.logName} on ${collectionId}: ${outcome}${stopReason ? `. Stopped: ${stopReason}` : ''}`);
         if (stopReason) {
             progressTracker.complete(false, `Stopped: ${stopReason} (${outcome})`);
-        } else if (isStopRequested) {
+        } else if (isStopped) {
             progressTracker.complete(false, `Stopped by you: ${outcome}. ${wording.retry} to finish.`);
         } else if (failedCount > 0) {
             progressTracker.complete(false, `${outcome}. ${wording.retry} to retry those.`);
         } else {
             progressTracker.complete(true, outcome);
         }
-        return { writtenCount, failedCount, isStopped: isStopRequested || Boolean(stopReason) };
+        return { writtenCount, failedCount, isStopped };
     } finally {
         progressTracker.clearCancelHandler();
     }

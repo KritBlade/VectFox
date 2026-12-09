@@ -27,6 +27,8 @@ const host = vi.hoisted(() => ({
     books: {},
     settings: { vectfox: {} },
     connection: null,
+    // Each wait for a turn on a model connection: the connection, and the signal that ends the wait.
+    connectionQueueRuns: [],
     isWorldInfoSearchOn: false,
     // Every entry has keys but these ("book/uid"), and a read of the keys fails with this error when one is set.
     unkeyedUids: new Set(),
@@ -97,6 +99,12 @@ vi.mock('../src/features/llm-provider/index.js', async () => {
         postChatCompletion: vi.fn(),
         // A profile named by its ID, as the run's message names the connection.
         llmConnectionLabel: connection => `profile "${connection.connectionProfileId}" (${connection.model})`,
+        modelCallQueueOf: connection => ({
+            run: (call, options = {}) => {
+                host.connectionQueueRuns.push({ connection, signal: options.signal ?? null, isUrgent: options.isUrgent ?? false });
+                return call();
+            },
+        }),
     };
 });
 vi.mock('../src/features/text-cleaning/index.js', () => ({
@@ -166,6 +174,8 @@ const { choicePopup } = await import('../src/sillytavern/popup.js');
 const { turnOffVectorStorageWorldInfo } = await import('../src/sillytavern/vector-storage.js');
 const { initializeLoreBaseTester, keepReplyScan, recordReplyReport } = await import('../src/features/lorebase/lorebase-tester.js');
 const { askJev } = await import('../src/features/lorebase/lorebase-jev.js');
+const { INPUT_FILTER_REFUSAL } = await import('../src/features/lorebase/lorebase-jev-core.js');
+const { inputFilterRefusalMessage } = await import('../src/features/lorebase/lorebase-reply-core.js');
 const { searchReplyPool } = await import('../src/features/lorebase/lorebase-vectors.js');
 const { initializeLoreBase, prepareLoreBesideRetrieval, prepareLoreForReply, tryLoreBasePick } = await import('../src/features/lorebase/lorebase-reply.js');
 const { followGenerations } = await import('../src/shared/last-generation.js');
@@ -221,7 +231,10 @@ beforeEach(() => {
     host.vectorsReadBooks = new Set();
     host.isVectorsReadHeld = false;
     host.searchError = null;
-    host.jevConnection = { ok: true, fields: { source: 'openrouter', model: 'typesafe/jev-1.14', secret_id: 'or-jev' }, profileName: 'Jev harbor' };
+    host.jevConnection = {
+        ok: true, fields: { source: 'openrouter', model: 'typesafe/jev-1.14', secret_id: 'or-jev' }, profileName: 'Jev harbor',
+        connection: { provider: 'connection_profile', connectionProfileId: 'p-jev' },
+    };
     host.jevAnswer = { yes: { e1: 0.64, e2: 0.2 }, inputTokens: 40, usd: 0.00002 };
     // A fresh generation record for each test: a plain reply.
     afterCommands('normal', {});
@@ -305,6 +318,19 @@ describe('Fast and Cheap [Jev] (D16)', () => {
         expect(Object.keys(questions)).toEqual(['e1', 'e2']);
         expect(lore.picks.map(pick => [pick.title, pick.yes])).toEqual([['Lighthouse of Vell', 0.64]]);
         expect(lore.sentPicks.map(pick => pick.title)).toEqual(['Lighthouse of Vell']);
+    });
+
+    it("asks Jev after its urgent turn on Jev's profile, with every call on that profile, the pick's run ending the wait", async () => {
+        host.connectionQueueRuns.length = 0;
+        let turnsTakenWhenAsked = null;
+        askJev.mockImplementationOnce(async () => {
+            turnsTakenWhenAsked = host.connectionQueueRuns.length;
+            return host.jevAnswer;
+        });
+        await prepareLoreForReply('normal', { ...settings, lorebase_accuracy: 'fast' });
+
+        expect(host.connectionQueueRuns).toEqual([{ connection: { provider: 'connection_profile', connectionProfileId: 'p-jev' }, signal: expect.any(AbortSignal), isUrgent: true }]);
+        expect(turnsTakenWhenAsked).toBe(1);
     });
 
     it('searches nothing at 100 entries or fewer, and sends no more than the lore budget holds', async () => {
@@ -576,9 +602,13 @@ describe('the books taking part (D11)', () => {
 });
 
 describe("the calls on LoreBase's connection", () => {
-    it('sends no temperature, and the pick alone, at low effort, its picks whole', async () => {
+    it('sends no temperature, and the pick alone, at low effort, its picks whole, after its urgent turn on the connection', async () => {
+        host.connectionQueueRuns.length = 0;
         postChatCompletion.mockResolvedValueOnce(pickOf(2));
         const lore = await prepareLoreForReply('normal', settings);
+
+        // The wait for its turn comes before the pick's step, goes ahead of calls no one waits on, and the pick's run ends it.
+        expect(host.connectionQueueRuns).toEqual([{ connection: expect.objectContaining({ connectionProfileId: 'p-harbor' }), signal: expect.any(AbortSignal), isUrgent: true }]);
 
         expect(postChatCompletion).toHaveBeenCalledTimes(1);
         const [[pickRequest]] = postChatCompletion.mock.calls;
@@ -662,6 +692,17 @@ describe('a turn whose call fails goes on without that lore (D14)', () => {
         const lore = await prepareLoreForReply('normal', settings);
         expect(lore).toMatchObject({ picks: [], failure: { detail: 'its answer could not be read' } });
         expect(globalThis.toastr.warning.mock.calls[0][0]).toMatch(/Details: its answer could not be read$/u);
+    });
+
+    it("tells a Jev request Google's input filter blocked as such, with no advice to regenerate, and the reply still goes", async () => {
+        askJev.mockRejectedValueOnce(Object.assign(new Error('Jev could not answer through Similharity (HTTP 502): blocked'),
+            { kind: INPUT_FILTER_REFUSAL, filterReason: 'prohibited_content' }));
+        const lore = await prepareLoreForReply('normal', { ...settings, lorebase_accuracy: 'fast' });
+        expect(lore).toMatchObject({ picks: [], sentPicks: [] });
+        expect(globalThis.toastr.warning).toHaveBeenCalledTimes(1);
+        expect(globalThis.toastr.warning).toHaveBeenCalledWith(inputFilterRefusalMessage('prohibited_content'),
+            'VectFox — LoreBase left lore out', { timeOut: 30000, extendedTimeOut: 10000 });
+        expect(notifyInvalidModel).not.toHaveBeenCalled();
     });
 
     it('sends a model the provider refuses to the configuration toast, since regenerating cannot fix it', async () => {

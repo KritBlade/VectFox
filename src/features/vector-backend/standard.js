@@ -38,6 +38,7 @@ import {
     warnIfEmbeddingSlow,
     fetchQueryEmbedding,
 } from '../embedding/index.js';
+import { CallQueue } from '../../shared/call-queue.js';
 import { INTERNAL_COLLECTION_IDS } from '../../shared/collection-ids.js';
 import { checkPluginAvailable } from '../../shared/similharity-plugin.js';
 import { log } from '../../sillytavern/log.js';
@@ -112,10 +113,8 @@ const RELOAD_FOR_PLUGIN = 'The Standard backend started without finding Similhar
 // a run's batches, a hedge copy and callers writing at once alike. Different
 // collections still run in parallel, as the queue is keyed by collectionId.
 // Callers of insertVectorItems never see it.
-const _vectraWriteQueues = new Map(); // collectionId → Promise (latest tail)
-
-/** Resolves in a later task, after every microtask queued before it has run. */
-const _oneTaskLater = () => new Promise(resolve => setTimeout(resolve, 0));
+/** Each collection's inserts, one at a time. @type {Map<string, CallQueue>} */
+const _vectraWriteQueues = new Map();
 
 export class StandardBackend extends VectorBackend {
     constructor() {
@@ -127,22 +126,22 @@ export class StandardBackend extends VectorBackend {
         // Detect the plugin through the session-cached probe, so a no-plugin install
         // sends one /health request in total (at most one 404 in the browser console),
         // not one per backend or screen.
-        log.lifecycle('VectFox DEBUG: Checking plugin availability...');
+        log.verbose('VectFox DEBUG: Checking plugin availability...');
         try {
             this.pluginAvailable = await checkPluginAvailable();
-            log.lifecycle('VectFox DEBUG: Plugin available:', this.pluginAvailable);
+            log.verbose('VectFox DEBUG: Plugin available:', this.pluginAvailable);
 
             if (this.pluginAvailable) {
                 await fetch('/api/plugins/similharity/backend/init/vectra', {
                     method: 'POST',
                     headers: getRequestHeaders(),
                 });
-                log.lifecycle('VectFox: Standard backend initialized (plugin available)');
+                log.verbose('VectFox: Standard backend initialized (plugin available)');
             } else {
-                log.lifecycle('VectFox: Standard backend initialized (native ST API only - health check failed)');
+                log.verbose('VectFox: Standard backend initialized (native ST API only - health check failed)');
             }
         } catch (e) {
-            log.lifecycle('VectFox: Standard backend initialized (native ST API only - error:', e.message, ')');
+            log.warn('VectFox: Standard backend initialized (native ST API only - error:', e.message, ')');
             this.pluginAvailable = false;
         }
         
@@ -218,38 +217,22 @@ export class StandardBackend extends VectorBackend {
     }
 
     /**
-     * Per-collection queue: chains each insert onto its collection's tail, so one runs at a time,
-     * and inserts into different collections run in parallel.
+     * Per-collection queue (src/shared/call-queue.js): one insert runs at a time in a collection, and inserts into
+     * different collections run in parallel.
      *
      * A call behind another starts one task after that call ends, so that call's caller has acted
      * on its answer first. When callWithHedge's attempt won there, its race has ended, and a copy of
-     * the same insert still waiting here finds its signal aborted and is never sent. Sent, it would
+     * the same insert still waiting here leaves the queue on its aborted signal and is never sent. Sent, it would
      * write again after the caller moved on, and on SillyTavern's own route bring back a point the
-     * caller deleted meanwhile (GitHub issue #25).
+     * caller deleted meanwhile (GitHub issue #25). The user's Stop ends a wait the same way.
      */
-    async _queuedInsert(collectionId, items, settings, abortSignal) {
-        const prev = _vectraWriteQueues.get(collectionId);
-        // .catch(() => {}) absorbs any prior failure so it doesn't propagate
-        // to OUR caller — they only see their own result.
-        const turn = prev ? prev.catch(() => {}).then(_oneTaskLater) : Promise.resolve();
-        const myTurn = turn.then(async () => {
-            // Re-check abort after the wait: the user may have pressed Stop, or the hedge race
-            // this call belongs to may have ended, while it waited.
-            if (abortSignal?.aborted) throw Object.assign(new Error('Vectorization stopped by user'), { name: 'AbortError' });
-            return this._insertVectorItemsImpl(collectionId, items, settings, abortSignal);
-        });
-        _vectraWriteQueues.set(collectionId, myTurn);
-
-        try {
-            return await myTurn;
-        } finally {
-            // Cleanup ONLY if we're still the tail. If a later caller already
-            // replaced us as the tail they're using `myTurn` as their `prev`
-            // — deleting would break the chain.
-            if (_vectraWriteQueues.get(collectionId) === myTurn) {
-                _vectraWriteQueues.delete(collectionId);
-            }
+    _queuedInsert(collectionId, items, settings, abortSignal) {
+        let inserts = _vectraWriteQueues.get(collectionId);
+        if (!inserts) {
+            inserts = new CallQueue({ callsAtOnce: 1, shouldWaitATaskBetweenCalls: true });
+            _vectraWriteQueues.set(collectionId, inserts);
         }
+        return inserts.run(() => this._insertVectorItemsImpl(collectionId, items, settings, abortSignal), { signal: abortSignal });
     }
 
     /**
@@ -276,7 +259,7 @@ export class StandardBackend extends VectorBackend {
         // Debug: Log first chunk's keywords if any
         if (chunksWithKeywords > 0) {
             const firstChunkWithKeywords = items.find(item => chunkPayload(item).keywords.length > 0);
-            log.verbose(`VectFox DEBUG: First chunk keywords:`, chunkPayload(firstChunkWithKeywords).keywords);
+            log.trace(`VectFox DEBUG: First chunk keywords:`, chunkPayload(firstChunkWithKeywords).keywords);
         }
 
         // Warn if chunks are unusually large (potential OOM risk)
@@ -313,7 +296,7 @@ export class StandardBackend extends VectorBackend {
                     };
                     // Debug: Log first item's metadata
                     if (item === items[0] && item.keywords?.length > 0) {
-                        log.verbose(`VectFox DEBUG: First item metadata being sent:`, mappedItem.metadata);
+                        log.trace(`VectFox DEBUG: First item metadata being sent:`, mappedItem.metadata);
                     }
                     return mappedItem;
                 }),

@@ -30,8 +30,9 @@ import {
     runEventBaseReplyStep, setEventBaseListeners, setMemoryCutWarning, windowsReadForExport,
 } from './features/eventbase/index.js';
 import { setLlmCallFinishedListener, setOwnRequestMarker } from './features/llm-provider/index.js';
-import { setInsertedCollectionRegistrar, setPurgedCollectionListener } from './features/vector-backend/index.js';
+import { noticeQdrantFailure, setInsertedCollectionRegistrar, setPurgedCollectionListener } from './features/vector-backend/index.js';
 import { migrateLegacyApiKeys } from './shared/api-keys.js';
+import { setFailedReplyListener } from './shared/server-error-text.js';
 import { migration_setting_name_for_connection } from './app/settings-migration-connection-setting-names.js';
 import { migration_embedding_source_key } from './app/settings-migration-embedding-provider-key.js';
 import { migration_remove_semantic_world_info_settings } from './app/settings-migration-semantic-world-info-settings.js';
@@ -99,6 +100,7 @@ setEventBaseListeners({
     onEntityNameSplit,
 });
 setPurgedCollectionListener(announcePurgedCollection);
+setFailedReplyListener(noticeQdrantFailure);
 onLoreBookChange(announceLoreBookChanged);
 onEntityLoreChange(announceEntityLoreChanged);
 setLlmCallFinishedListener(announceLlmCallFinished);
@@ -141,9 +143,8 @@ const defaultSettings = {
     embedding_vllm_url_override: false,
     rate_limit_calls: 60,
     rate_limit_interval: 60, // seconds
-    // Summarizer (EventBase extraction) + Agent Mode planner share ONE
-    // chat-completions rate budget, independent of the embedding limit above.
-    // 0 = no throttle. See src/features/eventbase/generation-rate-limiter.js.
+    // The model call rate limit, held on each model connection apart, independent of the embedding limit above.
+    // 0 = no limit. See src/features/llm-provider/model-call-queue.js.
     generation_rate_limit_calls: 0,
     generation_rate_limit_interval: 60, // seconds
 
@@ -356,7 +357,6 @@ const defaultSettings = {
         standard: false,    // similharity plugin internals
         injection: false,   // What got injected, where, why
         agent: false,       // agent-mode planner / per-query hits
-        story_arc: false,   // StoryArc: the Route rule of each turn, and the search text with other names
         rerank: false,      // native vs JS re-rank comparison
     },
     // eventbase_debug_logging, eventbase_raw_llm_debug and debug_vectorizing_log

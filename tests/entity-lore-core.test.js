@@ -471,6 +471,14 @@ describe('a run', () => {
         expect(runOutcomeText({ written: 0, caughtUp: 1, rewritten: 0, failed: 0 })).toBe('0 entries written, 1 caught up');
         expect(runOutcomeText({ written: 1, caughtUp: 0, rewritten: 0, failed: 0 })).toBe('1 entry written');
     });
+
+    it('names the names a run left due, and says so first when Stop ended it', () => {
+        const nothingDone = { written: 0, caughtUp: 0, rewritten: 0, failed: 0 };
+        expect(runOutcomeText(nothingDone, { stillDue: 2, isStoppedByUser: true })).toBe('Stopped by you: 0 entries written; 2 names still due');
+        expect(runOutcomeText({ ...nothingDone, written: 1, failed: 1 }, { stillDue: 1 })).toBe('1 entry written, 1 failed (see the console); 1 name still due');
+        expect(runOutcomeText({ ...nothingDone, written: 3 }, { stillDue: 0, isStoppedByUser: true })).toBe('Stopped by you: 3 entries written');
+        expect(runOutcomeText(nothingDone, {})).toBe('0 entries written');
+    });
 });
 
 describe('entityLoreBlocker', () => {

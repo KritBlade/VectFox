@@ -11,7 +11,7 @@
 import { extension_settings, saveSettingsDebounced } from '../../sillytavern/settings.js';
 import { getContext, characters, getCurrentChatId } from '../../sillytavern/chat.js';
 import { getRequestHeaders } from '../../sillytavern/requests.js';
-import { getSavedHashes, purgeVectorIndex } from '../vector-backend/index.js';
+import { getSavedHashes, noticeQdrantFailure, purgeVectorIndex } from '../vector-backend/index.js';
 import {
     isCollectionEnabled,
     deleteCollectionMeta,
@@ -138,7 +138,7 @@ export function registerCollection(collectionId) {
             const idLower = String(collectionId).toLowerCase();
             if (idLower.includes(`_${handle}_`)) {
                 setCollectionMeta(collectionId, { creatorHandle: handle });
-                log.trace(`VectFox: Stamped creatorHandle="${handle}" on ${collectionId}`);
+                log.verbose(`VectFox: Stamped creatorHandle="${handle}" on ${collectionId}`);
             }
         }
     } catch (e) {
@@ -355,7 +355,7 @@ export async function deleteCollection(collectionId, settings, registryKey = nul
  */
 export function clearCollectionRegistry() {
     extension_settings.vectfox.vectfox_collection_registry = [];
-    log.lifecycle('VectFox: Cleared collection registry');
+    log.verbose('VectFox: Cleared collection registry');
     saveSettingsDebounced(); // Persist to disk!
 }
 
@@ -368,7 +368,7 @@ export function cleanupCollectionRegistry() {
     extension_settings.vectfox.vectfox_collection_registry = cleaned;
     const removed = registry.length - cleaned.length;
     if (removed > 0) {
-        log.lifecycle(`VectFox: Cleaned registry - removed ${removed} invalid/duplicate entries`);
+        log.verbose(`VectFox: Cleaned registry - removed ${removed} invalid/duplicate entries`);
         saveSettingsDebounced(); // Persist to disk!
     }
     return removed;
@@ -408,7 +408,7 @@ export function cleanupTestCollections(isTestCollection) {
     let didMutate = false;
     if (removed > 0) {
         extension_settings.vectfox.vectfox_collection_registry = cleaned;
-        log.lifecycle(`VectFox: Cleaned ${removed} test collection entries from registry`);
+        log.verbose(`VectFox: Cleaned ${removed} test collection entries from registry`);
         didMutate = true;
     }
 
@@ -434,7 +434,7 @@ export function cleanupTestCollections(isTestCollection) {
             }
         }
         if (indexOrphans > 0) {
-            log.lifecycle(`VectFox: Pruned ${indexOrphans} stale test entries from chat_lock_index across ${indexChatsScanned} chat(s)`);
+            log.verbose(`VectFox: Pruned ${indexOrphans} stale test entries from chat_lock_index across ${indexChatsScanned} chat(s)`);
             didMutate = true;
         }
     }
@@ -519,7 +519,7 @@ let pluginCollectionData = null;
  */
 async function discoverViaPlugin(settings) {
     try {
-        log.trace('🔍 VectFox: Requesting collection discovery from plugin...');
+        log.verbose('🔍 VectFox: Requesting collection discovery from plugin...');
 
         // Plugin now scans ALL sources, not just the current one
         const response = await fetch(`/api/plugins/similharity/collections`, {
@@ -528,12 +528,14 @@ async function discoverViaPlugin(settings) {
         });
 
         if (!response.ok) {
-            log.warn(`⚠️ VectFox: Plugin collections endpoint failed (status: ${response.status})`);
+            log.warn(`⚠️ VectFox: Plugin collections endpoint failed (status: ${response.status}): ${await readErrorBody(response)}`);
             log.verbose('   💡 Make sure the Similharity plugin is installed and running');
             return [];
         }
 
         const data = await response.json();
+        // Similharity 4.0.5 and later say why Qdrant could not be scanned, so the user hears when it was Qdrant failing.
+        if (data.qdrantError) noticeQdrantFailure(data.qdrantError);
 
         if (data.success && Array.isArray(data.collections)) {
             log.lifecycle(`✅ VectFox: Plugin found ${data.collections.length} collections across all sources`);
@@ -543,7 +545,7 @@ async function discoverViaPlugin(settings) {
             data.collections.forEach(c => {
                 sourcesSummary[c.source] = (sourcesSummary[c.source] || 0) + 1;
             });
-            log.trace('   Sources:', Object.entries(sourcesSummary).map(([s, count]) => `${s}: ${count}`).join(', '));
+            log.verbose('   Sources:', Object.entries(sourcesSummary).map(([s, count]) => `${s}: ${count}`).join(', '));
 
             // Cache the plugin data (includes chunk counts, sources, AND backends)
             // Key format: "backend:source:collectionId" to handle same collection in multiple backends
@@ -563,7 +565,7 @@ async function discoverViaPlugin(settings) {
                 let collectionId = collection.id;
                 if (collectionId.startsWith(`${backend}:`)) {
                     collectionId = collectionId.substring(backend.length + 1);
-                    log.trace(`   🔧 Stripped backend prefix from collection ID: ${collection.id} → ${collectionId}`);
+                    log.verbose(`   🔧 Stripped backend prefix from collection ID: ${collection.id} → ${collectionId}`);
                 }
 
                 // Skip corrupted/ST-native/internal IDs at discovery time
@@ -572,7 +574,7 @@ async function discoverViaPlugin(settings) {
                     if (filterReason === 'corrupted-prefix-stacked') skippedCorruption++;
                     else if (filterReason === 'st-native-file') skippedStFile++;
                     else if (filterReason === 'internal-system') skippedInternal++;
-                    log.trace(`   ⛔ Skipping ${collectionId} (${filterReason})`);
+                    log.verbose(`   ⛔ Skipping ${collectionId} (${filterReason})`);
                     continue;
                 }
 
@@ -583,7 +585,7 @@ async function discoverViaPlugin(settings) {
                     emptyList.push(buildRegistryKey(collectionId, backend));
                 }
 
-                log.trace(`   - ${buildRegistryKey(collectionId, backend)} (${collection.chunkCount} chunks)`);
+                log.verbose(`   - ${buildRegistryKey(collectionId, backend)} (${collection.chunkCount} chunks)`);
 
                 const collectionData = {
                     chunkCount: collection.chunkCount,
@@ -614,7 +616,7 @@ async function discoverViaPlugin(settings) {
                 ];
                 if (!existing || incomingCount > existingCount) {
                     if (existing && existingCount !== incomingCount) {
-                        log.trace(`   🔀 Collision on ${cacheKey}: keeping ${incomingCount} chunks (source=${collectionData.source}) over ${existingCount} (source=${existing.source})`);
+                        log.verbose(`   🔀 Collision on ${cacheKey}: keeping ${incomingCount} chunks (source=${collectionData.source}) over ${existingCount} (source=${existing.source})`);
                     }
                     pluginCollectionData[cacheKey] = collectionData;
                     uniqueKeys.push(cacheKey);
@@ -639,24 +641,25 @@ async function discoverViaPlugin(settings) {
             const pluginKeySet = new Set(uniqueKeys);
 
             if (skippedCorruption > 0 || skippedStFile > 0 || skippedInternal > 0) {
-                log.lifecycle(`   🛡️ Discovery filter excluded ${skippedCorruption} corrupted + ${skippedStFile} ST-native + ${skippedInternal} internal collection(s)`);
+                log.verbose(`   🛡️ Discovery filter excluded ${skippedCorruption} corrupted + ${skippedStFile} ST-native + ${skippedInternal} internal collection(s)`);
             }
             if (emptyCount > 0) {
                 log.verbose(`   ⚠️ ${emptyCount} empty collection(s) with 0 chunks (kept in registry — delete from DB Browser to clean up):`);
-                emptyList.forEach(id => log.trace(`      - ${id}`));
+                emptyList.forEach(id => log.verbose(`      - ${id}`));
             }
 
-            log.trace(`\n📋 VectFox: Updating registry...`);
-            log.trace(`   Current registry has ${currentRegistry.length} entries`);
-            log.trace(`   Plugin discovered ${uniqueKeys.length} collections`);
+            log.verbose(`\n📋 VectFox: Updating registry...`);
+            log.verbose(`   Current registry has ${currentRegistry.length} entries`);
+            log.verbose(`   Plugin discovered ${uniqueKeys.length} collections`);
 
             // The plugin probes every standard (vectra) and qdrant collection that
             // actually exists. Anything in the registry that was NOT found = stale.
             //
             // EXCEPT: absence from the scan only means "deleted" for backends the
-            // plugin actually reached. `qdrantScanned` is false when the Qdrant
-            // health check failed — the scan then contains zero qdrant collections
-            // not because they were deleted but because the server was unreachable.
+            // plugin actually reached. `qdrantScanned` is false when Qdrant could not
+            // be scanned (Similharity 4.0.5 and later say why in `qdrantError`) — the
+            // scan then contains zero qdrant collections not because they were deleted
+            // but because Qdrant failed or gave no answer.
             // Pruning them here would cascade into cleanupOrphanedMeta() deleting their
             // metadata (chat/character locks, triggers, scope, names) on the next
             // DB-browser refresh, so a transient Qdrant hiccup would permanently
@@ -680,13 +683,13 @@ async function discoverViaPlugin(settings) {
             if (preservedUnverified > 0) {
                 const why = data.qdrantScanned === true
                     ? 'the tenants of the shared Qdrant collection were not listed (Similharity before 3.4.8, or Qdrant before 1.12)'
-                    : 'Qdrant was not reachable during discovery';
+                    : `Qdrant was not scanned during discovery (${data.qdrantError || 'not reachable'})`;
                 log.warn(`VectFox: ${why} — keeping ${preservedUnverified} qdrant registry entr${preservedUnverified === 1 ? 'y' : 'ies'} (and their locks/metadata) instead of pruning. They will re-verify on the next discovery that lists them.`);
             }
             if (staleEntries.length > 0) {
-                log.trace(`   🗑️  Removing ${staleEntries.length} stale registry entries:`);
+                log.verbose(`   🗑️  Removing ${staleEntries.length} stale registry entries:`);
                 for (const staleKey of staleEntries) {
-                    log.trace(`      - ${staleKey}`);
+                    log.verbose(`      - ${staleKey}`);
                     unregisterCollection(staleKey);
                 }
             }
@@ -696,17 +699,17 @@ async function discoverViaPlugin(settings) {
             for (const key of uniqueKeys) {
                 if (!getCollectionRegistry().includes(key)) {
                     newRegistrations++;
-                    log.trace(`   ➕ Registering: ${key}`);
+                    log.verbose(`   ➕ Registering: ${key}`);
                 } else {
-                    log.trace(`   ⏭️  Already registered: ${key}`);
+                    log.verbose(`   ⏭️  Already registered: ${key}`);
                 }
                 registerCollection(key);
             }
             if (newRegistrations > 0) {
-                log.lifecycle(`   ✅ Registered ${newRegistrations} new collections`);
+                log.verbose(`   ✅ Registered ${newRegistrations} new collections`);
             }
 
-            log.lifecycle(`   Final registry size: ${getCollectionRegistry().length}\n`);
+            log.verbose(`   Final registry size: ${getCollectionRegistry().length}\n`);
 
             return uniqueKeys;
         }
@@ -759,7 +762,7 @@ export async function cleanupCorruptedCollections() {
         });
 
         if (!response.ok) {
-            throw new Error(`Plugin /collections returned ${response.status}`);
+            throw new Error(`Plugin /collections returned ${response.status}: ${await readErrorBody(response)}`);
         }
 
         const data = await response.json();
@@ -878,7 +881,7 @@ async function discoverViaFallback(settings) {
     const discovered = [];
     const probed = new Set();
 
-    log.lifecycle('VectFox: Running fallback discovery (no plugin)...');
+    log.verbose('VectFox: Running fallback discovery (no plugin)...');
 
     // 1. Validate existing registry entries - remove stale ones
     const registry = getCollectionRegistry();
@@ -937,10 +940,10 @@ export async function discoverExistingCollections(settings) {
     const hasPlugin = await checkPluginAvailable();
 
     if (hasPlugin) {
-        log.trace('VectFox: Using plugin for collection discovery');
+        log.verbose('VectFox: Using plugin for collection discovery');
         return await discoverViaPlugin(settings);
     } else {
-        log.lifecycle('VectFox: Plugin not available, using fallback discovery');
+        log.verbose('VectFox: Plugin not available, using fallback discovery');
         return await discoverViaFallback(settings);
     }
 }
@@ -952,7 +955,7 @@ export async function discoverExistingCollections(settings) {
  * @returns {Promise<object[]>} Array of collection objects
  */
 export async function loadAllCollections(settings, autoDiscover = true) {
-    log.trace('🐰 VectFox: Loading all collections for Database Browser...');
+    log.verbose('🐰 VectFox: Loading all collections for Database Browser...');
 
     // Clean up registry first (remove nulls and duplicates)
     cleanupCollectionRegistry();
@@ -963,7 +966,8 @@ export async function loadAllCollections(settings, autoDiscover = true) {
     }
 
     const registry = getCollectionRegistry();
-    log.trace(`VectFox: Registry contains ${registry.length} collection(s):`, registry);
+    log.verbose(`VectFox: Registry contains ${registry.length} collection(s)`);
+    log.trace('VectFox: Registry:', registry);
 
     const collections = [];
     const hasPlugin = isPluginDetected();
@@ -981,7 +985,7 @@ export async function loadAllCollections(settings, autoDiscover = true) {
             // won't duplicate, won't overwrite an existing handle, and only saves for truly new entries.
             registerCollection(registryKey);
 
-            log.trace(`VectFox: Loading collection: ${collectionId} (backend: ${registryBackend || 'unknown'}, source: ${registrySource || 'unknown'})`);
+            log.verbose(`VectFox: Loading collection: ${collectionId} (backend: ${registryBackend || 'unknown'}, source: ${registrySource || 'unknown'})`);
 
             // First check stored metadata for user-defined contentType (authoritative source)
             const storedMeta = getCollectionMeta(registryKey);
@@ -997,7 +1001,7 @@ export async function loadAllCollections(settings, autoDiscover = true) {
                 rawId: parsedMeta.rawId,
                 chatUUID: parsedMeta.chatUUID,
             };
-            log.trace(`VectFox:   Type: ${metadata.type}, Scope: ${metadata.scope}${storedMeta.contentType ? ' (from stored meta)' : ' (parsed from ID)'}`);
+            log.verbose(`VectFox:   Type: ${metadata.type}, Scope: ${metadata.scope}${storedMeta.contentType ? ' (from stored meta)' : ' (parsed from ID)'}`);
 
             let chunkCount = 0;
             let hashes = [];
@@ -1011,7 +1015,7 @@ export async function loadAllCollections(settings, autoDiscover = true) {
             // Cache key is "backend:collectionId" (same as registryKey for plugin-managed collections)
             const cacheKey = registryKey;
             if (hasPlugin && pluginCollectionData && pluginCollectionData[cacheKey]) {
-                log.trace(`VectFox:   Using plugin mode - getting data from cache`);
+                log.verbose(`VectFox:   Using plugin mode - getting data from cache`);
                 const cacheData = pluginCollectionData[cacheKey];
                 source = cacheData.source;
                 backend = cacheData.backend;
@@ -1034,7 +1038,7 @@ export async function loadAllCollections(settings, autoDiscover = true) {
                     chunkCount = cacheData.chunkCount || 0;
                 }
 
-                log.trace(`VectFox:   Plugin reported ${chunkCount} chunks (backend: ${backend}, source: ${source}, models: ${models.length})`);
+                log.verbose(`VectFox:   Plugin reported ${chunkCount} chunks (backend: ${backend}, source: ${source}, models: ${models.length})`);
             } else {
                 // Fallback mode: registry key tells us the backend. If it's qdrant, query
                 // qdrant directly. Otherwise try standard first.
@@ -1065,7 +1069,7 @@ export async function loadAllCollections(settings, autoDiscover = true) {
             }
 
             const displayName = getCollectionDisplayName(collectionId, registryKey, metadata);
-            log.trace(`VectFox:   Display name: ${displayName}`);
+            log.verbose(`VectFox:   Display name: ${displayName}`);
 
             // Metadata is stored under the registry-key form ("backend:id") so it
             // stays consistent with setCollectionLock, cleanupOrphanedMeta, and the
@@ -1090,7 +1094,7 @@ export async function loadAllCollections(settings, autoDiscover = true) {
                 models: models,             // All available models [{name, path, chunkCount}]
                 sources: sources            // Every on-disk source folder [{source, models}] — delete purges all
             });
-            log.trace(`VectFox:   ✓ Added to collections list`);
+            log.verbose(`VectFox:   ✓ Added to collections list`);
         } catch (error) {
             log.error(`VectFox: Failed to load collection ${registryKey}`, error);
             log.error(`VectFox:   Error details:`, error.message);
@@ -1099,14 +1103,14 @@ export async function loadAllCollections(settings, autoDiscover = true) {
         }
     }
 
-    log.trace(`\n✅ VectFox: Loaded ${collections.length} non-empty collections for Database Browser`);
+    log.verbose(`\n✅ VectFox: Loaded ${collections.length} non-empty collections for Database Browser`);
     if (collections.length === 0 && registry.length > 0) {
-        log.trace(`⚠️ VectFox: ${registry.length} collections in registry but all are empty!`);
-        log.trace(`   💡 Collections need to have vectorized chunks to appear in Database Browser`);
-        log.trace(`   💡 Try vectorizing your chat first`);
+        log.verbose(`⚠️ VectFox: ${registry.length} collections in registry but all are empty!`);
+        log.verbose(`   💡 Collections need to have vectorized chunks to appear in Database Browser`);
+        log.verbose(`   💡 Try vectorizing your chat first`);
     } else if (collections.length === 0 && registry.length === 0) {
-        log.trace(`ℹ️ VectFox: No collections registered yet`);
-        log.trace(`   💡 Collections are created when you vectorize a chat`);
+        log.verbose(`ℹ️ VectFox: No collections registered yet`);
+        log.verbose(`   💡 Collections are created when you vectorize a chat`);
     }
 
     return collections;

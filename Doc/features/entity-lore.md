@@ -130,7 +130,7 @@ Each write also sends the entry to your embedding model for its vectors. That's 
 
 After every EventBase run that adds events to this chat, Entity-Lore runs on its own: new entries first, then rewrites, then catch-ups, at most 5 of them. **Run now** does everything that's due, after asking. And a row's buttons do just that one character.
 
-The progress panel shows each entry as it goes, like `Catching up Mira, 1 of 3`, and ends on what the run did. It writes up to 3 entries at the same time, and **Stop** ends the run once the ones it already started are done.
+The progress panel shows each entry as it goes, like `Catching up Mira, 1 of 3`, and ends on what the run did. Names it couldn't get to stay due for the next run, and the panel counts them, like `1 entry written; 2 names still due`. It writes up to 3 entries at the same time. **Stop** sends no more requests: an entry whose last request is already on its way is still saved, and every other entry waits for the next run, like the book's LoreBase keys and vectors. The panel then starts with `Stopped by you:`.
 
 ## Before you turn it on
 

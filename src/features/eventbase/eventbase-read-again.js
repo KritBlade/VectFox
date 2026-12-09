@@ -167,21 +167,21 @@ export async function describeReadingAgain({ settings, startFromMessage, endAtMe
  * @param {object} params.result - runEventBaseIngestion's result for the stretch
  * @param {object} params.plan - describeReadingAgain's plan
  * @param {object} params.settings
- * @param {() => boolean} params.shouldStop - The run's Stop
+ * @param {AbortSignal} params.signal - The run's Stop, which ends the link steps too
  * @returns {Promise<{isSuccess: boolean, message: string}>}
  */
-export async function finishReadingAgain({ result, plan, settings, shouldStop }) {
+export async function finishReadingAgain({ result, plan, settings, signal }) {
     let links = null;
     let linkError = '';
     const hasEventsToDecide = (result.insertedEventIds?.length ?? 0) + (result.eventIdsWithMovedLinks?.length ?? 0) > 0;
-    if (plan.willLink && hasEventsToDecide && !shouldStop()) {
+    if (plan.willLink && hasEventsToDecide && !signal.aborted) {
         try {
             links = await linkEventsReadAgain({
                 collectionId: plan.collectionId,
                 newEventIds: result.insertedEventIds ?? [],
                 eventIdsWithMovedLinks: result.eventIdsWithMovedLinks ?? [],
                 settings,
-                shouldStop,
+                signal,
                 stepTitles: plan.stepTitles,
             });
         } catch (err) {
@@ -189,7 +189,7 @@ export async function finishReadingAgain({ result, plan, settings, shouldStop })
             linkError = err?.message || String(err);
         }
     }
-    const verdict = readAgainVerdict({ ...result, windowCount: plan.windowCount }, links, { isStopped: shouldStop(), waitReason: plan.waitReason, linkError });
+    const verdict = readAgainVerdict({ ...result, windowCount: plan.windowCount }, links, { isStopped: signal.aborted, waitReason: plan.waitReason, linkError });
     log.lifecycle(`[EventBase] Stretch read again: ${verdict.message}`);
     progressTracker.complete(verdict.isSuccess, verdict.message);
     return verdict;

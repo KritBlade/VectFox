@@ -12,12 +12,26 @@
 import { tableOfContents } from './lorebase-pick-core.js';
 import { callFailureDetail, pickedEntryOf, sentPickOf, wholeEntryTokens, withinLoreBudget } from './lorebase-reply-core.js';
 
-// The entries Jev rates above this chance of yes are picked (the user, 2026-11-17, after T22's samples).
-const JEV_CUT = 0.25;
+/** The entries Jev rates above this chance of yes are picked (the user, 2026-11-17, after T22's samples). */
+export const JEV_PICK_CUT = 0.25;
 /** The search's seats (§5 of lorebook-multi-vector.md): Jev is asked about the search's this many best entries, and
  * about every entry when the books taking part have no more, as a search would then keep them all. */
 export const POOL_SEATS = 100;
+/** The kind of askJev's error when Google's input filter blocked Jev's request, which regenerating sends again. */
+export const INPUT_FILTER_REFUSAL = 'input_filter_refusal';
+// Similharity's words for a request Google's input filter blocked, with the filter's reason (blockedError in its
+// lorebase-decisions.js).
+const INPUT_FILTER_WORDS = /Google's input filter blocked the request \(([a-z_]+)\)/u;
 const CHAT_INTRO = "The chat so far. The last message is the user's; the next reply answers it.";
+
+/**
+ * The filter's reason when Similharity's answer to a failed request says Google's input filter blocked it.
+ * @param {string} detail - Similharity's answer
+ * @returns {string|null} Such as `prohibited_content`; null for any other failure
+ */
+export function inputFilterReasonOf(detail) {
+    return INPUT_FILTER_WORDS.exec(detail)?.[1] ?? null;
+}
 
 /**
  * Jev's state: the scene after the line that opens the pick's, as T22 sent it.
@@ -59,27 +73,34 @@ const tieOrder = (a, b) => (Number.isFinite(a.searchRank) && Number.isFinite(b.s
  * @returns {Array<{number: number, bookName: string, uid: number, title: string, keys: string[], yes: number}>}
  */
 export function jevPicks(yes, contents, tokensOf, budget) {
-    const rated = contents
-        .map(item => ({ ...item, yes: yes[questionName(item.number)] }))
-        .filter(item => Number.isFinite(item.yes) && item.yes > JEV_CUT)
-        .sort((a, b) => b.yes - a.yes || tieOrder(a, b));
+    const rated = ratedByJev(yes, contents).filter(item => item.yes > JEV_PICK_CUT);
     return withinLoreBudget(rated, tokensOf, budget, { shouldStopAtFirstMisfit: true });
+}
+
+/** Every entry Jev rated, with its chance of yes, best first, a tie ordered as jevPicks orders it. */
+function ratedByJev(yes, contents) {
+    return contents
+        .map(item => ({ ...item, yes: yes[questionName(item.number)] }))
+        .filter(item => Number.isFinite(item.yes))
+        .sort((a, b) => b.yes - a.yes || tieOrder(a, b));
 }
 
 /**
  * A reply's lore from Jev's picks, shaped as loreForReply's: every pick sent whole, keeping Jev's chance of yes for the
- * reply lore list.
+ * reply lore list, and every entry Jev rated, for the console.
  * @param {object} turn
  * @param {ReturnType<typeof jevPicks>} turn.picks
  * @param {Array<{bookName: string, entries: object[]}>} turn.books - The books taking part
  * @param {number} turn.contentCount - The books' entries in the table of contents
  * @param {number|null} turn.pickSeconds - How long Jev took; null when it was not asked
  * @param {{seats: number, poolCount: number|null, seconds: number|null}} turn.search - The search before Jev
+ * @param {ReturnType<typeof ratedByJev>} [turn.rated] - Every entry Jev rated, best first; none when it was not asked
  * @returns {import('./lorebase-reply-core.js').ReplyLore}
  */
-export function jevReplyLore({ picks, books, contentCount, pickSeconds, search }) {
+export function jevReplyLore({ picks, books, contentCount, pickSeconds, search, rated = [] }) {
     const sentPicks = picks.map(pick => ({ ...sentPickOf(pick, books), jevChance: pick.yes }));
-    return { contentCount, picks, unreadItemCount: 0, pickSeconds, search, sentPicks, failure: null };
+    const jevRatings = rated.map(({ bookName, uid, title, yes, searchRank }) => ({ bookName, uid, title, yes, searchRank }));
+    return { contentCount, picks, unreadItemCount: 0, pickSeconds, search, sentPicks, failure: null, jevRatings };
 }
 
 const secondsSince = startedAt => (performance.now() - startedAt) / 1000;
@@ -124,7 +145,7 @@ export async function loreForReplyByJev({ scene, books, ask, searchPool, loreBud
     try {
         const { yes } = await ask(jevState(scene), jevQuestions(asked));
         const picks = jevPicks(yes, asked, item => wholeEntryTokens(pickedEntryOf(books, item)), loreBudget);
-        return jevReplyLore({ picks, books, contentCount: contents.length, pickSeconds: secondsSince(startedAt), search });
+        return jevReplyLore({ picks, books, contentCount: contents.length, pickSeconds: secondsSince(startedAt), search, rated: ratedByJev(yes, asked) });
     } catch (error) {
         return failed(callFailureDetail(error), error, secondsSince(startedAt));
     }

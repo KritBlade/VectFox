@@ -7,17 +7,19 @@
  * write replaces whole, so every write here sends the description: the one the model or the user wrote, else the one
  * stored. A book's keys are written as many calls at once as the WorldInfo page's Entries at once (1 to 8), each
  * entry's state kept for this session and told to the key listeners. lorebase-storage.js runs them on the progress
- * panel, whose Stop drops the calls not yet sent (stopKeyRun), stores a keys file's keys (writeImportedKeys), and
- * deletes one book's keys or every book's (deleteBookKeys, deleteAllKeys). As SillyTavern saves a book, the keys of the
- * entries it no longer holds are deleted (pruneBookKeys), since SillyTavern gives a new entry the first free uid, often
- * a deleted entry's. The user can also edit one entry's keys and description, or have the model write them again to
- * read first; nothing rewrites keys on its own. While an entry's keys are written or after they fail, the selection
- * screen says so for its row. Every change of where a book's keys stand notes the book as changed for the books card
- * and the public API (noteLoreBookChanged).
+ * panel in a run (src/shared/timed-run.js) whose Stop ends it: every ask waits its turn with the run's signal, so none
+ * starts after it, a second ask included, and one already sent is written. It also stores a keys file's keys
+ * (writeImportedKeys), and deletes one book's keys or every book's (deleteBookKeys, deleteAllKeys). As SillyTavern
+ * saves a book, the keys of the entries it no longer holds are deleted (pruneBookKeys), since SillyTavern gives a new
+ * entry the first free uid, often a deleted entry's. The user can also edit one entry's keys and description, or have
+ * the model write them again to read first; nothing rewrites keys on its own. While an entry's keys are written or
+ * after they fail, the selection screen says so for its row. Every change of where a book's keys stand notes the book
+ * as changed for the books card and the public API (noteLoreBookChanged).
  */
 import { log } from '../../sillytavern/log.js';
 import { extension_settings } from '../../sillytavern/settings.js';
 import { loadWorldInfo } from '../../sillytavern/world-info.js';
+import { CallQueue, StoppedWaitingError } from '../../shared/call-queue.js';
 import { notifyInvalidModel } from '../../shared/model-config-notifier.js';
 import { PLUGIN_UPDATE_INSTRUCTIONS, similharityStanding } from '../../shared/similharity-plugin.js';
 import { noteLoreBookChanged } from './lorebase-book-changes.js';
@@ -42,8 +44,9 @@ const readBookNames = new Set();
 // Entries being written or whose writing failed: book name -> uid -> {status: 'writing'} | {status: 'failed', detail}.
 const writeStates = new Map();
 const stateListeners = new Set();
-const queue = [];
-let runningCalls = 0;
+// The entries whose keys are being written or wait their turn, Entries at once at a time: read each time an entry may
+// start, so a change applies as calls end.
+const keyCalls = new CallQueue({ limitsOf: () => ({ callsAtOnce: keyCallsAtOnceOf(extension_settings.vectfox?.lorebase_key_calls_at_once) }) });
 
 const mapOf = (maps, bookName) => {
     if (!maps.has(bookName)) maps.set(bookName, new Map());
@@ -178,8 +181,9 @@ async function askForKeys(entry, ask) {
             if (answer) return answer;
             lastProblem = UNREADABLE_ANSWER;
         } catch (error) {
-            // A model the provider refuses fails every ask the same way.
-            if (error?.kind === 'model_config') throw error;
+            // A model the provider refuses fails every ask the same way, and an ask its run's end kept from starting
+            // sent nothing, as no other ask of the run will.
+            if (error?.kind === 'model_config' || error instanceof StoppedWaitingError) throw error;
             lastProblem = String(error?.message || error).replace(/\s+/g, ' ').trim();
             log.warn(`LoreBase: ask ${asks} of ${KEYS_ASKS} for the keys of "${entryTitle(entry)}" failed:`, error);
         }
@@ -198,6 +202,8 @@ async function writeOne({ bookName, entry, ask, failures, onEntryDone }) {
         keepStored(bookName, uid, keys, description);
         mapOf(writeStates, bookName).delete(uid);
     } catch (error) {
+        // Left to writeKeys, which counts the entry stopped.
+        if (error instanceof StoppedWaitingError) throw error;
         log.warn(`LoreBase: the keys of "${entryTitle(entry)}" in lorebook "${bookName}" could not be written:`, error);
         if (error?.kind === 'model_config') notifyInvalidModel(error.message);
         failure = { title: entryTitle(entry), detail: String(error?.message || error) };
@@ -208,43 +214,12 @@ async function writeOne({ bookName, entry, ask, failures, onEntryDone }) {
     onEntryDone?.(failure, entry);
 }
 
-/** Send queued entries while fewer than Entries at once are running; read each time, so a change applies as calls end. */
-function runQueue() {
-    while (runningCalls < keyCallsAtOnceOf(extension_settings.vectfox?.lorebase_key_calls_at_once) && queue.length) {
-        const job = queue.shift();
-        runningCalls += 1;
-        void writeOne(job).finally(() => {
-            runningCalls -= 1;
-            job.done();
-            runQueue();
-        });
-    }
-}
-
 /**
  * Whether any entry's keys are still being asked for or wait to be, which a delete would leave half done.
  * @returns {boolean}
  */
 export function isWritingKeys() {
-    return runningCalls + queue.length > 0;
-}
-
-/**
- * Stop a run: its keys not yet asked for leave the queue, their entries back to having no keys, each counted as
- * stopped, and `run.isStopped` tells its vector batches not yet sent to stay unsent (writeBookVectors).
- * @param {{isStopped: boolean}} run - The run writeKeys was given
- */
-export function stopKeyRun(run) {
-    run.isStopped = true;
-    const dropped = queue.filter(job => job.run === run);
-    if (!dropped.length) return;
-    queue.splice(0, queue.length, ...queue.filter(job => job.run !== run));
-    for (const job of dropped) {
-        mapOf(writeStates, job.bookName).delete(String(job.entry.uid));
-        job.stopTally.stopped += 1;
-        job.done();
-    }
-    for (const bookName of new Set(dropped.map(job => job.bookName))) tellListeners(bookName);
+    return keyCalls.size > 0;
 }
 
 function showKeyFailures(bookName, failures) {
@@ -256,15 +231,18 @@ function showKeyFailures(bookName, failures) {
 
 /**
  * Write the keys of a book's entries, Entries at once calls at a time: those with none, or every one given when `isRegenerating`.
- * A bulk run passes its `run`, whose stop drops the entries not yet sent, and `onEntryDone`, called with null or the
- * failure, and the entry, as each entry is done.
+ * A bulk run passes its `run` (src/shared/timed-run.js), and `onEntryDone`, called with null or the failure, and the
+ * entry, as each entry is done. Every ask waits its turn with the run's signal, so once the run has ended no ask starts:
+ * an entry waiting for its turn, or about to ask again, is back to having no keys and counted stopped; one whose ask was
+ * sent is written.
  * Entries already being written are left to that writing. Never throws: a failed entry is marked failed, logged, and
  * named in one toast for the book once its writing is done.
  * @param {string} bookName
  * @param {object[]} entries - The book's entries, as loadWorldInfo returns them
  * @param {object} settings - VectFox settings
- * @param {{isRegenerating?: boolean, run?: {isStopped: boolean}, onEntryDone?: (failure: object|null, entry: object) => void}} [options]
- *   isRegenerating: Regenerate keys, which rewrites hand-edited keys too
+ * @param {{isRegenerating?: boolean, run?: import('../../shared/timed-run.js').TimedRun|null,
+ *   onEntryDone?: (failure: object|null, entry: object) => void}} [options] - isRegenerating: Regenerate keys, which
+ *   rewrites hand-edited keys too
  * @returns {Promise<{written: number, failed: number, stopped: number}>} Once every entry given is written, failed or stopped
  */
 export async function writeKeys(bookName, entries, settings, { isRegenerating = false, run = null, onEntryDone = null } = {}) {
@@ -288,13 +266,18 @@ export async function writeKeys(bookName, entries, settings, { isRegenerating = 
     if (!wanted.length) return { written: 0, failed: 0, stopped: 0 };
     for (const entry of wanted) states.set(String(entry.uid), { status: 'writing' });
     tellListeners(bookName);
-    const ask = askOnLoreBase(resolveLoreBaseLlmConfig(settings));
+    const signal = run?.signal ?? null;
+    const ask = askOnLoreBase(resolveLoreBaseLlmConfig(settings), { signal });
     const failures = [];
     const stopTally = { stopped: 0 };
-    await Promise.all(wanted.map(entry => new Promise(done => {
-        queue.push({ bookName, entry, ask, failures, done, run, stopTally, onEntryDone });
-        runQueue();
-    })));
+    const leaveOnStop = (entry, error) => {
+        if (!(error instanceof StoppedWaitingError)) throw error;
+        mapOf(writeStates, bookName).delete(String(entry.uid));
+        stopTally.stopped += 1;
+        tellListeners(bookName);
+    };
+    await Promise.all(wanted.map(entry => keyCalls.run(() => writeOne({ bookName, entry, ask, failures, onEntryDone }), { signal })
+        .catch(error => leaveOnStop(entry, error))));
     showKeyFailures(bookName, failures);
     const written = wanted.length - failures.length - stopTally.stopped;
     log.lifecycle(`LoreBase: wrote the keys of ${written} of ${wanted.length} entries in lorebook "${bookName}"`

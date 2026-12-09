@@ -20,6 +20,7 @@ import {
     LLM_CALL_FEATURES,
     LlmCallError,
     llmConnectionLabel,
+    modelCallQueueOf,
     parseJsonArrayFromLlm,
     postChatCompletion,
     resolveLlmConnection,
@@ -285,6 +286,21 @@ export function extractionConnectionLabel(settings) {
 }
 
 /**
+ * The queue the EventBase model's calls wait their turn in (modelCallQueueOf): that of the connection chosen in Core →
+ * EventBase model.
+ *
+ * @param {object} settings - VectFox settings
+ * @returns {import('../../shared/call-queue.js').CallQueue}
+ */
+export function extractionCallQueue(settings) {
+    return modelCallQueueOf({
+        provider: (settings.chat_provider || 'openrouter').toLowerCase(),
+        vllmUrl: settings.chat_vllm_url,
+        connectionProfileId: settings.chat_connection_profile_id,
+    });
+}
+
+/**
  * The call for the provider chosen in Core → EventBase model. One VectFox does not know stops the run, rather than
  * running on OpenRouter unasked.
  *
@@ -370,8 +386,9 @@ function _resolveWindowRealWorldDate(messages) {
  * @returns {Promise<object[]>} Array of full EventRecord objects (ingestion fields attached)
  */
 export async function extractEvents({ messages, windowStart, windowEnd, settings, windowIndex = 0, storyLanguage = readStoryLanguage(messages, settings), signal = null }) {
-    // Logging routes through src/sillytavern/log.js. Per-window flow → Verbose; per-item
-    // parse detail → Trace; raw LLM/parser dumps → 'raw_llm' domain deep-dive.
+    // Logging routes through src/sillytavern/log.js. Per-window flow and per-item facts → Verbose; the
+    // reasoning sent and the date and place fields the model returned → Trace; raw LLM/parser dumps → 'raw_llm'
+    // domain deep-dive.
 
     // Compact message-range tag appended to every log line so chunks in the DB browser
     // (which display "from Message #<windowEnd>") are searchable directly from the log.
@@ -390,7 +407,7 @@ export async function extractEvents({ messages, windowStart, windowEnd, settings
         const reasoning = String(m.extra?.reasoning ?? m.reasoning ?? '').trim();
         // scene_time diagnostic: per-message reasoning presence + which field it came from.
         const rsrc = m.extra?.reasoning ? 'extra.reasoning' : (m.reasoning ? 'reasoning' : 'none');
-        log.trace(`[EventBase][scene_time] win=${windowIndex} msg#${mi} "${speaker}": mes=${text.length}c reasoning=${reasoning.length}c src=${rsrc}`);
+        log.verbose(`[EventBase][scene_time] win=${windowIndex} msg#${mi} "${speaker}": mes=${text.length}c reasoning=${reasoning.length}c src=${rsrc}`);
         if (!reasoning) return `${speaker}: ${text}`;
         _reasoningMsgs++;
         const capped = truncateCodePoints(reasoning, REASONING_FEED_CHAR_CAP);
@@ -400,7 +417,7 @@ export async function extractEvents({ messages, windowStart, windowEnd, settings
         return `${speaker}: ${text}\n[REASONING — CONTEXT ONLY, for date/time/location; NOT a source of events]\n${capped}`;
     });
     const excerptText = excerptLines.join('\n\n');
-    log.trace(`[EventBase][scene_time] win=${windowIndex} ${msgRange}: ${_reasoningMsgs}/${messages.length} msgs had reasoning; excerpt contains REASONING block=${excerptText.includes('[REASONING')}`);
+    log.verbose(`[EventBase][scene_time] win=${windowIndex} ${msgRange}: ${_reasoningMsgs}/${messages.length} msgs had reasoning; excerpt contains REASONING block=${excerptText.includes('[REASONING')}`);
 
     if (!excerptText.trim()) {
         log.verbose('[EventBase] Skipping empty window');
@@ -438,7 +455,7 @@ export async function extractEvents({ messages, windowStart, windowEnd, settings
     // custom prompt is overriding the built-in (the model is never told to mine
     // date/time from the reasoning block, nor that scene_time exists).
     const usingCustomPrompt = !!(settings.eventbase_custom_prompt && settings.eventbase_custom_prompt.trim());
-    log.trace(`[EventBase][scene_time] win=${windowIndex} prompt: usingCustom=${usingCustomPrompt}, hasRule4(REASONING BLOCKS)=${prompt.includes('REASONING BLOCKS')}, hasSceneTimeField=${prompt.includes('scene_time:')}, promptLen=${prompt.length}`);
+    log.verbose(`[EventBase][scene_time] win=${windowIndex} prompt: usingCustom=${usingCustomPrompt}, hasRule4(REASONING BLOCKS)=${prompt.includes('REASONING BLOCKS')}, hasSceneTimeField=${prompt.includes('scene_time:')}, promptLen=${prompt.length}`);
     // Full excerpt (the variable part actually sent) for deep inspection.
     log.domain('raw_llm', 'trace', `[EventBase][scene_time] Full excerpt sent (window=${windowIndex} ${msgRange}):\n${excerptText}`);
 
@@ -474,11 +491,11 @@ export async function extractEvents({ messages, windowStart, windowEnd, settings
         return [];
     }
 
-    if (log.enabled('trace')) {
-        log.trace(`[EventBase] Parsed array (window=${windowIndex} ${msgRange}): ${rawArray.length} items, types: [${rawArray.map(item => typeof item).join(', ')}]`);
-        if (rawArray.length > 0 && typeof rawArray[0] !== 'object') {
-            log.trace(`[EventBase] First item (non-object): ${JSON.stringify(rawArray[0]).slice(0, 100)}`);
-        }
+    if (log.enabled('verbose')) {
+        log.verbose(`[EventBase] Parsed array (window=${windowIndex} ${msgRange}): ${rawArray.length} items, types: [${rawArray.map(item => typeof item).join(', ')}]`);
+    }
+    if (log.enabled('trace') && rawArray.length > 0 && typeof rawArray[0] !== 'object') {
+        log.trace(`[EventBase] First item (non-object): ${JSON.stringify(rawArray[0]).slice(0, 100)}`);
     }
 
     // Enforce hard cap — sort by importance desc, then truncate
@@ -496,7 +513,7 @@ export async function extractEvents({ messages, windowStart, windowEnd, settings
     // Real-world send-time anchor stamped onto every event in this window — the
     // final date fallback when no in-story DateTime/scene_time is available.
     const realWorldDate = _resolveWindowRealWorldDate(messages);
-    log.trace(`[EventBase][scene_time] win=${windowIndex} real_world_date=${JSON.stringify(realWorldDate)} (from ${messages.length} msg send_date(s))`);
+    log.verbose(`[EventBase][scene_time] win=${windowIndex} real_world_date=${JSON.stringify(realWorldDate)} (from ${messages.length} msg send_date(s))`);
     for (let i = 0; i < rawArray.length; i++) {
         const { ok, errors, event } = validateEvent(rawArray[i]);
         if (!ok) {

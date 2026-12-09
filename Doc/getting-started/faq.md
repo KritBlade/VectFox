@@ -67,9 +67,19 @@ Open VectFox, go to **Core**, then **Embedding**, and press **Test connection**.
 
 Also check how you word your message. The search reads your words. "Kai, do you remember why I paid off your debt?" pulls in every event of the debt story. "Kai, do you remember why I paid 2,000 bucks?" mostly finds events that say 2,000. So when you want a scene back, use the words that matter in that scene, not a stray number.
 
-### "Backend health check failed"
+### "Can't reach Qdrant" or "Backend health check failed"
 
-On Qdrant, make sure the Qdrant server is running, and the Similharity plugin is installed. **Backend health** on the **Action** page shows what the backend says.
+Similharity asked Qdrant and got no answer. Make sure Qdrant is running at the address the toast names, and that **Host** and **Port** on **Core** point at it, or the **Cluster URL** for Qdrant Cloud. The Similharity plugin has to be installed too. **Backend health** on the **Action** page shows what the backend says.
+
+### "Qdrant's stored data is damaged"
+
+Qdrant can't read part of what it stored for that collection, so searching or listing it fails. The damage is in Qdrant's own files, and VectFox can't repair it.
+
+Most of the time, Qdrant keeps its data in a Windows folder mounted into Docker. [Why a Docker volume, not a folder](qdrant-local.md#why-a-docker-volume-not-a-folder) explains it, and [the section after it](qdrant-local.md#qdrant-already-keeps-its-data-in-a-windows-folder) moves your data into a volume. Then delete the damaged collection in the Database Browser and vectorize it again.
+
+### "Qdrant failed"
+
+Qdrant answered with an error from inside itself, not from VectFox. Its own log says why: run `docker logs qdrant`. That log is also what to share when you ask for help.
 
 ### Vectorizing is slow
 

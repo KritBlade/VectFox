@@ -18,7 +18,7 @@ const state = vi.hoisted(() => ({
     insert: async () => {},
     extractions: [],
     inserts: [],
-    limiterSignals: [],
+    queueWaits: [],
     linkNewStoryEvents: null,
 }));
 
@@ -42,6 +42,7 @@ vi.mock('../src/features/eventbase/eventbase-schema.js', () => ({
     EventBaseExtractionError: class extends Error {}, buildEmbedText: (e) => e.summary,
 }));
 vi.mock('../src/features/eventbase/eventbase-extractor.js', () => ({
+    extractionCallQueue: () => ({ run: (call, { signal, isUrgent } = {}) => { state.queueWaits.push({ signal, isUrgent }); return call(); } }),
     extractEvents: vi.fn(async ({ windowStart, windowEnd, signal }) => {
         state.extractions.push({ windowStart, signal });
         return state.extract({ windowStart, windowEnd, signal });
@@ -49,10 +50,6 @@ vi.mock('../src/features/eventbase/eventbase-extractor.js', () => ({
     extractionConnectionLabel: () => 'openrouter (made-up/model)',
 }));
 vi.mock('../src/features/eventbase/eventbase-search.js', () => ({ vectorDatabaseOf: () => 'Qdrant' }));
-vi.mock('../src/features/eventbase/generation-rate-limiter.js', () => ({
-    generationRateLimiter: { execute: (work, settings, label, signal) => { state.limiterSignals.push(signal); return work(); } },
-    generationRateLimitSettings: () => ({}),
-}));
 vi.mock('../src/features/eventbase/eventbase-chat-collections.js', async () => {
     const { setCollectionMeta } = await import('../src/features/collections/collection-metadata.js');
     return {
@@ -135,12 +132,12 @@ beforeEach(() => {
     state.insert = async () => {};
     state.extractions.length = 0;
     state.inserts.length = 0;
-    state.limiterSignals.length = 0;
+    state.queueWaits.length = 0;
     state.linkNewStoryEvents = vi.fn();
 });
 
 describe('auto-sync before a reply, in its run', () => {
-    it("runs each window's extraction call and each batch's insert as steps, named by their messages, the call on its step's signal", async () => {
+    it("runs each window's extraction call and each batch's insert as steps, named by their messages, the call on its step's signal and urgent", async () => {
         const chat = newChat();
         const run = startTimedRun({ name: 'Auto-sync', timeLimitMs: 10000 });
 
@@ -154,7 +151,8 @@ describe('auto-sync before a reply, in its run', () => {
             ['model-call', 'the extraction call for messages 3 to 4', 'openrouter (made-up/model)', 'ok'],
         ]);
         expect(state.extractions.map(call => call.signal)).toEqual([expect.any(AbortSignal), expect.any(AbortSignal)]);
-        expect(state.limiterSignals).toEqual([run.signal, run.signal]);
+        // Each call waits its turn on the connection as urgent, as the reply waits on it, and the run's end ends the wait.
+        expect(state.queueWaits).toEqual([{ signal: run.signal, isUrgent: true }, { signal: run.signal, isUrgent: true }]);
         // The insert takes no signal (D11).
         expect(state.inserts.map(insert => insert.signal)).toEqual([null, null]);
     });
@@ -225,7 +223,7 @@ describe('auto-sync before a reply, in its run', () => {
 });
 
 describe("the user's Stop", () => {
-    it('lets an insert on its way finish with its window record, the insert taking no signal', async () => {
+    it('lets an insert on its way finish with its window record, the insert taking no signal, its calls not urgent', async () => {
         const chat = newChat();
         const messages = buildChat(6);
         const insert = held();
@@ -240,6 +238,8 @@ describe("the user's Stop", () => {
         await ingestion;
 
         expect(state.inserts.map(sent => sent.signal)).toEqual([null]);
+        expect(state.queueWaits.length).toBeGreaterThan(0);
+        expect(state.queueWaits.every(wait => wait.signal === stop.signal && wait.isUrgent === false)).toBe(true);
         expect(isWindowRead(messages, 0, chat)).toBe(true);
         expect(isWindowRead(messages, 2, chat)).toBe(false);
         expect(state.inserts).toHaveLength(1);

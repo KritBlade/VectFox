@@ -10,8 +10,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { pickMessages, tableOfContents } from '../src/features/lorebase/lorebase-pick-core.js';
 import {
-    LORE_BUDGET_DEFAULT, LORE_BUDGET_MAX, LORE_BUDGET_MIN, accuracyPresetOf, activeBookNames, decidedEntries, isReplyGeneration,
-    leftOutLoreMessage, loreBaseAccuracyOf, loreBudgetOf, loreForReply, unreadyEntriesNotice, wholeEntryTokens, withinLoreBudget,
+    LORE_BUDGET_DEFAULT, LORE_BUDGET_MAX, LORE_BUDGET_MIN, accuracyPresetOf, activeBookNames, decidedEntries, inputFilterRefusalMessage,
+    isReplyGeneration, leftOutLoreMessage, loreBaseAccuracyOf, loreBudgetOf, loreForReply, unreadyEntriesNotice, wholeEntryTokens, withinLoreBudget,
 } from '../src/features/lorebase/lorebase-reply-core.js';
 
 describe('which generations get a pick (D8)', () => {
@@ -248,6 +248,13 @@ describe('the toast for lore left out (D14)', () => {
 
     it("keeps the details to 480 characters, room for a pick's run that names two steps and their advice", () => {
         expect(leftOutLoreMessage('x'.repeat(600)).endsWith(`Details: ${'x'.repeat(480)}`)).toBe(true);
+    });
+
+    it("names Google's input filter and its reason, and the profile that answers, as regenerating is refused again", () => {
+        expect(inputFilterRefusalMessage('prohibited_content')).toBe(
+            "Google's input filter refused LoreBase's request for this reply (prohibited_content), so none of the entries selected for LoreBase go in. "
+            + 'Regenerating sends the same messages, which it refuses again. Jev on OpenRouter or Typesafe does not go through that filter: '
+            + 'choose such a profile in the Jev group of the LoreBase model card on the WorldInfo page.');
     });
 });
 

@@ -41,8 +41,22 @@ export function redactUrl(url) {
     return redactKeyMaterial(url).replace(/([?&][^=&#]+=)[^&#]*/g, '$1[removed]');
 }
 
+/** @type {((body: string) => void)|null} */
+let failedReplyListener = null;
+
 /**
- * A failed response's body, with anything key-shaped removed.
+ * Set what hears every failed reply readErrorBody reads, as vector-backend tells the user that Qdrant itself failed
+ * (src/index.js sets it at startup).
+ *
+ * @param {(body: string) => void} listener - Takes the body as readErrorBody returns it
+ */
+export function setFailedReplyListener(listener) {
+    failedReplyListener = listener;
+}
+
+/**
+ * A failed response's body, with anything key-shaped removed, which the failed-reply listener hears too
+ * (setFailedReplyListener).
  *
  * @param {Response} response
  * @param {string} [fallback] - What the caller shows when the body cannot be read
@@ -51,5 +65,7 @@ export function redactUrl(url) {
 export async function readErrorBody(response, fallback = '') {
     // EXPECTED: a body that cannot be read, already used or cut off, leaves the status and the fallback to say it.
     const text = await response.text().catch(() => fallback);
-    return redactKeyMaterial(text);
+    const body = redactKeyMaterial(text);
+    failedReplyListener?.(body);
+    return body;
 }

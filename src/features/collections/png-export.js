@@ -344,7 +344,7 @@ async function createZTXtChunk(keyword, text) {
         data[keywordBytes.length + 1] = 0; // Compression method 0 = deflate
         data.set(compressed, keywordBytes.length + 2);
 
-        log.lifecycle(`VectFox PNG: Compressed ${textBytes.length} bytes to ${compressed.length} bytes (${Math.round(compressed.length / textBytes.length * 100)}%)`);
+        log.verbose(`VectFox PNG: Compressed ${textBytes.length} bytes to ${compressed.length} bytes (${Math.round(compressed.length / textBytes.length * 100)}%)`);
 
         return createChunk('zTXt', data);
     } else {
@@ -539,7 +539,7 @@ export async function embedDataInPNG(exportData, pngData = null) {
     // Insert chunk into PNG
     const result = insertChunkBeforeIEND(pngData, textChunk);
 
-    log.lifecycle(`VectFox PNG: Created PNG export (${result.length} bytes, original JSON: ${jsonString.length} bytes)`);
+    log.verbose(`VectFox PNG: Created PNG export (${result.length} bytes, original JSON: ${jsonString.length} bytes)`);
 
     return result;
 }
@@ -559,7 +559,7 @@ export async function extractDataFromPNG(pngData) {
                 const textData = await readTextChunk(chunk);
                 if (textData && textData.keyword === VectFox_KEYWORD) {
                     const exportData = JSON.parse(textData.text);
-                    log.lifecycle('VectFox PNG: Successfully extracted data from PNG');
+                    log.verbose('VectFox PNG: Successfully extracted data from PNG');
                     return exportData;
                 }
             } catch (e) {

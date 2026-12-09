@@ -100,7 +100,26 @@ describe('discoverViaPlugin × qdrantScanned', () => {
         const registry = getCollectionRegistry();
         expect(registry).toContain(QDRANT_KEY);                    // survived the outage
         expect(registry).not.toContain(VECTRA_KEY);                // vectra WAS scanned → genuinely stale → pruned
-        expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('Qdrant was not reachable'));
+        expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('Qdrant was not scanned during discovery (not reachable)'));
+    });
+
+    it('says why Qdrant was not scanned, and tells the user when Qdrant gave no answer', async () => {
+        const toastr = { error: vi.fn() };
+        vi.stubGlobal('toastr', toastr);
+        seedRegistry([QDRANT_KEY]);
+        const qdrantError = 'Qdrant GET /collections failed: no answer from Qdrant at http://10.9.8.7:6333 (fetch failed: ECONNREFUSED)';
+        mockPluginFetch({ success: true, qdrantScanned: false, qdrantError, collections: [VECTRA_LIVE] });
+
+        await discoverExistingCollections(SETTINGS);
+
+        expect(getCollectionRegistry()).toContain(QDRANT_KEY);
+        expect(log.warn).toHaveBeenCalledWith(expect.stringContaining(`Qdrant was not scanned during discovery (${qdrantError})`));
+        expect(toastr.error).toHaveBeenCalledWith(
+            expect.stringContaining('no answer from Qdrant at http://10.9.8.7:6333 (fetch failed: ECONNREFUSED)'),
+            'VectFox — can\'t reach Qdrant',
+            expect.objectContaining({ timeOut: 0 }),
+        );
+        vi.unstubAllGlobals();
     });
 
     it('treats a missing qdrantScanned field (older plugin) as not-scanned', async () => {

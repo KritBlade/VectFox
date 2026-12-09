@@ -277,7 +277,8 @@ export async function retrieveStoryRecipeEvents(route, params) {
     const poolText = isMerging
         ? entitySearchText({ queryText, subject: route.subject, merges, storedEvents: (await listing).flatMap(events => events ?? []) })
         : queryText;
-    if (poolText !== queryText) log.domain('story_arc', 'lifecycle', `[VectFox-StoryArc] search text with other names: "${poolText}"`);
+    log.trace(`[VectFox-StoryArc] search text: "${queryText}"`);
+    if (poolText !== queryText) log.trace(`[VectFox-StoryArc] search text with other names: "${poolText}"`);
     const [pools, stored] = await Promise.all([reads.pools ?? _queryPools([storyArcCollectionKey], poolText, ebSettings, reads.reading), listing]);
     if (stored.includes(null)) {
         return { events: [], blockShape: route.shape, ruleName: STORY_ROUTE_RULE.LISTING_FAILED, cutRuleName: '', pickedThreadCount: 0, entityNames: [] };

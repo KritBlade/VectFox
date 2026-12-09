@@ -4,11 +4,14 @@
  * state and questions are T22's word for word, as segment_trials.py renders them in the fixture export_trial_prompts.py
  * writes; the entries above 0.25 go whole, best first, a tie in the search's order when it ranked them, until the first
  * that would pass the lore budget (T55); above 100 entries a search's pool is asked about, at 100 or fewer every entry;
- * and a failed search or request is a failed pick.
+ * and a failed search or request is a failed pick; Similharity's words for a request Google's input filter blocked give
+ * the filter's reason.
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { POOL_SEATS, jevPicks, jevQuestions, jevState, loreForReplyByJev } from '../src/features/lorebase/lorebase-jev-core.js';
+import {
+    JEV_PICK_CUT, POOL_SEATS, inputFilterReasonOf, jevPicks, jevQuestions, jevState, loreForReplyByJev,
+} from '../src/features/lorebase/lorebase-jev-core.js';
 import { tableOfContents } from '../src/features/lorebase/lorebase-pick-core.js';
 import { wholeEntryTokens } from '../src/features/lorebase/lorebase-reply-core.js';
 import { sceneText } from '../src/features/lorebase/lorebase-scene-core.js';
@@ -92,6 +95,16 @@ describe('a reply on Fast and Cheap [Jev]', () => {
         expect(lore.pickSeconds).toEqual(expect.any(Number));
     });
 
+    it('keeps every entry Jev rated, the ones under the cut too, best first, for the console', async () => {
+        const ask = async () => ({ yes: { e1: 0.2, e2: 0.64 } });
+        const lore = await loreForReplyByJev({ scene, books, ask, searchPool: noSearch, loreBudget: 3000 });
+        expect(lore.jevRatings).toEqual([
+            { bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', yes: 0.64, searchRank: undefined },
+            { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', yes: 0.2, searchRank: undefined },
+        ]);
+        expect(JEV_PICK_CUT).toBe(0.25);
+    });
+
     it("counts an entry's tokens as the splitter counts its parts, against the budget", async () => {
         const ask = async () => ({ yes: { e1: 0.64, e2: 0.5 } });
         const tight = await loreForReplyByJev({ scene, books, ask, searchPool: noSearch, loreBudget: wholeEntryTokens(lighthouse) });
@@ -154,5 +167,15 @@ describe('a reply on Fast and Cheap [Jev]', () => {
             search: { seats: POOL_SEATS, poolCount: null, seconds: null }, sentPicks: [],
             failure: { detail: 'it did not answer within 30 seconds', error },
         });
+    });
+});
+
+describe("a request Google's input filter blocked", () => {
+    it("reads the filter's reason from Similharity's words, and nothing from any other failure", () => {
+        expect(inputFilterReasonOf(`{"error":"Jev on Google: Google's input filter blocked the request (prohibited_content), so no question was answered."}`))
+            .toBe('prohibited_content');
+        expect(inputFilterReasonOf(`{"error":"Jev on Google: Google's input filter blocked the request (safety), so no question was answered."}`)).toBe('safety');
+        expect(inputFilterReasonOf('{"error":"Jev on OpenRouter: 401 Unauthorized (the server refused the API key)"}')).toBeNull();
+        expect(inputFilterReasonOf('Bad Gateway')).toBeNull();
     });
 });

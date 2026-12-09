@@ -8,6 +8,7 @@
  * SillyTavern's popup and reads the setting.
  */
 
+import { CallQueue } from '../../shared/call-queue.js';
 import { counted } from '../../shared/counted.js';
 import { textPreview } from '../../shared/text-preview.js';
 
@@ -180,7 +181,8 @@ export function entityLoreQuestionOf(owner, { wants, lines, okButton, isDestruct
 export function createWriteQuestions({ groups, askUser, isSuppressed, onAnswerChange = () => {} }) {
     /** @type {Map<string, Map<string, string>>} Each owner's answer for each group it asked. */
     const answers = new Map();
-    let lastQuestion = Promise.resolve();
+    /** The questions, one open at a time, in the order they came. */
+    const questions = new CallQueue({ callsAtOnce: 1 });
 
     const groupOf = (groupId) => {
         const group = groups.find(row => row.id === groupId);
@@ -210,10 +212,7 @@ export function createWriteQuestions({ groups, askUser, isSuppressed, onAnswerCh
     const answerOrAsk = async (decided, ask) => {
         const before = decided();
         if (before !== null) return before;
-        const turn = lastQuestion.then(() => decided() ?? ask());
-        // EXPECTED: a question that fails rejects to its own caller through `turn`; the queue only waits for its end.
-        lastQuestion = turn.catch(() => {});
-        return turn;
+        return questions.run(() => decided() ?? ask());
     };
 
     /**

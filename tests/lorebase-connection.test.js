@@ -3,7 +3,9 @@
  * plans/executed/lorebook-semantic-overhaul-passage-index.md): its own row on the WorldInfo page runs on a SillyTavern profile,
  * OpenRouter or vLLM through the llm-provider feature's one connection check, never sends a temperature, says what is
  * wrong, where to fix it and what that costs as LoreBase stands (connectionConsequence, for Jev's sentences too), and
- * its Test connection sends the fixed test message on that connection.
+ * its Test connection sends the fixed test message on that connection. Its calls wait their turn on the connection with
+ * the signal of the run they belong to, urgent only when the caller says the reply waits on them, and none is sent once
+ * that run has ended.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,6 +13,8 @@ const checkConnectionProfileMock = vi.fn();
 const sendConnectionTestMock = vi.fn();
 const postChatCompletionMock = vi.fn();
 const keys = vi.hoisted(() => ({ openRouter: 'key', custom: 'key' }));
+// The connection's queue, a real one, and the options each call waits its turn with.
+const connectionQueue = vi.hoisted(() => ({ queue: null, waits: [] }));
 
 // The real connection check reads the profile and the saved keys through these mocks.
 vi.mock('../src/features/llm-provider/llm-provider-call.js', () => ({ checkConnectionProfile: (...args) => checkConnectionProfileMock(...args) }));
@@ -27,6 +31,12 @@ vi.mock('../src/features/llm-provider/index.js', async () => {
         sendConnectionTest: (...args) => sendConnectionTestMock(...args),
         postChatCompletion: (...args) => postChatCompletionMock(...args),
         parseJsonArrayFromLlm: text => JSON.parse(text),
+        modelCallQueueOf: () => ({
+            run: (call, options) => {
+                connectionQueue.waits.push(options);
+                return connectionQueue.queue.run(call, options);
+            },
+        }),
     };
 });
 // LoreBase's calls, which this file does not send, read their answers through these.
@@ -36,8 +46,9 @@ vi.mock('../src/features/text-cleaning/index.js', () => ({ stripReasoningBlocks:
 vi.mock('../src/sillytavern/settings.js', () => ({ extension_settings: { vectfox: {} }, saveSettingsDebounced: vi.fn() }));
 
 const {
-    askOnLoreBase, connectionConsequence, describeLoreBaseConnectionProblem, resolveLoreBaseLlmConfig, testLoreBaseConnection,
+    askOnLoreBase, askTextOnLoreBase, connectionConsequence, describeLoreBaseConnectionProblem, resolveLoreBaseLlmConfig, testLoreBaseConnection,
 } = await import('../src/features/lorebase/lorebase-connection.js');
+const { CallQueue, StoppedWaitingError } = await import('../src/shared/call-queue.js');
 
 const CONSEQUENCE = 'Until then the entries selected for LoreBase stay out of replies.';
 const NO_KEYS = 'Until then no keys are written for the entries selected for LoreBase.';
@@ -51,6 +62,8 @@ beforeEach(() => {
     postChatCompletionMock.mockReset();
     keys.openRouter = 'key';
     keys.custom = 'key';
+    connectionQueue.queue = new CallQueue();
+    connectionQueue.waits = [];
 });
 
 describe("LoreBase's connection", () => {
@@ -146,5 +159,36 @@ describe("a call on LoreBase's connection", () => {
         expect(onUsage).toHaveBeenCalledWith({ prompt_tokens: 15070, cached_tokens: 10141 });
         await expect(ask([{ role: 'user', content: 'keys' }], { maxTokens: 10, reasoningEffort: 'low', identKeys: ['keys'] })).resolves.toEqual([{ number: 3 }]);
         expect(postChatCompletionMock.mock.calls[0][0]).toMatchObject({ model: 'openai/gpt-6-luna', provider: 'openrouter', maxTokens: 10, reasoningEffort: 'low' });
+    });
+
+    const CONNECTION = { provider: 'openrouter', model: 'openai/gpt-6-luna', parameterStyle: {} };
+    const KEYS_REQUEST = { maxTokens: 10, reasoningEffort: 'low', identKeys: ['keys'] };
+    const ENTRY_REQUEST = { maxTokens: 10, reasoningEffort: null };
+
+    // A key run's or Entity-Lore's Stop ends its calls' waits, but no one waits on them under a time limit.
+    it('waits its turn with the signal of the run it belongs to, urgent only when the caller says the reply waits on it', async () => {
+        postChatCompletionMock.mockResolvedValue({ content: '[{"keys": []}]', cutReason: null, usage: null });
+        const keyRun = new AbortController();
+        const pickRun = new AbortController();
+        await askOnLoreBase(CONNECTION, { signal: keyRun.signal })([{ role: 'user', content: 'keys' }], KEYS_REQUEST);
+        await askOnLoreBase(CONNECTION, { signal: pickRun.signal, isUrgent: true })([{ role: 'user', content: 'pick' }], KEYS_REQUEST);
+        await askTextOnLoreBase(CONNECTION, { timeoutMs: 1000, contextLabel: 'Entity-Lore', signal: keyRun.signal })([{ role: 'user', content: 'entry' }], ENTRY_REQUEST);
+        await askOnLoreBase(CONNECTION)([{ role: 'user', content: 'keys' }], KEYS_REQUEST);
+        expect(connectionQueue.waits).toEqual([
+            { signal: keyRun.signal, isUrgent: false },
+            { signal: pickRun.signal, isUrgent: true },
+            { signal: keyRun.signal },
+            { signal: null, isUrgent: false },
+        ]);
+    });
+
+    it('sends no call once the run it belongs to has ended, refusing it with a StoppedWaitingError', async () => {
+        const ended = new AbortController();
+        ended.abort();
+        await expect(askOnLoreBase(CONNECTION, { signal: ended.signal })([{ role: 'user', content: 'keys' }], KEYS_REQUEST))
+            .rejects.toBeInstanceOf(StoppedWaitingError);
+        await expect(askTextOnLoreBase(CONNECTION, { timeoutMs: 1000, contextLabel: 'Entity-Lore', signal: ended.signal })([{ role: 'user', content: 'entry' }], ENTRY_REQUEST))
+            .rejects.toBeInstanceOf(StoppedWaitingError);
+        expect(postChatCompletionMock).not.toHaveBeenCalled();
     });
 });

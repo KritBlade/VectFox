@@ -107,6 +107,7 @@ import {
   queryMultipleCollections,
 } from "../vector-backend/index.js";
 import { getRequestHeaders } from "../../sillytavern/requests.js";
+import { readErrorBody } from "../../shared/server-error-text.js";
 import { getContext } from "../../sillytavern/chat.js";
 import { log } from "../../sillytavern/log.js";
 import { openChunkVisualizer } from "./chunk-visualizer.js";
@@ -589,7 +590,7 @@ function _filterCollectionsByCurrentPersona(collections) {
   // into settings.json, no UI toggle), skip persona filtering entirely and
   // show every collection on the server. See defaults in index.js.
   if (browserState.settings?.superadmin === true) {
-    log.lifecycle(
+    log.verbose(
       `VECTFOX DB Browser: ⚡ superadmin=true → bypassing persona/handle filter (showing ALL ${collections.length} collections)`,
     );
     return collections;
@@ -652,7 +653,7 @@ async function refreshCollections(withScan = false) {
     const actualIds = allCollections.map((c) => c.registryKey || c.id);
     const cleanupResult = cleanupOrphanedMeta(actualIds);
     if (cleanupResult.removed > 0) {
-      log.lifecycle(
+      log.verbose(
         `VectFox: Cleaned up ${cleanupResult.removed} orphaned metadata entries`,
       );
     }
@@ -1764,7 +1765,7 @@ async function scanKeywords(button) {
           }),
         });
         if (!response.ok) {
-          log.warn(`VectFox: Keyword scan could not list ${collection.id}: HTTP ${response.status}`);
+          log.warn(`VectFox: Keyword scan could not list ${collection.id}: HTTP ${response.status}: ${await readErrorBody(response)}`);
           continue;
         }
 

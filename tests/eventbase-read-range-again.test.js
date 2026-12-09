@@ -53,6 +53,7 @@ vi.mock('../src/features/eventbase/eventbase-extractor.js', async () => {
     const { hashSourceMessage } = await import('../src/features/eventbase/eventbase-message-hash.js');
     const { EventBaseExtractionError } = await import('../src/features/eventbase/eventbase-schema.js');
     return {
+        extractionCallQueue: () => ({ run: call => call() }),
         extractEvents: vi.fn(async ({ messages, windowStart, windowEnd }) => {
             state.clock += 1000;
             state.onExtract?.(windowStart);
@@ -70,7 +71,6 @@ vi.mock('../src/features/eventbase/eventbase-extractor.js', async () => {
         }),
     };
 });
-vi.mock('../src/features/eventbase/generation-rate-limiter.js', () => ({ generationRateLimiter: { execute: (run) => run() }, generationRateLimitSettings: () => ({}) }));
 vi.mock('../src/features/eventbase/eventbase-chat-collections.js', async () => {
     const { setCollectionMeta } = await import('../src/features/collections/collection-metadata.js');
     return {

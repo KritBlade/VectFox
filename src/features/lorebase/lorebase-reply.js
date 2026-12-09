@@ -20,7 +20,6 @@
  */
 import { eventSource, event_types } from '../../sillytavern/events.js';
 import { log } from '../../sillytavern/log.js';
-import { CONNECTION_PROFILE_PROVIDER } from '../../shared/constants.js';
 import { counted } from '../../shared/counted.js';
 import { lastGenerationPastCommands } from '../../shared/last-generation.js';
 import { generationPastCommands } from '../../shared/last-generation-core.js';
@@ -28,18 +27,18 @@ import { notifyInvalidModel, notifySetupIncomplete } from '../../shared/model-co
 import { renamedChatIds } from '../../shared/renamed-chat.js';
 import { resolveRetrievalTimeoutMs } from '../../shared/retrieval-budget.js';
 import { ON_STEP_FAILURE, STEP_KINDS, describeRunEnd, describeRunSteps, settleWithinRun, startTimedRun } from '../../shared/timed-run.js';
-import { llmConnectionLabel } from '../llm-provider/index.js';
+import { llmConnectionLabel, modelCallQueueOf } from '../llm-provider/index.js';
 import { loadDecidedEntries, renameLoreBookCharacter, renameLoreBookChat } from './lorebase-books.js';
 import { chatBookNames, lockTarget, selectionInUseHere } from './lorebase-chat-books.js';
 import { askOnLoreBase } from './lorebase-connection.js';
-import { JEV_PROFILE_SETTING, askJev } from './lorebase-jev.js';
-import { loreForReplyByJev } from './lorebase-jev-core.js';
+import { askJev } from './lorebase-jev.js';
+import { INPUT_FILTER_REFUSAL, JEV_PICK_CUT, loreForReplyByJev } from './lorebase-jev-core.js';
 import { pickLimitOf, tableOfContents } from './lorebase-pick-core.js';
 import { holdLoreForNextScan, initializeLoreBaseDelivery } from './lorebase-delivery.js';
 import { readBookKeys, storedDescriptionsOf } from './lorebase-keys.js';
 import {
-    CALL_TIMEOUT_MS, callFailureDetail, isReplyGeneration, leftOutLoreMessage, loreBaseAccuracyOf, loreBudgetOf, loreForReply, pickedEntryOf,
-    unreadyEntriesNotice, wholeEntryTokens,
+    CALL_TIMEOUT_MS, callFailureDetail, inputFilterRefusalMessage, isReplyGeneration, leftOutLoreMessage, loreBaseAccuracyOf, loreBudgetOf,
+    loreForReply, pickedEntryOf, unreadyEntriesNotice, wholeEntryTokens,
 } from './lorebase-reply-core.js';
 import { sceneText } from './lorebase-scene-core.js';
 import { sceneMessagesFromChat } from './lorebase-scene.js';
@@ -196,20 +195,44 @@ function noticeUnreadyEntries(unreadyBooks) {
     if (message) showLeftOutLoreToast(message);
 }
 
+/**
+ * Jev's call in the console: how many it rated, how many passed the cut and how many of those the lore budget left
+ * out, at Verbose; each rating, at Trace.
+ */
+function reportJevRatings(lore, isNamingBooks) {
+    const aboveCut = lore.jevRatings.filter(rating => rating.yes > JEV_PICK_CUT).length;
+    const leftOut = aboveCut - lore.picks.length;
+    log.verbose(`LoreBase: Jev rated ${lore.jevRatings.length} entries in ${lore.pickSeconds.toFixed(1)} s, ${aboveCut} above ${JEV_PICK_CUT}`
+        + (leftOut > 0 ? `; the lore budget left out ${leftOut} of them` : ''));
+    if (!log.enabled('trace')) return;
+    const lines = lore.jevRatings.map(({ bookName, title, yes, searchRank }) => `  ${yes.toFixed(2)} "${title}"`
+        + (isNamingBooks ? ` in "${bookName}"` : '')
+        + (Number.isFinite(searchRank) ? `, search rank ${searchRank}` : ''));
+    log.trace(`LoreBase: Jev's ratings, best first:\n${lines.join('\n')}`);
+}
+
 function showLeftOutLoreToast(message) {
     // toastr is SillyTavern's page global, absent where no page is loaded.
     globalThis.toastr?.warning(message, 'VectFox — LoreBase left lore out', { timeOut: 30000, extendedTimeOut: 10000 });
 }
 
-// A failed call that regenerating cannot fix: a model the provider does not know, or an embedding setup that cannot run.
+// A failed call on a setup that cannot run, for the sticky popup: a model the provider does not know, or an embedding
+// setup that cannot run.
 const isConfigurationFailure = failure => failure.error?.kind === 'model_config' || failure.error?.code === 'invalid_model_config';
 
-/** The turn's outcome in the console, and a toast for the lore it left out. */
+/**
+ * The turn's outcome in the console, and a toast for the lore it left out: how many were picked, at Lifecycle; the
+ * search, Jev's call and the picks by title, at Verbose; every entry Jev rated, at Trace.
+ */
 function reportReplyLore(lore, books, seconds) {
-    const titles = lore.picks.map(pick => `"${pick.title}"`).join(', ') || 'none';
-    log.lifecycle(`LoreBase: picked ${lore.picks.length} of ${lore.contentCount} selected entries in ${seconds.toFixed(1)} s: ${titles}`);
+    log.lifecycle(`LoreBase: picked ${lore.picks.length} of ${lore.contentCount} selected entries in ${seconds.toFixed(1)} s`);
     if (Number.isFinite(lore.search?.poolCount)) {
         log.verbose(`LoreBase: the search kept ${lore.search.poolCount} of ${lore.contentCount} entries for Jev in ${lore.search.seconds.toFixed(1)} s`);
+    }
+    if (lore.jevRatings?.length) reportJevRatings(lore, books.length > 1);
+    if (lore.picks.length) {
+        const picks = lore.picks.map(pick => `"${pick.title}"${Number.isFinite(pick.yes) ? ` ${pick.yes.toFixed(2)}` : ''}`);
+        log.verbose(`LoreBase: picks, most needed first: ${picks.join(', ')}`);
     }
     if (lore.unreadItemCount) log.warn(`LoreBase: the pick named ${lore.unreadItemCount} item(s) not in its table of contents, which were skipped`);
     if (lore.sentPicks.length) {
@@ -221,6 +244,7 @@ function reportReplyLore(lore, books, seconds) {
     if (!lore.failure) return;
     log.warn('LoreBase: the pick failed:', lore.failure.error ?? lore.failure.detail);
     if (isConfigurationFailure(lore.failure)) notifyInvalidModel(lore.failure.error.message);
+    else if (lore.failure.error?.kind === INPUT_FILTER_REFUSAL) showLeftOutLoreToast(inputFilterRefusalMessage(lore.failure.error.filterReason));
     else showLeftOutLoreToast(leftOutLoreMessage(lore.failure.detail));
 }
 
@@ -228,7 +252,9 @@ function reportReplyLore(lore, books, seconds) {
  * A reply's lore on the dropdown's choice (loreBaseAccuracyOf): Jev's picks on Fast and Cheap [Jev] (D16), above 100
  * entries among the search's best (§5 of lorebook-multi-vector.md), else High Accuracy, Luna's pick of at most the Pick
  * limit (D18); on both within the Lore budget. null, with the setup notice, when the choice's connection cannot run.
- * The search's requests and the model's call are steps of the pick's run.
+ * The search's requests and the model's call are steps of the pick's run. Either model's call waits its turn on its
+ * connection first (modelCallQueueOf), Jev's on Jev's profile, with every call on that connection: the wait comes before
+ * the step, goes ahead of calls no one waits on, and ends with the run.
  * @param {object} settings - VectFox settings
  * @param {{books: object[], scene: string, messages: Array<{name: string, text: string}>}} turn - From openChatTurn
  * @param {import('../../shared/timed-run.js').TimedRun} run - The pick's run
@@ -242,15 +268,13 @@ async function askForReplyLore(settings, { books, scene, messages }, run) {
     }
     const loreBudget = loreBudgetOf(settings.lorebase_lore_budget_tokens);
     if (model.isJev) {
-        const jevCall = {
-            label: "Jev's rating",
-            detail: llmConnectionLabel({ provider: CONNECTION_PROFILE_PROVIDER, connectionProfileId: settings[JEV_PROFILE_SETTING], model: model.jev.fields.model }),
-            advice: JEV_CALL_ADVICE,
-        };
+        const { connection } = model.jev;
+        const jevCall = { label: "Jev's rating", detail: llmConnectionLabel({ ...connection, model: model.jev.fields.model }), advice: JEV_CALL_ADVICE };
         return loreForReplyByJev({
             scene,
             books,
-            ask: (state, questions) => callStep(run, jevCall, signal => askJev(model.jev, state, questions, { signal })),
+            ask: (state, questions) => modelCallQueueOf(connection)
+                .run(() => callStep(run, jevCall, signal => askJev(model.jev, state, questions, { signal })), { signal: run.signal, isUrgent: true }),
             searchPool: contents => searchReplyPool(books, contents, messages, settings, run),
             loreBudget,
         });
@@ -260,7 +284,7 @@ async function askForReplyLore(settings, { books, scene, messages }, run) {
         scene,
         books,
         // Its answer is read after the step, so one that cannot be read leaves the run going and is told as before.
-        ask: askOnLoreBase(model.connection, { asStep: call => callStep(run, pickCall, call) }),
+        ask: askOnLoreBase(model.connection, { asStep: call => callStep(run, pickCall, call), signal: run.signal, isUrgent: true }),
         pickLimit: pickLimitOf(settings.lorebase_pick_limit),
         loreBudget,
     });

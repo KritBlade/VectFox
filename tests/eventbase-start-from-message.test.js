@@ -43,6 +43,7 @@ vi.mock('../src/features/eventbase/eventbase-schema.js', () => ({
 vi.mock('../src/features/eventbase/eventbase-extractor.js', async () => {
     const { hashSourceMessage } = await import('../src/features/eventbase/eventbase-message-hash.js');
     return {
+        extractionCallQueue: () => ({ run: call => call() }),
         extractEvents: vi.fn(async ({ messages, windowStart, windowEnd }) => {
             state.clock += 1000;
             return [{
@@ -58,7 +59,6 @@ vi.mock('../src/features/eventbase/eventbase-extractor.js', async () => {
         }),
     };
 });
-vi.mock('../src/features/eventbase/generation-rate-limiter.js', () => ({ generationRateLimiter: { execute: (run) => run() }, generationRateLimitSettings: () => ({}) }));
 // The chat's collections: the run's collection is put in use in the chat (eventbase-collection-in-use.test.js holds the rule).
 vi.mock('../src/features/eventbase/eventbase-chat-collections.js', async () => {
     const { setCollectionMeta } = await import('../src/features/collections/collection-metadata.js');

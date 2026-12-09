@@ -2,12 +2,15 @@
  * ============================================================================
  * TIMED RUN
  * ============================================================================
- * One time-limited job, such as a reply's EventBase search, its Summarizer read or its Ghosting read, with every
- * network call of the job run as a step of it (InternalProject/Vectfox/plans/executed/
- * reply-search-steps-and-cancel.md):
+ * One job that ends once, every network call of the job tied to that end. A reply's read, such as its EventBase search,
+ * its Summarizer read or its Ghosting read, has a time limit and runs each call as a step of the run (InternalProject/
+ * Vectfox/plans/executed/reply-search-steps-and-cancel.md). A job with a Stop button, such as a StoryArc link pass, a
+ * LoreBase writing run or an Entity-Lore run, has no time limit and no steps: its Stop ends the run, and each of its
+ * model calls waits its turn on its connection with the run's signal (src/shared/call-queue.js), so none starts after
+ * the end, while a call already sent finishes and its answer is kept.
  *
- * - A run has a time limit and a cancel signal, which fires once: when the limit passes, when a step's failure ends
- *   the run, or when its caller ends it.
+ * - A run has a time limit, or none, and a cancel signal, which fires once: when the limit passes, when a step's
+ *   failure ends the run, or when its caller ends it.
  * - A step hands the signal it gets to every request it sends, so the browser cancels the request when the run ends,
  *   or when the step's own shorter limit passes. A step never starts once its run has ended: it throws RunEndedError,
  *   so the chain behind it stops without a check of its own. One step may finish what it sent past its run's end

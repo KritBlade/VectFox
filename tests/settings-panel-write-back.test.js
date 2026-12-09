@@ -69,6 +69,7 @@ vi.mock('../src/features/eventbase/index.js', () => ({
     windowsReadForExport: vi.fn(),
 }));
 vi.mock('../src/features/vector-backend/index.js', () => ({
+    noticeQdrantFailure: vi.fn(),
     setInsertedCollectionRegistrar: vi.fn(),
     setPurgedCollectionListener: vi.fn(),
 }));

@@ -22,6 +22,7 @@ const { askJev, resolveJevConnection, testJevConnection } = await import('../src
 const { setLlmCallFinishedListener, setOwnRequestMarker } = await import('../src/features/llm-provider/llm-call-report.js');
 const { markOwnRequest } = await import('../src/features/public-api/public-api-core.js');
 const { CALL_TIMEOUT_MS } = await import('../src/features/lorebase/lorebase-reply-core.js');
+const { INPUT_FILTER_REFUSAL } = await import('../src/features/lorebase/lorebase-jev-core.js');
 
 const PROFILES = [
     { id: 'p-or', name: 'Jev on OpenRouter', api: 'openrouter', model: 'typesafe/jev-1.14', 'secret-id': 'or-jev' },
@@ -55,7 +56,10 @@ beforeEach(() => {
 describe("Jev's connection", () => {
     it("sends an OpenRouter profile's source, model and key ID, never a URL or a key", async () => {
         const connection = resolveJevConnection({ lorebase_jev_connection_profile_id: 'p-or' });
-        expect(connection).toEqual({ ok: true, fields: { source: 'openrouter', model: 'typesafe/jev-1.14', secret_id: 'or-jev' }, profileName: 'Jev on OpenRouter' });
+        expect(connection).toEqual({
+            ok: true, fields: { source: 'openrouter', model: 'typesafe/jev-1.14', secret_id: 'or-jev' }, profileName: 'Jev on OpenRouter',
+            connection: { provider: 'connection_profile', connectionProfileId: 'p-or' },
+        });
 
         const answer = await askJev(connection, STATE, QUESTIONS);
         expect(answer).toEqual({ yes: { e1: 0.37 }, inputTokens: 40, usd: 0.000014 });
@@ -68,8 +72,12 @@ describe("Jev's connection", () => {
     it("sends a Custom profile's URL with its model and key ID", () => {
         expect(resolveJevConnection({ lorebase_jev_connection_profile_id: 'p-ts' })).toEqual({
             ok: true, fields: { source: 'custom', model: 'jev-1.14.0', apiUrl: 'https://api.typesafe.ai/v1', secret_id: 'ts-jev' },
-            profileName: 'Jev on Typesafe',
+            profileName: 'Jev on Typesafe', connection: { provider: 'connection_profile', connectionProfileId: 'p-ts' },
         });
+    });
+
+    it("is the profile as a model connection, by the trimmed ID the profile is found by, so its calls share that profile's queue", () => {
+        expect(resolveJevConnection({ lorebase_jev_connection_profile_id: ' p-or ' }).connection).toEqual({ provider: 'connection_profile', connectionProfileId: 'p-or' });
     });
 
     it('says what keeps the chosen setup from running', () => {
@@ -94,6 +102,21 @@ describe("Jev's connection", () => {
         globalThis.fetch = vi.fn(async () => ({ ok: false, status: 502, statusText: 'Bad Gateway', text: async () => '{"error":"Jev on OpenRouter: 401 Unauthorized (the server refused the API key)"}' }));
         await expect(askJev({ fields: { source: 'openrouter', model: 'typesafe/jev-1.14' }, profileName: 'Jev on OpenRouter' }, STATE, QUESTIONS))
             .rejects.toThrow('Jev could not answer through Similharity (HTTP 502): {"error":"Jev on OpenRouter: 401 Unauthorized (the server refused the API key)"}');
+    });
+
+    it("marks a request Google's input filter blocked with the filter's reason, and no other failure", async () => {
+        const failureOf = async reply => {
+            globalThis.fetch = vi.fn(async () => ({ ok: false, status: 502, statusText: 'Bad Gateway', text: async () => reply }));
+            const gemini = { fields: { source: 'custom', model: 'models/gemini-decision-1', apiUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' }, profileName: 'Gemini Decision' };
+            return askJev(gemini, STATE, QUESTIONS).catch(error => error);
+        };
+        const blocked = await failureOf(`{"error":"Jev on Google: Google's input filter blocked the request (prohibited_content), so no question was answered."}`);
+        expect(blocked).toMatchObject({ kind: INPUT_FILTER_REFUSAL, filterReason: 'prohibited_content' });
+        expect(blocked.message).toBe(`Jev could not answer through Similharity (HTTP 502): {"error":"Jev on Google: Google's input filter blocked the request (prohibited_content), so no question was answered."}`);
+
+        const refused = await failureOf('{"error":"Jev on Google: 403 Forbidden (the server refused the API key)"}');
+        expect(refused.kind).toBeUndefined();
+        expect(refused.filterReason).toBeUndefined();
     });
 });
 

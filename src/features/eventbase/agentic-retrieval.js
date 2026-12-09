@@ -38,6 +38,7 @@ import {
     LLM_CALL_FEATURES,
     describeConnectionProblem,
     llmConnectionLabel,
+    modelCallQueueOf,
     postChatCompletion,
     resolveConnectionProfileId,
     resolveInheritedConnection,
@@ -47,7 +48,6 @@ import {
     shownVllmUrl,
     LlmCallError,
 } from '../llm-provider/index.js';
-import { generationRateLimiter, generationRateLimitSettings } from './generation-rate-limiter.js';
 import { resolveAgenticPlannerTimeoutMs, resolveAgenticQueryTimeoutMs, resolveAgenticMaxTokens, resolveStoryArcMaxTokens } from '../../shared/retrieval-budget.js';
 import { ORDINARY_TURN_ROUTE, STORY_ROUTER_PROMPT, STORY_ROUTE_RULE, THREAD_PICK_PROMPT, buildBlockCutMessage, buildBlockCutPrompt, buildStoryRouterMessage, buildThreadPickMessage, hasRecipe, isOrdinaryTurn, isStoryArcActive, listStoryThreads, readBlockCut, readStoryRoute, readThreadPick } from './story-arc-core.js';
 import { retrieveStoryRecipeEvents, startStoryRecipeReads } from './story-arc-retrieval.js';
@@ -116,6 +116,7 @@ export async function retrieveEventsForTurn(params) {
  */
 async function _retrieveWithStoryArc(params) {
     const { settings } = params;
+    const startedAt = performance.now();
     const linkConnection = resolveStoryLinkLlmConfig(settings);
 
     // The router, the pre-search and what a recipe reads all start now, so any turn that takes a block
@@ -146,7 +147,7 @@ async function _retrieveWithStoryArc(params) {
         storyArc.ruleName = isOrdinary && isBlockKept ? STORY_ROUTE_RULE.ORDINARY_TURN : recalled.ruleName;
         storyArc.cutRuleName = isBlockKept ? recalled.cutRuleName : '';
         storyArc.finalCount = isBlockKept ? recalled.events.length : 0;
-        log.domain('story_arc', 'lifecycle', `[VectFox-StoryArc] rule=${storyArc.ruleName} cut=${storyArc.cutRuleName || 'none'} shape=${storyArc.shape} subject="${storyArc.subject}" block=${recalled.blockShape} threads=${recalled.pickedThreadCount} events=${storyArc.finalCount}`);
+        _logStoryArcTurn(storyArc, startedAt, recalled);
         if (isBlockKept) {
             return {
                 events: recalled.events,
@@ -157,12 +158,28 @@ async function _retrieveWithStoryArc(params) {
             };
         }
     } else {
-        log.domain('story_arc', 'lifecycle', `[VectFox-StoryArc] rule=${storyArc.ruleName} shape=${storyArc.shape}`);
+        _logStoryArcTurn(storyArc, startedAt);
     }
 
     const kept = { events: preSearch.events, debug: { ...preSearch.debug, storyArc } };
     // A router that failed cost the turn StoryArc's block, which the turn reports as it does Agent Mode's planner.
     return routerFailureMessage ? _withFailedSearch(kept, routerFailureMessage) : kept;
+}
+
+/**
+ * A StoryArc turn in the console: its Route rule and time, at Lifecycle; the route's shape and subject, and the block
+ * when a recipe ran, at Verbose.
+ *
+ * @param {{ruleName: string, cutRuleName: string, shape: string, subject: string, finalCount: number}} storyArc
+ * @param {number} startedAt - performance.now() when the turn's StoryArc search started
+ * @param {{blockShape: string, pickedThreadCount: number}|null} [recalled] - From retrieveStoryRecipeEvents, when it ran
+ */
+function _logStoryArcTurn(storyArc, startedAt, recalled = null) {
+    log.lifecycle(`[VectFox-StoryArc] searched in ${((performance.now() - startedAt) / 1000).toFixed(1)} s: rule ${storyArc.ruleName}`);
+    const block = recalled
+        ? ` cut=${storyArc.cutRuleName || 'none'} block=${recalled.blockShape} threads=${recalled.pickedThreadCount} events=${storyArc.finalCount}`
+        : '';
+    log.verbose(`[VectFox-StoryArc] rule=${storyArc.ruleName} shape=${storyArc.shape} subject="${storyArc.subject}"${block}`);
 }
 
 /**
@@ -300,12 +317,9 @@ async function _searchPlannedQueries(params) {
     let plannerFailure = null;
     const tLlmStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     try {
-        // Throttle the planner LLM call. Shares one budget with EventBase
-        // extraction via generationRateLimiter (same chat-completions provider).
-        // 0 = off. The gate waits BEFORE the call and outside its step, the wait
-        // ending with the run, so the call's own limit (Planner timeout) starts
-        // with the call.
-        plan = await generationRateLimiter.execute(
+        // The planner waits its turn on its connection BEFORE the call and outside its step, the wait ending with the
+        // run, so the call's own limit (Planner timeout) starts with the call. As the turn waits on it, it is urgent.
+        plan = await modelCallQueueOf(llmConnection).run(
             () => run.step({
                 kind: STEP_KINDS.modelCall,
                 label: 'Agent Mode\'s planner',
@@ -329,13 +343,11 @@ async function _searchPlannedQueries(params) {
                 feature: LLM_CALL_FEATURES.agentMode,
                 signal,
             })),
-            generationRateLimitSettings(settings),
-            'agent',
-            run.signal,
+            { signal: run.signal, isUrgent: true },
         );
     } catch (error) {
-        // The run ended while the planner waited for the rate budget, which ends the wait with the limiter's own
-        // AbortError, or while it ran: either way the search reports the run's end alone.
+        // The run ended while the planner waited its turn, which ends the wait with the queue's own AbortError, or
+        // while it ran: either way the search reports the run's end alone.
         throw run.isCurrent() ? error : run.signal.reason;
     }
     if (plannerFailure) {
@@ -518,9 +530,9 @@ async function _askStoryLlm({ settings, run, label, nextStep, call, read }) {
     let failure = null;
     let reply;
     try {
-        // The gate waits before the call and outside its step, the wait ending with the run, so the call's own limit
-        // starts with the call.
-        reply = await generationRateLimiter.execute(
+        // The call waits its turn on its connection before the call and outside its step, the wait ending with the
+        // run, so the call's own limit starts with the call. As the turn waits on it, it is urgent.
+        reply = await modelCallQueueOf(call.llmConnection).run(
             () => run.step({
                 kind: STEP_KINDS.modelCall,
                 label,
@@ -533,13 +545,11 @@ async function _askStoryLlm({ settings, run, label, nextStep, call, read }) {
                 },
                 fallback: null,
             }, signal => callLlmForJson({ ...call, timeoutMs, feature: LLM_CALL_FEATURES.storyArc, signal })),
-            generationRateLimitSettings(settings),
-            'agent',
-            run.signal,
+            { signal: run.signal, isUrgent: true },
         );
     } catch (error) {
-        // The run ended while the call waited for the rate budget, which ends the wait with the limiter's own
-        // AbortError, or while it ran: either way the search reports the run's end alone.
+        // The run ended while the call waited its turn, which ends the wait with the queue's own AbortError, or while
+        // it ran: either way the search reports the run's end alone.
         throw run.isCurrent() ? error : run.signal.reason;
     }
     if (failure) return failedWith(failure);

@@ -55,6 +55,7 @@ vi.mock('../src/features/llm-provider/index.js', async () => {
         sendConnectionTest: (...args) => sendConnectionTestMock(...args),
         llmConnectionLabel: connection => `${connection.provider} (${connection.model})`,
         LlmCallError: class LlmCallError extends Error {},
+        modelCallQueueOf: connection => ({ run: (call, options = {}) => connectionQueueRunMock(call, options, connection) }),
     };
 });
 
@@ -63,11 +64,7 @@ const chatState = vi.hoisted(() => ({ chat: null }));
 vi.mock('../src/sillytavern/chat.js', () => ({ getContext: () => ({ chat: chatState.chat ?? EARLIER_CHAT }) }));
 vi.mock('../src/shared/api-keys.js', () => ({ getOpenRouterApiKey: () => 'key', getCustomApiKey: () => 'key' }));
 vi.mock('../src/shared/similharity-plugin.js', () => ({ checkPluginAvailable: vi.fn(async () => true) }));
-const rateLimiterExecuteMock = vi.fn();
-vi.mock('../src/features/eventbase/generation-rate-limiter.js', () => ({
-    generationRateLimiter: { execute: (...args) => rateLimiterExecuteMock(...args) },
-    generationRateLimitSettings: () => ({}),
-}));
+const connectionQueueRunMock = vi.fn();
 vi.mock('../src/features/text-cleaning/index.js', () => ({
     stripReasoningBlocks: (text) => text,
     stripGameSystemBlocks: (text) => text,
@@ -128,8 +125,8 @@ beforeEach(() => {
     retrieveEventsMock.mockResolvedValue(preSearch);
     getQueryVectorMock.mockReset();
     getQueryVectorMock.mockResolvedValue([0.1, 0.2, 0.3]);
-    rateLimiterExecuteMock.mockReset();
-    rateLimiterExecuteMock.mockImplementation(call => call());
+    connectionQueueRunMock.mockReset();
+    connectionQueueRunMock.mockImplementation(call => call());
 });
 
 describe('Agent Mode seats', () => {
@@ -376,14 +373,14 @@ describe('Agent Mode in the turn\'s timed run', () => {
         expect(outcomes(run)).toEqual([['Agent Mode\'s planner', 'skipped']]);
     });
 
-    it('waits for the rate budget outside the planner\'s step, the run\'s end stopping the wait with the run\'s own error', async () => {
-        rateLimiterExecuteMock.mockImplementation((call, rateSettings, label, signal) => new Promise((_, reject) => {
-            signal.addEventListener('abort', () => reject(Object.assign(new Error('Stopped by user while waiting for the rate limit'), { name: 'AbortError' })));
+    it('waits its urgent turn on its connection outside the planner\'s step, the run\'s end stopping the wait with the run\'s own error', async () => {
+        connectionQueueRunMock.mockImplementation((call, { signal }) => new Promise((_, reject) => {
+            signal.addEventListener('abort', () => reject(Object.assign(new Error('Stopped while it waited its turn'), { name: 'AbortError' })));
         }));
         const run = searchRun();
         const pending = callAgent(agentOn, run);
-        await vi.waitFor(() => expect(rateLimiterExecuteMock).toHaveBeenCalledTimes(1));
-        expect(rateLimiterExecuteMock.mock.calls[0][3]).toBe(run.signal);
+        await vi.waitFor(() => expect(connectionQueueRunMock).toHaveBeenCalledTimes(1));
+        expect(connectionQueueRunMock.mock.calls[0][1]).toEqual({ signal: run.signal, isUrgent: true });
         expect(run.runningSteps()).toEqual([]);
 
         run.end();

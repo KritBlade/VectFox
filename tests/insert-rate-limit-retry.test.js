@@ -23,7 +23,8 @@ vi.mock('../src/sillytavern/log.js', () => ({
     log: new Proxy({}, { get: () => () => {} }),
 }));
 
-const { insertVectorItems, DynamicRateLimiter } = await import('../src/features/vector-backend/vector-api.js');
+const { insertVectorItems } = await import('../src/features/vector-backend/vector-api.js');
+const { CallQueue } = await import('../src/shared/call-queue.js');
 const { getBackend } = await import('../src/features/vector-backend/backend-registry.js');
 
 /** A Custom embedding profile with the hedge on, as an install has it. */
@@ -40,17 +41,17 @@ const items = [{ text: 'first event', hash: 1 }, { text: 'second event', hash: 2
 const rateLimit = () => new Error('[Qdrant] Failed to insert 2 vectors into c: 500 Internal Server Error - {"error":"Custom embedding: 429 Too Many Requests (the server is busy or hit a rate limit)"}');
 
 let backend;
-let rateLimiterExecute;
+let queueRun;
 
 beforeEach(() => {
     vi.useFakeTimers();
     backend = { insertVectorItems: vi.fn() };
     getBackend.mockResolvedValue(backend);
-    rateLimiterExecute = vi.spyOn(DynamicRateLimiter.prototype, 'execute').mockImplementation(fn => fn());
+    queueRun = vi.spyOn(CallQueue.prototype, 'run').mockImplementation(call => call());
 });
 
 afterEach(() => {
-    rateLimiterExecute.mockRestore();
+    queueRun.mockRestore();
     vi.useRealTimers();
 });
 

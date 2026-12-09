@@ -645,7 +645,7 @@ async function runEventBaseBackfill({ source, startFromMessage, endAtMessage = n
             // As on the open chat: Vectorize forgets what was read, and skipTipFallback keeps the Qdrant tip from
             // fast-forwarding past it.
             if (resetCaches) await prepareForFreshExtraction(buildRegistryKey(archiveCollectionId, settings));
-            log.lifecycle(`[EventBase] Archive upload route — collection: ${archiveCollectionId}, messages: ${messages.length}`);
+            log.verbose(`[EventBase] Archive upload route — collection: ${archiveCollectionId}, messages: ${messages.length}`);
 
             result = await runEventBaseIngestion({ messages, startFromMessage, endAtMessage, chatUUID, settings, abortSignal: signal, parallelWindows, collectionIdOverride: archiveCollectionId, skipTipFallback: resetCaches, windowSizeOverride: windowSize });
         } else {
@@ -660,7 +660,7 @@ async function runEventBaseBackfill({ source, startFromMessage, endAtMessage = n
         // notice, as they are the user's to send again. A stretch read again links its events next, and its verdict
         // ends the panel.
         if (readAgainPlan) {
-            const verdict = await finishReadingAgain({ result, plan: readAgainPlan, settings, shouldStop: () => signal.aborted });
+            const verdict = await finishReadingAgain({ result, plan: readAgainPlan, settings, signal });
             ending = { ...ending, shouldClose: ending.shouldClose && verdict.isSuccess, message: verdict.message };
             if (unfinishedWindowCount > 0 && !signal.aborted) notifyUnfinishedWindows(result);
         } else if (signal.aborted) progressTracker.complete(false, `Stopped — saved ${result.eventsExtracted} events from ${result.windowsProcessed} windows so far`);

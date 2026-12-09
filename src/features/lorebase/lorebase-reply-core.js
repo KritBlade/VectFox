@@ -256,6 +256,9 @@ const secondsSince = startedAt => (performance.now() - startedAt) / 1000;
  *   each with Jev's chance of yes, for the reply lore list
  * @property {{detail: string, error?: unknown}|null} failure - The failed pick, which sends no lore, or null; `error`
  *   is what the call threw, and an answer that could not be read has none
+ * @property {Array<{bookName: string, uid: number, title: string, yes: number, searchRank?: number}>} [jevRatings] - On
+ *   Fast and Cheap [Jev], every entry Jev rated, with its chance of yes, best first, for the console; empty when Jev was
+ *   not asked, absent when the pick failed and on High Accuracy
  */
 
 /**
@@ -313,6 +316,18 @@ export async function loreForReply({ scene, books, ask, pickLimit, loreBudget })
 export function leftOutLoreMessage(detail) {
     return 'LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. '
         + `Regenerate the message to try again. Details: ${detail.slice(0, DETAIL_CHARACTERS)}`;
+}
+
+/**
+ * The toast for a turn whose pick Google's input filter blocked, on Gemini Decision: regenerating sends the same
+ * messages, so it names the profile that answers instead.
+ * @param {string} filterReason - The filter's reason, such as `prohibited_content`
+ * @returns {string}
+ */
+export function inputFilterRefusalMessage(filterReason) {
+    return `Google's input filter refused LoreBase's request for this reply (${filterReason}), so none of the entries selected `
+        + 'for LoreBase go in. Regenerating sends the same messages, which it refuses again. Jev on OpenRouter or Typesafe '
+        + 'does not go through that filter: choose such a profile in the Jev group of the LoreBase model card on the WorldInfo page.';
 }
 
 /** The toast for selected entries a reply leaves out because they have no keys or vectors yet, with where to write them. */

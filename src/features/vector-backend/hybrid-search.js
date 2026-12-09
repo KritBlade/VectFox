@@ -206,10 +206,9 @@ async function clientSideHybridSearch(backend, collectionId, searchText, topK, s
             corpusStats = await mod.getCorpusStats(collectionId, settings);
             // Null is the normal no-plugin path (corpus-stats returns null
             // silently when the plugin is absent — a supported, non-error
-            // configuration). Gate behind lifecycle so it only surfaces while
-            // debugging, instead of warning on every search for plugin-less users.
-            if (!corpusStats && log.enabled('lifecycle')) {
-                log.warn(`[HybridSearch] Corpus-IDF disabled for ${collectionId}: getCorpusStats returned null (plugin unavailable or /chunks/list failed). Falling back to local-IDF BM25.`);
+            // configuration), so it logs at verbose, not as a warning on every search.
+            if (!corpusStats) {
+                log.verbose(`[HybridSearch] Corpus-IDF disabled for ${collectionId}: getCorpusStats returned null (plugin unavailable or /chunks/list failed). Falling back to local-IDF BM25.`);
             }
         } catch (err) {
             log.warn(`[HybridSearch] Corpus-IDF unavailable for ${collectionId}, falling back to local-IDF BM25. Reason: ${err?.message || err}`);
@@ -257,7 +256,7 @@ async function clientSideHybridSearch(backend, collectionId, searchText, topK, s
             const tRank = r.ranks?.text || 'N/A';
             const vScore = (r.vectorScore || 0).toFixed(4);
             const tScore = (r.textScore || r.bm25Score || 0).toFixed(4);
-            log.trace(`  [${i + 1}] finalScore=${score}, vectorRank=${vRank}, textRank=${tRank}, vectorScore=${vScore}, textScore=${tScore}`);
+            log.verbose(`  [${i + 1}] finalScore=${score}, vectorRank=${vRank}, textRank=${tRank}, vectorScore=${vScore}, textScore=${tScore}`);
         });
     }
 
@@ -499,7 +498,8 @@ function performBM25Search(results, query, options = {}) {
     const maxKeywords = RETRIEVAL_KEYWORD_LEVELS[level]?.maxKeywords ?? 50;
     const rawKeywords = extractQueryKeywords(query, maxKeywords, settings?.cjk_tokenizer_mode);
     const queryTokens = rawKeywords.map(token => isCJKToken(token) ? token : porterStemmer(token));
-    log.verbose(`[HybridSearch] BM25 query tokens (${queryTokens.length}): [${queryTokens.join(', ')}]`);
+    log.verbose(`[HybridSearch] BM25 query tokens (${queryTokens.length})`);
+    if (log.enabled('trace')) log.trace(`[HybridSearch] BM25 query tokens: [${queryTokens.join(', ')}]`);
     const scoredResults = results.map((result, idx) => {
         const bm25Score = scorer.scoreDocument(queryTokens, idx);
         return {

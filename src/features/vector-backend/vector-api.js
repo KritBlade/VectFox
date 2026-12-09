@@ -29,6 +29,7 @@ import { resolveBackendForCollection } from '../../shared/collection-ids.js';
 import { getModelFromSettings } from '../embedding/index.js';
 import { qdrantTarget } from './qdrant-target.js';
 import { isInvalidModelConfigError } from '../../shared/model-config-notifier.js';
+import { readErrorBody } from '../../shared/server-error-text.js';
 import {
     getOverfetchAmount,
     applyBM25Scoring,
@@ -53,12 +54,14 @@ async function _invalidateCorpusStats(collectionId, reason) {
     try {
         const mod = await import('./corpus-stats.js');
         mod.clearCorpusStatsCache(collectionId);
-        log.trace(`[CorpusStats] Invalidated cache for ${collectionId} (${reason})`);
+        log.verbose(`[CorpusStats] Invalidated cache for ${collectionId} (${reason})`);
     } catch (err) {
         log.warn(`[CorpusStats] Cache invalidation failed for ${collectionId}:`, err);
     }
 }
 import { retry } from '../../shared/retry.js';
+import { CallQueue } from '../../shared/call-queue.js';
+import { extension_settings } from '../../sillytavern/settings.js';
 import { waitUnlessAborted } from '../../shared/abortable-wait.js';
 import {
     RETRY_MAX_ATTEMPTS,
@@ -85,62 +88,32 @@ async function withHealthInvalidation(operation, settings) {
     }
 }
 
+/** @type {Map<string, CallQueue>} */
+const embeddingQueueByConnection = new Map();
+
 /**
- * Rate limiter that respects user settings dynamically.
+ * The queue an embedding connection's inserts wait their turn in, each request one call of the embedding API rate limit
+ * of Core → Embedding (rate_limit_calls per rate_limit_interval seconds, 0: no limit), which holds on each connection
+ * apart: the embedding provider, and its SillyTavern connection profile when it has one.
+ * @param {object} settings - VectFox settings
+ * @returns {CallQueue}
  */
-export class DynamicRateLimiter {
-    constructor() {
-        this.timestamps = [];
+function embeddingCallQueueOf(settings) {
+    const key = [settings.embedding_provider, settings.embedding_connection_profile_id].filter(Boolean).join(' profile ');
+    let queue = embeddingQueueByConnection.get(key);
+    if (!queue) {
+        queue = new CallQueue({
+            limitsOf: () => ({
+                callsPerWindow: extension_settings.vectfox?.rate_limit_calls || 0,
+                windowSeconds: extension_settings.vectfox?.rate_limit_interval || 60,
+            }),
+            onWindowFull: (waitMs, waitingCount) => log.verbose(`VectFox: the embedding rate limit is reached on ${key}: `
+                + `${waitingCount} request(s) wait, the first for ${Math.ceil(waitMs / 1000)} s`),
+        });
+        embeddingQueueByConnection.set(key, queue);
     }
-
-    /**
-     * Executes a function if rate limits allow, or waits until they do.
-     * @param {Function} fn Function to execute
-     * @param {object} settings Settings containing rate_limit_calls and rate_limit_interval
-     * @param {string} [label] Optional source tag for the "rate limit reached" log
-     *   (e.g. 'embedding', 'extraction', 'agent') so logs are distinguishable now
-     *   that more than one limiter instance exists.
-     * @param {AbortSignal|null} [abortSignal] A stop: it ends a wait for the limit at once, with an
-     *   AbortError, and a stopped call takes no place in the window.
-     * @returns {Promise<any>} Result of the function
-     */
-    async execute(fn, settings, label = '', abortSignal = null) {
-        const maxCalls = settings.rate_limit_calls || 0; // 0 = disabled
-        const intervalMs = (settings.rate_limit_interval || 60) * 1000;
-
-        if (maxCalls <= 0) {
-            return await fn();
-        }
-        if (abortSignal?.aborted) {
-            throw Object.assign(new Error('Stopped by user while waiting for the rate limit'), { name: 'AbortError' });
-        }
-
-        // Clean up old timestamps
-        const now = Date.now();
-        this.timestamps = this.timestamps.filter(t => now - t < intervalMs);
-
-        if (this.timestamps.length >= maxCalls) {
-            // Calculate wait time
-            const oldest = this.timestamps[0];
-            const waitTime = (oldest + intervalMs) - now;
-
-            if (waitTime > 0) {
-                log.verbose(`VectFox: Rate limit reached${label ? ` [${label}]` : ''}. Waiting ${Math.round(waitTime / 1000)}s...`);
-                await waitUnlessAborted(waitTime + 100, abortSignal); // Add small buffer
-            }
-
-            // Recursive call to re-check, which also ends a wait a stop cut short
-            return this.execute(fn, settings, label, abortSignal);
-        }
-
-        // Add timestamp and execute
-        this.timestamps.push(Date.now());
-        return await fn();
-    }
+    return queue;
 }
-
-// Global rate limiter instance
-const dynamicRateLimiter = new DynamicRateLimiter();
 
 /**
  * Helper to batch array into chunks
@@ -301,7 +274,7 @@ export async function callWithHedge(fn, thresholdMs, maxHedges, ctx) {
                         log.warn(`VectFox: hedge — ${label(attemptIdx)} WON for batch ${batchIdx}/${totalBatches} via ${provider} after ${elapsed}s (${describeHedgeCause(attemptIdx)})`);
                     } else {
                         const elapsed = ((performance.now() - start) / 1000).toFixed(1);
-                        log.lifecycle(`VectFox: hedge — primary WON for batch ${batchIdx}/${totalBatches} via ${provider} after ${elapsed}s`);
+                        log.verbose(`VectFox: hedge — primary WON for batch ${batchIdx}/${totalBatches} via ${provider} after ${elapsed}s`);
                     }
                     settle('ok', r);
                 },
@@ -454,6 +427,8 @@ export async function getSavedHashes(collectionId, settings, includeMetadata = f
                     metadata: data.items.map(item => item.metadata || item)
                 };
             }
+        } else {
+            log.warn(`VectFox: The chunks API could not list ${collectionId} (${response.status}), returning hashes only: ${await readErrorBody(response)}`);
         }
     } catch (error) {
         log.warn('VectFox: Failed to get full metadata from chunks API, returning hashes only', error);
@@ -489,7 +464,8 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
         const localGpuSources = new Set(['transformers', 'ollama', 'llamacpp', 'koboldcpp']);
         const isLocalGpuSource = localGpuSources.has(settings.embedding_provider);
         const configuredBatchSize = settings.insert_batch_size || 50;
-        const hasRateLimit = !isLocalGpuSource && settings.rate_limit_calls > 0;
+        const { rate_limit_calls: rateLimitCalls = 0, rate_limit_interval: rateLimitSeconds = 60 } = extension_settings.vectfox ?? {};
+        const hasRateLimit = !isLocalGpuSource && rateLimitCalls > 0;
 
         // A smaller insert_batch_size is the rescue on a bad provider day: a smaller request comes
         // back sooner, and a text that fails takes fewer others with it. Doc/technical/dev_helper.md,
@@ -497,7 +473,7 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
         const BATCH_SIZE = isLocalGpuSource ? 1 : configuredBatchSize;
         const batches = chunkArray(items, BATCH_SIZE);
 
-        log.verbose(`VectFox: Processing ${items.length} items in ${batches.length} batch(es) of up to ${BATCH_SIZE}${hasRateLimit ? ` with rate limit (Max ${settings.rate_limit_calls} calls / ${settings.rate_limit_interval}s)` : ''}`);
+        log.verbose(`VectFox: Processing ${items.length} items in ${batches.length} batch(es) of up to ${BATCH_SIZE}${hasRateLimit ? ` with rate limit (Max ${rateLimitCalls} calls / ${rateLimitSeconds}s)` : ''}`);
 
         if (abortSignal?.aborted) throw Object.assign(new Error('Vectorization stopped by user'), { name: 'AbortError' });
 
@@ -515,7 +491,7 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
         const hedgeAfterMs = hedgeEnabled ? rawHedgeAfterMs : 0;
 
         if (hedgeEnabled) {
-            log.lifecycle(`VectFox: hedge enabled — threshold ${hedgeAfterMs}ms, max ${HEDGE_MAX_COUNT} hedges, total budget ${((HEDGE_MAX_COUNT + 1) * hedgeAfterMs) / 1000}s per insert call`);
+            log.verbose(`VectFox: hedge enabled — threshold ${hedgeAfterMs}ms, max ${HEDGE_MAX_COUNT} hedges, total budget ${((HEDGE_MAX_COUNT + 1) * hedgeAfterMs) / 1000}s per insert call`);
         }
 
         // One batch's retries and logs: each batch gets its own attempt counter and timing, and
@@ -570,10 +546,11 @@ export async function insertVectorItems(collectionId, items, settings, onProgres
             }, RETRY_CONFIG);
         };
 
-        // Every POST takes one call of the embedding API rate limit when one is set, and a wait for
-        // the limit ends when the run is stopped.
-        const sendRequest = processBatch => (hasRateLimit
-            ? dynamicRateLimiter.execute(processBatch, settings, 'embedding', abortSignal)
+        // Every POST waits its turn on the embedding connection, one call of its rate limit, and a wait for its turn
+        // ends when the run is stopped. A local provider's requests wait for nothing.
+        const embeddingCalls = isLocalGpuSource ? null : embeddingCallQueueOf(settings);
+        const sendRequest = processBatch => (embeddingCalls
+            ? embeddingCalls.run(processBatch, { signal: abortSignal })
             : processBatch());
 
         // One POST at a time.
@@ -687,6 +664,19 @@ export async function getQueryVectors(searchTexts, settings, { signal = null } =
 }
 
 /**
+ * Whether a query takes the hybrid path, and on which side: Qdrant's own when the backend offers it and Prefer native
+ * is on, else VectFox's client-side hybrid when Keyword scoring is Hybrid.
+ *
+ * @param {object|null} backend
+ * @param {object} settings - VectFox settings
+ * @returns {'native'|'client-side'|null} null when the query takes no hybrid path
+ */
+function hybridSideOf(backend, settings) {
+    if (backend?.supportsHybridSearch?.() === true && settings.hybrid_native_prefer !== false) return 'native';
+    return settings.keyword_scoring_method === 'hybrid' ? 'client-side' : null;
+}
+
+/**
  * One fused search over several collections of one shared Qdrant collection, in one request, as LoreBase searches
  * every book taking part in a reply with each of its texts (§4.5 of InternalProject/Vectfox/plans/executed/
  * lorebook-multi-vector.md), the text's vector from getQueryVectors (QdrantBackend.hybridQueryCollections).
@@ -759,24 +749,22 @@ export async function queryCollection(collectionId, searchText, topK, settings, 
     //         built at insert from its text and keywords (QdrantBackend.hybridQuery)
     //   A2 — client-side hybrid over ANN candidates (standard backend, method = 'hybrid')
     //   A1 — BM25 re-rank of ANN top-K (standard backend default, method = 'bm25')
-    const nativeHybridAvailable = backend?.supportsHybridSearch?.() === true;
-    const preferNative = settings.hybrid_native_prefer !== false;
-    const useHybridPath = (nativeHybridAvailable && preferNative) || settings.keyword_scoring_method === 'hybrid';
+    const hybridSide = hybridSideOf(backend, settings);
 
-    if (useHybridPath) {
-        if (log.enabled('lifecycle')) {
-            const reason = nativeHybridAvailable && preferNative ? 'native' : 'client-side';
-            log.verbose(`[VectFox] Hybrid search (${reason}), dispatching to hybrid search module`);
-        }
+    if (hybridSide) {
+        log.verbose(`[VectFox] Hybrid search (${hybridSide}), dispatching to hybrid search module`);
         const queryStart = Date.now();
         try {
             const result = await hybridSearch(bareCollectionId, searchText, topK, settings, { queryVector, signal });
             const queryLatency = Date.now() - queryStart;
             recordQuery(actualBackendName, queryLatency);
-            if (log.enabled('lifecycle')) {
-                const scores = (result.metadata || []).map(m => (m.score ?? 0).toFixed(4));
+            if (log.enabled('verbose')) {
                 const fusionMethod = (settings.hybrid_fusion_method || 'rrf').toUpperCase();
-                log.verbose(`[VectFox] Hybrid search (${fusionMethod}) response: ${result.hashes?.length ?? 0} result(s) in ${queryLatency}ms, scores=[${scores.join(', ')}]`);
+                log.verbose(`[VectFox] Hybrid search (${fusionMethod}) response: ${result.hashes?.length ?? 0} result(s) in ${queryLatency}ms`);
+                if (log.enabled('trace')) {
+                    const scores = (result.metadata || []).map(m => (m.score ?? 0).toFixed(4));
+                    log.trace(`[VectFox] Hybrid search (${fusionMethod}) response scores=[${scores.join(', ')}]`);
+                }
             }
             return result;
         } catch (error) {
@@ -795,9 +783,10 @@ export async function queryCollection(collectionId, searchText, topK, settings, 
         rawResults = await backend.queryCollection(bareCollectionId, searchText, overfetchAmount, settings, queryVector, { signal });
         const queryLatency = Date.now() - queryStart;
         recordQuery(actualBackendName, queryLatency);
-        if (log.enabled('lifecycle')) {
+        log.verbose(`[EventBase] Embedding search response: ${rawResults.hashes?.length ?? 0} result(s) in ${queryLatency}ms`);
+        if (log.enabled('trace')) {
             const scores = (rawResults.metadata || []).map(m => (m.score ?? 0).toFixed(4));
-            log.verbose(`[EventBase] Embedding search response: ${rawResults.hashes?.length ?? 0} result(s) in ${queryLatency}ms, scores=[${scores.join(', ')}]`);
+            log.trace(`[EventBase] Embedding search response scores=[${scores.join(', ')}]`);
         }
     } catch (error) {
         // VEC-18: Record query error
@@ -815,10 +804,10 @@ export async function queryCollection(collectionId, searchText, topK, settings, 
 
     let finalResults = await scoreResults(resultsForBoost, searchText, topK, settings, bareCollectionId);
 
-    if (log.enabled('trace')) {
+    if (log.enabled('verbose')) {
         const idfMode = settings.bm25_use_corpus_idf ? 'corpus-IDF' : 'local-IDF';
         finalResults.forEach((r, i) => {
-            log.trace(`[VectFox] #${i + 1} final=${r.score?.toFixed(4)} vector=${r.vectorScore?.toFixed(4) ?? 'n/a'} bm25=${r.bm25Score?.toFixed(4) ?? 'n/a'} (A1 BM25 re-rank, ${idfMode})`);
+            log.verbose(`[VectFox] #${i + 1} final=${r.score?.toFixed(4)} vector=${r.vectorScore?.toFixed(4) ?? 'n/a'} bm25=${r.bm25Score?.toFixed(4) ?? 'n/a'} (A1 BM25 re-rank, ${idfMode})`);
         });
     }
 
@@ -864,8 +853,9 @@ async function scoreResults(resultsForBoost, searchText, topK, settings, collect
         try {
             const mod = await import('./corpus-stats.js');
             corpusStats = await mod.getCorpusStats(collectionId, settings);
-            if (!corpusStats && log.enabled('lifecycle')) {
-                log.warn(`[VectFox] Corpus-IDF disabled for ${collectionId}: getCorpusStats returned null (plugin unavailable or /chunks/list failed). Falling back to local-IDF BM25.`);
+            // Null is the normal no-plugin path, so it logs at verbose, not as a warning on every search.
+            if (!corpusStats) {
+                log.verbose(`[VectFox] Corpus-IDF disabled for ${collectionId}: getCorpusStats returned null (plugin unavailable or /chunks/list failed). Falling back to local-IDF BM25.`);
             }
         } catch (err) {
             log.warn(`[VectFox] Corpus-IDF unavailable for ${collectionId}, falling back to local-IDF BM25. Reason: ${err?.message || err}`);
@@ -913,15 +903,10 @@ export async function queryMultipleCollections(collectionIds, searchText, topK, 
     // Three-case routing (mirrors queryCollection):
     //   A3/A2 — native or client-side hybrid per collection
     //   A1    — BM25 re-rank after bulk ANN (below)
-    const nativeHybridAvailable = backend?.supportsHybridSearch?.() === true;
-    const preferNative = settings.hybrid_native_prefer !== false;
-    const useHybridPath = (nativeHybridAvailable && preferNative) || settings.keyword_scoring_method === 'hybrid';
+    const hybridSide = hybridSideOf(backend, settings);
 
-    if (useHybridPath) {
-        if (log.enabled('lifecycle')) {
-            const reason = nativeHybridAvailable && preferNative ? 'native' : 'client-side';
-            log.verbose(`[VectFox] Hybrid search (${reason}) for multi-collection query`);
-        }
+    if (hybridSide) {
+        log.verbose(`[VectFox] Hybrid search (${hybridSide}) for multi-collection query`);
         const processedResults = {};
         for (const collectionId of collectionIds) {
             try {

@@ -68,7 +68,6 @@ vi.mock('../src/features/eventbase/eventbase-schema.js', () => ({
     EventBaseFatalError: class extends Error {}, EventBaseExtractionError: class extends Error {}, buildEmbedText: (e) => e.summary,
 }));
 vi.mock('../src/features/eventbase/eventbase-extractor.js', () => ({ extractEvents: vi.fn() }));
-vi.mock('../src/features/eventbase/generation-rate-limiter.js', () => ({ generationRateLimiter: { execute: (run) => run() }, generationRateLimitSettings: () => ({}) }));
 vi.mock('../src/features/eventbase/eventbase-retrieval.js', () => ({ retrieveEvents: vi.fn(), searchArchiveEvents: vi.fn(() => state.archive) }));
 vi.mock('../src/features/eventbase/agentic-retrieval.js', () => ({
     retrieveEventsForTurn: vi.fn(params => (typeof state.turn === 'function' ? state.turn(params) : state.turn)),

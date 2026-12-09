@@ -21,12 +21,11 @@ import { cleanText } from '../text-cleaning/index.js';
 import { searchArchiveEvents } from './eventbase-retrieval.js';
 import { EVENTBASE_PROMPT_TAG } from '../../shared/constants.js';
 import { EventBaseFatalError, EventBaseExtractionError } from './eventbase-schema.js';
-import { extractEvents, extractionConnectionLabel } from './eventbase-extractor.js';
+import { extractEvents, extractionCallQueue, extractionConnectionLabel } from './eventbase-extractor.js';
 import { vectorDatabaseOf } from './eventbase-search.js';
 import { readStoryLanguage } from './story-language.js';
 import { hashSourceMessage, sourceMessageHashes } from './eventbase-message-hash.js';
 import { chatWindowsOf, windowsInStretch } from './eventbase-window-grid-core.js';
-import { generationRateLimiter, generationRateLimitSettings } from './generation-rate-limiter.js';
 import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncFirstWindowStart, loadEventWindows, hasReadWindows } from './eventbase-store.js';
 import { retrieveEventsForTurn } from './agentic-retrieval.js';
 import { collectionInUse, noCollectionInUseText, resolveEventBaseRunTarget, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
@@ -272,7 +271,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     }
 
     if (!isCollectionEnabled(registryKey)) {
-        log.lifecycle(`[EventBase] Collection paused (key="${registryKey}") — skipping ingestion`);
+        log.verbose(`[EventBase] Collection paused (key="${registryKey}") — skipping ingestion`);
         return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
     }
 
@@ -288,6 +287,8 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     const CONCURRENCY = Math.min(8, Math.max(1, parallelWindows));
     // The EventBase model's connection, which each extraction call's step names in a run before a reply.
     const extractionConnection = run ? extractionConnectionLabel(settings) : '';
+    // Where each extraction call waits its turn on that connection, under the model call rate limit.
+    const extractionCalls = extractionCallQueue(settings);
 
     // Coordinator mode: pipelined (default) vs serial (opt-in via the "Wait for
     // each batch" switch on the ChatHistory page).
@@ -303,7 +304,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
 
     // Every window of a run writes in the language read once from the story's latest messages.
     const storyLanguage = readStoryLanguage(messages, settings);
-    log.lifecycle(`[EventBase] Story language: ${storyLanguage.isCjkStory ? 'CJK' : 'not CJK'}; the "${storyLanguage.promptMode}" extraction prompt (CJK tokenizer mode "${settings.cjk_tokenizer_mode || 'intl'}")`);
+    log.verbose(`[EventBase] Story language: ${storyLanguage.isCjkStory ? 'CJK' : 'not CJK'}; the "${storyLanguage.promptMode}" extraction prompt (CJK tokenizer mode "${settings.cjk_tokenizer_mode || 'intl'}")`);
 
     // The windows the collection's events show, which count as read with the record's (§3.3 of
     // InternalProject/Vectfox/plans/executed/eventbase-window-record.md). A record trimmed to them cannot be read without them:
@@ -321,7 +322,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
         try {
             const existingHashes = collectionId ? await getSavedHashes(collectionId, settings) : [];
             if (!existingHashes?.length) {
-                log.lifecycle('[EventBase] Collection is empty but cache has entries — resetting extraction caches');
+                log.verbose('[EventBase] Collection is empty but cache has entries — resetting extraction caches');
                 // Clear both window + tip caches. Dropping only the window cache left
                 // the tip-based fast-forward reading a stale tip (e.g. 2382 from a
                 // deleted collection) and skipping every window — the "0 events,
@@ -358,7 +359,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // edited since) waits for the run the next committed turn starts, or for a manual run when it lies before
     // auto-sync's start marker.
     if (isAutoSync && isLastWindowExtracted(committedMessages, windowSize, step, registryKey, sourceMessageHashes, firstWindowStart)) {
-        log.lifecycle(`[EventBase] Quick-exit: last committed window already extracted, nothing new`);
+        log.verbose(`[EventBase] Quick-exit: last committed window already extracted, nothing new`);
         return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
     }
 
@@ -372,7 +373,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     if (shouldSendUnfinishedWindows) {
         const chatFingerprints = new Set(windows.flatMap(win => windowFingerprintsOf(win.msgs.map(sourceMessageHashes))));
         forgetUnfinishedWindowsNotInChat(registryKey, windowSize, chatFingerprints);
-        log.lifecycle(`[EventBase] ${getUnfinishedWindowFingerprints(registryKey, windowSize).size} unfinished window(s) on record for this collection`);
+        log.verbose(`[EventBase] ${getUnfinishedWindowFingerprints(registryKey, windowSize).size} unfinished window(s) on record for this collection`);
     }
 
     // A run from a later message starts at the window that holds it, and a run to an earlier message ends at the
@@ -385,7 +386,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // message edited since. With each window read and none on that record, the run ends before its progress panel opens.
     if (!isAutoSync && !isReadingAgain && !shouldSendUnfinishedWindows && windows.length > 0
         && windows.every(win => isWindowAlreadyExtracted(win.msgs.map(sourceMessageHashes), registryKey))) {
-        log.lifecycle(`[EventBase] Every window of the run already extracted, nothing new`);
+        log.verbose(`[EventBase] Every window of the run already extracted, nothing new`);
         return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
     }
 
@@ -417,7 +418,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
             const before = windows.length;
             windows = windows.filter(w => w.start >= marker);
             if (before !== windows.length) {
-                log.lifecycle(`[EventBase] AutoSync marker filter: ${before} → ${windows.length} windows (marker=${marker})`);
+                log.verbose(`[EventBase] AutoSync marker filter: ${before} → ${windows.length} windows (marker=${marker})`);
             }
         }
     }
@@ -475,7 +476,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
         hasWindowRecord: hasReadWindows(registryKey) || getUnfinishedWindowFingerprints(registryKey, windowSize).size > 0,
     });
     if (!useTipFallback && skipTipFallback) {
-        log.lifecycle('[EventBase] shouldUseTipFallback=false — caller explicitly opted out (skipTipFallback=true)');
+        log.verbose('[EventBase] shouldUseTipFallback=false — caller explicitly opted out (skipTipFallback=true)');
     }
     if (useTipFallback) {
         try {
@@ -483,7 +484,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
             if (typeof tip === 'number' && tip > messages.length) {
                 // Read on a longer chat (messages deleted, or a summary replacing some): which windows it covers here
                 // is unknown, so each window is checked against the window record instead of recorded as read.
-                log.lifecycle(`[EventBase] Tip-based fast-forward skipped: the tip (${tip}) is past the chat's ${messages.length} messages`);
+                log.verbose(`[EventBase] Tip-based fast-forward skipped: the tip (${tip}) is past the chat's ${messages.length} messages`);
             } else if (typeof tip === 'number' && tip > 0) {
                 let i = 0;
                 while (i < windows.length && windows[i].end < tip) {
@@ -494,7 +495,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                 }
                 if (i > 0) {
                     fastForwardSkipped = i;
-                    log.lifecycle(`[EventBase] Tip-based fast-forward: skipped ${i} window(s) already in collection (tip=${tip}), starting at window ${i}`);
+                    log.verbose(`[EventBase] Tip-based fast-forward: skipped ${i} window(s) already in collection (tip=${tip}), starting at window ${i}`);
                 }
             }
         } catch (e) {
@@ -504,7 +505,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
 
     if (fastForwardSkipped > 0) {
         windowsSkipped = fastForwardSkipped;
-        log.lifecycle(`[EventBase] Fast-forward: skipped ${fastForwardSkipped} already-extracted window(s), starting at window ${fastForwardSkipped}`);
+        log.verbose(`[EventBase] Fast-forward: skipped ${fastForwardSkipped} already-extracted window(s), starting at window ${fastForwardSkipped}`);
     }
 
     // A window this run extracts again replaces the events it holds from earlier extractions.
@@ -535,9 +536,9 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     log.verbose(`[EventBase Popup] auto-sync gate: isAutoSync=${isAutoSync}, windowsToExtract=${windowsToExtract}, suppressAutoSyncPopup=${suppressAutoSyncPopup}, eventbase_autosync_popup=${settings.eventbase_autosync_popup} → fire=${popupAllowed}`);
     if (popupAllowed) globalThis.toastr?.info('Auto-Sync: extracting events...', 'VectFox', { timeOut: 3000 });
 
-    // Lifecycle line so the user can confirm auto-sync ran. popupShown=false with
+    // What auto-sync extracts, and whether its popup showed. popupShown=false with
     // windowsToExtract > 0 means the popup was suppressed (e.g. MESSAGE_SENT).
-    if (isAutoSync) log.lifecycle(`[VectFox AutoSync] running — messages=${messages.length}, windowsToExtract=${windowsToExtract}, popupShown=${popupAllowed}`);
+    if (isAutoSync) log.verbose(`[VectFox AutoSync] running — messages=${messages.length}, windowsToExtract=${windowsToExtract}, popupShown=${popupAllowed}`);
 
     // -----------------------------------------------------------------------
     // Pipelined extract/insert loop (see InternalProject/Vectfox/plans/executed/eventbase-extract-insert-pipeline.md).
@@ -619,8 +620,8 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                 // A window read again with no event found replaces only the events written before this.
                 const readStartedAt = Date.now();
                 try {
-                    // Throttle extraction (summarization LLM) calls. Shares one
-                    // budget with Agent Mode via generationRateLimiter. 0 = off.
+                    // The call waits its turn on the EventBase model's connection,
+                    // urgent in auto-sync before a reply, which the reply waits on.
                     // The wait ends with the run or the user's Stop, outside the
                     // call's step, so the call's own limits start with the call.
                     const extract = signal => extractEvents({
@@ -632,13 +633,11 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                         storyLanguage,
                         signal,
                     });
-                    rawEvents = await generationRateLimiter.execute(
+                    rawEvents = await extractionCalls.run(
                         () => (run
                             ? run.step({ ...EXTRACTION_CALL_STEP, label: `the extraction call for ${messagesNamed(win.start, win.end)}`, detail: extractionConnection }, extract)
                             : extract(null)),
-                        generationRateLimitSettings(settings),
-                        'extraction',
-                        abortSignal,
+                        { signal: abortSignal, isUrgent: Boolean(run) },
                     );
                     const extractMs = performance.now() - extractStart;
                     log.verbose(`[EventBase concurrency] Window ${wIdx}: LLM extract done in ${extractMs.toFixed(0)}ms (finished at +${(performance.now() - batchStartedAt).toFixed(1)}ms from batch start)`);
@@ -753,7 +752,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
             }
             try {
                 await insertEvents(events, settings, null, collectionId);
-                if (attempt > 1) log.lifecycle(`[EventBase] Insert recovered on attempt ${attempt}/3`);
+                if (attempt > 1) log.verbose(`[EventBase] Insert recovered on attempt ${attempt}/3`);
                 return; // success
             } catch (err) {
                 if (err?.name === 'AbortError' || abortSignal?.aborted) throw err;
@@ -843,7 +842,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
         const batchEndedAt = performance.now();
         const insertPhaseMs = batchEndedAt - extractPhaseEndedAt;
         const extractPhaseMs = extractPhaseEndedAt - batchStartedAt;
-        log.lifecycle(`[EventBase concurrency] Batch DONE: total=${(batchEndedAt - batchStartedAt).toFixed(0)}ms (extract=${extractPhaseMs.toFixed(0)}ms parallel, insert=${insertPhaseMs.toFixed(0)}ms — 1 batched POST with ${allEvents.length} event(s))`);
+        log.verbose(`[EventBase concurrency] Batch DONE: total=${(batchEndedAt - batchStartedAt).toFixed(0)}ms (extract=${extractPhaseMs.toFixed(0)}ms parallel, insert=${insertPhaseMs.toFixed(0)}ms — 1 batched POST with ${allEvents.length} event(s))`);
 
         // Tally results, watch for fatal LLM errors (extract-side fatals
         // arrive as rejected promises in batchResults). The loop runs to the end of
@@ -1155,7 +1154,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                     { code: 'insert_verification_failed', name: 'EventBaseFatalError' },
                 );
             }
-            log.lifecycle(`[EventBase] Verification: ${eventsExtracted} inserted this run, ${storedCount} total stored.`);
+            log.verbose(`[EventBase] Verification: ${eventsExtracted} inserted this run, ${storedCount} total stored.`);
         } catch (verifyErr) {
             // Only re-throw our own verification failure. Network errors on the
             // verification round-trip itself shouldn't kill an otherwise-successful
@@ -1292,12 +1291,13 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
     const { uuid, ownCollection, otherChatsCollections, lockedLiveCollections, archiveCollections } = searched;
     const queryEventbase = lockedLiveCollections.length > 0;
 
-    log.lifecycle(`[EventBase] Live retrieval: uuid=${uuid}, lockedLiveCollections=${lockedLiveCollections.length}, ids=${JSON.stringify(lockedLiveCollections.map(c => c.collectionId))}`);
+    log.lifecycle(`[EventBase] Live retrieval: uuid=${uuid}, lockedLiveCollections=${lockedLiveCollections.length}`);
+    log.verbose(`[EventBase] Live retrieval collections: ${lockedLiveCollections.map(c => c.collectionId).join(', ') || 'none'}`);
 
     const previewOf = found => previewAnswer(searched, found);
 
     if (!queryEventbase && archiveCollections.length === 0) {
-        log.lifecycle('[EventBase] No live collection and no archive collections — skipping Phase A');
+        log.verbose('[EventBase] No live collection and no archive collections — skipping Phase A');
         if (dryRun) return previewOf({});
         setExtensionPrompt(EVENTBASE_PROMPT_TAG, '', settings.position, settings.depth, false);
         return;
@@ -1320,7 +1320,8 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
     const effectiveSearchText = testMessage || searchText;
 
     if (keywordQuery) {
-        log.verbose(`[EventBase] Keyword query (user last message, ${keywordQuery.length} chars):`, keywordQuery.slice(0, 120));
+        log.verbose(`[EventBase] Keyword query (user last message, ${keywordQuery.length} chars)`);
+        log.trace(`[EventBase] Keyword query: "${keywordQuery.slice(0, 120)}"`);
     }
 
     // --- Query archive event collections in parallel ---

@@ -12,6 +12,7 @@ import { getContext, getCurrentChatId } from '../../sillytavern/chat.js';
 import { log } from '../../sillytavern/log.js';
 import { confirmPopup } from '../../sillytavern/popup.js';
 import { getRequestHeaders } from '../../sillytavern/requests.js';
+import { CallQueue } from '../../shared/call-queue.js';
 import { counted } from '../../shared/counted.js';
 import { cleanUpCollectionLocks } from '../collections/index.js';
 import { cleanUpLoreBookLocks } from '../lorebase/index.js';
@@ -54,13 +55,17 @@ async function readLockTargets() {
     const characters = characterList.filter(character => character?.avatar);
     const chatIds = new Set();
     let chatListProblem = null;
-    for (let start = 0; start < characters.length && !chatListProblem; start += CHAT_LISTS_AT_ONCE) {
-        const lists = await Promise.allSettled(characters.slice(start, start + CHAT_LISTS_AT_ONCE).map(chatIdsOf));
-        for (const list of lists) {
-            if (list.status === 'fulfilled') list.value.forEach(chatId => chatIds.add(chatId));
-            else chatListProblem ??= String(list.reason?.message || list.reason);
+    // Once one list could not be read there is no chat test, so the lists not yet asked for are not asked for.
+    const readChatList = async (character) => {
+        if (chatListProblem) return;
+        try {
+            (await chatIdsOf(character)).forEach(chatId => chatIds.add(chatId));
+        } catch (error) {
+            chatListProblem ??= String(error?.message || error);
         }
-    }
+    };
+    const listsAtOnce = new CallQueue({ callsAtOnce: CHAT_LISTS_AT_ONCE });
+    await Promise.all(characters.map(character => listsAtOnce.run(() => readChatList(character))));
     for (const group of Array.isArray(context?.groups) ? context.groups : []) {
         for (const chatId of Array.isArray(group?.chats) ? group.chats : []) chatIds.add(String(chatId));
     }

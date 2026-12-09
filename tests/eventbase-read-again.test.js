@@ -167,11 +167,13 @@ describe('finishReadingAgain', () => {
     it('links the new events and decides again the moved links, on the plan\'s step titles, then ends the panel with the verdict', async () => {
         const plan = await describeMessages4To7();
         linkEventsReadAgain.mockResolvedValue({ newEvents: tally(2, 2), movedLinks: tally(1, 1) });
+        const { signal } = new AbortController();
 
-        const verdict = await finishReadingAgain({ result, plan, settings: SETTINGS, shouldStop: () => false });
+        const verdict = await finishReadingAgain({ result, plan, settings: SETTINGS, signal });
 
+        // The reading's Stop goes on to the link steps, which it ends too.
         expect(linkEventsReadAgain).toHaveBeenCalledWith(expect.objectContaining({
-            collectionId: 'vf_eventbase_chat', newEventIds: ['new-1', 'new-2'], eventIdsWithMovedLinks: ['after-in'], stepTitles: plan.stepTitles,
+            collectionId: 'vf_eventbase_chat', newEventIds: ['new-1', 'new-2'], eventIdsWithMovedLinks: ['after-in'], stepTitles: plan.stepTitles, signal,
         }));
         expect(verdict).toEqual({ isSuccess: true, message: 'Read 3 of 3 windows again, 4 events found; 2 of 2 new events linked; 1 of 1 events with moved links decided again.' });
         expect(progressTracker.complete).toHaveBeenCalledWith(true, verdict.message);
@@ -180,11 +182,11 @@ describe('finishReadingAgain', () => {
     it('links nothing when StoryArc does not link here, or the run was stopped, and the verdict says which', async () => {
         host.storedEvents = host.storedEvents.map(({ story_links: _links, ...event }) => event);
         const waitingPlan = await describeMessages4To7();
-        const waiting = await finishReadingAgain({ result, plan: waitingPlan, settings: SETTINGS, shouldStop: () => false });
+        const waiting = await finishReadingAgain({ result, plan: waitingPlan, settings: SETTINGS, signal: new AbortController().signal });
         expect(waiting.message).toContain('no StoryArc link pass');
 
         host.storedEvents = [eventOf('held-a', 2)];
-        const stopped = await finishReadingAgain({ result, plan: await describeMessages4To7(), settings: SETTINGS, shouldStop: () => true });
+        const stopped = await finishReadingAgain({ result, plan: await describeMessages4To7(), settings: SETTINGS, signal: AbortSignal.abort() });
         expect(stopped.isSuccess).toBe(false);
         expect(stopped.message).toMatch(/^Stopped: /);
         expect(linkEventsReadAgain).not.toHaveBeenCalled();
@@ -194,7 +196,7 @@ describe('finishReadingAgain', () => {
         const plan = await describeMessages4To7();
         linkEventsReadAgain.mockRejectedValue(new Error('Choose the StoryArc link model first.'));
 
-        const verdict = await finishReadingAgain({ result, plan, settings: SETTINGS, shouldStop: () => false });
+        const verdict = await finishReadingAgain({ result, plan, settings: SETTINGS, signal: new AbortController().signal });
 
         expect(verdict.isSuccess).toBe(false);
         expect(verdict.message).toContain('Links were not decided: Choose the StoryArc link model first.');

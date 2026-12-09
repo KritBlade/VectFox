@@ -17,6 +17,7 @@
 import { log } from '../../sillytavern/log.js';
 import { getRequestHeaders } from '../../sillytavern/requests.js';
 import { extension_settings, saveSettingsDebounced } from '../../sillytavern/settings.js';
+import { readErrorBody } from '../../shared/server-error-text.js';
 
 const metadataCache = new Map();
 
@@ -24,9 +25,10 @@ const metadataCache = new Map();
 let openQuestion = null;
 
 /**
- * Fetch the sentinel metadata for a Qdrant collection. Cached per-session.
+ * Fetch the sentinel metadata for a Qdrant collection, cached for the session once read. A read that fails is logged
+ * and kept from the cache, so the next search reads it again, and the search goes on unlocked meanwhile.
  * @param {string} actualCollectionId - the resolved Qdrant collection name (after multitenancy resolution)
- * @returns {Promise<object|null>}
+ * @returns {Promise<object|null>} Null when the collection has no sentinel, or it could not be read
  */
 export async function fetchCollectionMetadata(actualCollectionId) {
     if (metadataCache.has(actualCollectionId)) {
@@ -39,7 +41,7 @@ export async function fetchCollectionMetadata(actualCollectionId) {
             body: JSON.stringify({ backend: 'qdrant', collectionId: actualCollectionId }),
         });
         if (!resp.ok) {
-            metadataCache.set(actualCollectionId, null);
+            log.warn(`[TokenizerLock] The record of ${actualCollectionId} could not be read (${resp.status}): ${await readErrorBody(resp)}`);
             return null;
         }
         const data = await resp.json();
@@ -47,8 +49,7 @@ export async function fetchCollectionMetadata(actualCollectionId) {
         metadataCache.set(actualCollectionId, payload);
         return payload;
     } catch (error) {
-        log.warn('[TokenizerLock] Failed to fetch collection metadata:', error.message);
-        metadataCache.set(actualCollectionId, null);
+        log.warn(`[TokenizerLock] The record of ${actualCollectionId} could not be read:`, error);
         return null;
     }
 }
@@ -103,10 +104,9 @@ export async function settleTokenizerMismatch(settings, actualCollectionId) {
  * @returns {Promise<'revert'|'settings'|'cancel'>}
  */
 async function askAboutMismatch(mismatch, actualCollectionId) {
-    const debugLog = log.enabled('lifecycle');
-    if (debugLog) log.lifecycle(`[TokenizerLock] Mismatch: collection=${mismatch.saved}, current=${mismatch.current} — prompting user`);
+    log.verbose(`[TokenizerLock] Mismatch: collection=${mismatch.saved}, current=${mismatch.current} — prompting user`);
     const choice = await askTokenizerMismatchQuestion(mismatch, actualCollectionId);
-    if (debugLog) log.lifecycle(`[TokenizerLock] User chose: ${choice}`);
+    log.lifecycle(`[TokenizerLock] User chose: ${choice}`);
     if (choice === 'revert') {
         await applyTokenizerRevert(mismatch.saved);
         return choice;

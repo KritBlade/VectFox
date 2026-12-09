@@ -21,7 +21,6 @@ const listStoryEventsMock = vi.hoisted(() => vi.fn());
 const keepWindowsOfRemovedEvents = vi.hoisted(() => vi.fn());
 vi.mock('../src/features/eventbase/eventbase-store.js', () => ({ keepWindowsOfRemovedEvents }));
 vi.mock('../src/features/eventbase/story-arc-retrieval.js', () => ({ listStoryEvents: listStoryEventsMock }));
-vi.mock('../src/features/eventbase/generation-rate-limiter.js', () => ({ generationRateLimiter: { execute: (run) => run() }, generationRateLimitSettings: () => ({}) }));
 vi.mock('../src/shared/model-config-notifier.js', () => ({ isInvalidModelConfigError: () => false, notifyInvalidModel: vi.fn() }));
 const progressMock = vi.hoisted(() => ({
     show: vi.fn(), setCancelHandler: vi.fn(), clearCancelHandler: vi.fn(), updateProgress: vi.fn(),
