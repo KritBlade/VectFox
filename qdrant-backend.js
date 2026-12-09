@@ -60,6 +60,18 @@ const TENANT_FACET_LIMIT = 10000;
 
 const UUID_FORMAT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// How long one request, its retries included, waits for Qdrant's answer.
+const REQUEST_TIME_LIMIT_SECONDS = 60;
+
+/**
+ * Whether a failed request's error is Qdrant saying the collection it named does not exist.
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function isMissingCollectionError(error) {
+    return /\bfailed: 404\b/.test(String(error?.message ?? ''));
+}
+
 /**
  * A discovered collection's model fields, in the shape a Vectra collection's take: its one model, or none when its
  * sampled point names none (describeCollections).
@@ -245,6 +257,9 @@ class QdrantBackend {
      * @param {AbortSignal|null} [request.signal] - Stops the request, reading its answer and any retry included, when
      *   it fires, as a search route's does when the browser cancels (browser-cancel.js). The request then throws the
      *   signal's reason, and none is sent once it has fired.
+     * @throws {Error} "Qdrant <method> <endpoint> failed: <status> <Qdrant's message>" when Qdrant answers with an
+     *   error, and "Qdrant <method> <endpoint> failed: no answer from Qdrant at <URL> ..." when it gives no answer after
+     *   the retries. VectFox reads this shape to tell the user that Qdrant itself failed.
      */
     async _request(method, endpoint, body = null, { maxRetries = 3, extraHeaders = null, signal = null } = {}) {
         const url = `${this.baseUrl}${endpoint}`;
@@ -261,9 +276,9 @@ class QdrantBackend {
         assertSendableHeaders(headers, 'Qdrant');
         signal?.throwIfAborted();
 
-        // Add explicit timeout of 60s to prevent indefinite hangs during heavy operations (like wait=true)
+        // A time limit, so a heavy operation (like wait=true) never hangs the request.
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 60000);
+        const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIME_LIMIT_SECONDS * 1000);
         const stopWithCaller = () => controller.abort(signal.reason);
         signal?.addEventListener('abort', stopWithCaller, { once: true });
 
@@ -371,7 +386,7 @@ class QdrantBackend {
                         continue;
                     }
 
-                    throw error;
+                    throw isNetworkError ? this._noAnswerError(method, endpoint, error, controller.signal.aborted) : error;
                 } finally {
                     // Ensure timeout is cleared on success or error thrown
                     clearTimeout(timeoutId);
@@ -382,6 +397,22 @@ class QdrantBackend {
         } finally {
             signal?.removeEventListener('abort', stopWithCaller);
         }
+    }
+
+    /**
+     * The error for a request Qdrant gave no answer to after its retries, in the shape of every failed request's
+     * message (_request), naming where Similharity looked for Qdrant.
+     * @param {string} method
+     * @param {string} endpoint
+     * @param {Error} error - The last attempt's network error
+     * @param {boolean} isTimedOut - Whether the request's time limit passed
+     * @returns {Error}
+     */
+    _noAnswerError(method, endpoint, error, isTimedOut) {
+        const why = isTimedOut
+            ? `within ${REQUEST_TIME_LIMIT_SECONDS} s`
+            : `(${[error.message, error.cause?.code ?? error.cause?.message].filter(Boolean).join(': ')})`;
+        return new Error(`Qdrant ${method} ${endpoint} failed: no answer from Qdrant at ${this.baseUrl} ${why}`, { cause: error });
     }
 
     /**
@@ -576,7 +607,7 @@ class QdrantBackend {
             });
             payloadSchema = info?.result?.payload_schema || {};
         } catch (error) {
-            if (/\bfailed: 404\b/.test(error.message)) {
+            if (isMissingCollectionError(error)) {
                 console.debug(`[Qdrant] Collection ${collectionName} is gone, so no indexes are created`);
                 return false;
             }
@@ -636,11 +667,11 @@ class QdrantBackend {
     _SENTINEL_ID = '00000000-0000-0000-0000-0000feedf00d';
 
     /**
-     * Read VectFox's sentinel metadata point for a collection. Returns null when
-     * the collection or the sentinel point is missing.
+     * Read VectFox's sentinel metadata point for a collection.
      *
      * @param {string} collectionName
-     * @returns {Promise<object|null>}
+     * @returns {Promise<object|null>} Null when the collection or the sentinel point is missing
+     * @throws {Error} When Qdrant fails
      */
     async getCollectionMetadata(collectionName) {
         collectionName = this._parseCollectionName(collectionName);
@@ -654,8 +685,9 @@ class QdrantBackend {
             if (!point) return null;
             return point.payload || null;
         } catch (error) {
-            console.debug(`[Qdrant] getCollectionMetadata(${collectionName}) failed:`, error.message);
-            return null;
+            // EXPECTED: a collection not made yet holds no sentinel.
+            if (isMissingCollectionError(error)) return null;
+            throw error;
         }
     }
 
@@ -679,11 +711,8 @@ class QdrantBackend {
         };
         // Inspect the collection so we know whether it has named sparse vectors;
         // if so the sentinel needs the object-form vector slot.
-        let usesNamedVectors = false;
-        try {
-            const info = await this._request('GET', `/collections/${collectionName}`);
-            usesNamedVectors = !!info.result?.config?.params?.sparse_vectors;
-        } catch (e) { /* assume plain */ }
+        const info = await this._request('GET', `/collections/${collectionName}`);
+        const usesNamedVectors = !!info.result?.config?.params?.sparse_vectors;
 
         const point = {
             id: this._SENTINEL_ID,
@@ -897,8 +926,8 @@ class QdrantBackend {
      * @param {number} topK - Number of results
      * @param {object} filters - The tenant ({content_type}, or the older {type, sourceId}) and narrowing filters such as minImportance
      * @param {{signal?: AbortSignal|null}} [request] - signal: stops the query's requests (_request)
-     * @returns {Promise<Array>} Results with {hash, text, score, metadata}; none when a request fails
-     * @throws The signal's reason once it has fired
+     * @returns {Promise<Array>} Results with {hash, text, score, metadata}; none when the collection does not exist
+     * @throws {Error} When Qdrant fails (_request), or the signal's reason once it has fired
      */
     async queryCollection(collectionName, queryVector, topK = 10, filters = {}, { signal = null } = {}) {
         if (!this.baseUrl) { console.error(`[Qdrant LIFECYCLE] 'Qdrant not initialized' thrown. instanceId=${this._instanceId}, initCount=${this._initCount}, config.url=${this.config?.url}, config.host=${this.config?.host}, config.port=${this.config?.port}, apiKey=${this.apiKey ? '(set)' : '(null)'}`); throw new Error('Qdrant not initialized'); }
@@ -906,38 +935,29 @@ class QdrantBackend {
         collectionName = this._parseCollectionName(collectionName);
         const mainCollection = collectionName;
 
-        try {
-            // Check if collection exists
-            const collections = await this._request('GET', '/collections', null, { signal });
-            const exists = collections.result?.collections?.some(c => c.name === mainCollection);
-            if (!exists) {
-                return [];
-            }
-
-            // _buildFilterExcludingSentinel keeps the sentinel-exclusion rule consistent with every other read path
-            // (listItems, getSavedHashes, _buildHybridFilter).
-            const searchPayload = {
-                vector: queryVector,
-                limit: topK,
-                with_payload: true,
-                filter: this._buildFilterExcludingSentinel(this._scopeMust(filters)),
-            };
-
-            // Search
-            const response = await this._request('POST', `/collections/${mainCollection}/points/search`, searchPayload, { signal });
-
-            // Format results
-            return (response.result || []).map(result => ({
-                hash: result.payload.hash,
-                text: result.payload.text,
-                score: result.score,
-                metadata: result.payload,
-            }));
-        } catch (error) {
-            if (signal?.aborted) throw signal.reason;
-            console.error(`[Qdrant] Query failed for ${mainCollection}:`, error.message);
+        const collections = await this._request('GET', '/collections', null, { signal });
+        const exists = collections.result?.collections?.some(c => c.name === mainCollection);
+        if (!exists) {
             return [];
         }
+
+        // _buildFilterExcludingSentinel keeps the sentinel-exclusion rule consistent with every other read path
+        // (listItems, getSavedHashes, _buildHybridFilter).
+        const searchPayload = {
+            vector: queryVector,
+            limit: topK,
+            with_payload: true,
+            filter: this._buildFilterExcludingSentinel(this._scopeMust(filters)),
+        };
+
+        const response = await this._request('POST', `/collections/${mainCollection}/points/search`, searchPayload, { signal });
+
+        return (response.result || []).map(result => ({
+            hash: result.payload.hash,
+            text: result.payload.text,
+            score: result.score,
+            metadata: result.payload,
+        }));
     }
 
 
@@ -1329,8 +1349,9 @@ class QdrantBackend {
      * @param {object} filters - The tenant ({content_type}, or the older {type, sourceId}) and any narrowing filters
      * @param {object} options - Options { includeVectors, scrollLimit, signal }: signal stops the listing's requests
      *   (_request), and no page is read after it fires
-     * @returns {Promise<Array>} Array of items with {hash, text, metadata, vector?}; none when a request fails
-     * @throws The signal's reason once it has fired
+     * @returns {Promise<Array>} Array of items with {hash, text, metadata, vector?}; none when the collection does not
+     *   exist
+     * @throws {Error} When Qdrant fails (_request), or the signal's reason once it has fired
      */
     async listItems(collectionName, filters = {}, options = {}) {
         if (!this.baseUrl) { console.error(`[Qdrant LIFECYCLE] 'Qdrant not initialized' thrown. instanceId=${this._instanceId}, initCount=${this._initCount}, config.url=${this.config?.url}, config.host=${this.config?.host}, config.port=${this.config?.port}, apiKey=${this.apiKey ? '(set)' : '(null)'}`); throw new Error('Qdrant not initialized'); }
@@ -1340,66 +1361,61 @@ class QdrantBackend {
         const mainCollection = collectionName;
         const signal = options.signal ?? null;
 
-        try {
-            // Check if collection exists
-            const collections = await this._request('GET', '/collections', null, { signal });
-            const exists = collections.result?.collections?.some(c => c.name === mainCollection);
-            if (!exists) {
-                return [];
-            }
-
-            // Sentinel exclusion is centralized in _buildFilterExcludingSentinel —
-            // surfacing the sentinel in chunk listings breaks delete-by-hash flows
-            // (chunk.hash is undefined → Qdrant rejects the delete with 400
-            // PointsSelector format error).
-            const filter = this._buildFilterExcludingSentinel(this._scopeMust(filters));
-
-            // Scroll through all points
-            const items = [];
-            let offset = null;
-
-            // Scroll batch size. Default 100 (Qdrant's recommendation for large payloads).
-            // Export uses 500 (vectors + text fits well under the 16-32 MB/request target,
-            // 5x fewer round trips). Pure reads have no indexing overhead so larger is safe.
-            const scrollLimit = options.scrollLimit || 100;
-
-            do {
-                const scrollPayload = {
-                    limit: scrollLimit,
-                    with_payload: true,
-                    with_vector: options.includeVectors || false,
-                    filter,
-                };
-
-                if (offset !== null) {
-                    scrollPayload.offset = offset;
-                }
-
-                const response = await this._request('POST', `/collections/${mainCollection}/points/scroll`, scrollPayload, { signal });
-
-                items.push(...(response.result?.points || []).map(p => ({
-                    hash: p.payload.hash,
-                    text: p.payload.text,
-                    metadata: p.payload,
-                    vector: options.includeVectors ? p.vector : undefined,
-                })));
-                offset = response.result?.next_page_offset;
-            } while (offset !== null && offset !== undefined);
-
-            console.log(">>> [Qdrant] Listed", items.length, "items from", mainCollection);
-            return items;
-        } catch (error) {
-            if (signal?.aborted) throw signal.reason;
-            console.error(`[Qdrant] Failed to list items from ${mainCollection}:`, error.message);
+        // Check if collection exists
+        const collections = await this._request('GET', '/collections', null, { signal });
+        const exists = collections.result?.collections?.some(c => c.name === mainCollection);
+        if (!exists) {
             return [];
         }
+
+        // Sentinel exclusion is centralized in _buildFilterExcludingSentinel —
+        // surfacing the sentinel in chunk listings breaks delete-by-hash flows
+        // (chunk.hash is undefined → Qdrant rejects the delete with 400
+        // PointsSelector format error).
+        const filter = this._buildFilterExcludingSentinel(this._scopeMust(filters));
+
+        // Scroll through all points
+        const items = [];
+        let offset = null;
+
+        // Scroll batch size. Default 100 (Qdrant's recommendation for large payloads).
+        // Export uses 500 (vectors + text fits well under the 16-32 MB/request target,
+        // 5x fewer round trips). Pure reads have no indexing overhead so larger is safe.
+        const scrollLimit = options.scrollLimit || 100;
+
+        do {
+            const scrollPayload = {
+                limit: scrollLimit,
+                with_payload: true,
+                with_vector: options.includeVectors || false,
+                filter,
+            };
+
+            if (offset !== null) {
+                scrollPayload.offset = offset;
+            }
+
+            const response = await this._request('POST', `/collections/${mainCollection}/points/scroll`, scrollPayload, { signal });
+
+            items.push(...(response.result?.points || []).map(p => ({
+                hash: p.payload.hash,
+                text: p.payload.text,
+                metadata: p.payload,
+                vector: options.includeVectors ? p.vector : undefined,
+            })));
+            offset = response.result?.next_page_offset;
+        } while (offset !== null && offset !== undefined);
+
+        console.log(">>> [Qdrant] Listed", items.length, "items from", mainCollection);
+        return items;
     }
 
     /**
      * Get all saved hashes from a collection (MULTITENANCY)
      * @param {string} collectionName - Collection name: the chat's own, or "vectfox_main" with multitenancy on
      * @param {object} filters - The tenant ({content_type}, or the older {type, sourceId}) and any narrowing filters
-     * @returns {Promise<number[]>} Array of hashes
+     * @returns {Promise<number[]>} Array of hashes; none when the collection does not exist
+     * @throws {Error} When Qdrant fails (_request)
      */
     async getSavedHashes(collectionName, filters = {}) {
         if (!this.baseUrl) { console.error(`[Qdrant LIFECYCLE] 'Qdrant not initialized' thrown. instanceId=${this._instanceId}, initCount=${this._initCount}, config.url=${this.config?.url}, config.host=${this.config?.host}, config.port=${this.config?.port}, apiKey=${this.apiKey ? '(set)' : '(null)'}`); throw new Error('Qdrant not initialized'); }
@@ -1407,45 +1423,40 @@ class QdrantBackend {
         collectionName = this._parseCollectionName(collectionName);
         const mainCollection = collectionName;
 
-        try {
-            // Check if collection exists
-            const collections = await this._request('GET', '/collections');
-            const exists = collections.result?.collections?.some(c => c.name === mainCollection);
-            if (!exists) {
-                return [];
-            }
-
-            // Scroll through all points to get hashes. Sentinel exclusion is
-            // centralized in _buildFilterExcludingSentinel — sentinel has no
-            // `hash` field, so without the exclusion this list would contain
-            // `undefined` entries that confuse exists/delete-by-hash callers.
-            const filter = this._buildFilterExcludingSentinel(this._scopeMust(filters));
-            const hashes = [];
-            let offset = null;
-
-            do {
-                const scrollPayload = {
-                    limit: 100,
-                    with_payload: { include: ['hash'] },
-                    with_vector: false,
-                    filter,
-                };
-
-                if (offset !== null) {
-                    scrollPayload.offset = offset;
-                }
-
-                const response = await this._request('POST', `/collections/${mainCollection}/points/scroll`, scrollPayload);
-
-                hashes.push(...(response.result?.points || []).map(p => p.payload.hash));
-                offset = response.result?.next_page_offset;
-            } while (offset !== null && offset !== undefined);
-
-            return hashes;
-        } catch (error) {
-            console.error(`[Qdrant] Failed to get hashes from ${mainCollection}:`, error.message);
+        // Check if collection exists
+        const collections = await this._request('GET', '/collections');
+        const exists = collections.result?.collections?.some(c => c.name === mainCollection);
+        if (!exists) {
             return [];
         }
+
+        // Scroll through all points to get hashes. Sentinel exclusion is
+        // centralized in _buildFilterExcludingSentinel — sentinel has no
+        // `hash` field, so without the exclusion this list would contain
+        // `undefined` entries that confuse exists/delete-by-hash callers.
+        const filter = this._buildFilterExcludingSentinel(this._scopeMust(filters));
+        const hashes = [];
+        let offset = null;
+
+        do {
+            const scrollPayload = {
+                limit: 100,
+                with_payload: { include: ['hash'] },
+                with_vector: false,
+                filter,
+            };
+
+            if (offset !== null) {
+                scrollPayload.offset = offset;
+            }
+
+            const response = await this._request('POST', `/collections/${mainCollection}/points/scroll`, scrollPayload);
+
+            hashes.push(...(response.result?.points || []).map(p => p.payload.hash));
+            offset = response.result?.next_page_offset;
+        } while (offset !== null && offset !== undefined);
+
+        return hashes;
     }
 
     /**
@@ -1534,7 +1545,7 @@ class QdrantBackend {
 
             console.log(`[Qdrant] Purged ${mainCollection} (${TENANT_FIELD}: ${filters[TENANT_FIELD]}, type: ${filters.type}, sourceId: ${filters.sourceId})`);
         } catch (error) {
-            if (error.message?.includes('404')) {
+            if (isMissingCollectionError(error)) {
                 return;
             }
             console.error(`[Qdrant] Purge failed for ${mainCollection}:`, error.message);
@@ -1558,7 +1569,7 @@ class QdrantBackend {
             await this._request('DELETE', `/collections/${mainCollection}`);
             console.log(`[Qdrant] Purged entire collection: ${mainCollection}`);
         } catch (error) {
-            if (error.message?.includes('404')) {
+            if (isMissingCollectionError(error)) {
                 return;
             }
             console.error(`[Qdrant] Purge all failed:`, error.message);
@@ -1575,17 +1586,13 @@ class QdrantBackend {
     /**
      * The names of the Qdrant collections that hold vectors: every collection but LoreBase's keys and the change log,
      * which hold none. The collection listing, discovery and the start-up index pass read this.
-     * @returns {Promise<string[]>} An empty list when Qdrant cannot be read
+     * @returns {Promise<string[]>}
+     * @throws {Error} When Qdrant cannot be read (_request)
      */
     async getCollections() {
         if (!this.baseUrl) { console.error(`[Qdrant LIFECYCLE] 'Qdrant not initialized' thrown. instanceId=${this._instanceId}, initCount=${this._initCount}, config.url=${this.config?.url}, config.host=${this.config?.host}, config.port=${this.config?.port}, apiKey=${this.apiKey ? '(set)' : '(null)'}`); throw new Error('Qdrant not initialized'); }
-        try {
-            const collections = await this._request('GET', '/collections');
-            return collections.result?.collections?.map(c => c.name).filter(name => name !== LOREBASE_KEYS_COLLECTION && name !== CHANGE_LOG_COLLECTION) || [];
-        } catch (error) {
-            console.error(`[Qdrant] getCollections failed:`, error.message);
-            return [];
-        }
+        const collections = await this._request('GET', '/collections');
+        return collections.result?.collections?.map(c => c.name).filter(name => name !== LOREBASE_KEYS_COLLECTION && name !== CHANGE_LOG_COLLECTION) || [];
     }
 
     /**
@@ -1722,14 +1729,14 @@ class QdrantBackend {
      * @param {string} collectionName - Collection name: the chat's own, or "vectfox_main" with multitenancy on
      * @param {number} hash - Item hash to find
      * @param {object} filters - The tenant ({content_type}, or the older {type, sourceId}) and any narrowing filters
-     * @returns {Promise<object|null>} Item or null if not found
+     * @returns {Promise<object|null>} Item, or null when neither it nor its collection exists
+     * @throws {Error} When Qdrant fails (_request)
      */
     async getItem(collectionName, hash, filters = {}) {
         if (!this.baseUrl) { console.error(`[Qdrant LIFECYCLE] 'Qdrant not initialized' thrown. instanceId=${this._instanceId}, initCount=${this._initCount}, config.url=${this.config?.url}, config.host=${this.config?.host}, config.port=${this.config?.port}, apiKey=${this.apiKey ? '(set)' : '(null)'}`); throw new Error('Qdrant not initialized'); }
 
         collectionName = this._parseCollectionName(collectionName);
         const mainCollection = collectionName;
-        console.log(mainCollection);
         // Ensure hash is numeric for consistent matching with stored payload
         const numericHash = typeof hash === 'string' ? parseInt(hash, 10) : hash;
 
@@ -1760,8 +1767,9 @@ class QdrantBackend {
                 metadata: p.payload,
             };
         } catch (error) {
-            console.error(`[Qdrant] getItem failed:`, error.message);
-            return null;
+            // EXPECTED: a collection not made yet holds no item.
+            if (isMissingCollectionError(error)) return null;
+            throw error;
         }
     }
 
@@ -1844,7 +1852,8 @@ class QdrantBackend {
      * Get collection statistics (MULTITENANCY)
      * @param {string} collectionName - Collection name
      * @param {object} filters - The tenant ({content_type}, or the older {type, sourceId}) and any narrowing filters
-     * @returns {Promise<object>} Statistics object
+     * @returns {Promise<object>} Statistics object, all zero when the collection does not exist
+     * @throws {Error} When Qdrant fails (_request)
      */
     async getCollectionStats(collectionName, filters = {}) {
         if (!this.baseUrl) { console.error(`[Qdrant LIFECYCLE] 'Qdrant not initialized' thrown. instanceId=${this._instanceId}, initCount=${this._initCount}, config.url=${this.config?.url}, config.host=${this.config?.host}, config.port=${this.config?.port}, apiKey=${this.apiKey ? '(set)' : '(null)'}`); throw new Error('Qdrant not initialized'); }
@@ -1852,64 +1861,10 @@ class QdrantBackend {
         collectionName = this._parseCollectionName(collectionName);
         const mainCollection = collectionName;
 
-        try {
-            // Check if collection exists
-            const collections = await this._request('GET', '/collections');
-            const exists = collections.result?.collections?.some(c => c.name === mainCollection);
-            if (!exists) {
-                return {
-                    chunkCount: 0,
-                    totalCharacters: 0,
-                    totalTokens: 0,
-                    storageSize: 0,
-                    embeddingDimensions: 0,
-                    avgChunkSize: 0,
-                    messageCount: 0,
-                    sources: {},
-                    backend: 'qdrant',
-                };
-            }
-
-            // Get collection info from Qdrant
-            const collectionInfo = await this._request('GET', `/collections/${mainCollection}`);
-            const totalPoints = collectionInfo.result?.points_count || 0;
-            const vectorSize = collectionInfo.result?.config?.params?.vectors?.size || 0;
-
-            // Get items matching filters to calculate stats
-            const items = await this.listItems(collectionName, filters, { includeVectors: false });
-
-            let totalCharacters = 0;
-            let totalTokens = 0;
-            const sources = {};
-            const messageHashes = new Set();
-
-            for (const item of items) {
-                const text = item.text || '';
-                totalCharacters += text.length;
-                totalTokens += Math.ceil(text.length / 4); // Rough estimate
-
-                const src = item.metadata?.embeddingSource || 'unknown';
-                sources[src] = (sources[src] || 0) + 1;
-
-                if (item.metadata?.originalMessageHash) {
-                    messageHashes.add(item.metadata.originalMessageHash);
-                }
-            }
-
-            return {
-                chunkCount: items.length,
-                totalPoints: totalPoints, // Total in collection (all tenants)
-                totalCharacters,
-                totalTokens,
-                storageSize: 0, // Qdrant doesn't expose this easily
-                embeddingDimensions: vectorSize,
-                avgChunkSize: items.length > 0 ? Math.round(totalCharacters / items.length) : 0,
-                messageCount: messageHashes.size,
-                sources,
-                backend: 'qdrant',
-            };
-        } catch (error) {
-            console.error(`[Qdrant] getCollectionStats failed:`, error.message);
+        // Check if collection exists
+        const collections = await this._request('GET', '/collections');
+        const exists = collections.result?.collections?.some(c => c.name === mainCollection);
+        if (!exists) {
             return {
                 chunkCount: 0,
                 totalCharacters: 0,
@@ -1920,9 +1875,47 @@ class QdrantBackend {
                 messageCount: 0,
                 sources: {},
                 backend: 'qdrant',
-                error: error.message,
             };
         }
+
+        // Get collection info from Qdrant
+        const collectionInfo = await this._request('GET', `/collections/${mainCollection}`);
+        const totalPoints = collectionInfo.result?.points_count || 0;
+        const vectorSize = collectionInfo.result?.config?.params?.vectors?.size || 0;
+
+        // Get items matching filters to calculate stats
+        const items = await this.listItems(collectionName, filters, { includeVectors: false });
+
+        let totalCharacters = 0;
+        let totalTokens = 0;
+        const sources = {};
+        const messageHashes = new Set();
+
+        for (const item of items) {
+            const text = item.text || '';
+            totalCharacters += text.length;
+            totalTokens += Math.ceil(text.length / 4); // Rough estimate
+
+            const src = item.metadata?.embeddingSource || 'unknown';
+            sources[src] = (sources[src] || 0) + 1;
+
+            if (item.metadata?.originalMessageHash) {
+                messageHashes.add(item.metadata.originalMessageHash);
+            }
+        }
+
+        return {
+            chunkCount: items.length,
+            totalPoints: totalPoints, // Total in collection (all tenants)
+            totalCharacters,
+            totalTokens,
+            storageSize: 0, // Qdrant doesn't expose this easily
+            embeddingDimensions: vectorSize,
+            avgChunkSize: items.length > 0 ? Math.round(totalCharacters / items.length) : 0,
+            messageCount: messageHashes.size,
+            sources,
+            backend: 'qdrant',
+        };
     }
 
     /**
@@ -1931,7 +1924,8 @@ class QdrantBackend {
      * @param {string} collectionName - Collection name
      * @param {string[]} messageIds - Array of message IDs to check
      * @param {object} filters - Multitenancy filters
-     * @returns {Promise<boolean>} True if any chunk contains these message IDs
+     * @returns {Promise<boolean>} True if any chunk contains these message IDs; false when the collection does not exist
+     * @throws {Error} When Qdrant fails (_request)
      */
     async chunkExists(collectionName, messageIds, filters = {}) {
         if (!this.baseUrl) { console.error(`[Qdrant LIFECYCLE] 'Qdrant not initialized' thrown. instanceId=${this._instanceId}, initCount=${this._initCount}, config.url=${this.config?.url}, config.host=${this.config?.host}, config.port=${this.config?.port}, apiKey=${this.apiKey ? '(set)' : '(null)'}`); throw new Error('Qdrant not initialized'); }
@@ -1964,8 +1958,9 @@ class QdrantBackend {
 
             return (response.result?.points?.length || 0) > 0;
         } catch (error) {
-            console.error(`[Qdrant] chunkExists failed:`, error.message);
-            return false;
+            // EXPECTED: a collection not made yet holds no chunk.
+            if (isMissingCollectionError(error)) return false;
+            throw error;
         }
     }
 }

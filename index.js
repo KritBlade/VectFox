@@ -598,7 +598,7 @@ export async function init(router) {
                 console.warn(`[${pluginName}] collections: Transformers collections were not moved into their model folders, so discovery lists them where they are:`, error);
             }
             const vectorsPath = req.user.directories.vectors;
-            const { collections: allCollections, qdrantScanned, qdrantTenantsScanned } = await scanAllSourcesForCollections(vectorsPath);
+            const { collections: allCollections, qdrantScanned, qdrantTenantsScanned, qdrantError } = await scanAllSourcesForCollections(vectorsPath);
 
             res.json({
                 success: true,
@@ -606,6 +606,7 @@ export async function init(router) {
                 collections: allCollections,
                 qdrantScanned,
                 qdrantTenantsScanned,
+                ...(qdrantError ? { qdrantError } : {}),
             });
         } catch (error) {
             console.error(`[${pluginName}] collections error:`, error);
@@ -1902,89 +1903,86 @@ function getStringHash(str) {
 }
 
 /**
- * Scan all sources for collections
+ * Scan all sources for collections. Qdrant is scanned once VectFox has started it (its base URL is set); when that scan
+ * fails, the other sources are still listed, qdrantScanned stays false, so VectFox prunes no Qdrant collection, and
+ * qdrantError says why.
+ * @param {string} vectorsPath
+ * @returns {Promise<{collections: object[], qdrantScanned: boolean, qdrantTenantsScanned: boolean, qdrantError?: string}>}
  */
 async function scanAllSourcesForCollections(vectorsPath) {
     const allCollections = [];
     let qdrantScanned = false;
     // Whether the shared collection's tenants were all listed; VectFox prunes no shared-collection entry otherwise.
     let qdrantTenantsScanned = false;
+    let qdrantError = null;
 
-    try {
-        // Scan vectra indexes
-        const vectraIndexes = await findAllIndexes(vectorsPath);
+    // Scan vectra indexes
+    const vectraIndexes = await findAllIndexes(vectorsPath);
 
-        const vectraCollectionMap = new Map();
-        for (const index of vectraIndexes) {
-            const key = `${index.source}:${index.collectionId}`;
+    const vectraCollectionMap = new Map();
+    for (const index of vectraIndexes) {
+        const key = `${index.source}:${index.collectionId}`;
 
-            if (!vectraCollectionMap.has(key)) {
-                vectraCollectionMap.set(key, {
-                    id: index.collectionId,
-                    source: index.source,
-                    backend: 'vectra',
-                    indexes: [],
-                    totalChunks: 0
-                });
-            }
-
-            const chunkCount = await getChunkCountFromIndex(index.indexPath);
-            vectraCollectionMap.get(key).indexes.push({
-                modelPath: index.modelPath,
-                chunkCount: chunkCount
-            });
-            vectraCollectionMap.get(key).totalChunks += chunkCount;
-        }
-
-        for (const [key, collection] of vectraCollectionMap) {
-            if (!collection.id) continue;
-
-            const primaryIndex = collection.indexes.reduce((best, curr) =>
-                curr.chunkCount > best.chunkCount ? curr : best
-            , collection.indexes[0]);
-
-            const models = collection.indexes.map(idx => ({
-                name: idx.modelPath || '(default)',
-                path: idx.modelPath,
-                chunkCount: idx.chunkCount
-            }));
-
-            allCollections.push({
-                id: collection.id,
-                source: collection.source,
+        if (!vectraCollectionMap.has(key)) {
+            vectraCollectionMap.set(key, {
+                id: index.collectionId,
+                source: index.source,
                 backend: 'vectra',
-                chunkCount: collection.totalChunks,
-                modelCount: collection.indexes.length,
-                model: primaryIndex?.modelPath || '',
-                models: models
+                indexes: [],
+                totalChunks: 0
             });
         }
 
-        // Scan Qdrant (uses REST API, so check if initialized via baseUrl). Each tenant of the shared collection is
-        // listed as the collection VectFox knows it as, so discovery never measures VectFox's collections against
-        // Qdrant's physical names.
-        try {
-            if (qdrantBackend.baseUrl) {
-                const healthy = await qdrantBackend.healthCheck();
-                if (healthy) {
-                    const { collections, tenantsListed } = await qdrantBackend.describeCollections();
-                    for (const collection of collections) {
-                        console.log(`Discovered Qdrant collection: ${collection.id} ${collection.chunkCount} items${collection.sharedCollection ? ` in ${collection.sharedCollection}` : ''}`);
-                        allCollections.push({ ...collection, backend: 'qdrant', modelCount: 1 });
-                    }
-                    qdrantScanned = true; // qdrant was reachable and scanned
-                    qdrantTenantsScanned = tenantsListed;
-                }
-            }
-        } catch (e) {
-            console.warn(`[${pluginName}] Qdrant: Failed to scan collections:`, e.message);
-        }
-
-    } catch (error) {
-        console.error(`[${pluginName}] Error scanning collections:`, error);
+        const chunkCount = await getChunkCountFromIndex(index.indexPath);
+        vectraCollectionMap.get(key).indexes.push({
+            modelPath: index.modelPath,
+            chunkCount: chunkCount
+        });
+        vectraCollectionMap.get(key).totalChunks += chunkCount;
     }
 
-    return { collections: allCollections, qdrantScanned, qdrantTenantsScanned };
+    for (const [key, collection] of vectraCollectionMap) {
+        if (!collection.id) continue;
+
+        const primaryIndex = collection.indexes.reduce((best, curr) =>
+            curr.chunkCount > best.chunkCount ? curr : best
+        , collection.indexes[0]);
+
+        const models = collection.indexes.map(idx => ({
+            name: idx.modelPath || '(default)',
+            path: idx.modelPath,
+            chunkCount: idx.chunkCount
+        }));
+
+        allCollections.push({
+            id: collection.id,
+            source: collection.source,
+            backend: 'vectra',
+            chunkCount: collection.totalChunks,
+            modelCount: collection.indexes.length,
+            model: primaryIndex?.modelPath || '',
+            models: models
+        });
+    }
+
+    // Scan Qdrant once VectFox has started it. Each tenant of the shared collection is listed as the collection VectFox
+    // knows it as, so discovery never measures VectFox's collections against Qdrant's physical names.
+    if (qdrantBackend.baseUrl) {
+        try {
+            const { collections, tenantsListed } = await qdrantBackend.describeCollections();
+            for (const collection of collections) {
+                console.log(`Discovered Qdrant collection: ${collection.id} ${collection.chunkCount} items${collection.sharedCollection ? ` in ${collection.sharedCollection}` : ''}`);
+                allCollections.push({ ...collection, backend: 'qdrant', modelCount: 1 });
+            }
+            qdrantScanned = true;
+            qdrantTenantsScanned = tenantsListed;
+        } catch (error) {
+            qdrantError = formatError(error);
+            console.warn(`[${pluginName}] Qdrant: Failed to scan collections:`, qdrantError);
+        }
+    }
+
+    return { collections: allCollections, qdrantScanned, qdrantTenantsScanned, ...(qdrantError ? { qdrantError } : {}) };
 }
 
 /**
