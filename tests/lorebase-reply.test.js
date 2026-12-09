@@ -231,7 +231,10 @@ beforeEach(() => {
     host.vectorsReadBooks = new Set();
     host.isVectorsReadHeld = false;
     host.searchError = null;
-    host.jevConnection = { ok: true, fields: { source: 'openrouter', model: 'typesafe/jev-1.14', secret_id: 'or-jev' }, profileName: 'Jev harbor' };
+    host.jevConnection = {
+        ok: true, fields: { source: 'openrouter', model: 'typesafe/jev-1.14', secret_id: 'or-jev' }, profileName: 'Jev harbor',
+        connection: { provider: 'connection_profile', connectionProfileId: 'p-jev' },
+    };
     host.jevAnswer = { yes: { e1: 0.64, e2: 0.2 }, inputTokens: 40, usd: 0.00002 };
     // A fresh generation record for each test: a plain reply.
     afterCommands('normal', {});
@@ -315,6 +318,19 @@ describe('Fast and Cheap [Jev] (D16)', () => {
         expect(Object.keys(questions)).toEqual(['e1', 'e2']);
         expect(lore.picks.map(pick => [pick.title, pick.yes])).toEqual([['Lighthouse of Vell', 0.64]]);
         expect(lore.sentPicks.map(pick => pick.title)).toEqual(['Lighthouse of Vell']);
+    });
+
+    it("asks Jev after its urgent turn on Jev's profile, with every call on that profile, the pick's run ending the wait", async () => {
+        host.connectionQueueRuns.length = 0;
+        let turnsTakenWhenAsked = null;
+        askJev.mockImplementationOnce(async () => {
+            turnsTakenWhenAsked = host.connectionQueueRuns.length;
+            return host.jevAnswer;
+        });
+        await prepareLoreForReply('normal', { ...settings, lorebase_accuracy: 'fast' });
+
+        expect(host.connectionQueueRuns).toEqual([{ connection: { provider: 'connection_profile', connectionProfileId: 'p-jev' }, signal: expect.any(AbortSignal), isUrgent: true }]);
+        expect(turnsTakenWhenAsked).toBe(1);
     });
 
     it('searches nothing at 100 entries or fewer, and sends no more than the lore budget holds', async () => {

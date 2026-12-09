@@ -8,6 +8,7 @@
  */
 import { connectionProfileDecisionsFields, findConnectionProfile } from '../../sillytavern/connection-profiles.js';
 import { getRequestHeaders } from '../../sillytavern/requests.js';
+import { CONNECTION_PROFILE_PROVIDER } from '../../shared/constants.js';
 import { readErrorBody } from '../../shared/server-error-text.js';
 import {
     LLM_CALL_CONNECTIONS, LLM_CALL_FEATURES, LLM_CALL_OUTCOMES, outcomeOfFailedCall, ownRequestSignal, reportLlmCallFinished,
@@ -28,8 +29,10 @@ const TEST_QUESTIONS = { e1: { type: 'noul', instructions: 'Does the next reply 
  * Jev's connection on the profile chosen for it, or why it cannot run, ending on what that costs as LoreBase stands
  * now (connectionConsequence).
  * @param {object} settings - VectFox settings
- * @returns {{ok: true, fields: object, profileName: string}|{ok: false, problem: string}} fields: what Similharity is
- *   sent; profileName: the profile's name, which the report of each call names
+ * @returns {{ok: true, fields: object, profileName: string, connection: {provider: string, connectionProfileId: string}}
+ *   |{ok: false, problem: string}} fields: what Similharity is sent; profileName: the profile's name, which the report of
+ *   each call names; connection: the profile as a model connection, whose queue a reply's call waits its turn in, with
+ *   every other call on that profile (modelCallQueueOf)
  */
 export function resolveJevConnection(settings) {
     const cannotRun = (...sentences) => ({ ok: false, problem: [...sentences, connectionConsequence(settings, { isJev: true })].filter(Boolean).join(' ') });
@@ -43,7 +46,7 @@ export function resolveJevConnection(settings) {
         return cannotRun(`Jev's profile "${profile.name}" names no model: set jev-latest, or gemini-decision-1 on Google's API.`);
     }
     if (fields.source === 'custom' && !fields.apiUrl) return cannotRun(`Jev's Custom profile "${profile.name}" names no URL.`);
-    return { ok: true, fields, profileName: profile.name || null };
+    return { ok: true, fields, profileName: profile.name || null, connection: { provider: CONNECTION_PROFILE_PROVIDER, connectionProfileId: profileId } };
 }
 
 /**

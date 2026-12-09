@@ -56,7 +56,10 @@ beforeEach(() => {
 describe("Jev's connection", () => {
     it("sends an OpenRouter profile's source, model and key ID, never a URL or a key", async () => {
         const connection = resolveJevConnection({ lorebase_jev_connection_profile_id: 'p-or' });
-        expect(connection).toEqual({ ok: true, fields: { source: 'openrouter', model: 'typesafe/jev-1.14', secret_id: 'or-jev' }, profileName: 'Jev on OpenRouter' });
+        expect(connection).toEqual({
+            ok: true, fields: { source: 'openrouter', model: 'typesafe/jev-1.14', secret_id: 'or-jev' }, profileName: 'Jev on OpenRouter',
+            connection: { provider: 'connection_profile', connectionProfileId: 'p-or' },
+        });
 
         const answer = await askJev(connection, STATE, QUESTIONS);
         expect(answer).toEqual({ yes: { e1: 0.37 }, inputTokens: 40, usd: 0.000014 });
@@ -69,8 +72,12 @@ describe("Jev's connection", () => {
     it("sends a Custom profile's URL with its model and key ID", () => {
         expect(resolveJevConnection({ lorebase_jev_connection_profile_id: 'p-ts' })).toEqual({
             ok: true, fields: { source: 'custom', model: 'jev-1.14.0', apiUrl: 'https://api.typesafe.ai/v1', secret_id: 'ts-jev' },
-            profileName: 'Jev on Typesafe',
+            profileName: 'Jev on Typesafe', connection: { provider: 'connection_profile', connectionProfileId: 'p-ts' },
         });
+    });
+
+    it("is the profile as a model connection, by the trimmed ID the profile is found by, so its calls share that profile's queue", () => {
+        expect(resolveJevConnection({ lorebase_jev_connection_profile_id: ' p-or ' }).connection).toEqual({ provider: 'connection_profile', connectionProfileId: 'p-or' });
     });
 
     it('says what keeps the chosen setup from running', () => {

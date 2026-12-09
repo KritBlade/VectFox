@@ -20,7 +20,6 @@
  */
 import { eventSource, event_types } from '../../sillytavern/events.js';
 import { log } from '../../sillytavern/log.js';
-import { CONNECTION_PROFILE_PROVIDER } from '../../shared/constants.js';
 import { counted } from '../../shared/counted.js';
 import { lastGenerationPastCommands } from '../../shared/last-generation.js';
 import { generationPastCommands } from '../../shared/last-generation-core.js';
@@ -28,11 +27,11 @@ import { notifyInvalidModel, notifySetupIncomplete } from '../../shared/model-co
 import { renamedChatIds } from '../../shared/renamed-chat.js';
 import { resolveRetrievalTimeoutMs } from '../../shared/retrieval-budget.js';
 import { ON_STEP_FAILURE, STEP_KINDS, describeRunEnd, describeRunSteps, settleWithinRun, startTimedRun } from '../../shared/timed-run.js';
-import { llmConnectionLabel } from '../llm-provider/index.js';
+import { llmConnectionLabel, modelCallQueueOf } from '../llm-provider/index.js';
 import { loadDecidedEntries, renameLoreBookCharacter, renameLoreBookChat } from './lorebase-books.js';
 import { chatBookNames, lockTarget, selectionInUseHere } from './lorebase-chat-books.js';
 import { askOnLoreBase } from './lorebase-connection.js';
-import { JEV_PROFILE_SETTING, askJev } from './lorebase-jev.js';
+import { askJev } from './lorebase-jev.js';
 import { INPUT_FILTER_REFUSAL, JEV_PICK_CUT, loreForReplyByJev } from './lorebase-jev-core.js';
 import { pickLimitOf, tableOfContents } from './lorebase-pick-core.js';
 import { holdLoreForNextScan, initializeLoreBaseDelivery } from './lorebase-delivery.js';
@@ -253,7 +252,9 @@ function reportReplyLore(lore, books, seconds) {
  * A reply's lore on the dropdown's choice (loreBaseAccuracyOf): Jev's picks on Fast and Cheap [Jev] (D16), above 100
  * entries among the search's best (§5 of lorebook-multi-vector.md), else High Accuracy, Luna's pick of at most the Pick
  * limit (D18); on both within the Lore budget. null, with the setup notice, when the choice's connection cannot run.
- * The search's requests and the model's call are steps of the pick's run.
+ * The search's requests and the model's call are steps of the pick's run. Either model's call waits its turn on its
+ * connection first (modelCallQueueOf), Jev's on Jev's profile, with every call on that connection: the wait comes before
+ * the step, goes ahead of calls no one waits on, and ends with the run.
  * @param {object} settings - VectFox settings
  * @param {{books: object[], scene: string, messages: Array<{name: string, text: string}>}} turn - From openChatTurn
  * @param {import('../../shared/timed-run.js').TimedRun} run - The pick's run
@@ -267,15 +268,13 @@ async function askForReplyLore(settings, { books, scene, messages }, run) {
     }
     const loreBudget = loreBudgetOf(settings.lorebase_lore_budget_tokens);
     if (model.isJev) {
-        const jevCall = {
-            label: "Jev's rating",
-            detail: llmConnectionLabel({ provider: CONNECTION_PROFILE_PROVIDER, connectionProfileId: settings[JEV_PROFILE_SETTING], model: model.jev.fields.model }),
-            advice: JEV_CALL_ADVICE,
-        };
+        const { connection } = model.jev;
+        const jevCall = { label: "Jev's rating", detail: llmConnectionLabel({ ...connection, model: model.jev.fields.model }), advice: JEV_CALL_ADVICE };
         return loreForReplyByJev({
             scene,
             books,
-            ask: (state, questions) => callStep(run, jevCall, signal => askJev(model.jev, state, questions, { signal })),
+            ask: (state, questions) => modelCallQueueOf(connection)
+                .run(() => callStep(run, jevCall, signal => askJev(model.jev, state, questions, { signal })), { signal: run.signal, isUrgent: true }),
             searchPool: contents => searchReplyPool(books, contents, messages, settings, run),
             loreBudget,
         });
@@ -284,9 +283,7 @@ async function askForReplyLore(settings, { books, scene, messages }, run) {
     return loreForReply({
         scene,
         books,
-        // Its answer is read after the step, so one that cannot be read leaves the run going and is told as before. Its
-        // wait for its turn on the connection comes before the step, goes ahead of calls no one waits on, and ends with
-        // the run.
+        // Its answer is read after the step, so one that cannot be read leaves the run going and is told as before.
         ask: askOnLoreBase(model.connection, { asStep: call => callStep(run, pickCall, call), signal: run.signal, isUrgent: true }),
         pickLimit: pickLimitOf(settings.lorebase_pick_limit),
         loreBudget,
