@@ -152,6 +152,19 @@ describe('Import a collection with a collection file', () => {
         await vi.waitFor(() => expect(importCollection).toHaveBeenCalledWith(host.fileData, SETTINGS, { overwrite: true }));
     });
 
+    it('names the ID it imports under when the file carries no typed name, never the old ID a file whose ID was changed by hand still carries', async () => {
+        const branchId = 'vf_eventbase_qdrant_heron_tamsin_bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
+        host.answer = false;
+        host.fileData = { ...collectionFile({ storyEntityMerges: {}, storyEntityHiddenNames: [] }), collection: { id: branchId, name: COLLECTION_ID } };
+        host.target = { ...targetHere({}, host.fileData), collectionId: branchId, registryKey: `qdrant:${branchId}`, file: { settings: host.fileData.settings, typedName: undefined } };
+
+        const sentences = await pressImport();
+
+        expect(sentences.slice(0, 3)).toEqual(['Import this collection?', 'Name:', branchId]);
+        expect(sentences).not.toContain(COLLECTION_ID);
+        expect(importCollection).not.toHaveBeenCalled();
+    });
+
     it('keeps the StoryArc lists of the collection a file from VectFox 3.6 replaces, and says so', async () => {
         host.answer = false;
         host.fileData = collectionFile(RELEASED_FILE_SETTINGS);

@@ -7,8 +7,9 @@
  * and listed; the collections of other chats and chat files locked in beside them; the one lock function, which locks
  * the one chosen and unlocks the chat's other own collections on every backend and under every persona, never another
  * chat's or an archive; the Database Browser's lock; the run target, which writes nothing while the chat has collections
- * but none in use; the question asked then, with New collection where a run can make one; and New collection's ID, name
- * and window size (§2.5).
+ * but none in use; the question asked then, with New collection where a run can make one; New collection's ID, name
+ * and window size (§2.5); and a branch or a checkpoint, a new story with no collection of its own, which names the chat
+ * it was made from and says in a yellow toast, while that chat uses auto-sync, that auto-sync doesn't run here yet.
  *
  * The collections feature is an in-memory registry with its locks, scopes, pauses, owners, names and auto-sync switches,
  * a collection with no name taking the chat's automatic one; a lock counts as the Database Browser's Active here does,
@@ -32,13 +33,13 @@ const AUTOMATIC_NAME = '💬 Chat: Harbor Keeper';
 const CHOOSE_ONE = 'Choose one in Collection in use here, on the AutoSync page.';
 
 const host = vi.hoisted(() => ({
-    chatId: null, chatUUID: null, registry: [], locks: new Map(), scopes: new Map(), autoSync: new Set(), owners: new Map(),
-    names: new Map(), paused: new Set(), answer: true, chosenKey: null,
+    chatId: null, chatUUID: null, chatMetadata: {}, registry: [], locks: new Map(), scopes: new Map(), autoSync: new Set(),
+    owners: new Map(), names: new Map(), paused: new Set(), answer: true, chosenKey: null,
 }));
 
 vi.mock('../src/sillytavern/chat.js', () => ({
     getCurrentChatId: () => host.chatId,
-    getContext: () => ({ name1: 'Wren', name2: 'Harbor Keeper' }),
+    getContext: () => ({ name1: 'Wren', name2: 'Harbor Keeper', chatMetadata: host.chatMetadata }),
     chat_metadata: { get integrity() { return host.chatUUID; } },
 }));
 vi.mock('../src/sillytavern/log.js', () => ({ log: { lifecycle: vi.fn(), warn: vi.fn(), verbose: vi.fn(), trace: vi.fn(), enabled: () => false } }));
@@ -117,7 +118,7 @@ const listed = (registryKey, fields = {}) => ({
 beforeEach(() => {
     vi.clearAllMocks();
     vi.stubGlobal('toastr', { warning: vi.fn(), error: vi.fn() });
-    Object.assign(host, { chatId: CHAT_ID, chatUUID: CHAT_UUID, answer: true, chosenKey: null });
+    Object.assign(host, { chatId: CHAT_ID, chatUUID: CHAT_UUID, chatMetadata: {}, answer: true, chosenKey: null });
     host.registry = [FIRST, LATER, OTHER_PERSONA, OTHER_BACKEND, OTHER_CHAT, ARCHIVE];
     host.locks = new Map();
     host.scopes = new Map();
@@ -296,6 +297,52 @@ describe('the collections locked in beside the chat\'s own', () => {
         host.locks.set(OTHER_CHAT, [CHAT_ID]);
         host.chatId = null;
         expect(chatCollections.sharedCollectionsLockedHere()).toEqual({ otherChats: [], archives: [] });
+    });
+});
+
+// SillyTavern 1.19.0 and later give a branch or a checkpoint a UUID of its own, and its file a name of its own, which
+// locks are kept under: none of its parent's collections is its own, so it is a new story to VectFox.
+describe('a branch or a checkpoint, a new story with no collection of its own', () => {
+    const BRANCH_UUID = 'cccccccc-3333-4333-8333-cccccccccccc';
+    const BRANCH_ID = `${CHAT_ID} - Branch #1`;
+    const BRANCH_TOAST = `This chat is a branch of "${CHAT_ID}". VectFox reads a branch as a new story, so auto-sync doesn't run here until this chat is vectorized. Turning auto-sync on here starts it.`;
+
+    beforeEach(() => {
+        Object.assign(host, { chatId: BRANCH_ID, chatUUID: BRANCH_UUID, chatMetadata: { main_chat: CHAT_ID } });
+        // The parent's collection, in use in the parent chat with auto-sync on.
+        host.locks.set(FIRST, [CHAT_ID]);
+        host.autoSync.add(FIRST);
+    });
+
+    it('names the chat it was made from, and none for a chat that is no branch', () => {
+        expect(chatCollections.branchParentChatId()).toBe(CHAT_ID);
+        host.chatMetadata = {};
+        expect(chatCollections.branchParentChatId()).toBeNull();
+    });
+
+    it("has none of its parent's collections as its own, so none is in use here", () => {
+        expect(chatCollections.collectionInUse(SETTINGS)).toMatchObject({ collection: null, reason: NOT_IN_USE_REASON.NO_COLLECTION, collections: [] });
+    });
+
+    it('says in a yellow toast, as it opens, that auto-sync does not run here until it is vectorized, while its parent uses auto-sync', () => {
+        expect(chatCollections.noticeBranchWithoutCollection(SETTINGS)).toBe(true);
+        expect(toastr.warning).toHaveBeenCalledWith(BRANCH_TOAST, 'VectFox', { timeOut: 12000 });
+    });
+
+    it('says nothing while its parent uses no auto-sync, another chat using it instead, once it has a collection of its own, or for a chat that is no branch', () => {
+        host.autoSync.clear();
+        host.locks.set(OTHER_CHAT, ['Another chat']);
+        host.autoSync.add(OTHER_CHAT);
+        expect(chatCollections.noticeBranchWithoutCollection(SETTINGS)).toBe(false);
+
+        host.autoSync.add(FIRST);
+        host.registry.push(`qdrant:vf_eventbase_qdrant_wren_harbor_keeper_${BRANCH_UUID}`);
+        expect(chatCollections.noticeBranchWithoutCollection(SETTINGS)).toBe(false);
+
+        host.registry.pop();
+        host.chatMetadata = {};
+        expect(chatCollections.noticeBranchWithoutCollection(SETTINGS)).toBe(false);
+        expect(toastr.warning).not.toHaveBeenCalled();
     });
 });
 

@@ -26,8 +26,9 @@ import {
     setEventBaseWindowsForExport,
 } from './features/collections/index.js';
 import {
-    clearCachesForDeletedOrImportedCollection, followCollectionInUse, refreshWorldInfoEntryDepthCache, runAutoSync,
-    runEventBaseReplyStep, setEventBaseListeners, setMemoryCutWarning, windowsReadForExport,
+    clearCachesForDeletedOrImportedCollection, followCollectionInUse, noticeBranchWithoutCollection,
+    refreshWorldInfoEntryDepthCache, runAutoSync, runEventBaseReplyStep, setEventBaseListeners, setMemoryCutWarning,
+    windowsReadForExport,
 } from './features/eventbase/index.js';
 import { setLlmCallFinishedListener, setOwnRequestMarker } from './features/llm-provider/index.js';
 import { noticeQdrantFailure, setInsertedCollectionRegistrar, setPurgedCollectionListener } from './features/vector-backend/index.js';
@@ -727,6 +728,8 @@ jQuery(async () => {
     eventSource.on(event_types.CHAT_CHANGED, () => {
         if (isVectFoxEnabled(settings)) log.lifecycle('VectFox: Chat changed, refreshing UI state');
         refreshAutoSyncCheckbox(settings);
+        // A branch opened with no collection of its own, while its parent uses auto-sync: a yellow toast says so.
+        if (isVectFoxEnabled(settings)) noticeBranchWithoutCollection(settings);
     });
     // A renamed chat keeps its collections' locks (§2.2 of vectfox-multi-collection-per-chat.md).
     eventSource.on(event_types.CHAT_RENAMED, followChatRenameOfCollections);

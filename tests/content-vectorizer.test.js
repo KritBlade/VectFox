@@ -5,7 +5,8 @@
  * the Chat page with the open chat, or on a chat file when none is open; a chat file picked or dropped on the Source
  * card loads, a drop never reaching SillyTavern's own; the window sliders save VectFox's settings and Text cleaning sets
  * its one preset; a run says on its page what it needs; a chat's Vectorize reads a chat with no collection into its
- * first, and asks Catch up, Start over or New collection on one whose collection is in use (§2.1 of
+ * first, a branch or a checkpoint once the user confirms reading it as a new story, and asks Catch up, Start over or
+ * New collection on one whose collection is in use (§2.1 of
  * vectfox-multi-collection-per-chat.md), each read at the window size its collection keeps (§2.7), and a chat file's
  * asks before reading it again; the dialog opened on New collection makes one; the dialog closes after a clean read of
  * something new and otherwise stays open saying why; Stop ends a run; the close is announced once, after any run; the
@@ -112,6 +113,8 @@ vi.mock('../src/features/eventbase/eventbase-chat-collections.js', () => ({
     },
     // The one locked here, which the question answers without asking, else the answer given.
     askWhichChatCollection: vi.fn(async () => host.ownCollections.find(collection => collection.isLockedHere)?.registryKey ?? host.chosenCollection),
+    // The chat a branch or a checkpoint was made from, as its metadata names it (main_chat).
+    branchParentChatId: () => host.context.chatMetadata?.main_chat ?? null,
     resolveEventBaseRunTarget: (settings, chatUUID) => ({ collectionId: `vf_eventbase_${chatUUID}`, registryKey: `qdrant:vf_eventbase_${chatUUID}` }),
     startNewChatCollection: vi.fn(() => ({ registryKey: 'qdrant:vf_eventbase_chat-uuid_mh3k2x1a', collectionId: 'vf_eventbase_chat-uuid_mh3k2x1a', name: 'Harbor Keeper 2' })),
 }));
@@ -406,6 +409,7 @@ describe('a chat\'s Vectorize', () => {
         await vi.waitFor(() => expect(runEventBaseOnOpenChat).toHaveBeenCalledTimes(1));
         expect(askWhichChatCollection).not.toHaveBeenCalled();
         expect(choicePopup).not.toHaveBeenCalled();
+        expect(confirmPopup).not.toHaveBeenCalled();
         expect(setCollectionWindowSize).toHaveBeenCalledWith(IN_USE.registryKey, 4);
         expect(runOptions(0)).toMatchObject({
             startFromMessage: 1, parallelWindows: 3, skipTipFallback: true, windowSizeOverride: 4, collectionIdOverride: null,
@@ -413,6 +417,32 @@ describe('a chat\'s Vectorize', () => {
         });
         await vi.waitFor(() => expect(host.dialogs).toHaveLength(0));
         await vi.waitFor(() => expect(closed).toEqual(['closed']));
+    });
+
+    it("asks first on a branch with no collection yet, as a new story read into a collection of its own, never its parent's, opening on Cancel as its yes pays for each window; Cancel reads nothing, and Resume asks the same", async () => {
+        host.context.chatMetadata = { main_chat: 'Harbor Keeper - 2026-11-20' };
+        host.answer = false;
+        openContentVectorizer();
+        change($id('vectfox_cv_chat_start_from'), '41');
+        actionOn('vectorize').click();
+        await vi.waitFor(() => expect(confirmPopup).toHaveBeenCalledTimes(1));
+        const [lines, options] = confirmPopup.mock.calls[0];
+        expect(lines).toEqual([
+            { icon: 'fa-code-branch', text: 'This chat is a branch of:', name: 'Harbor Keeper - 2026-11-20' },
+            { text: 'VectFox reads a branch as a new story: EventBase reads it from message 41 into a new collection of its own, paying for each window.' },
+            { text: "The parent chat's collection stays as it is, and this chat never writes to it." },
+        ]);
+        expect(options).toEqual({ okButton: 'Read as a new story', isCostly: true });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
+        expect(setCollectionWindowSize).not.toHaveBeenCalled();
+        expect(host.dialogs).toHaveLength(1);
+
+        host.answer = true;
+        actionOn('resume').click();
+        await vi.waitFor(() => expect(runEventBaseOnOpenChat).toHaveBeenCalledTimes(1));
+        expect(confirmPopup).toHaveBeenCalledTimes(2);
+        expect(runEventBaseOnOpenChat.mock.calls[0][2]).toMatchObject({ startFromMessage: 41, windowSizeOverride: 4, collectionIdOverride: null });
     });
 
     it('asks Catch up, Start over or New collection on a chat whose collection is in use, naming it and the message it reads from; Cancel runs nothing', async () => {

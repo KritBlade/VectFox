@@ -5,6 +5,7 @@
  * what a collection here loses, and what it keeps because the file carries none: VectFox 3.6 and earlier exported no
  * StoryArc lists. Pure: collection-export.js reads the collection here, and imports.
  */
+import { parseCollectionId } from '../../shared/collection-ids.js';
 import { counted } from '../../shared/counted.js';
 
 /**
@@ -24,7 +25,9 @@ export function storyArcListsOfFile(fileSettings) {
 
 /**
  * The name a file gives its collection when someone typed one. An export of a collection with no typed name carries
- * its ID as the name, and the imported collection then shows the automatic name.
+ * its ID as the name, so no ID is a typed name: neither the file's, nor the one it is imported under, nor any other
+ * VectFox collection ID (parseCollectionId), as a file whose ID was changed by hand still carries the old one as its
+ * name. With none, the imported collection shows the automatic name.
  *
  * @param {object|undefined} sourceCollection - The file's `collection`
  * @param {string} sourceId - The ID it is imported under, before it moves to this backend and account
@@ -32,7 +35,8 @@ export function storyArcListsOfFile(fileSettings) {
  */
 export function typedNameOfFile(sourceCollection, sourceId) {
     const name = sourceCollection?.name;
-    return name && name !== sourceCollection.id && name !== sourceId ? name : undefined;
+    if (!name || name === sourceCollection.id || name === sourceId) return undefined;
+    return parseCollectionId(name).format === 'vectfox' ? undefined : name;
 }
 
 // Each Merge into another name on StoryArc's Entity tab folds one name into the one kept.

@@ -54,7 +54,8 @@ import { sourceMessageHashes } from './eventbase-message-hash.js';
 import { describeReadingAgain, finishReadingAgain } from './eventbase-read-again.js';
 import { readAgainConfirmLines } from './eventbase-read-again-core.js';
 import {
-    NEW_COLLECTION, askWhichChatCollection, collectionInUse, resolveEventBaseRunTarget, startNewChatCollection,
+    NEW_COLLECTION, askWhichChatCollection, branchParentChatId, collectionInUse, resolveEventBaseRunTarget,
+    startNewChatCollection,
 } from './eventbase-chat-collections.js';
 import {
     countUnreadMessages, emptyEventBaseCollection, getCollectionWindowSize, getUnfinishedWindowFingerprints,
@@ -447,15 +448,34 @@ function catchUp(run) {
 
 /**
  * A chat's first read into its first collection, at the dialog's window size, which the collection keeps. Vectorize
- * forgets what a collection of that ID left behind; Resume carries on from it.
+ * forgets what a collection of that ID left behind; Resume carries on from it. A branch or a checkpoint asks first
+ * (isNewStoryReadConfirmed).
  * @param {object} run
  * @param {{resetCaches: boolean}} reading
  */
-function readFirstCollection(run, { resetCaches }) {
+async function readFirstCollection(run, { resetCaches }) {
+    if (!(await isNewStoryReadConfirmed(run))) return undefined;
     const registryKey = registryKeyOfRun(run.source, extension_settings.vectfox || {});
     const windowSize = dialogWindowSize();
     if (registryKey) setCollectionWindowSize(registryKey, windowSize);
     return runEventBaseBackfill({ ...run, resetCaches, windowSize });
+}
+
+/**
+ * Whether a first read may start: at once for a chat that is no branch; for a branch or a checkpoint SillyTavern made
+ * (branchParentChatId), once the user confirms reading it as a new story, into a collection of its own, as it never
+ * writes to its parent's. The question opens on Cancel, as its yes pays for each window.
+ * @param {object} run - runOfPage's
+ * @returns {Promise<boolean>}
+ */
+async function isNewStoryReadConfirmed(run) {
+    const parentChatId = branchParentChatId();
+    if (!parentChatId) return true;
+    return confirmPopup([
+        { icon: 'fa-code-branch', text: 'This chat is a branch of:', name: parentChatId },
+        { text: `VectFox reads a branch as a new story: EventBase reads it ${stretchWords(run)} into a new collection of its own, paying for each window.` },
+        { text: "The parent chat's collection stays as it is, and this chat never writes to it." },
+    ], { okButton: 'Read as a new story', isCostly: true });
 }
 
 /**
