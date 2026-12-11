@@ -465,7 +465,8 @@ async function importCollectionFile(file) {
 
     const lines = [
       { text: "Import this collection?" },
-      { text: "Name:", name: info.collections[0]?.name || "collection" },
+      // The name the import gives it (typedNameOfFile), else the ID it goes under: never an ID the file only remembers.
+      { text: "Name:", name: target.file.typedName ?? target.collectionId },
       { text: "Chunks:", name: `${info.totalChunks}, ${info.totalChunksWithVectors} with vectors` },
       storyArcListsLine(data.settings),
     ].filter(Boolean);

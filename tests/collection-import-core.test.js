@@ -4,13 +4,17 @@
  * asks, so no import replaces anything without saying so. A file from VectFox 3.6 and earlier carries no StoryArc
  * lists, and leaves the collection's own.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
     describeImportOverCollection,
     storyArcListsLine,
     storyArcListsOfFile,
     typedNameOfFile,
 } from '../src/features/collections/collection-import-core.js';
+
+// The host modules shared/collection-ids.js loads, which tells a collection ID from a typed name.
+vi.mock('../src/sillytavern/chat.js', () => ({ getContext: vi.fn(() => ({})), getCurrentChatId: vi.fn(), chat_metadata: {} }));
+vi.mock('../src/sillytavern/log.js', () => ({ log: { error: vi.fn(), warn: vi.fn(), lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn() } }));
 
 // The settings block VectFox 3.6 writes into every collection file: no StoryArc lists.
 const RELEASED_FILE_SETTINGS = {
@@ -53,6 +57,14 @@ describe('typedNameOfFile', () => {
         expect(typedNameOfFile({ id: 'vf_eventbase_a', name: 'vf_eventbase_a' }, 'vf_eventbase_a')).toBeUndefined();
         expect(typedNameOfFile({ id: 'vf_eventbase_a', name: 'vf_eventbase_b' }, 'vf_eventbase_b')).toBeUndefined();
         expect(typedNameOfFile(undefined, 'vf_eventbase_a')).toBeUndefined();
+    });
+
+    it('gives none when the name is another collection ID, as a file whose ID was changed by hand still carries the old one', () => {
+        const parentId = 'vf_eventbase_standard_heron_tamsin_aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+        const branchId = 'vf_eventbase_standard_heron_tamsin_bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
+        expect(typedNameOfFile({ id: branchId, name: parentId }, branchId)).toBeUndefined();
+        expect(typedNameOfFile({ id: 'vf_lorebook_tamsin', name: 'vf_lorebook_heron' }, 'vf_lorebook_tamsin')).toBeUndefined();
+        expect(typedNameOfFile({ id: branchId, name: 'Tamsin, the branch at the lighthouse' }, branchId)).toBe('Tamsin, the branch at the lighthouse');
     });
 });
 
