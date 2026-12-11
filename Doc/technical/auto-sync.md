@@ -439,7 +439,7 @@ From SillyTavern 1.19.0 on, each new branch and checkpoint gets its own `chat_me
 
 - **The AutoSync card:** for `no-collection`, `refreshAutoSyncCheckbox` hands `autoSyncStatusMarkup` the parent's name (`branchOf`), and the status says the chat is a branch of it, a new story that isn't vectorized yet, so auto-sync doesn't run here. The switch shows off, as for any chat with no collection.
 - **The toast:** on `CHAT_CHANGED`, with VectFox on, `noticeBranchWithoutCollection` shows a yellow toast when an EventBase collection locked to the parent chat has auto-sync on. Each time the branch opens, until it has a collection.
-- **The first read:** `readFirstCollection` in [content-vectorizer.js](../../src/features/eventbase/content-vectorizer.js) asks first (`isNewStoryReadConfirmed`), naming the parent and the message the read starts from, with **Read as a new story** or Cancel. Vectorize and Resume both go through it, and so do Sync chat, `/vf-sync` and `/vf-vectorize`, which open Vectorize Content for a chat with nothing stored.
+- **The first read:** `readFirstCollection` in [content-vectorizer.js](../../src/features/eventbase/content-vectorizer.js) asks first (`isNewStoryReadConfirmed`), naming the parent and the message the read starts from, with **Read as a new story** or Cancel. The question opens on Cancel (`isCostly`), as its yes pays for each window. Vectorize and Resume both go through it, and so do Sync chat, `/vf-sync` and `/vf-vectorize`, which open Vectorize Content for a chat with nothing stored.
 
 A collection the user locks into the branch by hand stays locked. Without reading events, the parent's own collection can't be told from one locked into both chats on purpose.
 

@@ -464,7 +464,7 @@ async function readFirstCollection(run, { resetCaches }) {
 /**
  * Whether a first read may start: at once for a chat that is no branch; for a branch or a checkpoint SillyTavern made
  * (branchParentChatId), once the user confirms reading it as a new story, into a collection of its own, as it never
- * writes to its parent's.
+ * writes to its parent's. The question opens on Cancel, as its yes pays for each window.
  * @param {object} run - runOfPage's
  * @returns {Promise<boolean>}
  */
@@ -475,7 +475,7 @@ async function isNewStoryReadConfirmed(run) {
         { icon: 'fa-code-branch', text: 'This chat is a branch of:', name: parentChatId },
         { text: `VectFox reads a branch as a new story: EventBase reads it ${stretchWords(run)} into a new collection of its own, paying for each window.` },
         { text: "The parent chat's collection stays as it is, and this chat never writes to it." },
-    ], { okButton: 'Read as a new story' });
+    ], { okButton: 'Read as a new story', isCostly: true });
 }
 
 /**

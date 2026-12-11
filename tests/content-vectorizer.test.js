@@ -419,20 +419,20 @@ describe('a chat\'s Vectorize', () => {
         await vi.waitFor(() => expect(closed).toEqual(['closed']));
     });
 
-    it("asks first on a branch with no collection yet, as a new story read into a collection of its own, never its parent's; Cancel reads nothing, and Resume asks the same", async () => {
+    it("asks first on a branch with no collection yet, as a new story read into a collection of its own, never its parent's, opening on Cancel as its yes pays for each window; Cancel reads nothing, and Resume asks the same", async () => {
         host.context.chatMetadata = { main_chat: 'Harbor Keeper - 2026-11-20' };
         host.answer = false;
         openContentVectorizer();
         change($id('vectfox_cv_chat_start_from'), '41');
         actionOn('vectorize').click();
         await vi.waitFor(() => expect(confirmPopup).toHaveBeenCalledTimes(1));
-        const [lines, { okButton }] = confirmPopup.mock.calls[0];
+        const [lines, options] = confirmPopup.mock.calls[0];
         expect(lines).toEqual([
             { icon: 'fa-code-branch', text: 'This chat is a branch of:', name: 'Harbor Keeper - 2026-11-20' },
             { text: 'VectFox reads a branch as a new story: EventBase reads it from message 41 into a new collection of its own, paying for each window.' },
             { text: "The parent chat's collection stays as it is, and this chat never writes to it." },
         ]);
-        expect(okButton).toBe('Read as a new story');
+        expect(options).toEqual({ okButton: 'Read as a new story', isCostly: true });
         await new Promise(resolve => setTimeout(resolve, 0));
         expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
         expect(setCollectionWindowSize).not.toHaveBeenCalled();
