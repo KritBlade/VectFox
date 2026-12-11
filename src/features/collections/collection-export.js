@@ -634,10 +634,13 @@ export async function importCollection(exportData, settings, options = {}) {
         // Step 2: Prepare chunks
         progressTracker.updateProgress(2, 'Preparing chunks...');
 
+        // Each chunk keeps the hash it was exported with, the ID its collection stored it under: an EventBase event's
+        // is its event ID's (eventPointHash), by which an edit or a read naming the event finds it. A chunk the file
+        // gives no hash takes its text's.
         const preparedChunks = validChunks.map((chunk, index) => ({
             text: chunk.text,
             index: chunk.index ?? index,
-            hash: getStringHash(chunk.text),
+            hash: Number.isSafeInteger(chunk.hash) ? chunk.hash : getStringHash(chunk.text),
             vector: canUseVectors ? chunk.vector : undefined,
             metadata: chunk.metadata || {},
         }));
@@ -660,8 +663,8 @@ export async function importCollection(exportData, settings, options = {}) {
             // Need to embed (slow)
             progressTracker.updateProgress(3, `Embedding ${preparedChunks.length} chunks...`);
             try {
-                // Each keeps the hash it was exported with: in the shared collection it is stored under an ID of this
-                // collection, as insertChunksWithVectors stores a copy.
+                // In the shared collection each is stored under an ID of this collection, as insertChunksWithVectors
+                // stores a copy.
                 const chunksWithIds = preparedChunks.map(chunk => {
                     const id = copiedPointId(collectionId, chunk.hash, settings);
                     return id ? { ...chunk, id } : chunk;

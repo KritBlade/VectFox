@@ -1,7 +1,8 @@
 /**
- * A collection exported and imported through the Database Browser keeps its StoryArc links, the entity merges and
- * hidden names of StoryArc's Entity tab, and Entity-Lore's record of the entries written from its events. A file from
- * VectFox 3.6 and earlier carries no StoryArc lists, and leaves the lists of the collection it replaces.
+ * A collection exported and imported through the Database Browser keeps each point's hash, its StoryArc links, the
+ * entity merges and hidden names of StoryArc's Entity tab, and Entity-Lore's record of the entries written from its
+ * events. A file from VectFox 3.6 and earlier carries no StoryArc lists, and leaves the lists of the collection it
+ * replaces.
  *
  * Runs the real exportCollection, importCollection, the Qdrant backend's insert an import writes through, and the
  * link graph. Only the host and the plugin's chunk endpoints are faked; the fake stores points the way the plugin
@@ -56,6 +57,7 @@ vi.mock('../src/features/vector-backend/index.js', async () => ({
 }));
 
 import { extension_settings } from '../../../../extensions.js';
+import { getStringHash } from '../../../../utils.js';
 import { log } from '../src/sillytavern/log.js';
 import { getBackend, getSavedHashes, purgeVectorIndex } from '../src/features/vector-backend/index.js';
 import { QdrantBackend } from '../src/features/vector-backend/qdrant.js';
@@ -128,10 +130,18 @@ describe('a Database Browser export and import of a linked collection', () => {
         expect(exportFile.chunks.map(chunk => chunk.metadata.story_links.length)).toEqual([0, 1, 1]);
     });
 
-    it('gives the imported points new hashes, which is why links do not name them', async () => {
+    it('keeps the hash each point was exported with, the ID EventBase finds an event by', async () => {
         await importCollection(exportFile, SETTINGS, { overwrite: true });
 
-        expect(eventsAsRetrievalReadsThem().map(event => event._hash)).not.toContain(FIRST_HASH);
+        expect(eventsAsRetrievalReadsThem().map(event => event._hash)).toEqual([FIRST_HASH, SECOND_HASH, THIRD_HASH]);
+    });
+
+    it("gives a point its text's hash when the file carries none", async () => {
+        const fileWithoutHashes = { ...exportFile, chunks: exportFile.chunks.map(({ hash: _hash, ...chunk }) => chunk) };
+
+        await importCollection(fileWithoutHashes, SETTINGS, { overwrite: true });
+
+        expect(eventsAsRetrievalReadsThem().map(event => event._hash)).toEqual(['the gate opens', 'the guard falls', 'the city answers'].map(getStringHash));
     });
 
     it('keeps every link walkable after the import', async () => {
