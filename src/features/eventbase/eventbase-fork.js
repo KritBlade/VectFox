@@ -13,7 +13,7 @@
  * ============================================================================
  */
 
-import { getCurrentChatId, getContext } from '../../sillytavern/chat.js';
+import { getCurrentChatId } from '../../sillytavern/chat.js';
 import { storyMessages } from '../../shared/chat-messages.js';
 import { getChatUUID, buildEventBaseCollectionId, buildRegistryKey, getRegistryBackend, parseCollectionId, parseRegistryKey, COLLECTION_PREFIXES } from '../../shared/collection-ids.js';
 import {
@@ -28,7 +28,7 @@ import {
 } from '../collections/index.js';
 import { purgeVectorIndex } from '../vector-backend/index.js';
 import { getModelFromSettings } from '../embedding/index.js';
-import { sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
+import { branchParentChatId, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
 import { loadEventWindows, markWindowExtracted, setVectorizationTip, getCollectionWindowSize, setCollectionWindowSize, windowsReadOf } from './eventbase-store.js';
 import { sourceMessageHashes } from './eventbase-message-hash.js';
 import {
@@ -56,14 +56,11 @@ import { log } from '../../sillytavern/log.js';
 /**
  * Find the collection this chat can fork its EventBase from.
  *
- * Only branches and checkpoints qualify — SillyTavern sets `main_chat` in their
- * metadata. First, of the current persona's EventBase collections of other chats on the
- * current backend, each one's events loaded once a page load (loadEventWindows), the one
- * locked to the parent chat (`main_chat`) whose windows read share the most of this chat's
- * messages; when that finds nothing, each EventBase collection of another chat locked to
- * this chat, read and matched by its events' stored source hashes. A collection holding the
- * shared messages that is not locked to the parent chat is never copied from, and `problem`
- * says so.
+ * Only branches and checkpoints qualify (branchParentChatId). First, of the current persona's EventBase collections of
+ * other chats on the current backend, each one's events loaded once a page load (loadEventWindows), the one locked to
+ * the parent chat whose windows read share the most of this chat's messages; when that finds nothing, each EventBase
+ * collection of another chat locked to this chat, read and matched by its events' stored source hashes. A collection
+ * holding the shared messages that is not locked to the parent chat is never copied from, and `problem` says so.
  *
  * @param {object} settings - extension_settings.vectfox
  * @returns {Promise<{source: EventBaseForkSource|null, problem: string|null}>} source null when nothing can be forked;
@@ -71,8 +68,8 @@ import { log } from '../../sillytavern/log.js';
  */
 export async function findEventBaseForkSource(settings) {
     const nothing = { source: null, problem: null };
-    const context = getContext();
-    if (!context?.chatMetadata?.main_chat) return nothing;
+    const parentChatId = branchParentChatId();
+    if (!parentChatId) return nothing;
 
     const chatUUID = getChatUUID();
     const chatId = getCurrentChatId();
@@ -85,7 +82,6 @@ export async function findEventBaseForkSource(settings) {
     const isOtherChatsEventBase = collectionId => collectionId.startsWith(COLLECTION_PREFIXES.VECTFOX_EVENTBASE)
         && parseCollectionId(collectionId).chatUUID !== chatUUID;
 
-    const parentChatId = context.chatMetadata.main_chat;
     const candidates = getCollectionListing(settings)
         .filter(entry => entry.isOwn && entry.backend === backend && isOtherChatsEventBase(entry.collectionId))
         .map(entry => ({

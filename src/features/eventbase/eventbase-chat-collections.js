@@ -8,9 +8,11 @@
  * versions of the same story. A run with none in use asks which one to use (askWhichChatCollection). New collection makes
  * another collection of the chat (startNewChatCollection, §2.5). Collections of other chats and chat files locked in to
  * be read beside the chat's own are found by sharedCollectionsLockedHere. openChatCollectionInUse gives the open chat
- * and the collection it uses, and followCollectionInUse tells EventBase's listener when that pair changes.
+ * and the collection it uses, and followCollectionInUse tells EventBase's listener when that pair changes. A branch or a
+ * checkpoint is a new story with no collection of its own (branchParentChatId), and opening one whose parent chat uses
+ * auto-sync says so (noticeBranchWithoutCollection).
  */
-import { getCurrentChatId } from '../../sillytavern/chat.js';
+import { getContext, getCurrentChatId } from '../../sillytavern/chat.js';
 import { eventSource, event_types } from '../../sillytavern/events.js';
 import { log } from '../../sillytavern/log.js';
 import {
@@ -261,6 +263,47 @@ export function sharedCollectionsLockedHere({ chatUUID = getChatUUID(), chatId =
         (isArchive ? archives : otherChats).push({ registryKey, collectionId, isPaused: isPaused(registryKey) });
     }
     return { otherChats, archives };
+}
+
+/**
+ * The chat the open chat was branched from: SillyTavern names it in a branch's or a checkpoint's metadata (`main_chat`),
+ * by the chat ID its locks are kept under. Null for a chat that is no branch. From SillyTavern 1.19.0 on, a branch has a
+ * UUID of its own, so none of its parent's collections is its own: to VectFox it is a new story, read into a collection
+ * of its own, and it never writes to its parent's.
+ * @returns {string|null}
+ */
+export function branchParentChatId() {
+    return getContext()?.chatMetadata?.main_chat || null;
+}
+
+/**
+ * Whether a chat uses auto-sync: an EventBase collection locked to it has auto-sync on. By the chat's ID, so it answers
+ * for a chat that is not open, as a branch's parent.
+ * @param {string} chatId
+ * @returns {boolean}
+ */
+function chatUsesAutoSync(chatId) {
+    return getCollectionRegistry().some((registryKey) => {
+        const { collectionId } = parseRegistryKey(registryKey);
+        return Boolean(collectionId?.startsWith(COLLECTION_PREFIXES.VECTFOX_EVENTBASE))
+            && isLockedHere(registryKey, chatId) && isCollectionAutoSyncEnabled(registryKey);
+    });
+}
+
+/**
+ * On opening a branch or a checkpoint that has no collection of its own, while its parent chat uses auto-sync, say in a
+ * yellow toast that auto-sync does not run here until this chat is vectorized, as VectFox reads a branch as a new story.
+ * Each time such a branch is opened, until it has a collection.
+ * @param {object} settings - VectFox settings
+ * @returns {boolean} Whether it said so
+ */
+export function noticeBranchWithoutCollection(settings) {
+    const parentChatId = branchParentChatId();
+    if (!parentChatId || collectionInUse(settings).collections.length || !chatUsesAutoSync(parentChatId)) return false;
+    log.lifecycle(`[EventBase] Branch of "${parentChatId}" opened with no collection of its own, while its parent uses auto-sync: said so`);
+    // toastr is SillyTavern's page global, absent where no page is loaded.
+    globalThis.toastr?.warning(`This chat is a branch of "${parentChatId}". VectFox reads a branch as a new story, so auto-sync doesn't run here until this chat is vectorized. Turning auto-sync on here starts it.`, 'VectFox', { timeOut: 12000 });
+    return true;
 }
 
 /**

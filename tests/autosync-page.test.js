@@ -142,6 +142,14 @@ describe('autoSyncStatusMarkup', () => {
         expect(linesOf({ state: 'no-collection', isVectFoxOn: true })).toEqual([{ tone: 'warning', text: 'Not vectorized yet. Turning auto-sync on starts it.' }]);
     });
 
+    it("warns that a branch with no events yet is a new story, which auto-sync doesn't run on until it is vectorized, naming the chat it was made from", () => {
+        expect(linesOf({ state: 'no-collection', isVectFoxOn: true, branchOf: 'Harbor Keeper <2026-11-20>' })).toEqual([{
+            tone: 'warning',
+            text: "This chat is a branch of \"Harbor Keeper <2026-11-20>\", a new story to VectFox. It isn't vectorized yet, so auto-sync doesn't run here. Turning auto-sync on starts it.",
+        }]);
+        expect(document.querySelector('.vfx-result-line').innerHTML).toContain('Harbor Keeper &lt;2026-11-20&gt;');
+    });
+
     it("warns, in the one route's words, that EventBase reads and writes nothing while none of the chat's collections is in use, pointing at the dropdown above", () => {
         const noneInUseText = 'No collection is in use in this chat, so EventBase reads and writes nothing here.';
         expect(linesOf({ state: 'none-locked', isVectFoxOn: true, noneInUseText })).toEqual([

@@ -271,7 +271,7 @@ export async function refreshAutoSyncCheckbox(settings) {
     const $checkbox = $('#VectFox_autosync_enabled');
     const $status = $('#VectFox_autosync_status');
 
-    const { chatOwnCollections, getChatAutoSyncStatus } = await import('../eventbase/index.js');
+    const { branchParentChatId, chatOwnCollections, getChatAutoSyncStatus } = await import('../eventbase/index.js');
 
     // While VectFox is disabled this refresh only reads cached state: no backend call,
     // no diagnostics. It still runs so the checkbox matches the current chat — the
@@ -287,10 +287,11 @@ export async function refreshAutoSyncCheckbox(settings) {
     ));
 
     // No chat, a chat with no EventBase collection yet, or one with none of its collections locked to it: nothing
-    // auto-sync could run on.
+    // auto-sync could run on. A branch or a checkpoint with none says it is one, as it never uses its parent's.
     if (status.state === 'no-chat' || status.state === 'no-collection' || status.state === 'none-locked') {
         $checkbox.prop('checked', false);
-        $status.html(autoSyncStatusMarkup({ state: status.state, isVectFoxOn, noneInUseText: status.noneInUseText }));
+        const branchOf = status.state === 'no-collection' ? branchParentChatId() : null;
+        $status.html(autoSyncStatusMarkup({ state: status.state, isVectFoxOn, noneInUseText: status.noneInUseText, branchOf }));
         return;
     }
 

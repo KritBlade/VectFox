@@ -23,8 +23,9 @@ export { backfillCurrentChatWithProgress, openContentVectorizer, syncOpenChat, v
 export { READ_OUTCOME } from './content-vectorizer-core.js';
 export { setEventBaseListeners } from './eventbase-announcements.js';
 export {
-    askWhichChatCollection, chatOwnCollections, collectionInUse, followCollectionInUse, lockCollectionToOpenChat,
-    openChatCollectionInUse, showNoCollectionInUse, useChatCollection,
+    askWhichChatCollection, branchParentChatId, chatOwnCollections, collectionInUse, followCollectionInUse,
+    lockCollectionToOpenChat, noticeBranchWithoutCollection, openChatCollectionInUse, showNoCollectionInUse,
+    useChatCollection,
 } from './eventbase-chat-collections.js';
 export { describeCompaction } from './eventbase-compaction-core.js';
 export { compactCollection, planCollectionCompaction } from './eventbase-compaction.js';

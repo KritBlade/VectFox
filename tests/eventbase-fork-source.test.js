@@ -45,6 +45,8 @@ vi.mock('../src/features/eventbase/eventbase-store.js', () => ({
 }));
 // Other chats' collections locked to the branch, never its own (sharedCollectionsLockedHere).
 vi.mock('../src/features/eventbase/eventbase-chat-collections.js', () => ({
+    // The chat the branch was made from, as SillyTavern names it in the branch's metadata (main_chat).
+    branchParentChatId: () => 'Harbor Night',
     sharedCollectionsLockedHere: ({ chatUUID }) => ({
         otherChats: host.lockedToBranch.filter(key => !key.includes(chatUUID)).map(registryKey => ({ registryKey, collectionId: registryKey.slice(7), isPaused: false })),
         archives: [],

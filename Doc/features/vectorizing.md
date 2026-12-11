@@ -10,6 +10,7 @@ Vectorizing is how a chat gets into EventBase. VectFox reads the chat in windows
 - [Reading part of a chat again](#reading-part-of-a-chat-again)
 - [Built to finish](#built-to-finish)
 - [Collections, and which ones a chat reads](#collections-and-which-ones-a-chat-reads)
+- [Branches and checkpoints](#branches-and-checkpoints)
 
 ## The first time
 
@@ -105,5 +106,21 @@ The **Database Browser**, on the **Action** page, lists every collection, with w
 Delete collections only in the Database Browser. The [FAQ](../getting-started/faq.md#how-do-i-delete-a-collection-safely) explains why.
 
 **One shared collection**, on the **Core** page, puts every chat into 1 collection, kept apart by filters. Off, which is the default, each chat gets its own.
+
+## Branches and checkpoints
+
+A branch or a checkpoint in SillyTavern is a new chat file, with a copy of your story up to the message you branched at. To VectFox it's a new story. It gets a collection of its own, and it never writes into the parent's. That's on purpose: if a branch wrote into the parent's collection, the parent's memory would be wrong for good once you went back to it.
+
+So a new branch has no memory yet, and auto-sync doesn't run in it until you vectorize it. VectFox tells you so:
+
+- The **AutoSync** page says the chat is a branch, and isn't vectorized yet.
+- Opening the branch shows a yellow toast, when the parent chat uses auto-sync.
+- The first **Vectorize** or **Resume** asks before it reads the branch as a new story. You pay for each window, as in any chat.
+
+Turning **Auto-sync this chat** on in the branch can save you most of that bill. It offers to copy the parent's events for the messages both chats share, with no model calls, then reads only what's new in the branch.
+
+Don't lock the parent's collection to the branch in the **Database Browser**. Replies there would read the parent's whole story, including what happened after the branch point.
+
+On a SillyTavern older than 1.19.0, a branch keeps its parent's ID, so VectFox can't tell the 2 apart. There, pick **New collection** in the branch, never the parent's collection.
 
 [Back to the README](../../README.md)
