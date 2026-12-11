@@ -3,9 +3,9 @@
  * hidden names of StoryArc's Entity tab, and Entity-Lore's record of the entries written from its events. A file from
  * VectFox 3.6 and earlier carries no StoryArc lists, and leaves the lists of the collection it replaces.
  *
- * Runs the real exportCollection, importCollection and link graph. Only the host and the plugin's
- * chunk endpoints are faked; the fake stores points the way the plugin does, where a point's hash
- * comes from the item and its other metadata travels as sent.
+ * Runs the real exportCollection, importCollection, the Qdrant backend's insert an import writes through, and the
+ * link graph. Only the host and the plugin's chunk endpoints are faked; the fake stores points the way the plugin
+ * does, where a point's hash comes from the item and its other metadata travels as sent.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -57,7 +57,8 @@ vi.mock('../src/features/vector-backend/index.js', async () => ({
 
 import { extension_settings } from '../../../../extensions.js';
 import { log } from '../src/sillytavern/log.js';
-import { getSavedHashes, purgeVectorIndex } from '../src/features/vector-backend/index.js';
+import { getBackend, getSavedHashes, purgeVectorIndex } from '../src/features/vector-backend/index.js';
+import { QdrantBackend } from '../src/features/vector-backend/qdrant.js';
 import { exportCollection, importCollection, readImportTarget } from '../src/features/collections/collection-export.js';
 import { getCollectionMeta, setCollectionMeta } from '../src/features/collections/collection-metadata.js';
 import { buildRegistryKey } from '../src/shared/collection-ids.js';
@@ -110,6 +111,7 @@ describe('a Database Browser export and import of a linked collection', () => {
         vi.clearAllMocks();
         extension_settings.vectfox = { collections: {}, vectfox_collection_registry: [] };
         vi.stubGlobal('fetch', fakePluginFetch);
+        getBackend.mockResolvedValue(new QdrantBackend());
         purgeVectorIndex.mockImplementation(async () => {
             storedItems = [];
             return true;

@@ -153,6 +153,16 @@ describe('a llama.cpp, KoboldCPP or Custom profile, with the Similharity manifes
         expect('secret_id' in body).toBe(false);
     });
 
+    it('imports into the Standard backend through the plugin, as every Standard write goes, with the profile\'s URL and key ID and the vectors the file carries', async () => {
+        const { insertChunksWithVectors } = await import('../src/features/collections/collection-export.js');
+        await insertChunksWithVectors('vf_test_lantern', [{ ...ITEM, vector: [0.1, 0.2, 0.3] }], onProfile(LLAMA, 'llamacpp', 'standard'));
+        // The backend registry's health check of the Standard backend lists a probe collection first.
+        const writes = embeddingRequests().filter(({ url }) => url !== '/api/vector/list');
+        expect(writes.map(write => write.url)).toEqual(['/api/plugins/similharity/chunks/insert']);
+        expect(writes[0].body).toMatchObject({ backend: 'vectra', source: 'llamacpp', apiUrl: 'http://lantern:8080', secret_id: 'key-id-llama' });
+        expect(writes[0].body.items[0]).toMatchObject({ hash: 52001, vector: [0.1, 0.2, 0.3] });
+    });
+
     it('stops before any request when no profile is chosen, as these types have no fields of their own', async () => {
         const settings = { ...onProfile(LLAMA, 'llamacpp'), embedding_connection_profile_id: '' };
         await expect(new QdrantBackend().embedQuery('Where is the lamp?', settings))
@@ -194,11 +204,19 @@ describe('without the Similharity manifest.json names', () => {
         expect(embeddingRequests()).toEqual([]);
     });
 
-    it('refuses an import into the Standard backend, which goes through SillyTavern\'s own route', async () => {
+    it('refuses an import into the Standard backend as it refuses every write there, once that backend started without the plugin', async () => {
+        const { getBackend } = await import('../src/features/vector-backend/index.js');
         const { insertChunksWithVectors } = await import('../src/features/collections/collection-export.js');
-        await expect(insertChunksWithVectors('vf_test_lantern', [{ ...ITEM, vector: [0.1, 0.2, 0.3] }], onProfile(LLAMA, 'llamacpp', 'standard')))
-            .rejects.toMatchObject({ code: 'invalid_model_config', message: expect.stringContaining('import into Qdrant instead') });
-        expect(embeddingRequests()).toEqual([]);
+        const settings = onProfile(LLAMA, 'llamacpp', 'standard');
+        const backend = await getBackend(settings);
+        backend.pluginAvailable = false;
+        try {
+            await expect(insertChunksWithVectors('vf_test_lantern', [{ ...ITEM, vector: [0.1, 0.2, 0.3] }], settings))
+                .rejects.toMatchObject({ code: 'invalid_model_config', message: expect.stringMatching(/^Embedding: a llama\.cpp profile embeds only through the Similharity plugin.*reload the page/) });
+        } finally {
+            backend.pluginAvailable = true;
+        }
+        expect(embeddingRequests().filter(({ url }) => url.endsWith('/insert'))).toEqual([]);
     });
 });
 

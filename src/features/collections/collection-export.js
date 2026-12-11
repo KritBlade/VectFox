@@ -20,7 +20,7 @@ import { getContext } from '../../sillytavern/chat.js';
 import { getRequestHeaders } from '../../sillytavern/requests.js';
 import { saveSettingsDebounced } from '../../sillytavern/settings.js';
 import { getStringHash } from '../../sillytavern/identifiers.js';
-import { copiedPointId, getSavedHashes, insertVectorItems, purgeVectorIndex, encodeSparseVector, qdrantTarget, textWithKeywordSuffix } from '../vector-backend/index.js';
+import { copiedPointId, getBackend, getSavedHashes, insertVectorItems, purgeVectorIndex, qdrantTarget } from '../vector-backend/index.js';
 import {
     getCollectionMeta,
     setCollectionMeta,
@@ -37,12 +37,11 @@ import {
 import { storyArcListsOfFile, typedNameOfFile } from './collection-import-core.js';
 import { retiredContentKindOf } from './retired-content-collections-core.js';
 import { buildRegistryKey, normalizeBackendForId, remapCollectionIdToBackend, remapCollectionIdToHandle, sanitizeHandleId } from '../../shared/collection-ids.js';
-import { getModelFromSettings, refuseSillyTavernEmbeddingRoute } from '../embedding/index.js';
+import { getModelFromSettings } from '../embedding/index.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
 import { log } from '../../sillytavern/log.js';
 import { formatBytes } from '../../shared/byte-size.js';
 import { exportFileHeader } from '../../shared/export-file-header.js';
-import { readErrorBody } from '../../shared/server-error-text.js';
 
 // ============================================================================
 // HELPERS
@@ -412,8 +411,11 @@ export function validateImportData(data, currentSettings = {}) {
 }
 
 /**
- * Inserts chunks directly with pre-computed vectors (bypasses embedding).
- * Takes the portable chunk shape returned by {@link fetchPortableChunks}.
+ * Inserts chunks that carry their vectors, an import's or a fork's copy, through the backend's own insert (the
+ * Standard or the Qdrant backend's insertVectorItems): the one route every write to that backend takes. So a copy is
+ * stored as a live write stores it, its vectors and payload kept, and fails only where every write fails. Batches of
+ * 100 keep a Qdrant request well under its 32 MB limit with 4096-dimension vectors, and give the progress panel its
+ * steps. Takes the portable chunk shape returned by {@link fetchPortableChunks}.
  * @param {string} collectionId - Collection to insert into
  * @param {Array} chunks - Chunks with vectors
  * @param {object} settings - VectFox settings
@@ -421,37 +423,19 @@ export function validateImportData(data, currentSettings = {}) {
  * @param {AbortSignal} [abortSignal] - Cancel between batches
  */
 export async function insertChunksWithVectors(collectionId, chunks, settings, onBatchProgress, abortSignal = null) {
-    const backendName = settings.vector_backend || 'standard';
-    if (backendName === 'standard') {
-        refuseSillyTavernEmbeddingRoute(settings.embedding_provider, 'An import into the Standard backend goes through SillyTavern\'s own route, so import into Qdrant instead.');
-    }
-    const model = getModelFromSettings(settings);
-
-    // Batch to avoid 413. Qdrant accepts up to 32 MB per request; live ingestion uses 100
-    // (src/features/vector-backend/qdrant.js). Per-batch overhead (collection metadata GETs + wait=true index)
-    // dominates total time, so larger batches roughly amortize that cost. 100 chunks ≈ 5 MB
-    // for 4096-dim vectors — well under the limit.
+    const backend = await getBackend(settings);
     const BATCH_SIZE = 100;
-    const target = backendName === 'qdrant' ? qdrantTarget(collectionId, settings) : { collectionId, filters: {} };
-    const items = chunks.map(c => {
+    const items = chunks.map(chunk => {
         // A copy keeps its source's hash: in the shared collection it is stored under an ID of this collection.
-        const id = copiedPointId(collectionId, c.hash, settings);
-        const item = {
+        const id = copiedPointId(collectionId, chunk.hash, settings);
+        return {
             ...(id ? { id } : {}),
-            hash: c.hash,
-            text: c.text,
-            index: c.index,
-            vector: c.vector,
-            // In vectfox_main each point names its collection; an exported point still names the one it came from.
-            metadata: { ...(c.metadata || {}), ...target.filters },
+            hash: chunk.hash,
+            text: chunk.text,
+            index: chunk.index,
+            vector: chunk.vector,
+            metadata: chunk.metadata || {},
         };
-        // Qdrant's A3 hybrid path needs a sparse vector per point (text_sparse named slot), built as the live
-        // insert builds it: from the text with its keywords appended, which replaces a suffix text read back
-        // from a Qdrant collection already carries. The stored `text` is never changed here.
-        if (backendName === 'qdrant') {
-            item.sparseVector = encodeSparseVector(textWithKeywordSuffix(item.text || '', item.metadata.keywords));
-        }
-        return item;
     });
 
     let inserted = 0;
@@ -460,61 +444,15 @@ export async function insertChunksWithVectors(collectionId, chunks, settings, on
             throw Object.assign(new Error('Import stopped by user'), { name: 'AbortError' });
         }
         const batch = items.slice(i, i + BATCH_SIZE);
-
-        let response;
-        if (backendName === 'standard') {
-            // Standard backend always uses native ST API — plugin is Qdrant-only
-            response = await fetch('/api/vector/insert', {
-                method: 'POST',
-                headers: getRequestHeaders(),
-                body: JSON.stringify({
-                    collectionId,
-                    source: settings.embedding_provider || 'transformers',
-                    model,
-                    items: batch.map(item => ({
-                        hash: item.hash,
-                        text: item.text || '',
-                        index: item.index ?? 0,
-                    })),
-                    embeddings: Object.fromEntries(batch.map(item => [item.text || '', item.vector])),
-                }),
-            });
-        } else {
-            response = await fetch('/api/plugins/similharity/chunks/insert', {
-                method: 'POST',
-                headers: getRequestHeaders(),
-                body: JSON.stringify({
-                    backend: backendName === 'standard' ? 'vectra' : backendName,
-                    collectionId: target.collectionId,
-                    source: settings.embedding_provider || 'transformers',
-                    model,
-                    items: batch,
-                    // qdrant requires nativeSparse=true so the collection is created with text_sparse
-                    // index (BM25 hybrid search). Without it, hybrid queries fail with "Not existing
-                    // vector name error: text_sparse".
-                    ...(backendName === 'qdrant' && {
-                        nativeSparse: true,
-                        cjkTokenizerMode: settings.cjk_tokenizer_mode || null,
-                    }),
-                }),
-            });
-        }
-
-        if (!response.ok) {
-            const error = await readErrorBody(response);
-            throw new Error(`Failed to insert chunks: ${error}`);
-        }
-
+        await backend.insertVectorItems(collectionId, batch, settings, abortSignal);
         inserted += batch.length;
         if (typeof onBatchProgress === 'function') {
             onBatchProgress(inserted, items.length);
         }
     }
 
-    // This writer bypasses vector-api.js's insertVectorItems
-    // (it hits /chunks/insert directly with pre-computed vectors), so the cache
-    // invalidation in that path doesn't fire here. Clear corpus-IDF cache so the
-    // next BM25 query rebuilds with the just-inserted chunks counted in df.
+    // The backend's insert clears no corpus-IDF cache: vector-api.js's insertVectorItems, which a live write calls
+    // it through, does. So it is cleared here, and the next BM25 query rebuilds with the inserted chunks counted in df.
     // Best-effort + dynamic import — failure must not break the import flow.
     if (chunks.length > 0) {
         try {

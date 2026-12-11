@@ -5,7 +5,8 @@
 // setInsertedCollectionRegistrar lets src/index.js register the collections Qdrant inserts into without this
 // feature importing collections, and setPurgedCollectionListener lets it tell the public API of each collection
 // purged without this feature importing it. qdrantTarget is where every request about one collection's Qdrant points goes, for
-// the features that call Similharity themselves (export, import, the Database Browser, the Chunk Visualizer).
+// the features that call Similharity themselves (an export's read, the Database Browser, the Chunk Visualizer, EventBase's
+// payload indexes). An import or a fork writes its copy through getBackend's insert, the route every write takes.
 // noticeQdrantFailure tells the user that Qdrant itself failed: src/index.js hands it every failed reply, and discovery
 // the Qdrant failure Similharity reports inside its answer.
 //
@@ -25,8 +26,7 @@ export { setInsertedCollectionRegistrar } from './qdrant.js';
 export { noticeQdrantFailure } from './qdrant-failure.js';
 export { MULTITENANCY_COLLECTION, copiedPointId, qdrantTarget } from './qdrant-target.js';
 export { describeEmbeddingFailure } from './embedding-failure.js';
-export { encodeSparseVector } from './sparse-vector-encoder.js';
-export { textWithKeywordSuffix, textWithoutKeywordSuffix } from './stored-chunk.js';
+export { textWithoutKeywordSuffix } from './stored-chunk.js';
 export {
     deleteVectorItems,
     getChunk,

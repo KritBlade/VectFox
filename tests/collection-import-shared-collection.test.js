@@ -26,7 +26,8 @@ const ok = body => ({ ok: true, status: 200, statusText: 'OK', json: async () =>
 const bodyOf = path => JSON.parse(fetch.mock.calls.find(([url]) => url === path)[1].body);
 
 beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn(async () => ok({ success: true, items: [] })));
+    // An import writes through the Qdrant backend, which the backend registry starts once its health check answers.
+    vi.stubGlobal('fetch', vi.fn(async url => ok(url.endsWith('/backend/health/qdrant') ? { healthy: true } : { success: true, items: [] })));
 });
 
 describe('export and import with the shared Qdrant collection', () => {
@@ -49,14 +50,14 @@ describe('export and import with the shared Qdrant collection', () => {
         expect(insert.items[0].metadata.content_type).toBe('vf_eventbase_qdrant_tester_fork');
     });
 
-    it('stores an import in its own Qdrant collection, its metadata unchanged, when the shared collection is off', async () => {
+    it('stores an import in its own Qdrant collection with no tenant field, its payload as every Qdrant write stores it, when the shared collection is off', async () => {
         const exported = { hash: 52001, index: 0, text: 'Keeper Orrin trims the lamp.', vector: [0.1, 0.2], metadata: { importance: 7 } };
 
         await insertChunksWithVectors('vf_eventbase_qdrant_tester_fork', [exported], OWN);
 
         const insert = bodyOf('/api/plugins/similharity/chunks/insert');
         expect(insert.collectionId).toBe('vf_eventbase_qdrant_tester_fork');
-        expect(insert.items[0].metadata).toEqual({ importance: 7 });
+        expect(insert.items[0].metadata).toEqual({ importance: 7, keywords: [] });
         // Its own collection holds no other collection's point, so it is stored under its hash, as every point there.
         expect(insert.items[0]).not.toHaveProperty('id');
     });

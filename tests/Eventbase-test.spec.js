@@ -2195,10 +2195,9 @@ test('TEST 015 — Auto-sync window-size change: start marker filters obsolete w
 //                                                 → marker = max(end) + 1
 //
 //  Branches A/B/C run in every environment. Branch D requires a backend that
-//  preserves item-level metadata; collection-export's insertChunksWithVectors
-//  routes standard-backend inserts through native /api/vector/insert which
-//  strips metadata, so D is only meaningful on env 3 (qdrant). Rather than
-//  bolting on a qdrant-only Phase 4 with synthetic point inserts, this test
+//  preserves item-level metadata: Qdrant, or Standard with the plugin, as
+//  SillyTavern's own /api/vector/insert stores none. Rather than bolting on
+//  a Phase 4 with synthetic point inserts, this test
 //  asserts the three branches that work everywhere and lets the actual
 //  max+1 arithmetic — a trivial one-line reducer — stand on its own. The
 //  high-risk parts (branch selection, the chatLength fallback, re-stamp
