@@ -70,10 +70,12 @@ function loreBaseBooksCard() {
 // picks go whole within the Lore budget (§5 and Q4 of lorebook-multi-vector.md: 1,000 to 12,000 tokens,
 // LORE_BUDGET_MIN and LORE_BUDGET_MAX in lorebase-reply-core.js), and choosing one sets the Pick limit and Lore budget
 // it starts from (accuracyPresetOf). connection-rows.js shows the title of the own model's role, the Pick limit, which
-// shows on High Accuracy only, and Jev's group, which shows on Fast and Cheap [Jev] only. Last, the Vectors line names
+// shows on High Accuracy only, and Jev's group, which shows on Fast and Cheap [Jev] only. Then the Vectors line names
 // VectFox's embedding model, which writes every selected entry's vectors on either choice, with the button to the Core
-// page that sets it; lorebase-model-card.js fills it. The option values are FAST_AND_CHEAP and High Accuracy's in
-// lorebase-reply-core.js.
+// page that sets it; lorebase-model-card.js fills it. Last comes the Pick timeout, in the Standard view and on both
+// choices: how long the pick's model call, Jev's or the LoreBase model's, may take (10 to 300 s,
+// PICK_TIMEOUT_SECONDS_MIN and PICK_TIMEOUT_SECONDS_MAX in lorebase-reply-core.js). The option values are
+// FAST_AND_CHEAP and High Accuracy's in lorebase-reply-core.js.
 function loreBaseModelCard() {
     const accuracy = select({
         id: 'VectFox_lorebase_accuracy',
@@ -127,6 +129,12 @@ function loreBaseModelCard() {
                 ]),
                 hint({ text: "VectFox's embedding model writes each selected entry's vectors, on both choices." }),
             ], { isSpan: true })}
+            ${field([
+                fieldLabel({ text: 'Pick timeout (s)', forId: 'VectFox_lorebase_pick_timeout_seconds', hasHelp: true }),
+                sliderNumber({ id: 'VectFox_lorebase_pick_timeout_seconds', min: 10, max: 300, step: 5, title: 'Seconds' }),
+                hint({ text: 'How long Jev or the LoreBase model may take to pick. Raise it for a slow local model.' }),
+                detail({ text: 'Default 30 s, from 10 to 300 s. A model on your own machine reads the line of every entry you turned on, on every pick, so on a big book it can take longer than 30 s. The reply waits for the pick, so a higher value can hold it that much longer. The whole pick gets this plus the Retrieval timeout of the Core page\'s Advanced view.' }),
+            ])}
         </div>
     </section>`;
 }

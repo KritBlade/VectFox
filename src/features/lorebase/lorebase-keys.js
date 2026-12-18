@@ -25,7 +25,8 @@ import { PLUGIN_UPDATE_INSTRUCTIONS, similharityStanding } from '../../shared/si
 import { noteLoreBookChanged } from './lorebase-book-changes.js';
 import { askOnLoreBase, resolveLoreBaseLlmConfig } from './lorebase-connection.js';
 import {
-    KEYS_ASKS, KEYS_MAX_TOKENS, KEYS_REASONING_EFFORT, keyCallsAtOnceOf, keyCount, keysMessages, readKeysAnswer, writingFailuresMessage,
+    KEYS_ASKS, KEYS_CALL_TIMEOUT_MS, KEYS_MAX_TOKENS, KEYS_REASONING_EFFORT, keyCallsAtOnceOf, keyCount, keysMessages, readKeysAnswer,
+    writingFailuresMessage,
 } from './lorebase-keys-core.js';
 import { postLoreBaseRoute } from './lorebase-routes.js';
 import { keyWritingProblem } from './lorebase-setup.js';
@@ -267,7 +268,7 @@ export async function writeKeys(bookName, entries, settings, { isRegenerating = 
     for (const entry of wanted) states.set(String(entry.uid), { status: 'writing' });
     tellListeners(bookName);
     const signal = run?.signal ?? null;
-    const ask = askOnLoreBase(resolveLoreBaseLlmConfig(settings), { signal });
+    const ask = askOnLoreBase(resolveLoreBaseLlmConfig(settings), { timeoutMs: KEYS_CALL_TIMEOUT_MS, signal });
     const failures = [];
     const stopTally = { stopped: 0 };
     const leaveOnStop = (entry, error) => {
@@ -297,7 +298,7 @@ export async function writeKeys(bookName, entries, settings, { isRegenerating = 
 export async function regenerateKeys(entry, settings) {
     const problem = keyWritingProblem(settings);
     if (problem) throw new Error(problem);
-    return askForKeys(entry, askOnLoreBase(resolveLoreBaseLlmConfig(settings)));
+    return askForKeys(entry, askOnLoreBase(resolveLoreBaseLlmConfig(settings), { timeoutMs: KEYS_CALL_TIMEOUT_MS }));
 }
 
 /**

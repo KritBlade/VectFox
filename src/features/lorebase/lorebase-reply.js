@@ -14,9 +14,10 @@
  * whose search or pick fails goes on without that lore, with a toast (D14). Each reply's outcome goes to the tester
  * (lorebase-tester.js), with what that scan reads.
  * A pick, a reply's or a try's, runs in a timed run of its own (src/shared/timed-run.js), every request it sends a step
- * whose failure ends the run, under the Retrieval timeout and one call's 30 s more (§3.4 and D6 of InternalProject/
- * Vectfox/plans/executed/reply-search-steps-and-cancel.md): the run's end cancels its requests, and the toast names
- * the step.
+ * whose failure ends the run, under the Retrieval timeout plus the Pick timeout of the WorldInfo page (§3.4 and D6 of
+ * InternalProject/Vectfox/plans/executed/reply-search-steps-and-cancel.md): the run's end cancels its requests, and the
+ * toast names the step. The pick's model call, Jev's rating or the LoreBase model's pick, has the Pick timeout as its
+ * step's own limit on either choice, so a call past it is told as slow, with what to raise.
  */
 import { eventSource, event_types } from '../../sillytavern/events.js';
 import { log } from '../../sillytavern/log.js';
@@ -37,8 +38,8 @@ import { pickLimitOf, tableOfContents } from './lorebase-pick-core.js';
 import { holdLoreForNextScan, initializeLoreBaseDelivery } from './lorebase-delivery.js';
 import { readBookKeys, storedDescriptionsOf } from './lorebase-keys.js';
 import {
-    CALL_TIMEOUT_MS, callFailureDetail, inputFilterRefusalMessage, isReplyGeneration, leftOutLoreMessage, loreBaseAccuracyOf, loreBudgetOf,
-    loreForReply, pickedEntryOf, unreadyEntriesNotice, wholeEntryTokens,
+    couldNotPickMessage, inputFilterRefusalMessage, isReplyGeneration, loreBaseAccuracyOf, loreBudgetOf, loreForReply, pickTimeoutSecondsOf,
+    pickedEntryOf, unreadyEntriesNotice, wholeEntryTokens,
 } from './lorebase-reply-core.js';
 import { sceneText } from './lorebase-scene-core.js';
 import { sceneMessagesFromChat } from './lorebase-scene.js';
@@ -56,13 +57,14 @@ const LOREBASE = 'LoreBase';
 const TRY_TYPE = 'try';
 /** The run a pick goes in, as its message names it (describeRunEnd in src/shared/timed-run.js). */
 const PICK_RUN_NAME = "LoreBase's pick";
-// What a run's message advises for each model call of the pick (StepOptions.advice in src/shared/timed-run.js).
+// What a run's message advises for each model call of the pick (StepOptions.advice in src/shared/timed-run.js). A slow
+// call passed the Pick timeout, or the run's limit, which the Pick timeout raises too.
 const JEV_CALL_ADVICE = Object.freeze({
-    whenSlow: 'Raise Retrieval timeout (Advanced view) on the Core page.',
+    whenSlow: 'Raise Pick timeout on the LoreBase model card of the WorldInfo page.',
     whenFailed: 'Test connection in the Jev group of the LoreBase model card on the WorldInfo page tests it.',
 });
 const LOREBASE_MODEL_CALL_ADVICE = Object.freeze({
-    whenSlow: 'Pick a faster model on the LoreBase model card of the WorldInfo page, or raise Retrieval timeout (Advanced view) on the Core page.',
+    whenSlow: 'Pick a faster model, or raise Pick timeout, on the LoreBase model card of the WorldInfo page.',
     whenFailed: 'Test connection on the LoreBase model card of the WorldInfo page tests it.',
 });
 // Why the open chat gives LoreBase nothing to pick from.
@@ -110,38 +112,42 @@ export function initializeLoreBase() {
 }
 
 /**
- * A pick's time limit (D6 of reply-search-steps-and-cancel.md): the Retrieval timeout, and one call's 30 s more.
+ * The Pick timeout of the WorldInfo page, in ms: how long the pick's model call may take, on either choice.
  * @param {object} settings - VectFox settings
  * @returns {number}
  */
-function pickTimeLimitMs(settings) {
-    return resolveRetrievalTimeoutMs(settings) + CALL_TIMEOUT_MS;
+function pickCallTimeLimitMs(settings) {
+    return pickTimeoutSecondsOf(settings.lorebase_pick_timeout_seconds) * 1000;
+}
+
+/**
+ * A pick's time limit (D6 of reply-search-steps-and-cancel.md): the Retrieval timeout, for its reads and its search, and
+ * the Pick timeout more, for its model call.
+ * @param {object} settings - VectFox settings
+ * @returns {number}
+ */
+function pickRunTimeLimitMs(settings) {
+    return resolveRetrievalTimeoutMs(settings) + pickCallTimeLimitMs(settings);
 }
 
 /** A read of the books taking part, before the pick: a step of the pick's run whose failure ends it. */
 const bookReadStep = label => ({ kind: STEP_KINDS.databaseListing, label, detail: 'Qdrant', onFailure: ON_STEP_FAILURE.endRun });
 
 /**
- * A call's own 30 s passing, said as LoreBase's toast says it (callFailureDetail) in place of the browser's words; any
- * other failure as it is, so a model the provider refuses still reaches the sticky popup.
- * @param {unknown} error
- * @returns {never}
- */
-function throwCallFailure(error) {
-    throw error?.name === 'TimeoutError' ? new Error(callFailureDetail(error), { cause: error }) : error;
-}
-
-/**
- * A model call of the pick, as a step of its run whose failure ends it.
+ * The pick's model call, Jev's rating or the LoreBase model's pick, the one way either choice runs it: a step of the
+ * pick's run whose failure ends it, with the Pick timeout as its own limit, which the call's request takes through the
+ * step's signal alone (a call past it is told as slow, with the step's advice).
  * @template T
  * @param {import('../../shared/timed-run.js').TimedRun} run
+ * @param {object} settings - VectFox settings
  * @param {{label: string, detail: string, advice: {whenSlow: string, whenFailed: string}}} step
- * @param {(signal: AbortSignal) => Promise<T>} call - Hands the signal to its request
+ * @param {(signal: AbortSignal) => Promise<T>} call - Hands the signal to its request, which has no time limit of its own
  * @returns {Promise<T>}
  */
-function callStep(run, { label, detail, advice }, call) {
-    return run.step({ kind: STEP_KINDS.modelCall, label, detail, advice, onFailure: ON_STEP_FAILURE.endRun },
-        signal => call(signal).catch(throwCallFailure));
+function callStep(run, settings, { label, detail, advice }, call) {
+    return run.step({
+        kind: STEP_KINDS.modelCall, label, detail, advice, timeLimitMs: pickCallTimeLimitMs(settings), onFailure: ON_STEP_FAILURE.endRun,
+    }, call);
 }
 
 /**
@@ -211,6 +217,7 @@ function reportJevRatings(lore, isNamingBooks) {
     log.trace(`LoreBase: Jev's ratings, best first:\n${lines.join('\n')}`);
 }
 
+/** A reply's toast for the lore it goes on without: a failed pick, or selected entries that are not ready. */
 function showLeftOutLoreToast(message) {
     // toastr is SillyTavern's page global, absent where no page is loaded.
     globalThis.toastr?.warning(message, 'VectFox — LoreBase left lore out', { timeOut: 30000, extendedTimeOut: 10000 });
@@ -221,10 +228,34 @@ function showLeftOutLoreToast(message) {
 const isConfigurationFailure = failure => failure.error?.kind === 'model_config' || failure.error?.code === 'invalid_model_config';
 
 /**
- * The turn's outcome in the console, and a toast for the lore it left out: how many were picked, at Lifecycle; the
- * search, Jev's call and the picks by title, at Verbose; every entry Jev rated, at Trace.
+ * What a failed pick says, worded for its turn, a reply's or Try a pick's: Google's input filter's refusal names the
+ * profile that answers instead, as trying again sends the same messages; any other failure says what failed.
+ * @param {{detail: string, error?: unknown}} failure - The pick's, as its lore holds it (pickFailureOf)
+ * @param {{isReply: boolean}} turn
+ * @returns {string}
  */
-function reportReplyLore(lore, books, seconds) {
+function failedPickMessage(failure, turn) {
+    return failure.error?.kind === INPUT_FILTER_REFUSAL
+        ? inputFilterRefusalMessage(failure.error.filterReason, turn)
+        : couldNotPickMessage(failure.detail, turn);
+}
+
+/**
+ * A pick's run that ended, or its job that threw (inPickRun's failure), as a pick's lore holds its failure.
+ * @param {{message: string, error: unknown}} failure
+ * @returns {{detail: string, error?: unknown}}
+ */
+const pickFailureOf = failure => ({ detail: failure.message, ...(failure.error ? { error: failure.error } : {}) });
+
+/**
+ * The turn's outcome in the console: how many were picked, at Lifecycle; the search, Jev's call and the picks by title,
+ * at Verbose; every entry Jev rated, at Trace. A failed pick on a setup that cannot run gets the sticky popup; any other
+ * a reply's toast for the lore it left out, while a try's is its answer, which its card shows (tryLoreBasePick).
+ * @param {import('./lorebase-reply-core.js').ReplyLore} lore
+ * @param {object[]} books - The books taking part
+ * @param {{seconds: number, isReply: boolean}} turn - How long the pick took, and whether a reply waits on it
+ */
+function reportReplyLore(lore, books, { seconds, isReply }) {
     log.lifecycle(`LoreBase: picked ${lore.picks.length} of ${lore.contentCount} selected entries in ${seconds.toFixed(1)} s`);
     if (Number.isFinite(lore.search?.poolCount)) {
         log.verbose(`LoreBase: the search kept ${lore.search.poolCount} of ${lore.contentCount} entries for Jev in ${lore.search.seconds.toFixed(1)} s`);
@@ -244,17 +275,17 @@ function reportReplyLore(lore, books, seconds) {
     if (!lore.failure) return;
     log.warn('LoreBase: the pick failed:', lore.failure.error ?? lore.failure.detail);
     if (isConfigurationFailure(lore.failure)) notifyInvalidModel(lore.failure.error.message);
-    else if (lore.failure.error?.kind === INPUT_FILTER_REFUSAL) showLeftOutLoreToast(inputFilterRefusalMessage(lore.failure.error.filterReason));
-    else showLeftOutLoreToast(leftOutLoreMessage(lore.failure.detail));
+    else if (isReply) showLeftOutLoreToast(failedPickMessage(lore.failure, { isReply }));
 }
 
 /**
  * A reply's lore on the dropdown's choice (loreBaseAccuracyOf): Jev's picks on Fast and Cheap [Jev] (D16), above 100
  * entries among the search's best (§5 of lorebook-multi-vector.md), else High Accuracy, Luna's pick of at most the Pick
  * limit (D18); on both within the Lore budget. null, with the setup notice, when the choice's connection cannot run.
- * The search's requests and the model's call are steps of the pick's run. Either model's call waits its turn on its
- * connection first (modelCallQueueOf), Jev's on Jev's profile, with every call on that connection: the wait comes before
- * the step, goes ahead of calls no one waits on, and ends with the run.
+ * The search's requests and the model's call are steps of the pick's run, the call's through callStep on either choice,
+ * with the Pick timeout as its own limit. Either model's call waits its turn on its connection first
+ * (modelCallQueueOf), Jev's on Jev's profile, with every call on that connection: the wait comes before the step, goes
+ * ahead of calls no one waits on, and ends with the run.
  * @param {object} settings - VectFox settings
  * @param {{books: object[], scene: string, messages: Array<{name: string, text: string}>}} turn - From openChatTurn
  * @param {import('../../shared/timed-run.js').TimedRun} run - The pick's run
@@ -273,8 +304,10 @@ async function askForReplyLore(settings, { books, scene, messages }, run) {
         return loreForReplyByJev({
             scene,
             books,
-            ask: (state, questions) => modelCallQueueOf(connection)
-                .run(() => callStep(run, jevCall, signal => askJev(model.jev, state, questions, { signal })), { signal: run.signal, isUrgent: true }),
+            ask: (state, questions) => modelCallQueueOf(connection).run(
+                () => callStep(run, settings, jevCall, signal => askJev(model.jev, state, questions, { timeoutMs: null, signal })),
+                { signal: run.signal, isUrgent: true },
+            ),
             searchPool: contents => searchReplyPool(books, contents, messages, settings, run),
             loreBudget,
         });
@@ -284,7 +317,7 @@ async function askForReplyLore(settings, { books, scene, messages }, run) {
         scene,
         books,
         // Its answer is read after the step, so one that cannot be read leaves the run going and is told as before.
-        ask: askOnLoreBase(model.connection, { asStep: call => callStep(run, pickCall, call), signal: run.signal, isUrgent: true }),
+        ask: askOnLoreBase(model.connection, { timeoutMs: null, asStep: call => callStep(run, settings, pickCall, call), signal: run.signal, isUrgent: true }),
         pickLimit: pickLimitOf(settings.lorebase_pick_limit),
         loreBudget,
     });
@@ -309,8 +342,8 @@ async function openChatTurn(settings, run) {
 }
 
 /**
- * A turn's lore told: in the console, with the toast for the lore it left out (reportReplyLore), and made into the
- * tester's report.
+ * A turn's lore told: in the console, with a reply's toast for the lore it left out (reportReplyLore), and made into
+ * the tester's report.
  * @param {object} settings - VectFox settings
  * @param {import('./lorebase-reply-core.js').ReplyLore} lore
  * @param {{books: object[]}} turn - From openChatTurn
@@ -318,7 +351,7 @@ async function openChatTurn(settings, run) {
  *   reply, and how long the pick took
  */
 function tellTurnLore(settings, lore, turn, { type, isReply, seconds }) {
-    reportReplyLore(lore, turn.books, seconds);
+    reportReplyLore(lore, turn.books, { seconds, isReply });
     recordReplyReport({ lore, books: turn.books, type, accuracy: loreBaseAccuracyOf(settings.lorebase_accuracy), seconds, isReply });
 }
 
@@ -340,7 +373,7 @@ async function pickForTurn(settings, turn, { type, isReply, run }) {
 }
 
 /**
- * A pick's job in a run of its own (§3.4 of reply-search-steps-and-cancel.md), under its time limit (pickTimeLimitMs):
+ * A pick's job in a run of its own (§3.4 of reply-search-steps-and-cancel.md), under its time limit (pickRunTimeLimitMs):
  * what the job gave, or why it gave nothing, as its run ended before it settled, at the limit or by a step's failure,
  * or it threw. The run's end cancels its requests, and the wait ends with it (settleWithinRun).
  * @template T
@@ -351,7 +384,7 @@ async function pickForTurn(settings, turn, { type, isReply, run }) {
  *   every step, for the console
  */
 async function inPickRun(settings, job) {
-    const run = startTimedRun({ name: PICK_RUN_NAME, timeLimitMs: pickTimeLimitMs(settings) });
+    const run = startTimedRun({ name: PICK_RUN_NAME, timeLimitMs: pickRunTimeLimitMs(settings) });
     try {
         return { value: await settleWithinRun(run, job(run), LOREBASE), failure: null };
     } catch (error) {
@@ -365,8 +398,8 @@ async function inPickRun(settings, job) {
 
 /**
  * Tell a pick whose run ended before it settled, or that threw: in the console with every step; then, once the books
- * taking part were read, as a failed pick (tellTurnLore), with the toast or the sticky popup and the tester's report;
- * before that, a reply's toast alone, as a try answers with the message.
+ * taking part were read, as a failed pick (tellTurnLore), with a reply's toast or the sticky popup and the tester's
+ * report; before that, a reply's toast alone, as a try answers with what failed (tryLoreBasePick).
  * @param {object} settings - VectFox settings
  * @param {{message: string, error: unknown, steps: string}} failure - From inPickRun
  * @param {{books?: object[]}|null} turn - From openChatTurn, null when the run ended before it
@@ -379,13 +412,14 @@ function tellPickRunEnd(settings, failure, turn, { type, isReply, seconds }) {
     const cause = failure.error ? [failure.error] : [];
     if (isReply) log.error(line, ...cause);
     else log.warn(line, ...cause);
+    const pickFailure = pickFailureOf(failure);
     if (!turn?.books) {
-        if (isReply) showLeftOutLoreToast(leftOutLoreMessage(failure.message));
+        if (isReply) showLeftOutLoreToast(failedPickMessage(pickFailure, { isReply }));
         return null;
     }
     const lore = {
         contentCount: tableOfContents(turn.books).length, picks: [], unreadItemCount: 0, pickSeconds: null, sentPicks: [],
-        failure: { detail: failure.message, ...(failure.error ? { error: failure.error } : {}) },
+        failure: pickFailure,
     };
     tellTurnLore(settings, lore, turn, { type, isReply, seconds });
     return lore;
@@ -418,12 +452,24 @@ export async function prepareLoreForReply(type, settings) {
 }
 
 /**
+ * What a try answers when its pick failed, worded for a try (failedPickMessage): null when it did not fail, or failed
+ * on a setup that cannot run, which the sticky popup told (reportReplyLore).
+ * @param {{detail: string, error?: unknown}|null|undefined} failure - The try's lore's
+ * @returns {string|null}
+ */
+function triedPickProblem(failure) {
+    if (!failure || isConfigurationFailure(failure)) return null;
+    return failedPickMessage(failure, { isReply: false });
+}
+
+/**
  * Try a pick (plan §5.10): LoreBase's step for the open chat's next reply, on the dropdown's choice and its
  * connections, with no reply sent and nothing held for World Info. Its report goes to the tester, marked as a try.
- * Never throws: a failure before the pick is logged and returned as the problem; one of the pick is told as a reply's.
+ * Never throws, and shows no toast of its own: it answers with why it picked nothing, which its card shows, a pick that
+ * failed, before it read the books or after, worded for a try.
  * @param {object} settings - VectFox settings
- * @returns {Promise<{problem: string|null}>} Why nothing was picked, or null once the pick ran or the choice's setup
- *   notice showed
+ * @returns {Promise<{problem: string|null}>} Why nothing was picked: nothing to pick from, or what failed; null once the
+ *   pick ran, or once the choice's setup notice or the sticky popup of a setup that cannot run showed
  */
 export async function tryLoreBasePick(settings) {
     const inactive = loreBaseInactiveReason(settings);
@@ -433,12 +479,12 @@ export async function tryLoreBasePick(settings) {
     const { value: problem, failure } = await inPickRun(settings, async run => {
         turn = await openChatTurn(settings, run);
         if (turn.problem) return turn.problem;
-        await pickForTurn(settings, turn, { type: TRY_TYPE, isReply: false, run });
-        return null;
+        const lore = await pickForTurn(settings, turn, { type: TRY_TYPE, isReply: false, run });
+        return triedPickProblem(lore?.failure);
     });
     if (!failure) return { problem };
     const lore = tellPickRunEnd(settings, failure, turn, { type: TRY_TYPE, isReply: false, seconds: (performance.now() - startedAt) / 1000 });
-    return { problem: lore ? null : failure.message };
+    return { problem: lore ? triedPickProblem(lore.failure) : failedPickMessage(pickFailureOf(failure), { isReply: false }) };
 }
 
 /**

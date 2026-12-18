@@ -73,8 +73,8 @@ function _resolveBoundedSetting(raw, fallback, min, max) {
 /**
  * The base per-turn retrieval budget: how long any single retrieval path
  * (EventBase's search, the Summarizer and Ghosting reads) may run before the
- * turn proceeds without what it reads. LoreBase's pick takes it and one model
- * call's 30 s more (pickTimeLimitMs in src/features/lorebase/lorebase-reply.js).
+ * turn proceeds without what it reads. LoreBase's pick takes it plus its Pick
+ * timeout (pickRunTimeLimitMs in src/features/lorebase/lorebase-reply.js).
  *
  * @param {object} [settings] - VectFox settings
  * @returns {number} milliseconds

@@ -1,17 +1,19 @@
 /**
  * LoreBase on a reply, the pure rules (src/features/lorebase/lorebase-reply-core.js, plan §5.6, §5.8 and D8 of
- * InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): which generations get a pick, the books
- * taking part and the entries LoreBase decides in them, the pick with each entry's keys as the route trials asked it, its
- * picks sent whole within the lore budget (D18), what a failed pick leaves out (D14), and the toast that says so; when a
- * reply says it leaves out selected entries that have no keys (D17): once per chat, and again when the books or their
- * counts change; the choice a lorebase_accuracy value runs (plan §2 of InternalProject/Vectfox/plans/executed/
- * lorebook-multi-vector.md), and the Pick limit and Lore budget each choice starts from.
+ * InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): which generations get a pick, the
+ * books taking part and the entries LoreBase decides in them, the pick with each entry's keys as the route trials asked
+ * it, its picks sent whole within the lore budget (D18), what a failed pick leaves out (D14) and what it says, for a
+ * reply or for Try a pick; when a reply says it leaves out selected entries that have no keys (D17): once per chat, and
+ * again when the books or their counts change; the choice a lorebase_accuracy value runs (plan §2 of InternalProject/
+ * Vectfox/plans/executed/lorebook-multi-vector.md), the Pick limit and Lore budget each choice starts from, and the Pick
+ * timeout the pick's model call gets on both.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { pickMessages, tableOfContents } from '../src/features/lorebase/lorebase-pick-core.js';
 import {
-    LORE_BUDGET_DEFAULT, LORE_BUDGET_MAX, LORE_BUDGET_MIN, accuracyPresetOf, activeBookNames, decidedEntries, inputFilterRefusalMessage,
-    isReplyGeneration, leftOutLoreMessage, loreBaseAccuracyOf, loreBudgetOf, loreForReply, unreadyEntriesNotice, wholeEntryTokens, withinLoreBudget,
+    LORE_BUDGET_DEFAULT, LORE_BUDGET_MAX, LORE_BUDGET_MIN, PICK_TIMEOUT_SECONDS_DEFAULT, PICK_TIMEOUT_SECONDS_MAX, PICK_TIMEOUT_SECONDS_MIN,
+    accuracyPresetOf, activeBookNames, couldNotPickMessage, decidedEntries, inputFilterRefusalMessage, isReplyGeneration, loreBaseAccuracyOf,
+    loreBudgetOf, loreForReply, pickTimeoutSecondsOf, unreadyEntriesNotice, wholeEntryTokens, withinLoreBudget,
 } from '../src/features/lorebase/lorebase-reply-core.js';
 
 describe('which generations get a pick (D8)', () => {
@@ -130,6 +132,14 @@ describe('the lore budget, on both choices', () => {
     });
 });
 
+describe("the Pick timeout, the pick's model call's limit on both choices", () => {
+    it('is 30 s by default, and a whole number of seconds from 10 to 300 from its saved value', () => {
+        expect([PICK_TIMEOUT_SECONDS_DEFAULT, PICK_TIMEOUT_SECONDS_MIN, PICK_TIMEOUT_SECONDS_MAX]).toEqual([30, 10, 300]);
+        expect([undefined, '', 'slow', null].map(pickTimeoutSecondsOf)).toEqual([30, 30, 30, 30]);
+        expect([90, '120', 5, 0, -40, 900, 45.9].map(pickTimeoutSecondsOf)).toEqual([90, 120, 10, 10, 10, 300, 45]);
+    });
+});
+
 describe("a reply's pick and what it sends (D18)", () => {
     const scene = 'Wren: Who keeps the lamp at Vell tonight?';
     const lighthouse = { uid: 0, comment: 'Lighthouse of Vell', content: '[Overview]\nThe lighthouse stands on the north cliff of Vell.\n[Keepers]\nKeeper Orrin tends the lamp each night.\n[History]\nIt was raised after the long storm.' };
@@ -138,7 +148,6 @@ describe("a reply's pick and what it sends (D18)", () => {
     const harborAtlas = { bookName: 'Harbor Atlas', entries: [lighthouse, tidewardens] };
     const wrenJournal = { bookName: 'Wren Journal', entries: [fogSeason] };
     const pickItem = (number, why = `why ${number}`) => ({ number, basis: 'named in the chat', certain: true, why, needs: `needs ${number}` });
-    const timeout = () => Object.assign(new Error('signal timed out'), { name: 'TimeoutError' });
     const roomy = { pickLimit: 12, loreBudget: 6000 };
 
     it('asks the pick once, at low effort with room for 1500 tokens and 8000 of thinking, and sends its picks whole, most needed first', async () => {
@@ -208,14 +217,14 @@ describe("a reply's pick and what it sends (D18)", () => {
         expect(lore.pickSeconds).toBeGreaterThanOrEqual(0.03);
     });
 
-    it('leaves every selected entry out when the pick fails', async () => {
-        const error = timeout();
+    it('leaves every selected entry out when the pick fails, saying what the call threw', async () => {
+        const error = new Error('LoreBase: profile "Harbor" could not be used: the server answered HTTP 500');
         const ask = vi.fn(async () => { throw error; });
         const lore = await loreForReply({ scene, books: [harborAtlas], ask, ...roomy });
         expect(ask).toHaveBeenCalledTimes(1);
         expect(lore).toEqual({
             contentCount: 2, picks: [], unreadItemCount: 0, pickSeconds: expect.any(Number), pickTokens: null, sentPicks: [],
-            failure: { detail: 'it did not answer within 30 seconds', error },
+            failure: { detail: 'LoreBase: profile "Harbor" could not be used: the server answered HTTP 500', error },
         });
     });
 
@@ -240,21 +249,42 @@ describe("a reply's pick and what it sends (D18)", () => {
     });
 });
 
-describe('the toast for lore left out (D14)', () => {
-    it('says a failed pick sends none of the selected entries, and that regenerating tries again', () => {
-        expect(leftOutLoreMessage('it did not answer within 30 seconds')).toBe(
-            'LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. Regenerate the message to try again. Details: it did not answer within 30 seconds');
+describe('what a failed pick says, for a reply (D14) or for Try a pick', () => {
+    const reply = { isReply: true };
+    const tried = { isReply: false };
+
+    it("says a reply's failed pick sends none of the selected entries, and that regenerating tries again", () => {
+        expect(couldNotPickMessage('its answer could not be read', reply)).toBe(
+            'LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. Regenerate the message to try again. Details: its answer could not be read');
     });
 
-    it("keeps the details to 480 characters, room for a pick's run that names two steps and their advice", () => {
-        expect(leftOutLoreMessage('x'.repeat(600)).endsWith(`Details: ${'x'.repeat(480)}`)).toBe(true);
+    it("says a try's failed pick for the next reply, with no reply to leave lore out of or to regenerate", () => {
+        expect(couldNotPickMessage('its answer could not be read', tried)).toBe(
+            'LoreBase could not pick the lore for the next reply. Details: its answer could not be read');
+    });
+
+    it.each([['a reply', reply], ['a try', tried]])("keeps the details to 480 characters for %s, room for a pick's run that names two steps and their advice", (_, turn) => {
+        expect(couldNotPickMessage('x'.repeat(600), turn).endsWith(`Details: ${'x'.repeat(480)}`)).toBe(true);
     });
 
     it("names Google's input filter and its reason, and the profile that answers, as regenerating is refused again", () => {
-        expect(inputFilterRefusalMessage('prohibited_content')).toBe(
+        expect(inputFilterRefusalMessage('prohibited_content', reply)).toBe(
             "Google's input filter refused LoreBase's request for this reply (prohibited_content), so none of the entries selected for LoreBase go in. "
             + 'Regenerating sends the same messages, which it refuses again. Jev on OpenRouter or Typesafe does not go through that filter: '
             + 'choose such a profile in the Jev group of the LoreBase model card on the WorldInfo page.');
+    });
+
+    it("words Google's input filter's refusal for a try, which trying again meets again, naming the same profile", () => {
+        expect(inputFilterRefusalMessage('prohibited_content', tried)).toBe(
+            "Google's input filter refused LoreBase's request for the next reply (prohibited_content). Trying again sends the same messages, "
+            + 'which it refuses again. Jev on OpenRouter or Typesafe does not go through that filter: choose such a profile in the Jev group '
+            + 'of the LoreBase model card on the WorldInfo page.');
+    });
+
+    it('never words a try as a reply it left lore out of or a message to regenerate', () => {
+        for (const message of [couldNotPickMessage('its answer could not be read', tried), inputFilterRefusalMessage('prohibited_content', tried)]) {
+            expect(message).not.toMatch(/this reply|go in|Regenerat/u);
+        }
     });
 });
 

@@ -24,6 +24,7 @@ vi.mock('../src/shared/model-config-notifier.js', async () => ({
 const { LlmCallError, llmConnectionLabel, postChatCompletion } = await import('../src/features/llm-provider/llm-provider-call.js');
 const { setLlmCallFinishedListener, setOwnRequestMarker } = await import('../src/features/llm-provider/llm-call-report.js');
 const { markOwnRequest } = await import('../src/features/public-api/public-api-core.js');
+const { StepTimeLimitError } = await import('../src/shared/timed-run.js');
 
 function extractMessageFromData(data, activeApi) {
     const result = (() => {
@@ -300,6 +301,30 @@ describe('the report of a call on a profile', () => {
         expect(notices.connection).not.toHaveBeenCalled();
         expect(notices.upstream).not.toHaveBeenCalled();
         expect(reports.map(({ feature, outcome }) => [feature, outcome])).toEqual([['agent', 'cancelled']]);
+    });
+
+    it("says a request with no time limit of its own that its step's limit ended timed out, never a failure of the profile", async () => {
+        const sendRequest = vi.fn((profileId, prompt, maxTokens, custom) => new Promise((resolve, reject) => {
+            custom.signal.addEventListener('abort', () => reject(new Error('API request failed', { cause: custom.signal.reason })));
+        }));
+        host.context.ConnectionManagerRequestService.sendRequest = sendRequest;
+        const step = new AbortController();
+        const pending = call(PROFILES.custom, { feature: 'lorebase', timeoutMs: null, signal: step.signal });
+        await vi.waitFor(() => expect(sendRequest).toHaveBeenCalledTimes(1));
+
+        const pastLimit = new StepTimeLimitError("the LoreBase model's call on profile \"Harbor custom\" (harbor-model)", 30000);
+        step.abort(pastLimit);
+
+        await expect(pending).rejects.toBe(pastLimit);
+        expect(notices.connection).not.toHaveBeenCalled();
+        expect(notices.upstream).not.toHaveBeenCalled();
+        expect(reports.map(({ feature, outcome }) => [feature, outcome])).toEqual([['lorebase', 'timed-out']]);
+    });
+
+    it('refuses a call with neither a time limit nor a signal as the mistake it is, never a failure of the profile, sending and reporting nothing', async () => {
+        await expect(call(PROFILES.custom, { timeoutMs: null })).rejects.toBeInstanceOf(TypeError);
+        expect(host.context.ConnectionManagerRequestService.sendRequest).not.toHaveBeenCalled();
+        expect(reports).toEqual([]);
     });
 
     it('says a failed request failed and a timeout timed out, and reports nothing a check stopped before sending', async () => {

@@ -63,7 +63,8 @@ export { deleteOldLorebookCollections } from './lorebase-old-collections.js';
 export { PICK_LIMIT_DEFAULT, pickLimitOf } from './lorebase-pick-core.js';
 export { initializeLoreBase, prepareLoreBesideRetrieval, tryLoreBasePick } from './lorebase-reply.js';
 export {
-    FAST_AND_CHEAP, LORE_BUDGET_DEFAULT, THINKING_TOKEN_ALLOWANCE, accuracyPresetOf, isReplyGeneration, loreBaseAccuracyOf, loreBudgetOf,
+    FAST_AND_CHEAP, LORE_BUDGET_DEFAULT, PICK_TIMEOUT_SECONDS_DEFAULT, THINKING_TOKEN_ALLOWANCE, accuracyPresetOf, isReplyGeneration,
+    loreBaseAccuracyOf, loreBudgetOf, pickTimeoutSecondsOf,
 } from './lorebase-reply-core.js';
 export { openLoreBaseSelection, selectionScreenBookName } from './lorebase-selection-screen.js';
 export { deleteSelectionLines } from './lorebase-selection-markup.js';

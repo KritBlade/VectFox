@@ -20,7 +20,7 @@ import {
     shownVllmUrl,
 } from '../llm-provider/index.js';
 import { stripReasoningBlocks } from '../text-cleaning/index.js';
-import { CALL_TIMEOUT_MS, FAST_AND_CHEAP, loreBaseAccuracyOf } from './lorebase-reply-core.js';
+import { FAST_AND_CHEAP, loreBaseAccuracyOf } from './lorebase-reply-core.js';
 import { isLoreBaseBackend, isLoreBaseSwitchedOn } from './lorebase-switch.js';
 
 const LOREBASE = 'LoreBase';
@@ -96,20 +96,21 @@ export function describeLoreBaseConnectionProblem(reason, problem, settings) {
  * them, once it answers.
  * @param {{model: string, provider: string, vllmUrl?: string, connectionProfileId?: string, connectionProfilePage?: string,
  *   parameterStyle: object}} connection - From resolveLoreBaseLlmConfig, ok
- * @param {{asStep?: (call: (signal: AbortSignal|null) => Promise<string>) => Promise<string>, signal?: AbortSignal|null,
- *   isUrgent?: boolean}} [options] - asStep runs the call, handing it the signal its request takes: a reply's pick runs
- *   it as a step of the pick's run (src/shared/timed-run.js), and reads its answer after the step; by default the call
- *   runs alone, with no signal. signal is the signal of the run the call belongs to, the pick's or a key run's: it ends
- *   the wait for its turn, which comes before the step, and refuses the call once the run has ended. isUrgent: the reply
- *   waits on the call, as on the pick's
+ * @param {{timeoutMs: number|null, asStep?: (call: (signal: AbortSignal|null) => Promise<string>) => Promise<string>,
+ *   signal?: AbortSignal|null, isUrgent?: boolean}} options - timeoutMs is each call's own time limit, or null when the
+ *   step asStep runs it in carries it, as the Pick timeout of a reply's pick does. asStep runs the call, handing it the
+ *   signal its request takes: a reply's pick runs it as a step of the pick's run (src/shared/timed-run.js), and reads its
+ *   answer after the step; by default the call runs alone, with no signal. signal is the signal of the run the call
+ *   belongs to, the pick's or a key run's: it ends the wait for its turn, which comes before the step, and refuses the
+ *   call once the run has ended. isUrgent: the reply waits on the call, as on the pick's
  * @returns {(messages: Array<{role: string, content: string}>, request: {maxTokens: number, reasoningEffort: string|null,
  *   identKeys: string[], onUsage?: (usage: {prompt_tokens: number|null, cached_tokens: number|null}|null) => void}) =>
  *   Promise<unknown[]>}
  */
-export function askOnLoreBase(connection, { asStep = call => call(null), signal = null, isUrgent = false } = {}) {
+export function askOnLoreBase(connection, { timeoutMs, asStep = call => call(null), signal = null, isUrgent = false }) {
     return async (messages, { maxTokens, reasoningEffort, identKeys, onUsage = null }) => {
         const answer = await modelCallQueueOf(connection).run(
-            () => asStep(stepSignal => callOnLoreBase(connection, messages, { maxTokens, reasoningEffort, timeoutMs: CALL_TIMEOUT_MS, contextLabel: LOREBASE, onUsage, signal: stepSignal })),
+            () => asStep(stepSignal => callOnLoreBase(connection, messages, { maxTokens, reasoningEffort, timeoutMs, contextLabel: LOREBASE, onUsage, signal: stepSignal })),
             { signal, isUrgent },
         );
         return parseJsonArrayFromLlm(answer, { label: LOREBASE, identKeys });
@@ -134,7 +135,7 @@ export function askTextOnLoreBase(connection, { timeoutMs, contextLabel, signal 
 
 /**
  * One call on LoreBase's connection: its answer, the reasoning a thinking model writes before it removed. A `signal`
- * cancels it beside its own time limit (postChatCompletion).
+ * cancels it beside its own time limit, or alone when its timeoutMs is null (postChatCompletion).
  */
 async function callOnLoreBase(connection, messages, { maxTokens, reasoningEffort, timeoutMs, contextLabel, onUsage = null, signal = null }) {
     const { content, cutReason, usage } = await postChatCompletion({

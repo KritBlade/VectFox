@@ -145,10 +145,10 @@ describe('the LoreBase tester card', () => {
         expect(globalThis.toastr.warning).not.toHaveBeenCalled();
     });
 
-    it('says why a try picked nothing', async () => {
+    it("says why a try picked nothing, as long as a reply's toast for a failed pick stays", async () => {
         tryLoreBasePick.mockResolvedValueOnce({ problem: 'Use LoreBase is off.' });
         document.getElementById('VectFox_lorebase_try_pick').click();
         await settle();
-        expect(globalThis.toastr.warning).toHaveBeenCalledWith('Use LoreBase is off.', 'VectFox — Try a pick', expect.any(Object));
+        expect(globalThis.toastr.warning).toHaveBeenCalledWith('Use LoreBase is off.', 'VectFox — Try a pick', { timeOut: 30000, extendedTimeOut: 10000 });
     });
 });

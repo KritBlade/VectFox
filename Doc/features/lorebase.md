@@ -124,7 +124,11 @@ High Accuracy never searches, so it never uses the vectors. Every entry still ne
 
 ### When a call fails
 
-The reply goes on without that lore, and a toast tells you which step failed or was too slow, and what to check. A failed search, Jev call or pick leaves out every entry you turned on, for that reply. Jev and the LoreBase model get 30 seconds to answer, and the whole pick gets your **Retrieval timeout**, on the Core page in the **Advanced** view, plus 30 seconds, so a stuck search or call never holds your reply longer than that. Regenerating the message tries again. The one exception is Google's input filter on Gemini Decision: it refuses the same messages again, so its toast tells you to switch to Jev instead.
+The reply goes on without that lore, and a toast tells you which step failed or was too slow, and what to check. A failed search, Jev call or pick leaves out every entry you turned on, for that reply. Regenerating the message tries again. The one exception is Google's input filter on Gemini Decision: it refuses the same messages again, so its toast tells you to switch to Jev instead.
+
+Jev or the LoreBase model gets the **Pick timeout** to answer, the last setting on the model card. It's 30 seconds unless you change it, and you can set it from 10 to 300 seconds. The whole pick, with its reads and its search, gets your **Retrieval timeout** on top of that, on the Core page in the **Advanced** view. So a stuck search or call never holds your reply longer than the 2 together.
+
+Raise it for a model on your own machine. On High Accuracy, the LoreBase model reads the line of every entry you turned on, every single reply, and a big local model can take way longer than 30 seconds for that. When the toast says the pick took longer than its limit, that's the one to raise. Your reply waits that much longer for its lore, though.
 
 ### Which one to choose
 

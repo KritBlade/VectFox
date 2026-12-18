@@ -153,27 +153,39 @@ describe('what a LoreBase model that cannot run costs', () => {
 describe("a call on LoreBase's connection", () => {
     it("reads its answer's entries, and hands the caller the call's token counts once it answers, as the tester reads the pick's", async () => {
         postChatCompletionMock.mockResolvedValue({ content: '[{"number": 3}]', cutReason: null, usage: { prompt_tokens: 15070, cached_tokens: 10141 } });
-        const ask = askOnLoreBase({ provider: 'openrouter', model: 'openai/gpt-6-luna', parameterStyle: {} });
+        const ask = askOnLoreBase({ provider: 'openrouter', model: 'openai/gpt-6-luna', parameterStyle: {} }, { timeoutMs: 30000 });
         const onUsage = vi.fn();
         await expect(ask([{ role: 'user', content: 'pick' }], { maxTokens: 10, reasoningEffort: 'low', identKeys: ['number'], onUsage })).resolves.toEqual([{ number: 3 }]);
         expect(onUsage).toHaveBeenCalledWith({ prompt_tokens: 15070, cached_tokens: 10141 });
         await expect(ask([{ role: 'user', content: 'keys' }], { maxTokens: 10, reasoningEffort: 'low', identKeys: ['keys'] })).resolves.toEqual([{ number: 3 }]);
-        expect(postChatCompletionMock.mock.calls[0][0]).toMatchObject({ model: 'openai/gpt-6-luna', provider: 'openrouter', maxTokens: 10, reasoningEffort: 'low' });
+        expect(postChatCompletionMock.mock.calls[0][0]).toMatchObject({
+            model: 'openai/gpt-6-luna', provider: 'openrouter', maxTokens: 10, reasoningEffort: 'low', timeoutMs: 30000, signal: null,
+        });
     });
 
     const CONNECTION = { provider: 'openrouter', model: 'openai/gpt-6-luna', parameterStyle: {} };
     const KEYS_REQUEST = { maxTokens: 10, reasoningEffort: 'low', identKeys: ['keys'] };
     const ENTRY_REQUEST = { maxTokens: 10, reasoningEffort: null };
+    const OWN_LIMIT = { timeoutMs: 30000 };
+
+    it("sends a call run in a step with no time limit of its own, on the step's signal, as a pick's call under the Pick timeout", async () => {
+        postChatCompletionMock.mockResolvedValue({ content: '[{"number": 1}]', cutReason: null, usage: null });
+        const step = new AbortController();
+        const asStep = vi.fn(call => call(step.signal));
+        await askOnLoreBase(CONNECTION, { timeoutMs: null, asStep, signal: null, isUrgent: true })([{ role: 'user', content: 'pick' }], KEYS_REQUEST);
+        expect(asStep).toHaveBeenCalledTimes(1);
+        expect(postChatCompletionMock.mock.calls[0][0]).toMatchObject({ timeoutMs: null, signal: step.signal });
+    });
 
     // A key run's or Entity-Lore's Stop ends its calls' waits, but no one waits on them under a time limit.
     it('waits its turn with the signal of the run it belongs to, urgent only when the caller says the reply waits on it', async () => {
         postChatCompletionMock.mockResolvedValue({ content: '[{"keys": []}]', cutReason: null, usage: null });
         const keyRun = new AbortController();
         const pickRun = new AbortController();
-        await askOnLoreBase(CONNECTION, { signal: keyRun.signal })([{ role: 'user', content: 'keys' }], KEYS_REQUEST);
-        await askOnLoreBase(CONNECTION, { signal: pickRun.signal, isUrgent: true })([{ role: 'user', content: 'pick' }], KEYS_REQUEST);
+        await askOnLoreBase(CONNECTION, { ...OWN_LIMIT, signal: keyRun.signal })([{ role: 'user', content: 'keys' }], KEYS_REQUEST);
+        await askOnLoreBase(CONNECTION, { ...OWN_LIMIT, signal: pickRun.signal, isUrgent: true })([{ role: 'user', content: 'pick' }], KEYS_REQUEST);
         await askTextOnLoreBase(CONNECTION, { timeoutMs: 1000, contextLabel: 'Entity-Lore', signal: keyRun.signal })([{ role: 'user', content: 'entry' }], ENTRY_REQUEST);
-        await askOnLoreBase(CONNECTION)([{ role: 'user', content: 'keys' }], KEYS_REQUEST);
+        await askOnLoreBase(CONNECTION, OWN_LIMIT)([{ role: 'user', content: 'keys' }], KEYS_REQUEST);
         expect(connectionQueue.waits).toEqual([
             { signal: keyRun.signal, isUrgent: false },
             { signal: pickRun.signal, isUrgent: true },
@@ -185,7 +197,7 @@ describe("a call on LoreBase's connection", () => {
     it('sends no call once the run it belongs to has ended, refusing it with a StoppedWaitingError', async () => {
         const ended = new AbortController();
         ended.abort();
-        await expect(askOnLoreBase(CONNECTION, { signal: ended.signal })([{ role: 'user', content: 'keys' }], KEYS_REQUEST))
+        await expect(askOnLoreBase(CONNECTION, { ...OWN_LIMIT, signal: ended.signal })([{ role: 'user', content: 'keys' }], KEYS_REQUEST))
             .rejects.toBeInstanceOf(StoppedWaitingError);
         await expect(askTextOnLoreBase(CONNECTION, { timeoutMs: 1000, contextLabel: 'Entity-Lore', signal: ended.signal })([{ role: 'user', content: 'entry' }], ENTRY_REQUEST))
             .rejects.toBeInstanceOf(StoppedWaitingError);

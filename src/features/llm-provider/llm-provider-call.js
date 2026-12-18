@@ -246,7 +246,8 @@ export function resolveModelParameterStyle(settings = {}) {
  * @param {string}   [opts.vllmUrl]          raw base URL for custom/vLLM (sent as custom_url)
  * @param {number}   opts.maxTokens
  * @param {number}   opts.temperature        omitted from the request when sendTemperature is false
- * @param {number}   opts.timeoutMs
+ * @param {number|null} opts.timeoutMs       the call's own time limit; null when `signal` carries it, as the step of
+ *        a timed run whose own limit is the call's (LoreBase's pick); null with no signal throws a TypeError
  * @param {object}   [opts.responseFormat]   e.g. { type: 'json_object' }
  * @param {string}   opts.contextLabel       feature label for error text ('EventBase', …)
  * @param {boolean}  [opts.authBranch=true]  give 401/403 a dedicated 'auth' error
@@ -377,13 +378,14 @@ async function _postOnManualConnection({
         }
         : { chat_completion_source: 'openrouter', ...body };
 
+    const requestSignal = ownRequestSignal(timeoutMs, feature, signal);
     sending.route = { connection: LLM_CALL_CONNECTIONS.manual, profileName: null, provider, model: model || null };
     sending.sentAt = performance.now();
     const response = await fetch('/api/backends/chat-completions/generate', {
         method: 'POST',
         headers: getRequestHeaders(),
         body: JSON.stringify(requestBody),
-        signal: ownRequestSignal(timeoutMs, feature, signal),
+        signal: requestSignal,
     });
 
     if (!response.ok) {
@@ -502,13 +504,15 @@ async function _postOnConnectionProfile({
     const label = `profile "${profile.name}"`;
     const model = profile.model || '(the server\'s)';
     const request = connectionProfileRequestShape({ api, source, maxTokens, temperature, sendTemperature, tokenLimitParameter, reasoningEffort, responseFormat });
+    // Made before the request's try, so a call with no end, which throws, is not read as a failure of the profile.
+    const requestSignal = ownRequestSignal(timeoutMs, feature, signal);
 
     sending.route = { connection: LLM_CALL_CONNECTIONS.profile, profileName: profile.name || null, provider: source || api || null, model: profile.model || null };
     sending.sentAt = performance.now();
     let data;
     try {
         data = await sendConnectionProfileRequest(profile, messages, request.maxTokens, {
-            signal: ownRequestSignal(timeoutMs, feature, signal), overridePayload: request.overridePayload,
+            signal: requestSignal, overridePayload: request.overridePayload,
         });
     } catch (error) {
         if (signal?.aborted) throw signal.reason;

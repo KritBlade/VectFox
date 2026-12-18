@@ -1,9 +1,10 @@
 /**
  * LoreBase on a reply, the pure rules (plan §5.6, §5.8, D8 and D18 of InternalProject/Vectfox/plans/
- * executed/lorebook-semantic-overhaul-passage-index.md): which generations it serves, the books taking part and the entries it
- * decides in them, the pick on a call the caller supplies, timed for the tester (§5.10), its picks sent whole within the
- * lore budget, the Pick limit and Lore budget each Accuracy choice starts from, the toast for a turn that left lore out
- * (D14), and when a reply says it leaves out selected entries that have no keys (D17). Pure: no SillyTavern, no network.
+ * executed/lorebook-semantic-overhaul-passage-index.md): which generations it serves, the books taking part and the
+ * entries it decides in them, the pick on a call the caller supplies, timed for the tester (§5.10), the Pick timeout its
+ * model call gets on either choice, its picks sent whole within the lore budget, the Pick limit and Lore budget each
+ * Accuracy choice starts from, what a failed pick says, for a reply that goes on without its lore (D14) or for Try a
+ * pick, and when a reply says it leaves out selected entries that have no keys (D17). Pure: no SillyTavern, no network.
  */
 import { counted } from '../../shared/counted.js';
 import { isQuietToLoud } from '../../shared/last-generation-core.js';
@@ -45,8 +46,14 @@ const ACCURACY_PRESETS = Object.freeze({
     [HIGH_ACCURACY]: Object.freeze({ pickLimit: PICK_LIMIT_MAX, loreBudget: HIGH_ACCURACY_LORE_BUDGET }),
 });
 
-/** A call that has not answered by then fails (§5.8). The trials' slowest pick took 4.8 seconds. */
-export const CALL_TIMEOUT_MS = 30000;
+/**
+ * The Pick timeout on the WorldInfo page, in seconds: how long the pick's model call, Jev's rating or the LoreBase
+ * model's pick, may take on either choice before it fails (§5.8), 30 by default, as the trials' slowest pick took 4.8,
+ * and up to 300 for a slow model on the user's own machine, which reads the whole table of contents on every pick.
+ */
+export const PICK_TIMEOUT_SECONDS_DEFAULT = 30;
+export const PICK_TIMEOUT_SECONDS_MIN = 10;
+export const PICK_TIMEOUT_SECONDS_MAX = 300;
 
 const UNREADABLE_ANSWER = 'its answer could not be read';
 // Room in the toast for a provider's own error text, or for the message of a pick's run that ended, which can name two
@@ -164,6 +171,19 @@ export function loreBudgetOf(value) {
 }
 
 /**
+ * The Pick timeout from its saved value: a whole number of seconds from the least to the most, or the default for a
+ * setting that holds no number.
+ * @param {unknown} value - The lorebase_pick_timeout_seconds setting
+ * @returns {number}
+ */
+export function pickTimeoutSecondsOf(value) {
+    const seconds = Number.parseInt(value, 10);
+    return Number.isFinite(seconds)
+        ? Math.min(PICK_TIMEOUT_SECONDS_MAX, Math.max(PICK_TIMEOUT_SECONDS_MIN, seconds))
+        : PICK_TIMEOUT_SECONDS_DEFAULT;
+}
+
+/**
  * The picks that go in within the lore budget (T37's budgeted_entries), on both choices: in the order given, most
  * needed first, the first always, and each next one when it keeps the lore within the budget. On High Accuracy one
  * that would pass the budget is skipped and the next tried; Fast and Cheap [Jev]'s fill stops there
@@ -223,13 +243,12 @@ export function sentPickOf(pick, books) {
 }
 
 /**
- * What a failed call's toast says went wrong: the call's own error, except for a call that did not answer in time or
- * an answer with nothing to read.
+ * What a failed call's toast says went wrong: the call's own error, except for an answer with nothing to read. A call
+ * past the Pick timeout ends the pick's run, whose message tells it (describeRunEnd in src/shared/timed-run.js).
  * @param {unknown} error
  * @returns {string}
  */
 export function callFailureDetail(error) {
-    if (error?.name === 'TimeoutError') return `it did not answer within ${CALL_TIMEOUT_MS / 1000} seconds`;
     if (error?.kind === 'parse') return UNREADABLE_ANSWER;
     return String(error?.message || error).replace(/\s+/g, ' ').trim();
 }
@@ -308,26 +327,34 @@ export async function loreForReply({ scene, books, ask, pickLimit, loreBudget })
 }
 
 /**
- * The toast for a turn that left lore out because its pick failed (D14, §5.8): what the reply goes on without, and
- * that regenerating the message tries again.
- * @param {string} detail - What failed, from callFailureDetail
+ * What a failed pick says (D14, §5.8), worded for its turn: a reply goes on without the entries selected for LoreBase,
+ * and regenerating the message tries again; Try a pick sends no reply, so it says what failed alone.
+ * @param {string} detail - What failed, from callFailureDetail or the message of the pick's run
+ * @param {{isReply: boolean}} turn - A reply's pick, or Try a pick's
  * @returns {string}
  */
-export function leftOutLoreMessage(detail) {
+export function couldNotPickMessage(detail, { isReply }) {
+    const details = `Details: ${detail.slice(0, DETAIL_CHARACTERS)}`;
+    if (!isReply) return `LoreBase could not pick the lore for the next reply. ${details}`;
     return 'LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. '
-        + `Regenerate the message to try again. Details: ${detail.slice(0, DETAIL_CHARACTERS)}`;
+        + `Regenerate the message to try again. ${details}`;
 }
 
 /**
- * The toast for a turn whose pick Google's input filter blocked, on Gemini Decision: regenerating sends the same
- * messages, so it names the profile that answers instead.
+ * What a pick that Google's input filter blocked says, on Gemini Decision, worded for its turn as couldNotPickMessage
+ * words it: trying again sends the same messages, so it names the profile that answers instead.
  * @param {string} filterReason - The filter's reason, such as `prohibited_content`
+ * @param {{isReply: boolean}} turn - A reply's pick, or Try a pick's
  * @returns {string}
  */
-export function inputFilterRefusalMessage(filterReason) {
-    return `Google's input filter refused LoreBase's request for this reply (${filterReason}), so none of the entries selected `
-        + 'for LoreBase go in. Regenerating sends the same messages, which it refuses again. Jev on OpenRouter or Typesafe '
-        + 'does not go through that filter: choose such a profile in the Jev group of the LoreBase model card on the WorldInfo page.';
+export function inputFilterRefusalMessage(filterReason, { isReply }) {
+    const refused = isReply
+        ? `Google's input filter refused LoreBase's request for this reply (${filterReason}), so none of the entries selected `
+            + 'for LoreBase go in. Regenerating sends the same messages, which it refuses again.'
+        : `Google's input filter refused LoreBase's request for the next reply (${filterReason}). Trying again sends the same `
+            + 'messages, which it refuses again.';
+    return `${refused} Jev on OpenRouter or Typesafe does not go through that filter: choose such a profile in the Jev group `
+        + 'of the LoreBase model card on the WorldInfo page.';
 }
 
 /** The toast for selected entries a reply leaves out because they have no keys or vectors yet, with where to write them. */

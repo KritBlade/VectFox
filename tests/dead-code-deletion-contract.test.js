@@ -429,6 +429,15 @@ describe('Dead code is removed (cleanup contract)', () => {
         });
     });
 
+    describe("LoreBase's pick — its call's own fixed 30 s, which no setting could raise", () => {
+        it("no LoreBase or call-path source gives the pick's call a limit of its own or rewrites its timeout: its step's Pick timeout tells a slow call", () => {
+            // Entity-Lore's calls keep a constant of that name of their own, 180 s, outside these folders.
+            const offenders = grepSourcesWithLines(/\bCALL_TIMEOUT_MS\b|\bthrowCallFailure\b|did not answer within/)
+                .filter(hit => hit.startsWith('src/features/lorebase/') || hit.startsWith('src/features/llm-provider/'));
+            expect(offenders, offenders.join('\n')).toEqual([]);
+        });
+    });
+
     describe('LoreBase B7 — the old vectorized lorebook path', () => {
         it('features/world-info, its vector search and rename check, is gone', () => {
             expect(existsRel('src/features/world-info')).toBe(false);

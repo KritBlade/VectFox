@@ -8,6 +8,7 @@
  * marker, which writes VectFox's mark while the PublicAPI page's switch is on. Only a call that was sent is reported:
  * one a check stopped before it left VectFox cost nothing.
  */
+import { StepTimeLimitError } from '../../shared/timed-run.js';
 import { log } from '../../sillytavern/log.js';
 
 /** The feature behind a call, as its report names it. */
@@ -25,8 +26,9 @@ export const LLM_CALL_CONNECTIONS = Object.freeze({
 });
 
 /**
- * How a call ended: a reply with text, its time limit passing first, its caller cancelling it, as the run of a reply's
- * memory search does when the run ends (src/shared/timed-run.js), or any other failure.
+ * How a call ended: a reply with text, its time limit passing first, its own or that of its step in a timed run (src/
+ * shared/timed-run.js), its caller cancelling it, as the run of a reply's memory search does when the run ends, or any
+ * other failure.
  */
 export const LLM_CALL_OUTCOMES = Object.freeze({
     ok: 'ok',
@@ -75,14 +77,20 @@ export function setOwnRequestMarker(marker) {
  * The signal a call's request is sent with: it ends the request once `timeoutMs` pass, or when the caller's signal
  * fires, and is handed to the marker set at start-up, which writes the mark for the feature the call is made for while
  * the PublicAPI page's switch is on. A marker that throws is logged, and the request goes unmarked rather than unsent.
- * @param {number} timeoutMs - The request's time limit
+ * The signal is the request's own even when the caller's alone ends it, so the mark is on this request alone.
+ * @param {number|null} timeoutMs - The request's time limit; null when the caller's signal carries it, as a step of a
+ *   timed run whose own limit is the call's (src/shared/timed-run.js)
  * @param {string} feature - One of LLM_CALL_FEATURES
  * @param {AbortSignal|null} [callerSignal] - Cancels the request: its step's signal in a timed run
  * @returns {AbortSignal}
+ * @throws {TypeError} When `timeoutMs` is null and no caller's signal is given, as nothing would end the request
  */
 export function ownRequestSignal(timeoutMs, feature, callerSignal = null) {
-    const timeLimit = AbortSignal.timeout(timeoutMs);
-    const signal = callerSignal ? AbortSignal.any([timeLimit, callerSignal]) : timeLimit;
+    if (timeoutMs === null && !callerSignal) {
+        throw new TypeError(`A ${feature} call with no time limit of its own needs its caller's signal, or nothing ends its request`);
+    }
+    const timeLimit = timeoutMs === null ? null : AbortSignal.timeout(timeoutMs);
+    const signal = callerSignal ? AbortSignal.any([timeLimit, callerSignal].filter(Boolean)) : timeLimit;
     if (!ownRequestMarker) return signal;
     try {
         ownRequestMarker(signal, feature);
@@ -102,13 +110,16 @@ export function isLlmCallFeature(feature) {
 }
 
 /**
- * How a call that threw ended: its caller cancelled it, its time limit passed, or it failed.
+ * How a call that threw ended: its time limit passed, its own or its step's in a timed run, its caller cancelled it,
+ * or it failed.
  * @param {unknown} error
  * @param {AbortSignal|null} [callerSignal] - The signal the caller handed the call, as ownRequestSignal took it
  * @returns {string} One of LLM_CALL_OUTCOMES
  */
 export function outcomeOfFailedCall(error, callerSignal = null) {
-    if (callerSignal?.aborted) return LLM_CALL_OUTCOMES.cancelled;
+    if (callerSignal?.aborted) {
+        return callerSignal.reason instanceof StepTimeLimitError ? LLM_CALL_OUTCOMES.timedOut : LLM_CALL_OUTCOMES.cancelled;
+    }
     return error?.name === 'TimeoutError' ? LLM_CALL_OUTCOMES.timedOut : LLM_CALL_OUTCOMES.failed;
 }
 

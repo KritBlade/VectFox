@@ -9,8 +9,9 @@
  * now (§4.4 of lorebook-multi-vector.md); on Fast and Cheap [Jev] searches above 100 entries and sends Jev's picks
  * within the lore budget (§5), a search failed on the embedding setup raising the sticky popup; holds a reply's picks
  * for the World Info scan that follows once
- * the retrieval beside them is done, where a generation with no pick sends no selected entry (§5.7, §6.8); and hands
- * each reply's outcome to the tester, with what that scan reads (§5.10).
+ * the retrieval beside them is done, where a generation with no pick sends no selected entry (§5.7, §6.8); hands
+ * each reply's outcome to the tester, with what that scan reads (§5.10); and runs Try a pick, which answers why it
+ * picked nothing, a failed pick worded for a try, and toasts nothing of its own (§5.10).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { oneSelectionRecord } from './lorebase-book-record.js';
@@ -431,14 +432,40 @@ describe('Try a pick (§5.10)', () => {
         expect(recordReplyReport).not.toHaveBeenCalled();
     });
 
-    it('returns a keys read that failed as its problem, naming the step, logged with every step, and never throws', async () => {
+    it('answers a keys read that failed with what failed, worded for a try and naming the step, logged with every step, and never throws', async () => {
         host.keysReadError = new Error("Similharity could not read LoreBase's keys (HTTP 500): Qdrant is down");
-        const problem = "LoreBase's pick stopped, as reading the lorebooks' keys on Qdrant failed: Similharity could not read LoreBase's keys "
+        const runMessage = "LoreBase's pick stopped, as reading the lorebooks' keys on Qdrant failed: Similharity could not read LoreBase's keys "
             + '(HTTP 500): Qdrant is down. Open Checks under Diagnostics on the Action page tests the vector database.';
-        expect(await tryLoreBasePick(settings)).toEqual({ problem });
-        expect(log.warn).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^LoreBase: trying a pick failed\\. ${problem.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} `
+        expect(await tryLoreBasePick(settings)).toEqual({ problem: `LoreBase could not pick the lore for the next reply. Details: ${runMessage}` });
+        expect(log.warn).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^LoreBase: trying a pick failed\\. ${runMessage.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} `
             + "Steps: reading the lorebooks' keys on Qdrant: [0-9.]+ s, failed; listing the lorebooks' vectors on Qdrant: [0-9.]+ s, cancelled\\.$", 'u')), host.keysReadError);
-        // A try answers with its problem, and toasts nothing of its own.
+        // A try answers with its problem, which its card shows, and toasts nothing of its own.
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
+    });
+
+    it('answers an answer that cannot be read with what failed, worded for a try, keeps its report, and toasts nothing of its own', async () => {
+        postChatCompletion.mockResolvedValueOnce({ content: 'The lamp, I think.', cutReason: null });
+        expect(await tryLoreBasePick(settings)).toEqual({ problem: 'LoreBase could not pick the lore for the next reply. Details: its answer could not be read' });
+        expect(recordReplyReport.mock.calls[0][0]).toMatchObject({ type: 'try', isReply: false });
+        expect(recordReplyReport.mock.calls[0][0].lore.failure.detail).toBe('its answer could not be read');
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
+    });
+
+    it("answers Google's input filter's refusal worded for a try, naming the profile that answers, and toasts nothing of its own", async () => {
+        askJev.mockRejectedValueOnce(Object.assign(new Error('Jev could not answer through Similharity (HTTP 502): blocked'),
+            { kind: INPUT_FILTER_REFUSAL, filterReason: 'prohibited_content' }));
+        const { problem } = await tryLoreBasePick({ ...settings, lorebase_accuracy: 'fast' });
+        expect(problem).toBe(inputFilterRefusalMessage('prohibited_content', { isReply: false }));
+        expect(problem).toMatch(/^Google's input filter refused LoreBase's request for the next reply \(prohibited_content\)\. Trying again /u);
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
+        expect(notifyInvalidModel).not.toHaveBeenCalled();
+    });
+
+    it('shows a model the provider refuses in the configuration toast alone, and answers no problem of its own', async () => {
+        const refused = Object.assign(new Error('LoreBase: OpenRouter has no model "openai/gpt-6-lunar". Check Model in the profile.'), { kind: 'model_config' });
+        postChatCompletion.mockRejectedValueOnce(refused);
+        expect(await tryLoreBasePick(settings)).toEqual({ problem: null });
+        expect(notifyInvalidModel).toHaveBeenCalledWith(refused.message);
         expect(globalThis.toastr.warning).not.toHaveBeenCalled();
     });
 });
@@ -612,10 +639,11 @@ describe("the calls on LoreBase's connection", () => {
 
         expect(postChatCompletion).toHaveBeenCalledTimes(1);
         const [[pickRequest]] = postChatCompletion.mock.calls;
+        // No time limit of its own: its step's, the Pick timeout, ends its request through the signal.
         expect(pickRequest).toMatchObject({
             provider: 'connection_profile', model: 'openai/gpt-6-luna', connectionProfileId: 'p-harbor', connectionProfilePage: 'WorldInfo',
-            timeoutMs: 30000, contextLabel: 'LoreBase', feature: 'lorebase', shouldNotifyProviderFailure: false, sendTemperature: false,
-            tokenLimitParameter: 'max_tokens', maxTokens: 9500, reasoningEffort: 'low',
+            timeoutMs: null, signal: expect.any(AbortSignal), contextLabel: 'LoreBase', feature: 'lorebase', shouldNotifyProviderFailure: false,
+            sendTemperature: false, tokenLimitParameter: 'max_tokens', maxTokens: 9500, reasoningEffort: 'low',
         });
         expect(pickRequest).not.toHaveProperty('temperature');
         expect(lore.sentPicks).toEqual([{ bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', hasFrame: false }]);
@@ -673,10 +701,10 @@ describe("the calls on LoreBase's connection", () => {
 
 describe('a turn whose call fails goes on without that lore (D14)', () => {
     it('shows the yellow toast for a failed pick, naming the call, and the reply still goes', async () => {
-        postChatCompletion.mockRejectedValueOnce(Object.assign(new Error('signal timed out'), { name: 'TimeoutError' }));
+        postChatCompletion.mockRejectedValueOnce(new Error('LoreBase: profile "p-harbor" could not be used: the server answered HTTP 500'));
         const lore = await prepareLoreForReply('normal', settings);
-        const detail = "LoreBase's pick stopped, as the LoreBase model's call on profile \"p-harbor\" (openai/gpt-6-luna) failed: it did not answer "
-            + 'within 30 seconds. Test connection on the LoreBase model card of the WorldInfo page tests it.';
+        const detail = "LoreBase's pick stopped, as the LoreBase model's call on profile \"p-harbor\" (openai/gpt-6-luna) failed: LoreBase: profile "
+            + '"p-harbor" could not be used: the server answered HTTP 500. Test connection on the LoreBase model card of the WorldInfo page tests it.';
         expect(lore).toMatchObject({ picks: [], sentPicks: [], failure: { detail } });
         expect(globalThis.toastr.warning).toHaveBeenCalledWith(
             'LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. '
@@ -700,7 +728,7 @@ describe('a turn whose call fails goes on without that lore (D14)', () => {
         const lore = await prepareLoreForReply('normal', { ...settings, lorebase_accuracy: 'fast' });
         expect(lore).toMatchObject({ picks: [], sentPicks: [] });
         expect(globalThis.toastr.warning).toHaveBeenCalledTimes(1);
-        expect(globalThis.toastr.warning).toHaveBeenCalledWith(inputFilterRefusalMessage('prohibited_content'),
+        expect(globalThis.toastr.warning).toHaveBeenCalledWith(inputFilterRefusalMessage('prohibited_content', { isReply: true }),
             'VectFox — LoreBase left lore out', { timeOut: 30000, extendedTimeOut: 10000 });
         expect(notifyInvalidModel).not.toHaveBeenCalled();
     });
@@ -733,8 +761,68 @@ describe("the pick's run (§3.4 of InternalProject/Vectfox/plans/executed/reply-
         expect(readBookVectors).not.toHaveBeenCalled();
     });
 
-    it('ends at the Retrieval timeout and 30 s more, cancelling the call still running, and the toast names it (D6)', async () => {
+    const leftOutToast = detail => `LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. Regenerate the message to try again. Details: ${detail}`;
+
+    // Either choice runs its call through the one step (callStep), so each gets the saved Pick timeout as its own limit,
+    // its request has none of its own, and a call past it is told as slow, with what to raise.
+    it.each([
+        {
+            choice: 'High Accuracy', saved: { lorebase_accuracy: 'high' },
+            holdCall: () => postChatCompletion.mockImplementationOnce(({ signal }) => heldUntilAborted(signal)),
+            requestOf: () => postChatCompletion.mock.calls[0][0],
+            call: "the LoreBase model's call on profile \"p-harbor\" (openai/gpt-6-luna)",
+            advice: 'Pick a faster model, or raise Pick timeout, on the LoreBase model card of the WorldInfo page.',
+        },
+        {
+            choice: 'Fast and Cheap [Jev]', saved: { lorebase_accuracy: 'fast', lorebase_jev_connection_profile_id: 'p-jev' },
+            holdCall: () => askJev.mockImplementationOnce((jev, state, questions, { signal }) => heldUntilAborted(signal)),
+            requestOf: () => askJev.mock.calls[0][3],
+            call: "Jev's rating on profile \"p-jev\" (typesafe/jev-1.14)",
+            advice: 'Raise Pick timeout on the LoreBase model card of the WorldInfo page.',
+        },
+    ])('ends the call at the saved Pick timeout on $choice, and tells it as slow, naming the Pick timeout', async ({ saved, holdCall, requestOf, call, advice }) => {
         vi.useFakeTimers();
+        holdCall();
+        let lore = 'waiting';
+        const preparing = prepareLoreForReply('normal', { ...settings, ...saved, lorebase_pick_timeout_seconds: 45 }).then(value => { lore = value; });
+        await vi.advanceTimersByTimeAsync(44900);
+        expect(lore).toBe('waiting');
+        await vi.advanceTimersByTimeAsync(100);
+        await preparing;
+
+        const request = requestOf();
+        expect([request.timeoutMs, request.signal.aborted, request.signal.reason.name]).toEqual([null, true, 'StepTimeLimitError']);
+        const detail = `LoreBase's pick stopped, as ${call} took longer than its 45.0 s limit. ${advice}`;
+        expect(lore).toMatchObject({ picks: [], sentPicks: [], failure: { detail } });
+        expect(globalThis.toastr.warning.mock.calls.map(([message]) => message)).toEqual([leftOutToast(detail)]);
+        expect(recordReplyReport.mock.calls[0][0]).toMatchObject({ lore, type: 'normal', isReply: true });
+        expect(log.error).toHaveBeenCalledWith(
+            expect.stringMatching(new RegExp(` Steps: .*; ${call.replace(/[()]/gu, '\\$&')}: 45\\.0 s, timed-out\\.$`, 'u')),
+            expect.objectContaining({ name: 'StepTimeLimitError' }),
+        );
+    });
+
+    it('gives a slow model the time a raised Pick timeout allows, and its picks go in', async () => {
+        vi.useFakeTimers();
+        postChatCompletion.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve(pickOf(2)), 80000)));
+        const preparing = prepareLoreForReply('normal', { ...settings, lorebase_pick_timeout_seconds: 90 });
+        await vi.advanceTimersByTimeAsync(80000);
+        const lore = await preparing;
+
+        expect(lore).toMatchObject({ failure: null, sentPicks: [{ bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', hasFrame: false }] });
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
+    });
+
+    it('ends at the Retrieval timeout plus the Pick timeout, cancelling the call still running after slow reads, and the toast names it (D6)', async () => {
+        vi.useFakeTimers();
+        const { readBookKeys } = await import('../src/features/lorebase/lorebase-keys.js');
+        const readKeys = readBookKeys.getMockImplementation();
+        // The keys read takes 25 s, so the call, held, starts there: the run's limit, 20 s and the Pick timeout's 30 s,
+        // passes before the call's own 30 s.
+        readBookKeys.mockImplementationOnce(async (...args) => {
+            await new Promise(resolve => setTimeout(resolve, 25000));
+            return readKeys(...args);
+        });
         postChatCompletion.mockImplementationOnce(({ signal }) => heldUntilAborted(signal));
         let lore = 'waiting';
         const preparing = prepareLoreForReply('normal', { ...settings, retrieval_timeout_ms: 20000 }).then(value => { lore = value; });
@@ -746,26 +834,12 @@ describe("the pick's run (§3.4 of InternalProject/Vectfox/plans/executed/reply-
         const { signal } = postChatCompletion.mock.calls[0][0];
         expect([signal.aborted, signal.reason.name]).toEqual([true, 'RunEndedError']);
         const detail = "LoreBase's pick stopped at its 50.0 s limit while the LoreBase model's call on profile \"p-harbor\" (openai/gpt-6-luna) was "
-            + 'still running. Pick a faster model on the LoreBase model card of the WorldInfo page, or raise Retrieval timeout (Advanced view) on the Core page.';
+            + 'still running. Pick a faster model, or raise Pick timeout, on the LoreBase model card of the WorldInfo page.';
         expect(lore).toMatchObject({ picks: [], sentPicks: [], failure: { detail } });
-        expect(globalThis.toastr.warning.mock.calls.map(([message]) => message)).toEqual([
-            `LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. Regenerate the message to try again. Details: ${detail}`,
-        ]);
+        expect(globalThis.toastr.warning.mock.calls.map(([message]) => message)).toEqual([leftOutToast(detail)]);
         expect(recordReplyReport).toHaveBeenCalledTimes(1);
         expect(recordReplyReport.mock.calls[0][0]).toMatchObject({ lore, type: 'normal', isReply: true });
-        expect(log.error).toHaveBeenCalledWith(expect.stringMatching(/^LoreBase: preparing the lore for this reply failed\. .* Steps: reading the lorebooks' keys on Qdrant: .*the LoreBase model's call on profile "p-harbor" \(openai\/gpt-6-luna\): 50\.0 s, cancelled\.$/u));
-    });
-
-    it("cancels Jev's call at the limit too, naming Jev's profile", async () => {
-        vi.useFakeTimers();
-        askJev.mockImplementationOnce((jev, state, questions, { signal }) => heldUntilAborted(signal));
-        const preparing = prepareLoreForReply('normal', { ...settings, lorebase_accuracy: 'fast', lorebase_jev_connection_profile_id: 'p-jev' });
-        await vi.advanceTimersByTimeAsync(45000);
-        const lore = await preparing;
-
-        expect(askJev.mock.calls[0][3].signal.aborted).toBe(true);
-        expect(lore.failure.detail).toBe("LoreBase's pick stopped at its 45.0 s limit while Jev's rating on profile \"p-jev\" (typesafe/jev-1.14) was still running. "
-            + 'Raise Retrieval timeout (Advanced view) on the Core page.');
+        expect(log.error).toHaveBeenCalledWith(expect.stringMatching(/^LoreBase: preparing the lore for this reply failed\. .* Steps: .*reading the lorebooks' keys on Qdrant: 25\.0 s, ok; the LoreBase model's call on profile "p-harbor" \(openai\/gpt-6-luna\): 25\.0 s, cancelled\.$/u));
     });
 
     it('ends the run when the keys read fails, cancelling the vector listing beside it, and asks no model', async () => {
@@ -776,22 +850,28 @@ describe("the pick's run (§3.4 of InternalProject/Vectfox/plans/executed/reply-
 
         expect(readBookVectors.mock.calls[0][2].signal.aborted).toBe(true);
         expect(postChatCompletion).not.toHaveBeenCalled();
-        expect(globalThis.toastr.warning.mock.calls[0][0]).toContain("Details: LoreBase's pick stopped, as reading the lorebooks' keys on Qdrant failed: "
-            + "Similharity could not read LoreBase's keys (HTTP 500): Qdrant is down. Open Checks under Diagnostics on the Action page tests the vector database.");
+        // The reply's toast, worded for the reply that goes on without the lore, before the books were read too.
+        expect(globalThis.toastr.warning).toHaveBeenCalledWith(
+            'LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. Regenerate the message to try again. '
+            + "Details: LoreBase's pick stopped, as reading the lorebooks' keys on Qdrant failed: Similharity could not read LoreBase's keys "
+            + '(HTTP 500): Qdrant is down. Open Checks under Diagnostics on the Action page tests the vector database.',
+            'VectFox — LoreBase left lore out', { timeOut: 30000, extendedTimeOut: 10000 });
         // No pick ran, so the tester has no report of it.
         expect(recordReplyReport).not.toHaveBeenCalled();
     });
 
-    it("tells a try whose call passed the limit as a reply's, and answers with no problem, as its pick ran", async () => {
+    it('answers a try whose call passed the Pick timeout, 30 s while none is saved, with what failed, worded for a try, and toasts nothing of its own', async () => {
         vi.useFakeTimers();
         postChatCompletion.mockImplementationOnce(({ signal }) => heldUntilAborted(signal));
         const trying = tryLoreBasePick(settings);
-        await vi.advanceTimersByTimeAsync(45000);
+        await vi.advanceTimersByTimeAsync(30000);
 
-        expect(await trying).toEqual({ problem: null });
+        const runMessage = "LoreBase's pick stopped, as the LoreBase model's call on profile \"p-harbor\" (openai/gpt-6-luna) took longer than its "
+            + '30.0 s limit. Pick a faster model, or raise Pick timeout, on the LoreBase model card of the WorldInfo page.';
+        expect(await trying).toEqual({ problem: `LoreBase could not pick the lore for the next reply. Details: ${runMessage}` });
         expect(recordReplyReport.mock.calls[0][0]).toMatchObject({ type: 'try', isReply: false });
-        expect(recordReplyReport.mock.calls[0][0].lore.failure.detail).toMatch(/^LoreBase's pick stopped at its 45\.0 s limit while the LoreBase model's call/u);
-        expect(globalThis.toastr.warning).toHaveBeenCalledTimes(1);
+        expect(recordReplyReport.mock.calls[0][0].lore.failure.detail).toBe(runMessage);
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
     });
 });
 

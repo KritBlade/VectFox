@@ -27,7 +27,7 @@ import {
     showNoCollectionInUse, showStoryArcPage, storyArcPageMarkup, storyLinkPill, storyLinkStatusMarkup, wireStoryArcPage,
 } from '../eventbase/index.js';
 import { getHealthPillHtml, refreshHealthPill } from '../diagnostics/index.js';
-import { keyCallsAtOnceOf } from '../lorebase/index.js';
+import { keyCallsAtOnceOf, pickTimeoutSecondsOf } from '../lorebase/index.js';
 import { PANEL_TABS, panelNavMarkup, panelPageMarkup, vectfoxOffNoticeMarkup } from './panel-shell-markup.js';
 import { wireSettingsPanel } from './panel-shell.js';
 import { drawerLauncherMarkup } from './drawer-launcher-markup.js';
@@ -1450,6 +1450,12 @@ function bindSettingsEvents(settings, callbacks) {
             Object.assign(extension_settings.vectfox, settings);
             saveSettingsDebounced();
         });
+
+    // LoreBase's Pick timeout: how long the pick's model call may take on either choice, read by each reply as it starts.
+    bindNumberSetting(settings, {
+        id: 'VectFox_lorebase_pick_timeout_seconds', key: 'lorebase_pick_timeout_seconds',
+        initial: pickTimeoutSecondsOf(settings.lorebase_pick_timeout_seconds), isInteger: true,
+    });
 
     // LoreBase's Accuracy, and the Pick limit and Lore budget each choice starts from.
     bindLoreBaseAccuracy(settings);
