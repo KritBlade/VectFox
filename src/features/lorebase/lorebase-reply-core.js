@@ -1,10 +1,10 @@
 /**
  * LoreBase on a reply, the pure rules (plan §5.6, §5.8, D8 and D18 of InternalProject/Vectfox/plans/
- * executed/lorebook-semantic-overhaul-passage-index.md): which generations it serves, the books taking part and the entries it
- * decides in them, the pick on a call the caller supplies, timed for the tester (§5.10), the Pick timeout its model call
- * gets on either choice, its picks sent whole within the
- * lore budget, the Pick limit and Lore budget each Accuracy choice starts from, the toast for a turn that left lore out
- * (D14), and when a reply says it leaves out selected entries that have no keys (D17). Pure: no SillyTavern, no network.
+ * executed/lorebook-semantic-overhaul-passage-index.md): which generations it serves, the books taking part and the
+ * entries it decides in them, the pick on a call the caller supplies, timed for the tester (§5.10), the Pick timeout its
+ * model call gets on either choice, its picks sent whole within the lore budget, the Pick limit and Lore budget each
+ * Accuracy choice starts from, what a failed pick says, for a reply that goes on without its lore (D14) or for Try a
+ * pick, and when a reply says it leaves out selected entries that have no keys (D17). Pure: no SillyTavern, no network.
  */
 import { counted } from '../../shared/counted.js';
 import { isQuietToLoud } from '../../shared/last-generation-core.js';
@@ -327,26 +327,34 @@ export async function loreForReply({ scene, books, ask, pickLimit, loreBudget })
 }
 
 /**
- * The toast for a turn that left lore out because its pick failed (D14, §5.8): what the reply goes on without, and
- * that regenerating the message tries again.
- * @param {string} detail - What failed, from callFailureDetail
+ * What a failed pick says (D14, §5.8), worded for its turn: a reply goes on without the entries selected for LoreBase,
+ * and regenerating the message tries again; Try a pick sends no reply, so it says what failed alone.
+ * @param {string} detail - What failed, from callFailureDetail or the message of the pick's run
+ * @param {{isReply: boolean}} turn - A reply's pick, or Try a pick's
  * @returns {string}
  */
-export function leftOutLoreMessage(detail) {
+export function couldNotPickMessage(detail, { isReply }) {
+    const details = `Details: ${detail.slice(0, DETAIL_CHARACTERS)}`;
+    if (!isReply) return `LoreBase could not pick the lore for the next reply. ${details}`;
     return 'LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. '
-        + `Regenerate the message to try again. Details: ${detail.slice(0, DETAIL_CHARACTERS)}`;
+        + `Regenerate the message to try again. ${details}`;
 }
 
 /**
- * The toast for a turn whose pick Google's input filter blocked, on Gemini Decision: regenerating sends the same
- * messages, so it names the profile that answers instead.
+ * What a pick that Google's input filter blocked says, on Gemini Decision, worded for its turn as couldNotPickMessage
+ * words it: trying again sends the same messages, so it names the profile that answers instead.
  * @param {string} filterReason - The filter's reason, such as `prohibited_content`
+ * @param {{isReply: boolean}} turn - A reply's pick, or Try a pick's
  * @returns {string}
  */
-export function inputFilterRefusalMessage(filterReason) {
-    return `Google's input filter refused LoreBase's request for this reply (${filterReason}), so none of the entries selected `
-        + 'for LoreBase go in. Regenerating sends the same messages, which it refuses again. Jev on OpenRouter or Typesafe '
-        + 'does not go through that filter: choose such a profile in the Jev group of the LoreBase model card on the WorldInfo page.';
+export function inputFilterRefusalMessage(filterReason, { isReply }) {
+    const refused = isReply
+        ? `Google's input filter refused LoreBase's request for this reply (${filterReason}), so none of the entries selected `
+            + 'for LoreBase go in. Regenerating sends the same messages, which it refuses again.'
+        : `Google's input filter refused LoreBase's request for the next reply (${filterReason}). Trying again sends the same `
+            + 'messages, which it refuses again.';
+    return `${refused} Jev on OpenRouter or Typesafe does not go through that filter: choose such a profile in the Jev group `
+        + 'of the LoreBase model card on the WorldInfo page.';
 }
 
 /** The toast for selected entries a reply leaves out because they have no keys or vectors yet, with where to write them. */

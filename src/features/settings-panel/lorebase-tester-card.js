@@ -37,7 +37,8 @@ export function refreshLoreBaseTester() {
 }
 
 /**
- * Run Try a pick, and draw its report once made: the card follows the newest again. A try that picks nothing says why.
+ * Run Try a pick, and draw its report once made: the card follows the newest again. A try that picks nothing says why,
+ * nothing to pick from or what failed, in a toast that stays as long as a reply's toast for a failed pick.
  * @param {HTMLButtonElement} button
  * @param {object} settings - The settings panel's settings object
  */
@@ -47,7 +48,7 @@ async function tryPick(button, settings) {
     try {
         const { problem } = await tryLoreBasePick(settings);
         // toastr is SillyTavern's page global.
-        if (problem) globalThis.toastr?.warning(problem, 'VectFox — Try a pick', { timeOut: 15000 });
+        if (problem) globalThis.toastr?.warning(problem, 'VectFox — Try a pick', { timeOut: 30000, extendedTimeOut: 10000 });
     } finally {
         button.disabled = false;
     }
