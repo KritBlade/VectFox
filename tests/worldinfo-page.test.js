@@ -19,7 +19,7 @@ const {
 } = await import('../src/features/settings-panel/worldinfo-page-markup.js');
 const { KEY_CALLS_AT_ONCE_MAX } = await import('../src/features/lorebase/lorebase-keys-core.js');
 const { FAST_AND_CHEAP, loreBaseAccuracyOf } = await import('../src/features/lorebase/lorebase-reply-core.js');
-const { LORE_BUDGET_MAX, LORE_BUDGET_MIN } = await import('../src/features/lorebase/lorebase-reply-core.js');
+const { LORE_BUDGET_MAX, LORE_BUDGET_MIN, PICK_TIMEOUT_SECONDS_MAX, PICK_TIMEOUT_SECONDS_MIN } = await import('../src/features/lorebase/lorebase-reply-core.js');
 const { PICK_LIMIT_MAX, PICK_LIMIT_MIN } = await import('../src/features/lorebase/lorebase-pick-core.js');
 const { CATCH_UP_EVERY_EVENTS, WRITE_AT_EVENTS } = await import('../src/features/entity-lore/entity-lore-core.js');
 
@@ -32,6 +32,7 @@ const WIRED_IDS = [
     'VectFox_lorebase_jev_connection_profile_rows', 'VectFox_lorebase_jev_connection_profile', 'VectFox_lorebase_jev_connection_profile_readout',
     'VectFox_lorebase_jev_group', 'VectFox_lorebase_jev_test_connection', 'VectFox_lorebase_lore_budget_tokens', 'VectFox_lorebase_role_picks',
     'VectFox_lorebase_role_keys', 'VectFox_lorebase_pick_limit_group', 'VectFox_lorebase_pick_limit', 'VectFox_lorebase_setup_notice', 'VectFox_lorebase_vectors_model', 'VectFox_lorebase_vectors_link',
+    'VectFox_lorebase_pick_timeout_seconds',
     'VectFox_lorebase_tester_card', 'VectFox_lorebase_try_pick', 'VectFox_lorebase_report_field', 'VectFox_lorebase_report', 'VectFox_lorebase_report_body',
 ];
 // The old vector search's controls, deleted with it.
@@ -61,15 +62,33 @@ describe('WorldInfo page markup', () => {
         expect(document.getElementById('VectFox_lorebase_jev_group').contains(document.getElementById('VectFox_lorebase_jev_test_connection'))).toBe(true);
     });
 
-    it("opens the model card's body on its setup notice, hidden and empty until drawn, and ends it on the Vectors line and its button to the Core page (§7.2)", () => {
+    it("opens the model card's body on its setup notice, hidden and empty until drawn, then has the Vectors line and its button to the Core page (§7.2) just before its last field", () => {
         const body = document.querySelector('#VectFox_lorebase_model_card .vfx-card-body');
         const setupNotice = document.getElementById('VectFox_lorebase_setup_notice');
         expect([body.firstElementChild, setupNotice.hidden, setupNotice.innerHTML]).toEqual([setupNotice, true, '']);
         const link = document.getElementById('VectFox_lorebase_vectors_link');
         expect(link.textContent.trim()).toBe('Set on the Core page');
-        expect(body.lastElementChild.contains(link)).toBe(true);
-        expect(body.lastElementChild.contains(document.getElementById('VectFox_lorebase_vectors_model'))).toBe(true);
-        expect(body.lastElementChild.querySelector('.vfx-field-label').textContent).toBe('Vectors');
+        const vectorsField = body.lastElementChild.previousElementSibling;
+        expect(vectorsField.contains(link)).toBe(true);
+        expect(vectorsField.contains(document.getElementById('VectFox_lorebase_vectors_model'))).toBe(true);
+        expect(vectorsField.querySelector('.vfx-field-label').textContent).toBe('Vectors');
+    });
+
+    it('ends the model card on the Pick timeout, in the Standard view and on both choices, from the least to the most seconds the pick reads', () => {
+        const body = document.querySelector('#VectFox_lorebase_model_card .vfx-card-body');
+        const box = document.getElementById('VectFox_lorebase_pick_timeout_seconds');
+        const slider = document.querySelector('.vfx-range[data-vfx-slider-for="VectFox_lorebase_pick_timeout_seconds"]');
+        expect(body.lastElementChild.contains(box)).toBe(true);
+        expect([box.type, box.min, box.max, box.step]).toEqual(['number', String(PICK_TIMEOUT_SECONDS_MIN), String(PICK_TIMEOUT_SECONDS_MAX), '5']);
+        expect([slider.min, slider.max, slider.title]).toEqual([String(PICK_TIMEOUT_SECONDS_MIN), String(PICK_TIMEOUT_SECONDS_MAX), 'Seconds']);
+        expect(document.querySelector('label[for="VectFox_lorebase_pick_timeout_seconds"]').textContent).toBe('Pick timeout (s)');
+        // The Standard view hides only what an .is-advanced box holds; each choice hides only its own group.
+        expect(box.closest('.is-advanced')).toBeNull();
+        expect(document.getElementById('VectFox_lorebase_jev_group').contains(box)).toBe(false);
+        expect(document.getElementById('VectFox_lorebase_pick_limit_group').contains(box)).toBe(false);
+        const field = box.closest('.vfx-field');
+        expect(field.querySelector('.vfx-hint').textContent).toBe('How long Jev or the LoreBase model may take to pick. Raise it for a slow local model.');
+        expect(field.textContent).toContain('Default 30 s, from 10 to 300 s.');
     });
 
     it('draws the setup notice only when something is missing, and names the embedding model on the Vectors line', () => {
@@ -531,7 +550,7 @@ describe("the tester's report (§5.10)", () => {
         expect(cacheLines({ ...measured, pickTokens: { prompt: 15070, cached: 0 } })).toEqual(["Pick read from the cache: 0 of the pick's 15,070 prompt tokens"]);
         expect(cacheLines({ ...measured, pickTokens: null })).toEqual(['Pick read from the cache: not reported by the provider']);
         expect(cacheLines({ ...measured, accuracy: 'fast', pickTokens: null })).toEqual([]);
-        expect(cacheLines({ ...measured, pickTokens: null, picks: [], failure: { detail: 'it did not answer within 30 seconds' } })).toEqual([]);
+        expect(cacheLines({ ...measured, pickTokens: null, picks: [], failure: { detail: 'its answer could not be read' } })).toEqual([]);
     });
 
     it("shows each pick with Luna's reasons and whether it went in whole or the Lore budget left it out, then the entries not picked, folded", () => {

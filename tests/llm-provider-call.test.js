@@ -37,6 +37,7 @@ vi.mock('../src/sillytavern/log.js', () => ({
 import { postChatCompletion, parseJsonArrayFromLlm, resolveModelParameterStyle, LlmCallError } from '../src/features/llm-provider/llm-provider-call.js';
 import { setLlmCallFinishedListener, setOwnRequestMarker } from '../src/features/llm-provider/llm-call-report.js';
 import { markOwnRequest } from '../src/features/public-api/public-api-core.js';
+import { StepTimeLimitError } from '../src/shared/timed-run.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -328,6 +329,31 @@ describe('postChatCompletion — the caller\'s signal, a step\'s in a timed run'
         vi.stubGlobal('fetch', fetchUntilAborted());
         await expect(postChatCompletion(baseArgs({ timeoutMs: 30, signal: new AbortController().signal }))).rejects.toMatchObject({ name: 'TimeoutError' });
         expect(reports.map(({ outcome }) => outcome)).toEqual(['timed-out']);
+    });
+
+    it('alone ends a call with no time limit of its own, and its step\'s limit passing reports the call timed out', async () => {
+        const timeLimit = vi.spyOn(AbortSignal, 'timeout');
+        const fetchMock = fetchUntilAborted();
+        vi.stubGlobal('fetch', fetchMock);
+        const step = new AbortController();
+        const pending = postChatCompletion(baseArgs({ feature: 'lorebase', timeoutMs: null, signal: step.signal }));
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+        expect(timeLimit).not.toHaveBeenCalled();
+
+        const pastLimit = new StepTimeLimitError("the LoreBase model's call", 30000);
+        step.abort(pastLimit);
+
+        await expect(pending).rejects.toBe(pastLimit);
+        expect(reports.map(({ feature, outcome }) => [feature, outcome])).toEqual([['lorebase', 'timed-out']]);
+        expect(mockNotifyConnectionError).not.toHaveBeenCalled();
+    });
+
+    it('refuses a call with neither a time limit nor a signal, which nothing would end, before it sends or reports anything', async () => {
+        const fetchMock = vi.fn(async () => okResponse());
+        vi.stubGlobal('fetch', fetchMock);
+        await expect(postChatCompletion(baseArgs({ timeoutMs: null }))).rejects.toBeInstanceOf(TypeError);
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(reports).toEqual([]);
     });
 
     it('sends nothing and reports nothing once it has fired', async () => {

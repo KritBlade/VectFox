@@ -11,11 +11,11 @@ import { getRequestHeaders } from '../../sillytavern/requests.js';
 import { CONNECTION_PROFILE_PROVIDER } from '../../shared/constants.js';
 import { readErrorBody } from '../../shared/server-error-text.js';
 import {
-    LLM_CALL_CONNECTIONS, LLM_CALL_FEATURES, LLM_CALL_OUTCOMES, outcomeOfFailedCall, ownRequestSignal, reportLlmCallFinished,
+    CONNECTION_TEST_TIMEOUT_MS, LLM_CALL_CONNECTIONS, LLM_CALL_FEATURES, LLM_CALL_OUTCOMES, outcomeOfFailedCall, ownRequestSignal,
+    reportLlmCallFinished,
 } from '../llm-provider/index.js';
 import { connectionConsequence } from './lorebase-connection.js';
 import { INPUT_FILTER_REFUSAL, inputFilterReasonOf } from './lorebase-jev-core.js';
-import { CALL_TIMEOUT_MS } from './lorebase-reply-core.js';
 
 const DECISIONS_ROUTE = '/api/plugins/similharity/lorebase/decisions';
 /** The setting that holds Jev's profile ID. */
@@ -52,16 +52,20 @@ export function resolveJevConnection(settings) {
 /**
  * Ask Jev the questions about the state, through Similharity, on the signal ownRequestSignal makes for LoreBase, joined
  * with the caller's. The call is reported once it ends, as LoreBase's, on Jev's profile, with the prompt tokens Jev
- * counted: `cancelled` when the caller's signal ended it.
+ * counted: `cancelled` when the caller's signal ended it. Similharity's route gives Jev's own request 30 s besides.
  * @param {{fields: object, profileName: string|null}} jev - From resolveJevConnection, ok
  * @param {string} state
  * @param {Record<string, {type: string, instructions: string}>} questions
- * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the call, as a reply's pick does when its run ends
+ * @param {{timeoutMs: number|null, signal?: AbortSignal|null}} request - timeoutMs: the call's own time limit, or null
+ *   when its signal carries it, as the step of a reply's pick does with the Pick timeout; signal: cancels the call, as
+ *   a reply's pick does when its step's limit passes or its run ends
  * @returns {Promise<{yes: Record<string, number>, inputTokens: number|null, usd: number|null}>}
  * @throws {Error} What Similharity answered, of kind INPUT_FILTER_REFUSAL with the filterReason when Google's input
- *   filter blocked the request; a TimeoutError when it has not answered in time; or the caller's signal's reason
+ *   filter blocked the request; a TimeoutError when it has not answered in its own time; or the caller's signal's reason
  */
-export async function askJev(jev, state, questions, { signal = null } = {}) {
+export async function askJev(jev, state, questions, { timeoutMs, signal = null }) {
+    // Made before the request's try, so a call with no end, which throws, is reported as no call sent.
+    const requestSignal = ownRequestSignal(timeoutMs, LLM_CALL_FEATURES.loreBase, signal);
     const sentAt = performance.now();
     const report = (outcome, usage) => reportLlmCallFinished({
         feature: LLM_CALL_FEATURES.loreBase,
@@ -79,7 +83,7 @@ export async function askJev(jev, state, questions, { signal = null } = {}) {
             method: 'POST',
             headers: getRequestHeaders(),
             body: JSON.stringify({ ...jev.fields, state, questions }),
-            signal: ownRequestSignal(CALL_TIMEOUT_MS, LLM_CALL_FEATURES.loreBase, signal),
+            signal: requestSignal,
         });
         if (!response.ok) {
             const detail = await readErrorBody(response, response.statusText);
@@ -100,7 +104,7 @@ export async function askJev(jev, state, questions, { signal = null } = {}) {
 }
 
 /**
- * Jev's Test connection (WorldInfo page): one made-up question on Jev's profile.
+ * Jev's Test connection (WorldInfo page): one made-up question on Jev's profile, in the time every Test connection gets.
  * @param {object} settings - VectFox settings
  * @returns {Promise<{content: string, cutReason: null}>}
  * @throws {Error} Why Jev's connection cannot run, or what the call threw
@@ -108,7 +112,7 @@ export async function askJev(jev, state, questions, { signal = null } = {}) {
 export async function testJevConnection(settings) {
     const connection = resolveJevConnection(settings);
     if (!connection.ok) throw new Error(connection.problem);
-    const { yes, usd } = await askJev(connection, TEST_STATE, TEST_QUESTIONS);
+    const { yes, usd } = await askJev(connection, TEST_STATE, TEST_QUESTIONS, { timeoutMs: CONNECTION_TEST_TIMEOUT_MS });
     const cost = Number.isFinite(usd) ? `, for $${usd.toFixed(6)}` : '';
     return { content: `Jev rated a made-up entry at ${Number(yes.e1).toFixed(2)}${cost}.`, cutReason: null };
 }

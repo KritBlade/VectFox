@@ -61,7 +61,8 @@ import { runNetworkStartup } from './app/network-startup.js';
 import { mountSettingsPanel, mountWandMenu, refreshAutoSyncCheckbox, scheduleManualConnectionNotice } from './features/settings-panel/index.js';
 import { initializeDatabaseBrowser } from './features/database-browser/index.js';
 import {
-    KEY_CALLS_AT_ONCE_DEFAULT, LORE_BUDGET_DEFAULT, PICK_LIMIT_DEFAULT, initializeLoreBase, onLoreBookChange, prepareLoreBesideRetrieval,
+    KEY_CALLS_AT_ONCE_DEFAULT, LORE_BUDGET_DEFAULT, PICK_LIMIT_DEFAULT, PICK_TIMEOUT_SECONDS_DEFAULT, initializeLoreBase, onLoreBookChange,
+    prepareLoreBesideRetrieval,
 } from './features/lorebase/index.js';
 import { initializeReplyLore } from './features/reply-lore/index.js';
 import { registerSlashCommands } from './features/slash-commands/index.js';
@@ -268,6 +269,7 @@ const defaultSettings = {
     lorebase_jev_connection_profile_id: '', // Jev's SillyTavern profile, read only on 'fast'
     lorebase_lore_budget_tokens: LORE_BUDGET_DEFAULT, // Lore budget on the WorldInfo page: the most tokens a reply's picks send, on both choices; choosing one sets its own
     lorebase_pick_limit: PICK_LIMIT_DEFAULT, // Pick limit on the WorldInfo page: the most entries the pick names a reply, 1 to 12, read only on 'high'; choosing one sets its own
+    lorebase_pick_timeout_seconds: PICK_TIMEOUT_SECONDS_DEFAULT, // Pick timeout on the WorldInfo page: seconds the pick's model call, Jev's or the LoreBase model's, may take, 10 to 300, on both choices
     lorebase_enabled: false,                // LoreBase's switch on the WorldInfo page: off until the user turns it on
     lorebase_key_calls_at_once: KEY_CALLS_AT_ONCE_DEFAULT, // Entries at once on the WorldInfo page: entries keyed at once, 1 to 8
 

@@ -5,13 +5,15 @@
  * picks sent whole within the lore budget (D18), what a failed pick leaves out (D14), and the toast that says so; when a
  * reply says it leaves out selected entries that have no keys (D17): once per chat, and again when the books or their
  * counts change; the choice a lorebase_accuracy value runs (plan §2 of InternalProject/Vectfox/plans/executed/
- * lorebook-multi-vector.md), and the Pick limit and Lore budget each choice starts from.
+ * lorebook-multi-vector.md), the Pick limit and Lore budget each choice starts from, and the Pick timeout the pick's
+ * model call gets on both.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { pickMessages, tableOfContents } from '../src/features/lorebase/lorebase-pick-core.js';
 import {
-    LORE_BUDGET_DEFAULT, LORE_BUDGET_MAX, LORE_BUDGET_MIN, accuracyPresetOf, activeBookNames, decidedEntries, inputFilterRefusalMessage,
-    isReplyGeneration, leftOutLoreMessage, loreBaseAccuracyOf, loreBudgetOf, loreForReply, unreadyEntriesNotice, wholeEntryTokens, withinLoreBudget,
+    LORE_BUDGET_DEFAULT, LORE_BUDGET_MAX, LORE_BUDGET_MIN, PICK_TIMEOUT_SECONDS_DEFAULT, PICK_TIMEOUT_SECONDS_MAX, PICK_TIMEOUT_SECONDS_MIN,
+    accuracyPresetOf, activeBookNames, decidedEntries, inputFilterRefusalMessage, isReplyGeneration, leftOutLoreMessage, loreBaseAccuracyOf,
+    loreBudgetOf, loreForReply, pickTimeoutSecondsOf, unreadyEntriesNotice, wholeEntryTokens, withinLoreBudget,
 } from '../src/features/lorebase/lorebase-reply-core.js';
 
 describe('which generations get a pick (D8)', () => {
@@ -130,6 +132,14 @@ describe('the lore budget, on both choices', () => {
     });
 });
 
+describe("the Pick timeout, the pick's model call's limit on both choices", () => {
+    it('is 30 s by default, and a whole number of seconds from 10 to 300 from its saved value', () => {
+        expect([PICK_TIMEOUT_SECONDS_DEFAULT, PICK_TIMEOUT_SECONDS_MIN, PICK_TIMEOUT_SECONDS_MAX]).toEqual([30, 10, 300]);
+        expect([undefined, '', 'slow', null].map(pickTimeoutSecondsOf)).toEqual([30, 30, 30, 30]);
+        expect([90, '120', 5, 0, -40, 900, 45.9].map(pickTimeoutSecondsOf)).toEqual([90, 120, 10, 10, 10, 300, 45]);
+    });
+});
+
 describe("a reply's pick and what it sends (D18)", () => {
     const scene = 'Wren: Who keeps the lamp at Vell tonight?';
     const lighthouse = { uid: 0, comment: 'Lighthouse of Vell', content: '[Overview]\nThe lighthouse stands on the north cliff of Vell.\n[Keepers]\nKeeper Orrin tends the lamp each night.\n[History]\nIt was raised after the long storm.' };
@@ -138,7 +148,6 @@ describe("a reply's pick and what it sends (D18)", () => {
     const harborAtlas = { bookName: 'Harbor Atlas', entries: [lighthouse, tidewardens] };
     const wrenJournal = { bookName: 'Wren Journal', entries: [fogSeason] };
     const pickItem = (number, why = `why ${number}`) => ({ number, basis: 'named in the chat', certain: true, why, needs: `needs ${number}` });
-    const timeout = () => Object.assign(new Error('signal timed out'), { name: 'TimeoutError' });
     const roomy = { pickLimit: 12, loreBudget: 6000 };
 
     it('asks the pick once, at low effort with room for 1500 tokens and 8000 of thinking, and sends its picks whole, most needed first', async () => {
@@ -208,14 +217,14 @@ describe("a reply's pick and what it sends (D18)", () => {
         expect(lore.pickSeconds).toBeGreaterThanOrEqual(0.03);
     });
 
-    it('leaves every selected entry out when the pick fails', async () => {
-        const error = timeout();
+    it('leaves every selected entry out when the pick fails, saying what the call threw', async () => {
+        const error = new Error('LoreBase: profile "Harbor" could not be used: the server answered HTTP 500');
         const ask = vi.fn(async () => { throw error; });
         const lore = await loreForReply({ scene, books: [harborAtlas], ask, ...roomy });
         expect(ask).toHaveBeenCalledTimes(1);
         expect(lore).toEqual({
             contentCount: 2, picks: [], unreadItemCount: 0, pickSeconds: expect.any(Number), pickTokens: null, sentPicks: [],
-            failure: { detail: 'it did not answer within 30 seconds', error },
+            failure: { detail: 'LoreBase: profile "Harbor" could not be used: the server answered HTTP 500', error },
         });
     });
 
@@ -242,8 +251,8 @@ describe("a reply's pick and what it sends (D18)", () => {
 
 describe('the toast for lore left out (D14)', () => {
     it('says a failed pick sends none of the selected entries, and that regenerating tries again', () => {
-        expect(leftOutLoreMessage('it did not answer within 30 seconds')).toBe(
-            'LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. Regenerate the message to try again. Details: it did not answer within 30 seconds');
+        expect(leftOutLoreMessage('its answer could not be read')).toBe(
+            'LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. Regenerate the message to try again. Details: its answer could not be read');
     });
 
     it("keeps the details to 480 characters, room for a pick's run that names two steps and their advice", () => {

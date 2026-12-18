@@ -21,6 +21,8 @@ export const KEYS_MAX_TOKENS = 3000 + THINKING_TOKEN_ALLOWANCE;
 export const KEYS_ASKS = 3;
 /** The reasoning effort keys are written at: the model's default, as T20 sent none. */
 export const KEYS_REASONING_EFFORT = null;
+/** How long one call writing an entry's keys and description may take: it reads one entry, where a pick reads them all. */
+export const KEYS_CALL_TIMEOUT_MS = 30000;
 /** Entries keyed at once, from the WorldInfo page's Entries at once: by default as many as T20 ran, and at most. */
 export const KEY_CALLS_AT_ONCE_DEFAULT = 6;
 export const KEY_CALLS_AT_ONCE_MAX = 8;

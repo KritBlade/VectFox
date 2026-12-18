@@ -14,9 +14,10 @@
  * whose search or pick fails goes on without that lore, with a toast (D14). Each reply's outcome goes to the tester
  * (lorebase-tester.js), with what that scan reads.
  * A pick, a reply's or a try's, runs in a timed run of its own (src/shared/timed-run.js), every request it sends a step
- * whose failure ends the run, under the Retrieval timeout and one call's 30 s more (§3.4 and D6 of InternalProject/
- * Vectfox/plans/executed/reply-search-steps-and-cancel.md): the run's end cancels its requests, and the toast names
- * the step.
+ * whose failure ends the run, under the Retrieval timeout plus the Pick timeout of the WorldInfo page (§3.4 and D6 of
+ * InternalProject/Vectfox/plans/executed/reply-search-steps-and-cancel.md): the run's end cancels its requests, and the
+ * toast names the step. The pick's model call, Jev's rating or the LoreBase model's pick, has the Pick timeout as its
+ * step's own limit on either choice, so a call past it is told as slow, with what to raise.
  */
 import { eventSource, event_types } from '../../sillytavern/events.js';
 import { log } from '../../sillytavern/log.js';
@@ -37,8 +38,8 @@ import { pickLimitOf, tableOfContents } from './lorebase-pick-core.js';
 import { holdLoreForNextScan, initializeLoreBaseDelivery } from './lorebase-delivery.js';
 import { readBookKeys, storedDescriptionsOf } from './lorebase-keys.js';
 import {
-    CALL_TIMEOUT_MS, callFailureDetail, inputFilterRefusalMessage, isReplyGeneration, leftOutLoreMessage, loreBaseAccuracyOf, loreBudgetOf,
-    loreForReply, pickedEntryOf, unreadyEntriesNotice, wholeEntryTokens,
+    inputFilterRefusalMessage, isReplyGeneration, leftOutLoreMessage, loreBaseAccuracyOf, loreBudgetOf, loreForReply, pickTimeoutSecondsOf,
+    pickedEntryOf, unreadyEntriesNotice, wholeEntryTokens,
 } from './lorebase-reply-core.js';
 import { sceneText } from './lorebase-scene-core.js';
 import { sceneMessagesFromChat } from './lorebase-scene.js';
@@ -56,13 +57,14 @@ const LOREBASE = 'LoreBase';
 const TRY_TYPE = 'try';
 /** The run a pick goes in, as its message names it (describeRunEnd in src/shared/timed-run.js). */
 const PICK_RUN_NAME = "LoreBase's pick";
-// What a run's message advises for each model call of the pick (StepOptions.advice in src/shared/timed-run.js).
+// What a run's message advises for each model call of the pick (StepOptions.advice in src/shared/timed-run.js). A slow
+// call passed the Pick timeout, or the run's limit, which the Pick timeout raises too.
 const JEV_CALL_ADVICE = Object.freeze({
-    whenSlow: 'Raise Retrieval timeout (Advanced view) on the Core page.',
+    whenSlow: 'Raise Pick timeout on the LoreBase model card of the WorldInfo page.',
     whenFailed: 'Test connection in the Jev group of the LoreBase model card on the WorldInfo page tests it.',
 });
 const LOREBASE_MODEL_CALL_ADVICE = Object.freeze({
-    whenSlow: 'Pick a faster model on the LoreBase model card of the WorldInfo page, or raise Retrieval timeout (Advanced view) on the Core page.',
+    whenSlow: 'Pick a faster model, or raise Pick timeout, on the LoreBase model card of the WorldInfo page.',
     whenFailed: 'Test connection on the LoreBase model card of the WorldInfo page tests it.',
 });
 // Why the open chat gives LoreBase nothing to pick from.
@@ -110,38 +112,42 @@ export function initializeLoreBase() {
 }
 
 /**
- * A pick's time limit (D6 of reply-search-steps-and-cancel.md): the Retrieval timeout, and one call's 30 s more.
+ * The Pick timeout of the WorldInfo page, in ms: how long the pick's model call may take, on either choice.
  * @param {object} settings - VectFox settings
  * @returns {number}
  */
-function pickTimeLimitMs(settings) {
-    return resolveRetrievalTimeoutMs(settings) + CALL_TIMEOUT_MS;
+function pickCallTimeLimitMs(settings) {
+    return pickTimeoutSecondsOf(settings.lorebase_pick_timeout_seconds) * 1000;
+}
+
+/**
+ * A pick's time limit (D6 of reply-search-steps-and-cancel.md): the Retrieval timeout, for its reads and its search, and
+ * the Pick timeout more, for its model call.
+ * @param {object} settings - VectFox settings
+ * @returns {number}
+ */
+function pickRunTimeLimitMs(settings) {
+    return resolveRetrievalTimeoutMs(settings) + pickCallTimeLimitMs(settings);
 }
 
 /** A read of the books taking part, before the pick: a step of the pick's run whose failure ends it. */
 const bookReadStep = label => ({ kind: STEP_KINDS.databaseListing, label, detail: 'Qdrant', onFailure: ON_STEP_FAILURE.endRun });
 
 /**
- * A call's own 30 s passing, said as LoreBase's toast says it (callFailureDetail) in place of the browser's words; any
- * other failure as it is, so a model the provider refuses still reaches the sticky popup.
- * @param {unknown} error
- * @returns {never}
- */
-function throwCallFailure(error) {
-    throw error?.name === 'TimeoutError' ? new Error(callFailureDetail(error), { cause: error }) : error;
-}
-
-/**
- * A model call of the pick, as a step of its run whose failure ends it.
+ * The pick's model call, Jev's rating or the LoreBase model's pick, the one way either choice runs it: a step of the
+ * pick's run whose failure ends it, with the Pick timeout as its own limit, which the call's request takes through the
+ * step's signal alone (a call past it is told as slow, with the step's advice).
  * @template T
  * @param {import('../../shared/timed-run.js').TimedRun} run
+ * @param {object} settings - VectFox settings
  * @param {{label: string, detail: string, advice: {whenSlow: string, whenFailed: string}}} step
- * @param {(signal: AbortSignal) => Promise<T>} call - Hands the signal to its request
+ * @param {(signal: AbortSignal) => Promise<T>} call - Hands the signal to its request, which has no time limit of its own
  * @returns {Promise<T>}
  */
-function callStep(run, { label, detail, advice }, call) {
-    return run.step({ kind: STEP_KINDS.modelCall, label, detail, advice, onFailure: ON_STEP_FAILURE.endRun },
-        signal => call(signal).catch(throwCallFailure));
+function callStep(run, settings, { label, detail, advice }, call) {
+    return run.step({
+        kind: STEP_KINDS.modelCall, label, detail, advice, timeLimitMs: pickCallTimeLimitMs(settings), onFailure: ON_STEP_FAILURE.endRun,
+    }, call);
 }
 
 /**
@@ -252,9 +258,10 @@ function reportReplyLore(lore, books, seconds) {
  * A reply's lore on the dropdown's choice (loreBaseAccuracyOf): Jev's picks on Fast and Cheap [Jev] (D16), above 100
  * entries among the search's best (§5 of lorebook-multi-vector.md), else High Accuracy, Luna's pick of at most the Pick
  * limit (D18); on both within the Lore budget. null, with the setup notice, when the choice's connection cannot run.
- * The search's requests and the model's call are steps of the pick's run. Either model's call waits its turn on its
- * connection first (modelCallQueueOf), Jev's on Jev's profile, with every call on that connection: the wait comes before
- * the step, goes ahead of calls no one waits on, and ends with the run.
+ * The search's requests and the model's call are steps of the pick's run, the call's through callStep on either choice,
+ * with the Pick timeout as its own limit. Either model's call waits its turn on its connection first
+ * (modelCallQueueOf), Jev's on Jev's profile, with every call on that connection: the wait comes before the step, goes
+ * ahead of calls no one waits on, and ends with the run.
  * @param {object} settings - VectFox settings
  * @param {{books: object[], scene: string, messages: Array<{name: string, text: string}>}} turn - From openChatTurn
  * @param {import('../../shared/timed-run.js').TimedRun} run - The pick's run
@@ -273,8 +280,10 @@ async function askForReplyLore(settings, { books, scene, messages }, run) {
         return loreForReplyByJev({
             scene,
             books,
-            ask: (state, questions) => modelCallQueueOf(connection)
-                .run(() => callStep(run, jevCall, signal => askJev(model.jev, state, questions, { signal })), { signal: run.signal, isUrgent: true }),
+            ask: (state, questions) => modelCallQueueOf(connection).run(
+                () => callStep(run, settings, jevCall, signal => askJev(model.jev, state, questions, { timeoutMs: null, signal })),
+                { signal: run.signal, isUrgent: true },
+            ),
             searchPool: contents => searchReplyPool(books, contents, messages, settings, run),
             loreBudget,
         });
@@ -284,7 +293,7 @@ async function askForReplyLore(settings, { books, scene, messages }, run) {
         scene,
         books,
         // Its answer is read after the step, so one that cannot be read leaves the run going and is told as before.
-        ask: askOnLoreBase(model.connection, { asStep: call => callStep(run, pickCall, call), signal: run.signal, isUrgent: true }),
+        ask: askOnLoreBase(model.connection, { timeoutMs: null, asStep: call => callStep(run, settings, pickCall, call), signal: run.signal, isUrgent: true }),
         pickLimit: pickLimitOf(settings.lorebase_pick_limit),
         loreBudget,
     });
@@ -340,7 +349,7 @@ async function pickForTurn(settings, turn, { type, isReply, run }) {
 }
 
 /**
- * A pick's job in a run of its own (§3.4 of reply-search-steps-and-cancel.md), under its time limit (pickTimeLimitMs):
+ * A pick's job in a run of its own (§3.4 of reply-search-steps-and-cancel.md), under its time limit (pickRunTimeLimitMs):
  * what the job gave, or why it gave nothing, as its run ended before it settled, at the limit or by a step's failure,
  * or it threw. The run's end cancels its requests, and the wait ends with it (settleWithinRun).
  * @template T
@@ -351,7 +360,7 @@ async function pickForTurn(settings, turn, { type, isReply, run }) {
  *   every step, for the console
  */
 async function inPickRun(settings, job) {
-    const run = startTimedRun({ name: PICK_RUN_NAME, timeLimitMs: pickTimeLimitMs(settings) });
+    const run = startTimedRun({ name: PICK_RUN_NAME, timeLimitMs: pickRunTimeLimitMs(settings) });
     try {
         return { value: await settleWithinRun(run, job(run), LOREBASE), failure: null };
     } catch (error) {

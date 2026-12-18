@@ -159,13 +159,13 @@ describe('a reply on Fast and Cheap [Jev]', () => {
         });
     });
 
-    it('fails as a failed pick when Jev fails, so every selected entry is left out', async () => {
-        const error = Object.assign(new Error('signal timed out'), { name: 'TimeoutError' });
+    it('fails as a failed pick when Jev fails, saying what the call threw, so every selected entry is left out', async () => {
+        const error = new Error('Jev could not answer through Similharity (HTTP 502): refused');
         const lore = await loreForReplyByJev({ scene, books, ask: async () => { throw error; }, searchPool: noSearch, loreBudget: 3000 });
         expect(lore).toEqual({
             contentCount: 2, picks: [], unreadItemCount: 0, pickSeconds: expect.any(Number),
             search: { seats: POOL_SEATS, poolCount: null, seconds: null }, sentPicks: [],
-            failure: { detail: 'it did not answer within 30 seconds', error },
+            failure: { detail: 'Jev could not answer through Similharity (HTTP 502): refused', error },
         });
     });
 });
