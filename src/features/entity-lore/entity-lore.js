@@ -81,8 +81,8 @@ import {
 import { parseJsonArrayFromLlm } from '../llm-provider/index.js';
 import {
     ADD_TO_CHAT, BOTH_KINDS, THINKING_TOKEN_ALLOWANCE, addLoreBookToChat, askTextOnLoreBase, chatBookNames, chatCharacters, decidedUidsHere,
-    deleteEntryWithVectors, ensureLoreSelection, estimatedTokens, isLoreBaseSwitchedOn, isLoreBaseWriting, loreBaseInactiveReason, regenerateKeysOfEntries,
-    resolveLoreBaseLlmConfig, saveEntryWithVectors, selectedUidsOf, selectionInUse, setLoreBookSelection, setLoreSelectionLock,
+    deleteEntryWithVectors, ensureLoreSelection, entryMaxTokensOf, estimatedTokens, isLoreBaseSwitchedOn, isLoreBaseWriting, loreBaseInactiveReason,
+    regenerateKeysOfEntries, resolveLoreBaseLlmConfig, saveEntryWithVectors, selectedUidsOf, selectionInUse, setLoreBookSelection, setLoreSelectionLock,
     setNamesInLoreBaseKeys, writeMissing,
 } from '../lorebase/index.js';
 import {
@@ -107,7 +107,17 @@ const CALL_TIMEOUT_MS = 180000;
 // Room for each answer, and for a thinking model to reason before it: the check answers each name in a line, an entry
 // is at most 600 words, and a slice's notes ran to 3,943 tokens in C2's live check.
 const NAME_CHECK_REQUEST = { maxTokens: 2000 + THINKING_TOKEN_ALLOWANCE, reasoningEffort: 'low' };
-const ENTRY_REQUEST = { maxTokens: 6000 + THINKING_TOKEN_ALLOWANCE, reasoningEffort: null };
+
+/**
+ * The request for an entry write (a new entry, a catch-up, a rewrite, and each of its notes calls): the Entry max
+ * tokens the user set on the WorldInfo page's LoreBase model card, read as each call starts, so a change takes
+ * effect on the next call without a reload.
+ * @param {object} settings - VectFox settings
+ * @returns {{maxTokens: number, reasoningEffort: null}}
+ */
+function entryRequestOf(settings) {
+    return { maxTokens: entryMaxTokensOf(settings.lorebase_entry_max_tokens), reasoningEffort: null };
+}
 
 const WRITING_ALREADY = 'Entity-Lore is writing already; the progress panel shows it.';
 const TOAST_TITLE = 'VectFox Entity-Lore';
@@ -1031,18 +1041,19 @@ async function entryText(job, pick, { otherNames, events, standingEntry }) {
     const slices = sliceEventLines(lines, estimatedTokens);
     const isCatchUp = pick.state === ENTITY_STATE.catchUpDue && Boolean(standingEntry);
     const entry = { name: pick.name, otherNames, standingEntry, isCatchUp, languageName: job.languageName };
+    const request = entryRequestOf(job.settings);
     let messages = entryMessages({ ...entry, storyText: lines.join('\n') });
     if (slices.length > 1) {
         const notes = [];
         for (const [index, eventLines] of slices.entries()) {
             const slice = { name: pick.name, eventLines, sliceNumber: index + 1, sliceCount: slices.length, languageName: job.languageName };
-            const read = readNotesAnswer(await job.ask(notesMessages(slice), ENTRY_REQUEST));
+            const read = readNotesAnswer(await job.ask(notesMessages(slice), request));
             if (read.problem) throw new Error(`the notes on part ${index + 1} of ${slices.length}: ${read.problem}`);
             notes.push(read.notes);
         }
         messages = entryMessages({ ...entry, storyText: notes.join('\n\n'), isFromNotes: true });
     }
-    const read = readEntryAnswer(await job.ask(messages, ENTRY_REQUEST));
+    const read = readEntryAnswer(await job.ask(messages, request));
     if (read.problem) throw new Error(read.problem);
     return read.entry;
 }

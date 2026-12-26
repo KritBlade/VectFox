@@ -119,6 +119,7 @@ vi.mock('../src/features/database-browser/index.js', () => ({
     initializeDatabaseBrowser: vi.fn(),
 }));
 vi.mock('../src/features/lorebase/index.js', () => ({
+    ENTRY_MAX_TOKENS_DEFAULT: 14000,
     KEY_CALLS_AT_ONCE_DEFAULT: 6,
     LORE_BUDGET_DEFAULT: 4000,
     PICK_LIMIT_DEFAULT: 6,

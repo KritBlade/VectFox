@@ -20,6 +20,17 @@ const REPLY_GENERATION_TYPES = new Set(['normal', 'swipe', 'regenerate', 'contin
 // The trials' requests (route_trials.py): room for the answer, and room for a thinking model to reason before it.
 export const THINKING_TOKEN_ALLOWANCE = 8000;
 const PICK_MAX_TOKENS = 1500 + THINKING_TOKEN_ALLOWANCE;
+
+/**
+ * The Entry max tokens on the WorldInfo page's LoreBase model card: the most tokens one Entity-Lore entry write
+ * (a new entry, a catch-up or a rewrite, and each of its notes calls) may generate, thinking included. 14,000 by
+ * default (6,000 for the answer plus the 8,000 thinking allowance), and its bounds. A thinking model that runs out
+ * mid-thought returns no entry and the write fails, so a long entry on a slow thinking model needs a higher value.
+ */
+export const ENTRY_MAX_TOKENS_DEFAULT = 6000 + THINKING_TOKEN_ALLOWANCE;
+export const ENTRY_MAX_TOKENS_MIN = 2000;
+export const ENTRY_MAX_TOKENS_MAX = 32000;
+
 // The pick runs at low reasoning effort (D6); T43 measured that its answer at effort none loses lore.
 const REASONING_EFFORT = 'low';
 /**
@@ -181,6 +192,19 @@ export function pickTimeoutSecondsOf(value) {
     return Number.isFinite(seconds)
         ? Math.min(PICK_TIMEOUT_SECONDS_MAX, Math.max(PICK_TIMEOUT_SECONDS_MIN, seconds))
         : PICK_TIMEOUT_SECONDS_DEFAULT;
+}
+
+/**
+ * The Entry max tokens from its saved value: a whole number of tokens from the least to the most, or the default for
+ * a setting that holds no number.
+ * @param {unknown} value - The lorebase_entry_max_tokens setting
+ * @returns {number}
+ */
+export function entryMaxTokensOf(value) {
+    const tokens = Number.parseInt(value, 10);
+    return Number.isFinite(tokens)
+        ? Math.min(ENTRY_MAX_TOKENS_MAX, Math.max(ENTRY_MAX_TOKENS_MIN, tokens))
+        : ENTRY_MAX_TOKENS_DEFAULT;
 }
 
 /**

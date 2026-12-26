@@ -27,7 +27,7 @@ import {
     showNoCollectionInUse, showStoryArcPage, storyArcPageMarkup, storyLinkPill, storyLinkStatusMarkup, wireStoryArcPage,
 } from '../eventbase/index.js';
 import { getHealthPillHtml, refreshHealthPill } from '../diagnostics/index.js';
-import { keyCallsAtOnceOf, pickTimeoutSecondsOf } from '../lorebase/index.js';
+import { entryMaxTokensOf, keyCallsAtOnceOf, pickTimeoutSecondsOf } from '../lorebase/index.js';
 import { PANEL_TABS, panelNavMarkup, panelPageMarkup, vectfoxOffNoticeMarkup } from './panel-shell-markup.js';
 import { wireSettingsPanel } from './panel-shell.js';
 import { drawerLauncherMarkup } from './drawer-launcher-markup.js';
@@ -1455,6 +1455,12 @@ function bindSettingsEvents(settings, callbacks) {
     bindNumberSetting(settings, {
         id: 'VectFox_lorebase_pick_timeout_seconds', key: 'lorebase_pick_timeout_seconds',
         initial: pickTimeoutSecondsOf(settings.lorebase_pick_timeout_seconds), isInteger: true,
+    });
+
+    // LoreBase's Entry max tokens: the most tokens one Entity-Lore entry write may generate, read by each call as it starts.
+    bindNumberSetting(settings, {
+        id: 'VectFox_lorebase_entry_max_tokens', key: 'lorebase_entry_max_tokens',
+        initial: entryMaxTokensOf(settings.lorebase_entry_max_tokens), isInteger: true,
     });
 
     // LoreBase's Accuracy, and the Pick limit and Lore budget each choice starts from.

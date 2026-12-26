@@ -22,6 +22,7 @@ import {
     select, selectOption, stack, statusPill, subTabs,
 } from '../../shared/gui-dna/gui-dna-core.js';
 import { buttonWithId, cardHeader, sliderNumber, switchRow } from '../../shared/gui-dna/panel-page-genes.js';
+import { ENTRY_MAX_TOKENS_MAX, ENTRY_MAX_TOKENS_MIN } from '../lorebase/lorebase-reply-core.js';
 import { inUseSwitcherMarkup } from './in-use-switcher-markup.js';
 
 const formatCount = count => Number(count).toLocaleString('en-US');
@@ -115,6 +116,12 @@ function loreBaseModelCard() {
                 fieldLabel({ text: 'Lore budget', forId: 'VectFox_lorebase_lore_budget_tokens' }),
                 sliderNumber({ id: 'VectFox_lorebase_lore_budget_tokens', min: 1000, max: 12000, step: 500, title: 'Tokens' }),
                 hint({ text: "The most tokens a reply's picks send, each whole. More keeps more lore and costs more." }),
+            ])}
+            ${field([
+                fieldLabel({ text: 'Entry max tokens', forId: 'VectFox_lorebase_entry_max_tokens', hasHelp: true }),
+                sliderNumber({ id: 'VectFox_lorebase_entry_max_tokens', min: ENTRY_MAX_TOKENS_MIN, max: ENTRY_MAX_TOKENS_MAX, step: 500, title: 'Tokens' }),
+                hint({ text: 'The most tokens one Entity-Lore entry write may generate, thinking included.' }),
+                detail({ text: 'Default 14,000 (6,000 for the answer plus 8,000 for a thinking model to reason), from 2,000 to 32,000. A thinking model that runs out mid-thought returns no entry and the write fails, so a long entry on a slow thinking model needs a higher value.' }),
             ])}
             <div id="VectFox_lorebase_jev_group" class="vfx-grid vfx-span" style="display:none;">
                 ${groupTitle({ icon: 'fa-bolt', text: 'Jev' })}

@@ -142,6 +142,10 @@ vi.mock('../src/features/lorebase/index.js', () => ({
     ADD_TO_CHAT: 'chat',
     BOTH_KINDS: ['keys', 'vectors'],
     THINKING_TOKEN_ALLOWANCE: 8000,
+    entryMaxTokensOf: value => {
+        const tokens = Number.parseInt(value, 10);
+        return Number.isFinite(tokens) ? Math.min(32000, Math.max(2000, tokens)) : 14000;
+    },
     // Add to this chat: the chat's list, and the book's first selection locked to the chat.
     addLoreBookToChat: vi.fn(async (bookName) => {
         host.chatBooks.push(bookName);
