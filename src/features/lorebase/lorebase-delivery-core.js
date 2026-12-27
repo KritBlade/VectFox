@@ -4,9 +4,11 @@
  * armed with them. In the scan's copy of the books, every entry LoreBase decides loses its keys, so SillyTavern's keyword
  * step skips it, and the picks go in as one <VectLorebook> block for each place in the prompt they take, so the prompt
  * shows what LoreBase sent: each pick inside a tag of its own, and the block force-activated as its most needed pick, which
- * SillyTavern loaded, so it goes where that entry goes. The book file is never changed. What the scan then did with each
- * pick is read from the end of each of its loops, by the block that carries the pick (pickOutcomeIn). And which books
- * added to the chat through LoreBase a scan still lacks, with their entries as SillyTavern's chat lore holds them (L1 of
+ * SillyTavern loaded, so it goes where that entry goes. The scan takes or leaves a block by that one entry's filters,
+ * delay and Ignore budget, so picks that differ in those go in blocks of their own (sharedBlockKey), and one kept out
+ * takes no other with it. The book file is never changed. What the scan then did with each pick is read from the end of
+ * each of its loops, by the block that carries the pick (pickOutcomeIn). And which books added to the chat through
+ * LoreBase a scan still lacks, with their entries as SillyTavern's chat lore holds them (L1 of
  * InternalProject/Vectfox/plans/entity-lore.md). Pure: no SillyTavern, no network.
  */
 import { withoutDecoratorLines } from './lorebase-decorators-core.js';
@@ -72,11 +74,32 @@ export function scanDeliveries(sentPicks) {
 /** Where SillyTavern puts an entry in the prompt: its position, with the depth and role, or outlet, that position reads. */
 function placementOf(entry) {
     const isAtDepth = entry.position === AT_DEPTH_POSITION;
-    return JSON.stringify([
+    return [
         entry.position ?? null,
         isAtDepth ? entry.depth ?? null : null,
         isAtDepth ? entry.role ?? null : null,
         entry.position === OUTLET_POSITION ? entry.outletName ?? null : null,
+    ];
+}
+
+/**
+ * An entry's generation triggers or character filter as set, or null when it filters nothing: an empty list, or, as
+ * SillyTavern before 1.20 holds a character filter, one with no name and no tag.
+ */
+function filterInUse(filter) {
+    const isInUse = Array.isArray(filter) ? filter.length > 0 : Boolean(filter?.names?.length || filter?.tags?.length);
+    return isInUse ? filter : null;
+}
+
+/**
+ * What the picks of one block share, as the scan takes or leaves a block by the one entry that carries it: the place in
+ * the prompt, the filters and the delay, and whether the World Info budget counts it.
+ * @param {object} entry
+ * @returns {string} The same for two entries that can share a block
+ */
+function sharedBlockKey(entry) {
+    return JSON.stringify([
+        placementOf(entry), filterInUse(entry.triggers), filterInUse(entry.characterFilter), Number(entry.delay) || 0, Boolean(entry.ignoreBudget),
     ]);
 }
 
@@ -118,10 +141,13 @@ function lorebookBlock(picks) {
 /**
  * Arm one scan: blank the keys of every entry LoreBase decides in it, and return the forced activations of the picks
  * it holds. Keys are blanked by giving the entry a new empty list, as the scan's entries share their key lists with
- * SillyTavern's cached book. The picks go in as one block for each place in the prompt they take (lorebookBlock),
- * most needed first: a block is its most needed pick as the scan loaded it, its own keys, position, depth, role and
- * order kept, so it goes where that entry goes, with the block as its content, and no inclusion group or chance, so
- * the block goes in whole (§5.7). A delivery whose entry the scan does not hold, or no longer decides, is not sent.
+ * SillyTavern's cached book. Its Delay until recursion is cleared too: with it, the scan keeps an entry, and a block
+ * forced in its place, for a recursion to wake, while LoreBase alone wakes these entries. The picks go in as one block
+ * for each place in the prompt they take, those there whose filters, delay or Ignore budget differ in blocks of their
+ * own (sharedBlockKey), most needed first (lorebookBlock): a block is its most needed pick as the scan loaded it, its
+ * own keys, position, depth, role and order kept, so it goes where that entry goes, with the block as its content, and
+ * no inclusion group or chance, so the block goes in whole (§5.7). A delivery whose entry the scan does not hold, or no
+ * longer decides, is not sent.
  * @param {{[list: string]: object[]}} loaded - WORLDINFO_ENTRIES_LOADED's data; its entries are changed in place
  * @param {object} lore
  * @param {(bookName: string) => Set<string>|null} lore.takingPartUidsOf - A book's selected uids where it takes part in
@@ -144,15 +170,16 @@ export function armScan(loaded, { takingPartUidsOf, deliveries }) {
             // Copied before its keys are blanked, so the block keeps the entry as the scan loaded it.
             if (delivery) sent.set(key, { entry: { ...entry }, delivery });
             entry.key = [];
+            entry.delayUntilRecursion = false;
         }
     }
     const blocks = new Map();
     for (const key of deliveries?.keys() ?? []) {
         const pick = sent.get(key);
         if (!pick) continue;
-        const placement = placementOf(pick.entry);
-        if (!blocks.has(placement)) blocks.set(placement, []);
-        blocks.get(placement).push(pick);
+        const blockKey = sharedBlockKey(pick.entry);
+        if (!blocks.has(blockKey)) blocks.set(blockKey, []);
+        blocks.get(blockKey).push(pick);
     }
     const forced = [...blocks.values()].map(picks => ({
         ...picks[0].entry,
@@ -173,8 +200,8 @@ export function armScan(loaded, { takingPartUidsOf, deliveries }) {
 
 /**
  * What SillyTavern's World Info scan did with a pick LoreBase gave it. `in_prompt`: it activated the block that carries
- * the pick. `cut`: its World Info budget had no room for that block. `filtered`: the character filter, generation
- * triggers or delay of the entry that carries the block kept it out. `removed`: the scan's books no longer held the
+ * the pick. `cut`: its World Info budget had no room for that block. `filtered`: its character filter, generation
+ * triggers or delay kept it out, the same for every pick of its block. `removed`: the scan's books no longer held the
  * pick, or another extension took its block out of what the scan activated.
  * @typedef {'in_prompt'|'cut'|'filtered'|'removed'} PickOutcome
  */

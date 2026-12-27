@@ -3,8 +3,9 @@
  * lorebase-delivery-core.js, plan §5.7 and D14 of InternalProject/Vectfox/plans/lorebook-semantic-overhaul-passage-
  * index.md): the picks a scan sends, each whole, and how a scan is armed: the keys of every entry LoreBase decides
  * blanked in the scan's copy, never in SillyTavern's cached book, and the picks force-activated in one <VectLorebook>
- * block for each place in the prompt they take, each pick in a tag of its own; and what the scan did with each pick,
- * read from the end of each of its loops by the block that carries the pick.
+ * block for each place in the prompt they take, each pick in a tag of its own, and one whose filters, delay or Ignore
+ * budget differ in a block of its own; and what the scan did with each pick, read from the end of each of its loops by
+ * the block that carries the pick.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -160,6 +161,43 @@ describe('armScan', () => {
             [1, undefined, '<VectLorebook>\n<Tide_Tables>\nThe tide turns at noon.\n</Tide_Tables>\n</VectLorebook>'],
             [0, 4, '<VectLorebook>\n<lamp>\nThe lamp burns.\n</lamp>\n</VectLorebook>'],
         ]);
+    });
+
+    // Two picks for one place in the prompt, each with the given settings in World Info: the uids each block carries.
+    const blocksOf = (firstSettings, secondSettings = {}) => armScan({
+        globalLore: [
+            { uid: 0, world: 'Harbor Atlas', key: ['lamp'], content: 'The lamp burns all night.', position: 0, ...firstSettings },
+            { uid: 1, world: 'Harbor Atlas', key: ['tide'], content: 'The tide turns at noon.', position: 0, ...secondSettings },
+        ],
+    }, { takingPartUidsOf, deliveries: new Map([['Harbor Atlas.0', whole('Lamp')], ['Harbor Atlas.1', whole('Tide')]]) })
+        .blocks.map(block => block.picks.map(pick => pick.uid));
+
+    it.each([
+        ['generation triggers', { triggers: ['swipe'] }],
+        ['a character filter', { characterFilter: [{ type: 'character', name: 'keeper-orrin', state: 'oneOf' }] }],
+        ['a character filter as SillyTavern before 1.20 holds it', { characterFilter: { isExclude: false, names: ['keeper-orrin'], tags: [] } }],
+        ['a tag filter as SillyTavern before 1.20 holds it', { characterFilter: { isExclude: true, names: [], tags: ['harbor'] } }],
+        ['a delay', { delay: 4 }],
+        ['Ignore budget', { ignoreBudget: true }],
+    ])("sends a pick with %s in no other pick's block, so the scan takes or leaves it alone, but with one set the same", (setting, settings) => {
+        expect(blocksOf(settings)).toEqual([[0], [1]]);
+        expect(blocksOf({}, settings)).toEqual([[0], [1]]);
+        expect(blocksOf(settings, structuredClone(settings))).toEqual([[0, 1]]);
+    });
+
+    it('sends picks whose settings keep nothing out in one block, however SillyTavern holds a filter that is not set', () => {
+        for (const settings of [
+            { triggers: [], characterFilter: [], delay: 0, ignoreBudget: false },
+            { triggers: null, characterFilter: null, delay: null, ignoreBudget: null },
+            { characterFilter: { isExclude: false, names: [], tags: [] } },
+        ]) expect(blocksOf(settings)).toEqual([[0, 1]]);
+    });
+
+    it('clears Delay until recursion on every entry LoreBase decides, as LoreBase wakes it and no recursion does, and on no other', () => {
+        const loaded = loadedScan();
+        for (const entry of loaded.globalLore) entry.delayUntilRecursion = 2;
+        armScan(loaded, { takingPartUidsOf, deliveries: null });
+        expect(loaded.globalLore.map(entry => [entry.uid, entry.delayUntilRecursion])).toEqual([[0, false], [1, false], [2, 2], [5, 2], [6, 2]]);
     });
 
     it("names a pick's tag by the words of its title, so it closes as it opens, and never twice in a block", () => {

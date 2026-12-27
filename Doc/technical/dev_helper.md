@@ -37,7 +37,7 @@ EventBase is the only thing VectFox vectorizes and searches for a chat's memory.
 
 ## LoreBase, beside it
 
-Lorebooks aren't part of EventBase. While **Use LoreBase** is on, on the WorldInfo page, LoreBase picks the entries a reply needs and hands them to SillyTavern's own World Info scan, inside 1 `<VectLorebook>` block for each place in the prompt they take. On Fast and Cheap [Jev], it searches its entries' vectors on every reply first. It never runs beside the World Info search of SillyTavern's Vector Storage.
+Lorebooks aren't part of EventBase. While **Use LoreBase** is on, on the WorldInfo page, LoreBase picks the entries a reply needs and hands them to SillyTavern's own World Info scan, inside 1 `<VectLorebook>` block for each place in the prompt they take. SillyTavern takes or leaves a block by the settings of the 1 entry that carries it, so picks whose character filter, generation triggers, delay or Ignore budget differ get blocks of their own (`sharedBlockKey` in `lorebase-delivery-core.js`). On Fast and Cheap [Jev], it searches its entries' vectors on every reply first. It never runs beside the World Info search of SillyTavern's Vector Storage.
 
 Each question LoreBase answers has 1 route that every caller asks. So a fix in one place reaches every page that shows the answer.
 
