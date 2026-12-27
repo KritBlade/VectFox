@@ -128,8 +128,12 @@ vi.mock('../src/features/lorebase/index.js', () => ({
     prepareLoreBesideRetrieval: vi.fn(async () => {}),
 }));
 vi.mock('../src/features/entity-lore/index.js', () => ({
-    ENTITY_LORE_SETTING: { enabled: 'entity_lore_enabled', writeAtEvents: 'entity_lore_write_at_events', catchUpEveryEvents: 'entity_lore_catch_up_every_events' },
+    ENTITY_LORE_SETTING: {
+        enabled: 'entity_lore_enabled', writeAtEvents: 'entity_lore_write_at_events', catchUpEveryEvents: 'entity_lore_catch_up_every_events',
+        maxTokens: 'entity_lore_max_tokens',
+    },
     CATCH_UP_EVERY_EVENTS: { default: 30 },
+    ENTITY_LORE_MAX_TOKENS: { default: 14000 },
     WRITE_AT_EVENTS: { default: 10 },
     onEntityLoreChange: vi.fn(),
     onEntityNameSplit: vi.fn(),
@@ -328,6 +332,12 @@ describe('the mark on VectFox\'s own requests at start-up', () => {
         expect((await loadPage({})).extension_settings.vectfox.lorebase_pick_timeout_seconds).toBe(30);
         expect((await loadPage({ lorebase_enabled: true })).extension_settings.vectfox.lorebase_pick_timeout_seconds).toBe(30);
         expect((await loadPage({ lorebase_pick_timeout_seconds: 120 })).extension_settings.vectfox.lorebase_pick_timeout_seconds).toBe(120);
+    });
+
+    it("starts Entity-Lore's Max tokens at 14,000 on a new install and on one that uses Entity-Lore already, and keeps an install's saved tokens", async () => {
+        expect((await loadPage({})).extension_settings.vectfox.entity_lore_max_tokens).toBe(14000);
+        expect((await loadPage({ entity_lore_enabled: true, entity_lore_write_at_events: 5 })).extension_settings.vectfox.entity_lore_max_tokens).toBe(14000);
+        expect((await loadPage({ entity_lore_max_tokens: 24000 })).extension_settings.vectfox.entity_lore_max_tokens).toBe(24000);
     });
 });
 

@@ -708,6 +708,24 @@ describe('postChatCompletion — budget spent without an answer', () => {
         await expect(postChatCompletion(baseArgs())).rejects.toMatchObject({ kind: 'model_config' });
     });
 
+    // The popup of every feature asks the shared check, which knew a refused model only by the mark model-http-errors.js sets.
+    it('is a wrong setup to the shared check, as a refused model is, and alone says its token limit was spent', async () => {
+        const { isInvalidModelConfigError } = await vi.importActual('../src/shared/model-config-notifier.js');
+        const failureOf = () => postChatCompletion(baseArgs()).catch(error => error);
+
+        vi.stubGlobal('fetch', vi.fn(async () => noAnswerResponse()));
+        const spent = await failureOf();
+        mockGetModelConfigError.mockReturnValue('model retired');
+        vi.stubGlobal('fetch', vi.fn(async () => errorResponse(404, 'gone')));
+        const refused = await failureOf();
+        mockGetModelConfigError.mockReturnValue(null);
+        vi.stubGlobal('fetch', vi.fn(async () => errorResponse(500, 'boom')));
+        const serverError = await failureOf();
+
+        expect([spent, refused, serverError].map(isInvalidModelConfigError)).toEqual([true, true, false]);
+        expect([spent, refused, serverError].map(error => error.isTokenLimitSpent)).toEqual([true, false, false]);
+    });
+
     it('reports where the budget went using reasoning_tokens, the only visible evidence', async () => {
         vi.stubGlobal('fetch', vi.fn(async () => noAnswerResponse({ reasoningTokens: 113 })));
         await expect(postChatCompletion(baseArgs())).rejects.toThrow(

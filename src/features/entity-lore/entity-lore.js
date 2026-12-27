@@ -47,8 +47,11 @@
  * invalid model or a failed save of the book ends: every call waits its turn on
  * LoreBase's connection with the run's signal, so none starts after it, an entry's
  * next notes call included, an entry whose last call was sent is written, and the
- * book's keys and vectors wait for the next run. The panel ends on what the run
- * did and the names it left due, after "Stopped by you" when Stop ended it.
+ * book's keys and vectors wait for the next run. Every call of a run may write
+ * the Max tokens set as the run starts; one whose model spends them before its
+ * answer ends fails, and its popup says to raise them, but the run goes on. The
+ * panel ends on what the run did and the names it left due, after "Stopped by
+ * you" when Stop ended it.
  *
  * Run now, a row's Write now and Catch up answer once their run ends, with
  * what it wrote, caught up, rewrote and failed; Run now asks its question
@@ -78,21 +81,21 @@ import {
     buildEntityNameWriter, chineseScriptNameOf, collectionInUse, eventsNamingEntity, formatStoryLine, holdsName, inTimelineOrder,
     isStoryArcActive, listEntities, readChatStoryEvents, readEntityMerges, readStoryLanguage, shownEntityRows, timelineValueOf, withKeptEntityNames,
 } from '../eventbase/index.js';
-import { parseJsonArrayFromLlm } from '../llm-provider/index.js';
+import { llmConnectionLabel, parseJsonArrayFromLlm } from '../llm-provider/index.js';
 import {
-    ADD_TO_CHAT, BOTH_KINDS, THINKING_TOKEN_ALLOWANCE, addLoreBookToChat, askTextOnLoreBase, chatBookNames, chatCharacters, decidedUidsHere,
+    ADD_TO_CHAT, BOTH_KINDS, addLoreBookToChat, askTextOnLoreBase, chatBookNames, chatCharacters, decidedUidsHere,
     deleteEntryWithVectors, ensureLoreSelection, estimatedTokens, isLoreBaseSwitchedOn, isLoreBaseWriting, loreBaseInactiveReason, regenerateKeysOfEntries,
     resolveLoreBaseLlmConfig, saveEntryWithVectors, selectedUidsOf, selectionInUse, setLoreBookSelection, setLoreSelectionLock,
     setNamesInLoreBaseKeys, writeMissing,
 } from '../lorebase/index.js';
 import {
-    ENTITY_LORE_SETTING, ENTITY_STATE, ENTRIES_PER_AUTOMATIC_RUN, ENTRY_UPDATE, RECORD_STATE, catchUpEveryEventsOf, dueCounts,
-    entityLoreBlocker as blockerOf, entityLoreStates, entriesForName, entriesForRun, entryContentHash, entryKeysOf, eventsAfterLastRead,
-    heldLinks, isEntityLoreOn, isSameName, isWrittenAfreshAfter, nameCheckTitles,
-    namesMatchedTo, npcBookName, readEntityLoreRecord, recordOfName, runNowQuestion, runOutcomeText, sliceEventLines,
-    splitQuestion, withBookName, withBookStartedOver, withCharacterLocked, withMergedEntry, withMissingEntriesDeleted, withNameAllowedAgain,
-    withNameCheckAnswer, withNameDisallowedAgain, withNameInLorebook, withNameMatchedToEntry, withOneEventTime, withSplitName, withWrittenEntry,
-    writeAtEventsOf, writtenEntryUids,
+    ENTITY_LORE_SETTING, ENTITY_STATE, ENTRIES_PER_AUTOMATIC_RUN, ENTRY_UPDATE, RECORD_STATE, callTimeLimitMs, catchUpEveryEventsOf, dueCounts,
+    entityLoreBlocker as blockerOf, entityLoreMaxTokensOf, entityLoreStates, entriesForName, entriesForRun, entryContentHash, entryKeysOf,
+    eventsAfterLastRead, heldLinks, isEntityLoreOn, isSameName, isWrittenAfreshAfter, nameCheckTitles, namesMatchedTo, npcBookName,
+    readEntityLoreRecord, recordOfName, runNowQuestion, runOutcomeText, sliceEventLines, splitQuestion, tokenLimitSpentText, withBookName,
+    withBookStartedOver, withCharacterLocked, withMergedEntry, withMissingEntriesDeleted, withNameAllowedAgain, withNameCheckAnswer,
+    withNameDisallowedAgain, withNameInLorebook, withNameMatchedToEntry, withOneEventTime, withSplitName, withWrittenEntry, writeAtEventsOf,
+    writtenEntryUids,
 } from './entity-lore-core.js';
 import {
     NAME_CHECK_ANSWER, entryMessages, nameCheckMessages, notesMessages, readEntryAnswer, readNameCheck, readNotesAnswer,
@@ -102,12 +105,9 @@ const LOG = '[VectFox-EntityLore]';
 const CONTEXT_LABEL = 'Entity-Lore';
 // Entries whose calls run at once (§4.1).
 const ENTRIES_AT_ONCE = 3;
-// How long one call may take: in C2's live check, GPT-6 Luna took up to 26 s for an entry or a slice's notes.
-const CALL_TIMEOUT_MS = 180000;
-// Room for each answer, and for a thinking model to reason before it: the check answers each name in a line, an entry
-// is at most 600 words, and a slice's notes ran to 3,943 tokens in C2's live check.
-const NAME_CHECK_REQUEST = { maxTokens: 2000 + THINKING_TOKEN_ALLOWANCE, reasoningEffort: 'low' };
-const ENTRY_REQUEST = { maxTokens: 6000 + THINKING_TOKEN_ALLOWANCE, reasoningEffort: null };
+// The reasoning effort of each kind of call: the name check only sorts names; an entry and its notes take the model's own.
+const NAME_CHECK_EFFORT = 'low';
+const ENTRY_EFFORT = null;
 
 const WRITING_ALREADY = 'Entity-Lore is writing already; the progress panel shows it.';
 const TOAST_TITLE = 'VectFox Entity-Lore';
@@ -731,10 +731,12 @@ async function writeDueEntries(settings, { run, chatId }, scope) {
         log.verbose(`${LOG} Nothing to write: ${chat.problem}`);
         return null;
     }
+    const connection = resolveLoreBaseLlmConfig(settings);
+    const maxTokens = entityLoreMaxTokensOf(settings[ENTITY_LORE_SETTING.maxTokens]);
     const job = {
-        settings, run, chatId, chat, record: chat.record, updatedUids: [],
+        settings, run, chatId, chat, record: chat.record, updatedUids: [], connection, maxTokens,
         outcome: { written: 0, caughtUp: 0, rewritten: 0, failed: 0, bookProblem: null },
-        ask: askTextOnLoreBase(resolveLoreBaseLlmConfig(settings), { timeoutMs: CALL_TIMEOUT_MS, contextLabel: CONTEXT_LABEL, signal: run.signal }),
+        ask: askTextOnLoreBase(connection, { timeoutMs: callTimeLimitMs(maxTokens), contextLabel: CONTEXT_LABEL, signal: run.signal }),
         writeName: buildEntityNameWriter(chat.merges, chat.events),
         languageName: chineseScriptNameOf(readStoryLanguage(chatMessages(), settings)),
         // The run's saves of its book, one at a time, as each saves a loaded copy of the whole book. A save never
@@ -882,7 +884,8 @@ async function checkNames(job, due) {
  * @returns {Promise<Array<{name: string, answer: string, sameAs?: string, keptApartFrom?: string}>>}
  */
 async function askNameCheck(job, check, step) {
-    const items = parseJsonArrayFromLlm(await job.ask(nameCheckMessages(check), NAME_CHECK_REQUEST), { label: CONTEXT_LABEL, identKeys: ['name'] });
+    const answer = await job.ask(nameCheckMessages(check), { maxTokens: job.maxTokens, reasoningEffort: NAME_CHECK_EFFORT });
+    const items = parseJsonArrayFromLlm(answer, { label: CONTEXT_LABEL, identKeys: ['name'] });
     const { answers, unreadItemCount } = readNameCheck(items, check);
     if (unreadItemCount) log.warn(`${LOG} ${step}: ${counted(unreadItemCount, 'answer', 'answers')} could not be read; those names stay due`);
     return answers;
@@ -980,16 +983,25 @@ async function writeOneEntry(job, pick) {
         });
 }
 
-/** A call that failed: a model the provider refuses raises the sticky popup and ends the run; any other is logged. */
+/**
+ * A call that failed, counted, logged and on the panel. One whose model spent Max tokens before its answer ended raises
+ * the sticky popup, saying to raise them, and the run goes on: the character with the most events comes first in every
+ * run, so ending it there would leave the others, whose calls can fit, unwritten each time. A model the provider refuses
+ * fails every call, so it raises the popup and ends the run.
+ */
 function failCall(job, what, error) {
     job.outcome.failed += 1;
-    progressTracker.addError(`${what}: ${String(error?.message ?? error).slice(0, 200)}`);
-    if (isInvalidModelConfigError(error)) {
-        notifyInvalidModel(error.message);
-        job.run.end();
+    log.warn(`${LOG} ${what}:`, error);
+    if (error?.isTokenLimitSpent) {
+        const text = tokenLimitSpentText({ connection: llmConnectionLabel(job.connection), maxTokens: job.maxTokens });
+        progressTracker.addError(`${what}: ${text}`);
+        notifyInvalidModel(text);
         return;
     }
-    log.warn(`${LOG} ${what}:`, error);
+    progressTracker.addError(`${what}: ${String(error?.message ?? error).slice(0, 200)}`);
+    if (!isInvalidModelConfigError(error)) return;
+    notifyInvalidModel(error.message);
+    job.run.end();
 }
 
 /** Every event naming any of `names`, each once, oldest first (§4.4). */
@@ -1031,18 +1043,19 @@ async function entryText(job, pick, { otherNames, events, standingEntry }) {
     const slices = sliceEventLines(lines, estimatedTokens);
     const isCatchUp = pick.state === ENTITY_STATE.catchUpDue && Boolean(standingEntry);
     const entry = { name: pick.name, otherNames, standingEntry, isCatchUp, languageName: job.languageName };
+    const request = { maxTokens: job.maxTokens, reasoningEffort: ENTRY_EFFORT };
     let messages = entryMessages({ ...entry, storyText: lines.join('\n') });
     if (slices.length > 1) {
         const notes = [];
         for (const [index, eventLines] of slices.entries()) {
             const slice = { name: pick.name, eventLines, sliceNumber: index + 1, sliceCount: slices.length, languageName: job.languageName };
-            const read = readNotesAnswer(await job.ask(notesMessages(slice), ENTRY_REQUEST));
+            const read = readNotesAnswer(await job.ask(notesMessages(slice), request));
             if (read.problem) throw new Error(`the notes on part ${index + 1} of ${slices.length}: ${read.problem}`);
             notes.push(read.notes);
         }
         messages = entryMessages({ ...entry, storyText: notes.join('\n\n'), isFromNotes: true });
     }
-    const read = readEntryAnswer(await job.ask(messages, ENTRY_REQUEST));
+    const read = readEntryAnswer(await job.ask(messages, request));
     if (read.problem) throw new Error(read.problem);
     return read.entry;
 }

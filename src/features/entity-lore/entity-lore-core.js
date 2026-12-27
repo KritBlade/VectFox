@@ -4,8 +4,9 @@
  * ============================================================================
  * Which named characters get a lorebook entry, and when one catches up or is
  * written again (InternalProject/Vectfox/plans/entity-lore.md §4.2, §4.4,
- * §4.5, §5, §6): the switch and the two counts, read from settings and kept in
- * their ranges; what else keeps it from running; the names a chat already has
+ * §4.5, §5, §6): the switch, the two counts and Max tokens, read from settings
+ * and kept in their ranges, and how long a call may take at that many tokens;
+ * what else keeps it from running; the names a chat already has
  * a place for, and the entry of another book that names each; where each
  * counted character stands, which the Entity-Lore tab's rows and a run both
  * read, so the two never disagree; the entries a run writes, and the one a
@@ -17,7 +18,8 @@
  * events a catch-up reads; the cut of a character's events into slices one
  * call can read; and what a run names: its book, the titles the name check is
  * shown and the author keys its second ask shows under them, the names matched
- * to an entry, the links that hold, Run now's question and the run's outcome.
+ * to an entry, the links that hold, Run now's question, the run's outcome and
+ * what the popup says of a call whose model spent Max tokens.
  *
  * Pure: no host or feature imports. What another feature knows, such as
  * whether the card's description holds a name or how many tokens a text is,
@@ -33,11 +35,21 @@ export const ENTITY_LORE_SETTING = Object.freeze({
     enabled: 'entity_lore_enabled',
     writeAtEvents: 'entity_lore_write_at_events',
     catchUpEveryEvents: 'entity_lore_catch_up_every_events',
+    maxTokens: 'entity_lore_max_tokens',
 });
 /** Write at: a named character gets an entry once this many events name them (D3). */
 export const WRITE_AT_EVENTS = Object.freeze({ default: 10, min: 3, max: 50 });
 /** Catch up every: an entry catches up on the events since its last write after this many more events (D3, D23). */
 export const CATCH_UP_EVERY_EVENTS = Object.freeze({ default: 30, min: 10, max: 100 });
+/**
+ * Max tokens: the most tokens one call may write, the model's thinking included: the name check, an entry, or the notes
+ * on a slice. The default leaves 6,000 for the answer, as an entry is at most 600 words and a slice's notes ran to 3,943
+ * tokens in C2's live check, and 8,000 for a thinking model to reason before it.
+ */
+export const ENTITY_LORE_MAX_TOKENS = Object.freeze({ default: 14000, min: 2000, max: 32000 });
+// How long one call may take at the default Max tokens: in C2's live check, GPT-6 Luna took up to 26 s for an entry or a
+// slice's notes.
+const CALL_TIME_LIMIT_MS = 180000;
 
 /** How a written entry is updated (§5, D23): a catch-up reads the events since its last write, a rewrite every event. */
 export const ENTRY_UPDATE = Object.freeze({ catchUp: 'catch_up', rewrite: 'rewrite' });
@@ -150,6 +162,27 @@ export function writeAtEventsOf(value) {
  */
 export function catchUpEveryEventsOf(value) {
     return wholeNumberIn(value, CATCH_UP_EVERY_EVENTS);
+}
+
+/**
+ * Max tokens, from its saved value: a whole number in its range, or the default for a value that holds no number.
+ *
+ * @param {unknown} value
+ * @returns {number}
+ */
+export function entityLoreMaxTokensOf(value) {
+    return wholeNumberIn(value, ENTITY_LORE_MAX_TOKENS);
+}
+
+/**
+ * How long one call may take: 180 s up to the default Max tokens, and above it longer in step, 411 s at the most, so a
+ * model that can write the default in time can write a higher limit too.
+ *
+ * @param {number} maxTokens - From entityLoreMaxTokensOf
+ * @returns {number}
+ */
+export function callTimeLimitMs(maxTokens) {
+    return Math.round(CALL_TIME_LIMIT_MS * Math.max(1, maxTokens / ENTITY_LORE_MAX_TOKENS.default));
 }
 
 /** What Entity-Lore runs on (D8): LoreBase, StoryArc mode, and LoreBase's model. */
@@ -1092,6 +1125,18 @@ export function splitQuestion({ title, splitName }) {
         },
         { parts: [{ text: 'Either way, ' }, { name: splitName }, { text: ' comes off its keys.' }] },
     ];
+}
+
+/**
+ * What the popup and the progress panel say of a call whose model spent Max tokens before its answer ended. It names no
+ * character and no count of the call's own, so the popup shows once until the model or Max tokens changes.
+ *
+ * @param {{connection: string, maxTokens: number}} call - connection: the model's connection, from llmConnectionLabel
+ * @returns {string}
+ */
+export function tokenLimitSpentText({ connection, maxTokens }) {
+    return `Entity-Lore: ${connection} spent all ${maxTokens.toLocaleString('en-US')} tokens of a call before its answer ended. `
+        + 'Raise Max tokens (Advanced view) on the Entity-Lore tab of the WorldInfo page, or pick a model that thinks less.';
 }
 
 /**

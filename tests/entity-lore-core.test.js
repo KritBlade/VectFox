@@ -50,11 +50,12 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-    CATCH_UP_EVERY_EVENTS, ENTITY_LORE_FIX_AT, ENTITY_LORE_NEED, ENTITY_STATE, ENTRIES_PER_AUTOMATIC_RUN, ENTRY_UPDATE, EVENT_SLICE_TOKENS, EXCLUSION,
-    NAMES_CHANGED_BY, RECORD_STATE, REWRITE_ANYWAY_TEXT, WRITE_AT_EVENTS, catchUpEveryEventsOf, dueCounts, entityLoreBlocker, entityLoreStates, entriesForName,
+    CATCH_UP_EVERY_EVENTS, ENTITY_LORE_FIX_AT, ENTITY_LORE_MAX_TOKENS, ENTITY_LORE_NEED, ENTITY_STATE, ENTRIES_PER_AUTOMATIC_RUN, ENTRY_UPDATE,
+    EVENT_SLICE_TOKENS, EXCLUSION, NAMES_CHANGED_BY, RECORD_STATE, REWRITE_ANYWAY_TEXT, WRITE_AT_EVENTS, callTimeLimitMs, catchUpEveryEventsOf,
+    dueCounts, entityLoreBlocker, entityLoreMaxTokensOf, entityLoreStates, entriesForName,
     entriesForRun, entryContentHash, entryKeysOf, eventsAfterLastRead, exclusionOf, heldLinks, isEntityLoreOn,
     isCharacterLocked, isWrittenAfreshAfter, nameCheckTitles, readEntityLoreRecord, recordOfName, runNowQuestion, runOutcomeText,
-    sliceEventLines, splitQuestion, withBookName,
+    sliceEventLines, splitQuestion, tokenLimitSpentText, withBookName,
     withBookStartedOver, withCharacterLocked, withMergedEntry, withMissingEntriesDeleted, withNameAllowedAgain, withNameCheckAnswer,
     withNameDisallowedAgain, withNameInLorebook, withNameMatchedToEntry, withOneEventTime, withSplitName, withWrittenEntry,
     writeAtEventsOf, writeNowQuestion,
@@ -81,6 +82,27 @@ describe('the settings', () => {
         expect([catchUpEveryEventsOf(null), catchUpEveryEventsOf(45.7), catchUpEveryEventsOf(5), catchUpEveryEventsOf(500)])
             .toEqual([CATCH_UP_EVERY_EVENTS.default, 45, CATCH_UP_EVERY_EVENTS.min, CATCH_UP_EVERY_EVENTS.max]);
         expect([WRITE_AT_EVENTS, CATCH_UP_EVERY_EVENTS]).toEqual([{ default: 10, min: 3, max: 50 }, { default: 30, min: 10, max: 100 }]);
+    });
+
+    it('read Max tokens as a whole number from 2,000 to 32,000, or 14,000', () => {
+        expect([undefined, null, '', 'x', Number.NaN].map(entityLoreMaxTokensOf)).toEqual([14000, 14000, 14000, 14000, 14000]);
+        expect(['20000', 20000.9, 1999, -5, 32001].map(entityLoreMaxTokensOf)).toEqual([20000, 20000, 2000, 2000, 32000]);
+        expect(ENTITY_LORE_MAX_TOKENS).toEqual({ default: 14000, min: 2000, max: 32000 });
+    });
+
+    it('give a call 180 s up to the default Max tokens, and longer in step above it, so no higher limit asks for a faster model', () => {
+        expect([2000, 14000].map(callTimeLimitMs)).toEqual([180000, 180000]);
+        const tokensPerSecond = maxTokens => maxTokens / (callTimeLimitMs(maxTokens) / 1000);
+        for (const maxTokens of [14500, 21000, 32000]) expect(tokensPerSecond(maxTokens), String(maxTokens)).toBeCloseTo(tokensPerSecond(14000), 2);
+        expect(Math.round(callTimeLimitMs(32000) / 1000)).toBe(411);
+    });
+
+    it('name Max tokens, the view that shows it and its tab when a model spent them, the same words for the same model and limit', () => {
+        const text = tokenLimitSpentText({ connection: 'profile "Harbor" (harbor-model)', maxTokens: 14000 });
+        expect(text).toBe('Entity-Lore: profile "Harbor" (harbor-model) spent all 14,000 tokens of a call before its answer ended. '
+            + 'Raise Max tokens (Advanced view) on the Entity-Lore tab of the WorldInfo page, or pick a model that thinks less.');
+        expect(tokenLimitSpentText({ connection: 'profile "Harbor" (harbor-model)', maxTokens: 20000 })).not.toBe(text);
+        expect(tokenLimitSpentText({ connection: 'openrouter (harbor-model)', maxTokens: 14000 })).not.toBe(text);
     });
 });
 

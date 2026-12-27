@@ -150,7 +150,7 @@ describe('a chat call on a connection profile', () => {
 
     it('treats a budget spent before the answer as the manual path does', async () => {
         host.reply = { choices: [{ message: { content: '' }, finish_reason: 'length' }], usage: { completion_tokens_details: { reasoning_tokens: 880 } } };
-        await expect(call(PROFILES.custom)).rejects.toMatchObject({ kind: 'model_config', message: expect.stringContaining('880 of them on reasoning') });
+        await expect(call(PROFILES.custom)).rejects.toMatchObject({ kind: 'model_config', isTokenLimitSpent: true, message: expect.stringContaining('880 of them on reasoning') });
     });
 
     it('reads a cut and a refusal as the manual path does', async () => {

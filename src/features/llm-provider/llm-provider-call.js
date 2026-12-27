@@ -61,7 +61,9 @@ import { readErrorBody, redactUrl } from '../../shared/server-error-text.js';
  *  - 'model_config'  getModelConfigErrorMessage matched (bad/retired model, etc.),
  *                    or the model returned reasoning with an empty answer
  *                    (see _budgetSpentWithoutAnswerDetail) — both fail on every call
- *                    until the user changes a setting, so both must be fatal
+ *                    until the user changes a setting, so both must be fatal. The
+ *                    second carries `isTokenLimitSpent`, for a caller whose calls
+ *                    differ in size, where a smaller one can still be answered
  *  - 'connection'    isConnectionError matched (endpoint unreachable)
  *  - 'http'          any other non-2xx
  *  - 'upstream_error' 2xx whose body is really an upstream failure ST downgraded
@@ -75,17 +77,20 @@ import { readErrorBody, redactUrl } from '../../shared/server-error-text.js';
 export class LlmCallError extends Error {
     /**
      * @param {string} message
-     * @param {{kind: string, status?: number|null, provider?: string|null, rejectionCauses?: string|null}} meta -
+     * @param {{kind: string, status?: number|null, provider?: string|null, rejectionCauses?: string|null, isTokenLimitSpent?: boolean}} meta -
      *        rejectionCauses: for a request the provider rejected, what commonly causes that and where its full
-     *        error is (describeUpstreamRejectionCauses), for a caller that names them once it is done; null otherwise
+     *        error is (describeUpstreamRejectionCauses), for a caller that names them once it is done; null otherwise.
+     *        isTokenLimitSpent: a 'model_config' failure of this one answer, whose model spent its token limit before
+     *        the answer ended, so a call with less to think about can still be answered
      */
-    constructor(message, { kind, status = null, provider = null, rejectionCauses = null } = {}) {
+    constructor(message, { kind, status = null, provider = null, rejectionCauses = null, isTokenLimitSpent = false } = {}) {
         super(message);
         this.name = 'LlmCallError';
         this.kind = kind;
         this.status = status;
         this.provider = provider;
         this.rejectionCauses = rejectionCauses;
+        this.isTokenLimitSpent = isTokenLimitSpent;
     }
 }
 
@@ -621,7 +626,7 @@ function _throwForReplyWithoutText({
             + `(finish_reason "${noAnswer.finishReason}") — spending ${spent}. Raise the ${contextLabel} token `
             + `limit, or pick a model that does not think before replying. VectFox cannot use chain-of-thought `
             + `as output — it is the model's scratch work, not an answer it stands behind.`,
-            { kind: 'model_config', status, provider },
+            { kind: 'model_config', status, provider, isTokenLimitSpent: true },
         );
     }
 

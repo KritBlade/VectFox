@@ -20,7 +20,9 @@
  *     to is rewritten with every name's events; one the user edited or deleted is left alone; a book gone starts the
  *     record over,
  *   - a failed call leaves its character due and is counted; a model the provider refuses raises the sticky popup and
- *     stops the run; a chat opened during the run gets no book; a book that cannot be saved stops the run; the panel
+ *     stops the run; one that spends Max tokens before its answer ends raises one popup for the run, naming Max tokens
+ *     and where it is, and the others are still written, but no new entry when it was the name check's; every call may
+ *     write the Max tokens set, its time limit longer in step above the default; a chat opened during the run gets no book; a book that cannot be saved stops the run; the panel
  *     ends on the names left due, those a failed name check, another chat, LoreBase writing or the book left,
  *   - once Stop ends the run no call starts, the name check or an entry waiting its turn on LoreBase's connection and a
  *     long arc's next notes included: that entry stays due and counts no failure, an entry whose call was sent is
@@ -103,10 +105,10 @@ vi.mock('../src/shared/chat-messages.js', () => ({ chatMessages: () => [] }));
 vi.mock('../src/shared/progress-tracker.js', () => ({
     progressTracker: { show: vi.fn(), setCancelHandler: vi.fn(), updateCurrentItem: vi.fn(), updateProgress: vi.fn(), addError: vi.fn(), complete: vi.fn(), reopen: vi.fn() },
 }));
-vi.mock('../src/shared/model-config-notifier.js', () => ({
-    isInvalidModelConfigError: error => error?.code === 'invalid_model_config',
-    notifyInvalidModel: vi.fn(),
-}));
+// The popup alone is a fake: which errors are a refused model is the shared check's own answer.
+vi.mock('../src/shared/model-config-notifier.js', async importOriginal => ({ ...(await importOriginal()), notifyInvalidModel: vi.fn() }));
+// What the real error class of an LLM call loads.
+vi.mock('../../../../../script.js', () => ({ getRequestHeaders: () => ({}) }));
 vi.mock('../src/features/collections/index.js', () => ({
     getCollectionMeta: vi.fn(key => structuredClone(host.collectionMeta[key] ?? {})),
     setCollectionMeta: vi.fn((key, data) => { host.collectionMeta[key] = { ...(host.collectionMeta[key] ?? {}), ...structuredClone(data) }; }),
@@ -136,12 +138,12 @@ vi.mock('../src/features/eventbase/index.js', async () => {
     };
 });
 vi.mock('../src/features/llm-provider/index.js', () => ({
+    llmConnectionLabel: ({ provider, model }) => `${provider} (${model})`,
     parseJsonArrayFromLlm: raw => JSON.parse(raw).names,
 }));
 vi.mock('../src/features/lorebase/index.js', () => ({
     ADD_TO_CHAT: 'chat',
     BOTH_KINDS: ['keys', 'vectors'],
-    THINKING_TOKEN_ALLOWANCE: 8000,
     // Add to this chat: the chat's list, and the book's first selection locked to the chat.
     addLoreBookToChat: vi.fn(async (bookName) => {
         host.chatBooks.push(bookName);
@@ -166,7 +168,7 @@ vi.mock('../src/features/lorebase/index.js', () => ({
     isLoreBaseWriting: () => host.isLoreBaseWriting,
     loreBaseInactiveReason: settings => (settings.lorebase_enabled ? null : 'Use LoreBase is off.'),
     regenerateKeysOfEntries: vi.fn(async () => ({})),
-    resolveLoreBaseLlmConfig: () => ({ ok: true }),
+    resolveLoreBaseLlmConfig: () => ({ ok: true, provider: 'openrouter', model: 'harbor-model' }),
     saveEntryWithVectors: vi.fn(async (bookName, uid, { comment, content, keys }) => {
         Object.assign(host.books[bookName].entries[uid], { comment, content, key: [...keys] });
         return { isDecided: true, failure: null, vectorProblem: null };
@@ -198,8 +200,9 @@ const { notifyInvalidModel } = await import('../src/shared/model-config-notifier
 const { log } = await import('../src/sillytavern/log.js');
 const { readChatStoryEvents } = await import('../src/features/eventbase/index.js');
 const { selectedUidsOf } = await import('../src/features/lorebase/lorebase-selections-core.js');
+const { LlmCallError } = await import('../src/features/llm-provider/llm-provider-call.js');
 const {
-    addLoreBookToChat, deleteEntryWithVectors, regenerateKeysOfEntries, saveEntryWithVectors, setLoreSelectionLock, setNamesInLoreBaseKeys, writeMissing,
+    addLoreBookToChat, askTextOnLoreBase, deleteEntryWithVectors, regenerateKeysOfEntries, saveEntryWithVectors, setLoreSelectionLock, setNamesInLoreBaseKeys, writeMissing,
 } = await import('../src/features/lorebase/index.js');
 const {
     allowEntityLoreAgain, catchUpEntityLoreEntryNow, disallowEntityLoreAgain, isEntityLoreWriting, lastEntityLoreRun, lockEntityLoreCharacter, onEntityLoreChange, onEntityLoreRunEnded,
@@ -1424,6 +1427,41 @@ describe("the name check's second ask, shown the other books' keys (E5 of entity
     });
 });
 
+describe('Max tokens (§8)', () => {
+    // Each call's request, by the kind of call, and the time a call of the run may take.
+    const requestsOf = () => host.ask.mock.calls.map(([messages, request]) => {
+        if (isCheck(messages)) return ['check', request];
+        return [isNotes(messages) ? 'notes' : 'entry', request];
+    });
+    const callTimeLimits = () => askTextOnLoreBase.mock.calls.map(([, call]) => call.timeoutMs);
+
+    it('are what the name check, an entry and the notes on a long arc may each write, thinking included', async () => {
+        host.settings.entity_lore_max_tokens = 21000;
+        host.events = eventsNaming('Tamsin', 12, `Tamsin works the harbor. ${'The tide turns. '.repeat(200)}`);
+        await runAfterEventBase();
+        const requests = requestsOf();
+        expect(new Set(requests.map(([kind]) => kind))).toEqual(new Set(['check', 'notes', 'entry']));
+        for (const [kind, request] of requests) {
+            expect(request, kind).toEqual({ maxTokens: 21000, reasoningEffort: kind === 'check' ? 'low' : null });
+        }
+        // Half as many tokens again as the default, and half as long again.
+        expect(callTimeLimits()).toEqual([270000]);
+    });
+
+    it.each([
+        ['none', undefined, 14000, 180000],
+        ['no number', 'many', 14000, 180000],
+        ['fewer than the range', 50, 2000, 180000],
+        ['more than the range', 999999, 32000, 411429],
+    ])('are held to their range for an install that saved %s', async (_saved, saved, maxTokens, timeLimitMs) => {
+        host.settings.entity_lore_max_tokens = saved;
+        host.events = eventsNaming('Tamsin', 12);
+        await runAfterEventBase();
+        expect(requestsOf().map(([kind, request]) => [kind, request.maxTokens])).toEqual([['check', maxTokens], ['entry', maxTokens]]);
+        expect(callTimeLimits()).toEqual([timeLimitMs]);
+    });
+});
+
 describe('failures (§7)', () => {
     it('leaves a character whose entry failed due, counts it and goes on with the others', async () => {
         host.events = [...eventsNaming('Ash', 12), ...eventsNaming('Bryn', 11)];
@@ -1436,13 +1474,67 @@ describe('failures (§7)', () => {
         expect(progressTracker.complete).toHaveBeenCalledWith(false, '1 entry written, 1 failed (see the console)');
     });
 
-    it('raises the sticky popup for a model the provider refuses, and stops the run', async () => {
+    it('raises the sticky popup for a model the provider refuses at the name check, logs it, and writes nothing', async () => {
         host.events = eventsNaming('Tamsin', 12);
-        host.ask = vi.fn(async () => { throw Object.assign(new Error('The provider refuses the model.'), { code: 'invalid_model_config' }); });
+        const refusal = new LlmCallError('The provider refuses the model.', { kind: 'model_config' });
+        host.ask = vi.fn(async () => { throw refusal; });
         await runAfterEventBase();
-        expect(notifyInvalidModel).toHaveBeenCalledWith('The provider refuses the model.');
+        expect(notifyInvalidModel.mock.calls).toEqual([['The provider refuses the model.']]);
+        expect(log.warn).toHaveBeenCalledWith('[VectFox-EntityLore] The name check:', refusal);
         expect(host.ask).toHaveBeenCalledTimes(1);
         expect(createLorebook).not.toHaveBeenCalled();
+    });
+
+    it('stops the run at a model the provider refuses: the entries already asked for fail, no other is asked for, and all stay due', async () => {
+        const names = ['Ash', 'Bryn', 'Corin', 'Dara', 'Edda'];
+        host.events = names.flatMap((name, index) => eventsNaming(name, 15 - index));
+        const model = answering();
+        host.ask = vi.fn(async (messages) => {
+            if (isCheck(messages)) return model(messages);
+            throw new LlmCallError('The provider refuses the model.', { kind: 'model_config' });
+        });
+        await runAfterEventBase();
+        // 3 entries are written at once.
+        expect(host.ask.mock.calls.map(([messages]) => entryNameOf(messages)).filter(Boolean)).toEqual(['Ash', 'Bryn', 'Corin']);
+        expect(progressTracker.complete).toHaveBeenCalledWith(false, '0 entries written, 3 failed (see the console); 2 names still due');
+        expect(record().entries).toEqual({});
+    });
+
+    // The model's own counts of a call that spent its limit, which differ in every call, as the call layer words them.
+    const tokenLimitSpent = reasoningTokens => new LlmCallError(`Entity-Lore: model "harbor-model" used its entire 14000-token limit without answering, ${reasoningTokens} of them on reasoning.`, {
+        kind: 'model_config', isTokenLimitSpent: true,
+    });
+    const LIMIT_TEXT = 'Entity-Lore: openrouter (harbor-model) spent all 14,000 tokens of a call before its answer ended. '
+        + 'Raise Max tokens (Advanced view) on the Entity-Lore tab of the WorldInfo page, or pick a model that thinks less.';
+
+    it('raises one popup naming Max tokens for every character whose model spent them, leaves those due, and writes the others', async () => {
+        host.events = [...eventsNaming('Ash', 13), ...eventsNaming('Bryn', 12), ...eventsNaming('Corin', 11)];
+        const model = answering();
+        let reasoningTokens = 13900;
+        host.ask = vi.fn(async (messages) => {
+            if (!['Ash', 'Bryn'].includes(entryNameOf(messages))) return model(messages);
+            reasoningTokens += 1;
+            throw tokenLimitSpent(reasoningTokens);
+        });
+        await runAfterEventBase();
+        expect(new Set(notifyInvalidModel.mock.calls.flat())).toEqual(new Set([LIMIT_TEXT]));
+        expect(progressTracker.addError.mock.calls.map(([line]) => line).sort()).toEqual([`Ash: ${LIMIT_TEXT}`, `Bryn: ${LIMIT_TEXT}`]);
+        expect(log.warn).toHaveBeenCalledWith('[VectFox-EntityLore] Ash:', expect.objectContaining({ message: expect.stringContaining('of them on reasoning') }));
+        expect(Object.keys(record().entries)).toEqual(['Corin']);
+        expect(progressTracker.complete).toHaveBeenCalledWith(false, '1 entry written, 2 failed (see the console)');
+        // The run went on to its end, so the book's keys and vectors are written too.
+        expect(writeMissing).toHaveBeenCalledTimes(1);
+    });
+
+    it('writes no new entry when the name check spent its tokens, as no name was read, and says to raise them', async () => {
+        host.events = [...eventsNaming('Tamsin', 12), ...eventsNaming('the ferryman', 11)];
+        host.ask = vi.fn(async () => { throw tokenLimitSpent(13950); });
+        await runAfterEventBase();
+        expect(host.ask).toHaveBeenCalledTimes(1);
+        expect(createLorebookEntry).not.toHaveBeenCalled();
+        expect(notifyInvalidModel.mock.calls).toEqual([[LIMIT_TEXT]]);
+        expect(progressTracker.addError.mock.calls).toEqual([[`The name check: ${LIMIT_TEXT}`]]);
+        expect(progressTracker.complete).toHaveBeenCalledWith(false, '0 entries written, 1 failed (see the console); 2 names still due');
     });
 
     it('makes no book while another chat is open, so the entry stays due', async () => {

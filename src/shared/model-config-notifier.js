@@ -6,7 +6,8 @@
  * collection whose vector size differs from what the embedding model makes, or a
  * collection made with another CJK tokenizer than VectFox is set to. They carry
  * `code === 'invalid_model_config'`, set by src/shared/model-http-errors.js and by
- * the Qdrant backend.
+ * the Qdrant backend, or, from an LLM call, `kind === 'model_config'` (LlmCallError in
+ * src/features/llm-provider/llm-provider-call.js).
  *
  * Every model path can hit this (EventBase extraction, summarizer, agent mode,
  * embedding), so the user-facing toast lives here once instead of being
@@ -25,7 +26,7 @@ const _notified = new Set();
  * @returns {boolean} true if this is a configuration failure.
  */
 export function isInvalidModelConfigError(err) {
-    return err?.code === 'invalid_model_config';
+    return err?.code === 'invalid_model_config' || err?.kind === 'model_config';
 }
 
 /**

@@ -5,7 +5,8 @@
  * wrong, where to fix it and what that costs as LoreBase stands (connectionConsequence, for Jev's sentences too), and
  * its Test connection sends the fixed test message on that connection. Its calls wait their turn on the connection with
  * the signal of the run they belong to, urgent only when the caller says the reply waits on them, and none is sent once
- * that run has ended.
+ * that run has ended. A text answer the token limit cut is refused, as one its model never began is; the pick and the
+ * keys read what arrived of theirs.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,7 +22,10 @@ vi.mock('../src/features/llm-provider/llm-provider-call.js', () => ({ checkConne
 vi.mock('../src/shared/api-keys.js', () => ({ getOpenRouterApiKey: () => keys.openRouter, getCustomApiKey: () => keys.custom }));
 vi.mock('../src/features/llm-provider/index.js', async () => {
     const connection = await import('../src/features/llm-provider/llm-connection.js');
+    const { LlmCallError } = await vi.importActual('../src/features/llm-provider/llm-provider-call.js');
     return {
+        LlmCallError,
+        llmConnectionLabel: ({ provider, model }) => `${provider} (${model})`,
         describeConnectionProblem: connection.describeConnectionProblem,
         LLM_CALL_FEATURES: (await vi.importActual('../src/features/llm-provider/llm-call-report.js')).LLM_CALL_FEATURES,
         resolveLlmConnection: connection.resolveLlmConnection,
@@ -39,6 +43,8 @@ vi.mock('../src/features/llm-provider/index.js', async () => {
         }),
     };
 });
+// What the real error class of an LLM call loads.
+vi.mock('../../../../../script.js', () => ({ getRequestHeaders: () => ({}) }));
 // LoreBase's calls, which this file does not send, read their answers through these.
 vi.mock('../src/sillytavern/log.js', () => ({ log: { warn: vi.fn(), error: vi.fn(), lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn() } }));
 vi.mock('../src/features/text-cleaning/index.js', () => ({ stripReasoningBlocks: text => text }));
@@ -49,6 +55,8 @@ const {
     askOnLoreBase, askTextOnLoreBase, connectionConsequence, describeLoreBaseConnectionProblem, resolveLoreBaseLlmConfig, testLoreBaseConnection,
 } = await import('../src/features/lorebase/lorebase-connection.js');
 const { CallQueue, StoppedWaitingError } = await import('../src/shared/call-queue.js');
+const { isInvalidModelConfigError } = await import('../src/shared/model-config-notifier.js');
+const { log } = await import('../src/sillytavern/log.js');
 
 const CONSEQUENCE = 'Until then the entries selected for LoreBase stay out of replies.';
 const NO_KEYS = 'Until then no keys are written for the entries selected for LoreBase.';
@@ -202,5 +210,34 @@ describe("a call on LoreBase's connection", () => {
         await expect(askTextOnLoreBase(CONNECTION, { timeoutMs: 1000, contextLabel: 'Entity-Lore', signal: ended.signal })([{ role: 'user', content: 'entry' }], ENTRY_REQUEST))
             .rejects.toBeInstanceOf(StoppedWaitingError);
         expect(postChatCompletionMock).not.toHaveBeenCalled();
+    });
+
+    describe('whose answer the provider cut', () => {
+        const askEntry = () => askTextOnLoreBase(CONNECTION, { timeoutMs: 1000, contextLabel: 'Entity-Lore' })([{ role: 'user', content: 'entry' }], ENTRY_REQUEST);
+        beforeEach(() => { log.warn.mockClear(); });
+
+        it('refuses a text answer cut at the token limit, though its text would read as an entry, as one with its tokens spent', async () => {
+            postChatCompletionMock.mockResolvedValue({ content: '[Identity]\nA harbor hand.\n[Personality]\nPatient.\n[Background]\nGrew up by the d', finishReason: 'length', cutReason: 'length' });
+            const failure = await askEntry().catch(error => error);
+            expect(failure).toMatchObject({
+                name: 'LlmCallError', kind: 'model_config', isTokenLimitSpent: true,
+                message: 'Entity-Lore: openrouter (openai/gpt-6-luna) was cut at the 10-token limit before its answer ended',
+            });
+            expect(isInvalidModelConfigError(failure)).toBe(true);
+        });
+
+        it('returns a whole text answer, and what arrived of one the provider cut for another reason, saying so', async () => {
+            postChatCompletionMock.mockResolvedValue({ content: 'A whole answer.', finishReason: 'stop', cutReason: null });
+            await expect(askEntry()).resolves.toBe('A whole answer.');
+            expect(log.warn).not.toHaveBeenCalled();
+            postChatCompletionMock.mockResolvedValue({ content: 'Half an ans', finishReason: 'content_filter', cutReason: 'content_filter' });
+            await expect(askEntry()).resolves.toBe('Half an ans');
+            expect(log.warn).toHaveBeenCalledWith('Entity-Lore: the provider cut an answer short (content_filter); reading what arrived');
+        });
+
+        it("still reads what arrived of a pick's or the keys' answer cut at the token limit", async () => {
+            postChatCompletionMock.mockResolvedValue({ content: '[{"keys": ["harbor"]}]', finishReason: 'length', cutReason: 'length' });
+            await expect(askOnLoreBase(CONNECTION, OWN_LIMIT)([{ role: 'user', content: 'keys' }], KEYS_REQUEST)).resolves.toEqual([{ keys: ['harbor'] }]);
+        });
     });
 });
