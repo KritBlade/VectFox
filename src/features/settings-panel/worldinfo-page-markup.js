@@ -514,12 +514,21 @@ function pickCacheLines({ accuracy, pickTokens, failure }) {
     return [{ icon: 'fa-database', text, name: `${formatCount(pickTokens.cached)} of the pick's ${formatCount(pickTokens.prompt)} prompt tokens` }];
 }
 
+// What kept a pick LoreBase sent out of the reply's prompt (PickOutcome in lorebase-delivery-core.js): its pill, and the
+// reason its record gives. A pick in the prompt, or whose scan was not read, has neither.
+const KEPT_OUT_BY_SCAN = {
+    cut: { text: "Cut by SillyTavern's budget", icon: 'fa-scissors', reason: "SillyTavern's World Info budget had no room for it" },
+    filtered: { text: 'Kept out by its filters', icon: 'fa-filter', reason: 'its character filter, generation triggers or delay in World Info kept it out' },
+    removed: { text: 'Taken out of the scan', icon: 'fa-ban', reason: 'it was turned off or taken out after LoreBase picked it, often by another extension' },
+};
+
 function pickPills(pick) {
     const pills = [];
     if (pick.certain === true) pills.push(statusPill({ text: 'Certain', status: 'success' }));
     if (pick.certain === false) pills.push(statusPill({ text: 'Might', status: 'neutral' }));
     if (!pick.isSent) pills.push(statusPill({ text: 'Over the Lore budget', icon: 'fa-scale-unbalanced', status: 'warning' }));
-    if (pick.isInPrompt === false) pills.push(statusPill({ text: "Cut by SillyTavern's budget", icon: 'fa-scissors', status: 'warning' }));
+    const keptOut = KEPT_OUT_BY_SCAN[pick.scanOutcome];
+    if (keptOut) pills.push(statusPill({ text: keptOut.text, icon: keptOut.icon, status: 'warning' }));
     return pills;
 }
 
@@ -537,6 +546,7 @@ function pickRecord(pick, index, report) {
             { text: 'Why', name: pick.why },
             { text: 'Wants', name: pick.needs },
             sends,
+            { status: 'warning', text: 'Not in the prompt', name: KEPT_OUT_BY_SCAN[pick.scanOutcome]?.reason },
         ] }),
     });
 }
@@ -560,8 +570,9 @@ function skippedRecord(report) {
 /**
  * One of the tester's reports in full: what was picked, on Fast and Cheap [Jev] the search before Jev, on High Accuracy
  * the pick's prompt tokens read from the provider's cache, the time, the tokens against what SillyTavern's keys would
- * send, and a failed pick; each pick with Luna's reasons or Jev's rating, and whether it went in whole or the Lore
- * budget left it out; then the selected entries the pick left out. An empty state when the open chat has no report.
+ * send, and a failed pick; each pick with Luna's reasons or Jev's rating, and whether it went in whole, the Lore
+ * budget left it out or SillyTavern's scan kept it out; then the selected entries the pick left out. An empty state
+ * when the open chat has no report.
  *
  * @param {object|null} report - LoreBase's report, from loreBaseReports
  * @returns {string}

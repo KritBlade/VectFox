@@ -497,12 +497,12 @@ describe('loreBaseBooksMarkup', () => {
 describe("the tester's report (§5.10)", () => {
     const lighthouse = {
         bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', basis: 'named in the chat', certain: true,
-        why: 'Wren asks who keeps the lamp.', needs: 'the keeper', yes: null, wholeText: 'whole', isSent: true, isInPrompt: true,
+        why: 'Wren asks who keeps the lamp.', needs: 'the keeper', yes: null, wholeText: 'whole', isSent: true, scanOutcome: 'in_prompt',
     };
     // Picked, and left out: the Lore budget was full before it.
     const tidewardens = {
         bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', basis: 'in the scene, not named', certain: false,
-        why: 'The bells may ring.', needs: 'the bells', yes: null, wholeText: 'whole', isSent: false, isInPrompt: null,
+        why: 'The bells may ring.', needs: 'the bells', yes: null, wholeText: 'whole', isSent: false, scanOutcome: null,
     };
     const measured = {
         id: 7, chatId: 'chat', type: 'swipe', accuracy: 'high', madeAt: Date.UTC(2026, 10, 15, 15, 42, 10),
@@ -572,7 +572,7 @@ describe("the tester's report (§5.10)", () => {
     it("shows Jev's rating on a Fast and Cheap [Jev] pick, which has no reasons of Luna's (D16), and the tokens alone when every pick went in", () => {
         const jevPick = {
             bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', basis: undefined, certain: undefined, why: undefined, needs: undefined, yes: 0.64,
-            wholeText: 'The lighthouse stands on the north cliff.', isSent: true, isInPrompt: true,
+            wholeText: 'The lighthouse stands on the north cliff.', isSent: true, scanOutcome: 'in_prompt',
         };
         const { summary, records } = drawn({ ...measured, accuracy: 'fast', picks: [jevPick], tokens: { sent: 9, picked: 9, picks: [9], promptWorldInfo: 5000 } });
         expect(records[0].pills).toEqual([]);
@@ -600,11 +600,24 @@ describe("the tester's report (§5.10)", () => {
         expect(drawn(measured).summary.some(line => line.startsWith('Searched') || line.startsWith('No search'))).toBe(false);
     });
 
-    it("marks a pick SillyTavern's World Info budget cut, and names each entry's book when the reply read several", () => {
-        const cut = { ...lighthouse, isInPrompt: false };
-        const skipped = [{ bookName: 'Wren Journal', uid: 4, title: 'Fog Season' }];
-        const { records } = drawn({ ...measured, picks: [cut], skipped });
-        expect(records[0].pills).toEqual(['Certain', "Cut by SillyTavern's budget"]);
+    it("marks a pick SillyTavern's scan kept out of the prompt, with what kept it out, and no other pick", () => {
+        const marksOf = scanOutcome => {
+            const [{ pills, lines }] = drawn({ ...measured, picks: [{ ...lighthouse, scanOutcome }], skipped: [] }).records;
+            return [...pills.slice(1), ...lines.filter(line => line.startsWith('Not in the prompt'))];
+        };
+        expect(marksOf('cut')).toEqual(["Cut by SillyTavern's budget", "Not in the prompt: SillyTavern's World Info budget had no room for it"]);
+        expect(marksOf('filtered')).toEqual([
+            'Kept out by its filters', 'Not in the prompt: its character filter, generation triggers or delay in World Info kept it out',
+        ]);
+        expect(marksOf('removed')).toEqual([
+            'Taken out of the scan', 'Not in the prompt: it was turned off or taken out after LoreBase picked it, often by another extension',
+        ]);
+        expect(marksOf('in_prompt')).toEqual([]);
+        expect(marksOf(null)).toEqual([]);
+    });
+
+    it("names each entry's book when the reply read several", () => {
+        const { records } = drawn({ ...measured, picks: [lighthouse], skipped: [{ bookName: 'Wren Journal', uid: 4, title: 'Fog Season' }] });
         expect(records[1].lines).toEqual(['Fog Season · Wren Journal']);
     });
 

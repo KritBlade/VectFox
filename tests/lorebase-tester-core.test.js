@@ -43,12 +43,12 @@ describe("a reply's report", () => {
         const report = replyReport({ lore, books, seconds: 3.2 });
         const reasons = (number, certain = true) => ({ basis: 'named in the chat', certain, why: `why ${number}`, needs: `needs ${number}`, yes: null });
         expect(report.picks).toEqual([
-            { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', ...reasons(1), wholeText: lighthouse.content, isSent: true, isInPrompt: null },
+            { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', ...reasons(1), wholeText: lighthouse.content, isSent: true, scanOutcome: null },
             {
                 bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', ...reasons(2, false), wholeText: 'The tidewardens read the harbor bells.',
-                isSent: true, isInPrompt: null,
+                isSent: true, scanOutcome: null,
             },
-            { bookName: 'Wren Journal', uid: 4, title: 'Fog Season', ...reasons(4), wholeText: fogSeason.content, isSent: false, isInPrompt: null },
+            { bookName: 'Wren Journal', uid: 4, title: 'Fog Season', ...reasons(4), wholeText: fogSeason.content, isSent: false, scanOutcome: null },
         ]);
     });
 

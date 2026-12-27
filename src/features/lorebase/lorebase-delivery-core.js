@@ -4,8 +4,9 @@
  * armed with them. In the scan's copy of the books, every entry LoreBase decides loses its keys, so SillyTavern's keyword
  * step skips it, and the picks go in as one <VectLorebook> block for each place in the prompt they take, so the prompt
  * shows what LoreBase sent: each pick inside a tag of its own, and the block force-activated as its most needed pick, which
- * SillyTavern loaded, so it goes where that entry goes. The book file is never changed. And which books added to the
- * chat through LoreBase a scan still lacks, with their entries as SillyTavern's chat lore holds them (L1 of
+ * SillyTavern loaded, so it goes where that entry goes. The book file is never changed. What the scan then did with each
+ * pick is read from the end of each of its loops, by the block that carries the pick (pickOutcomeIn). And which books
+ * added to the chat through LoreBase a scan still lacks, with their entries as SillyTavern's chat lore holds them (L1 of
  * InternalProject/Vectfox/plans/entity-lore.md). Pure: no SillyTavern, no network.
  */
 import { withoutDecoratorLines } from './lorebase-decorators-core.js';
@@ -168,4 +169,66 @@ export function armScan(loaded, { takingPartUidsOf, deliveries }) {
         })),
     }));
     return { forced, sentCount: sent.size, blocks: carried };
+}
+
+/**
+ * What SillyTavern's World Info scan did with a pick LoreBase gave it. `in_prompt`: it activated the block that carries
+ * the pick. `cut`: its World Info budget had no room for that block. `filtered`: the character filter, generation
+ * triggers or delay of the entry that carries the block kept it out. `removed`: the scan's books no longer held the
+ * pick, or another extension took its block out of what the scan activated.
+ * @typedef {'in_prompt'|'cut'|'filtered'|'removed'} PickOutcome
+ */
+
+/**
+ * A scan that took a reply's picks, read loop by loop.
+ * @typedef {object} PicksScan
+ * @property {Map<string, Array<{bookName: string, uid: number|string, title: string, jevChance: number|null}>>} blocks -
+ *   The picks each block carries, by the scan key of the entry that carries it
+ * @property {Set<string>} reachedKeys - The blocks a loop let past their entry's filters, by the same key
+ * @property {Set<string>} cutKeys - Those of them the World Info budget had no room for
+ * @property {Map<string, object>|null} activatedEntries - What the scan activated, by scan key; null before its first
+ *   loop ended. It is the scan's own map, never a copy, as another extension may take an entry out after the last loop
+ */
+
+/**
+ * A scan that took a reply's picks, before its first loop.
+ * @param {Array<{key: string, picks: object[]}>} blocks - From armScan
+ * @returns {PicksScan}
+ */
+export function unreadPicksScan(blocks) {
+    return { blocks: new Map(blocks.map(({ key, picks }) => [key, picks])), reachedKeys: new Set(), cutKeys: new Set(), activatedEntries: null };
+}
+
+/**
+ * Read the end of one of the scan's loops: the blocks it let past their entry's filters, and those of them the World
+ * Info budget had no room for.
+ * @param {PicksScan} picksScan - Changed in place
+ * @param {{new: {all: object[]}, activated: {entries: Map<string, object>}, budget: {overflowed: boolean}}} scanDone -
+ *   WORLDINFO_SCAN_DONE's data
+ */
+export function readPicksScanLoop(picksScan, { new: { all: reachedEntries }, activated, budget }) {
+    picksScan.activatedEntries = activated.entries;
+    for (const entry of reachedEntries) {
+        const key = scanKey(entry.world, entry.uid);
+        if (!picksScan.blocks.has(key)) continue;
+        picksScan.reachedKeys.add(key);
+        if (budget.overflowed && !activated.entries.has(key)) picksScan.cutKeys.add(key);
+    }
+}
+
+/**
+ * What the scan did with a pick, by the block that carries it: never by its text, as SillyTavern replaces the macros in
+ * the text of every entry it activates.
+ * @param {PicksScan} picksScan
+ * @param {{bookName: string, uid: number|string}} pick
+ * @returns {PickOutcome|null} Null for a pick the scan holds, before the scan's first loop ended
+ */
+export function pickOutcomeIn({ blocks, reachedKeys, cutKeys, activatedEntries }, pick) {
+    const pickKey = scanKey(pick.bookName, pick.uid);
+    const blockKey = [...blocks.keys()].find(key => blocks.get(key).some(carried => scanKey(carried.bookName, carried.uid) === pickKey));
+    if (blockKey === undefined) return 'removed';
+    if (!activatedEntries) return null;
+    if (activatedEntries.has(blockKey)) return 'in_prompt';
+    if (cutKeys.has(blockKey)) return 'cut';
+    return reachedKeys.has(blockKey) ? 'removed' : 'filtered';
 }

@@ -58,12 +58,14 @@ vi.mock('../src/sillytavern/events.js', () => ({
             (host.listeners[event] ??= []).push(handler);
         },
         once: (event, handler) => { host.handlers[event] = handler; },
+        makeFirst: (event, handler) => { host.handlers[event] = handler; },
         makeLast: (event, handler) => { host.handlers[event] = handler; },
         emit: vi.fn(async () => {}),
     },
     event_types: {
         GENERATION_AFTER_COMMANDS: 'generation_after_commands', CHARACTER_RENAMED: 'character_renamed', CHAT_RENAMED: 'chat_renamed',
         APP_READY: 'app_ready', WORLDINFO_ENTRIES_LOADED: 'worldinfo_entries_loaded', WORLDINFO_FORCE_ACTIVATE: 'worldinfo_force_activate',
+        WORLDINFO_SCAN_DONE: 'worldinfo_scan_done',
     },
 }));
 vi.mock('../src/sillytavern/identifiers.js', () => ({

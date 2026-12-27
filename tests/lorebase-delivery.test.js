@@ -5,10 +5,12 @@
  * to the next scan in the same chat, and only to it; every scan blanks the keys of the entries LoreBase decides in the
  * books locked here (D11); while LoreBase does not act, with VectFox or its switch off or Vector Storage's World Info
  * search on (§5.9), the scan is left alone; and the tester's dry scan as SillyTavern alone (§5.10) is left alone too,
- * but never while a generation's scan is due, and never counted when an interceptor held during it. And the books added
- * to the chat through LoreBase's Add to this chat (L1 of InternalProject/Vectfox/plans/entity-lore.md): added to every
- * scan as chat lore before it is armed, only while LoreBase acts, each once, a book SillyTavern lacks or cannot load
- * skipped and said.
+ * but never while a generation's scan is due, and never counted when an interceptor held during it. What SillyTavern's
+ * scan did with each of a reply's picks is read from the ends of that reply's own scan's loops, whatever scans follow,
+ * each before another extension's listener can take entries out of it.
+ * And the books added to the chat through LoreBase's Add to this chat (L1 of InternalProject/Vectfox/plans/
+ * entity-lore.md): added to every scan as chat lore before it is armed, only while LoreBase acts, each once, a book
+ * SillyTavern lacks or cannot load skipped and said.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { oneSelectionRecord } from './lorebase-book-record.js';
@@ -23,6 +25,7 @@ const host = vi.hoisted(() => ({
     isWorldInfoSearchOn: false,
     worldNames: [],
     books: {},
+    atLoopEnd: null,
 }));
 
 vi.mock('../src/sillytavern/chat.js', () => ({
@@ -33,10 +36,14 @@ vi.mock('../src/sillytavern/events.js', () => ({
     eventSource: {
         on: vi.fn((event, listener) => { (host.addedListeners[event] ??= []).push(listener); }),
         once: vi.fn((event, listener) => { if (event === 'app_ready') host.readyListeners.push(listener); }),
+        makeFirst: vi.fn((event, listener) => { (host.addedListeners[event] ??= []).unshift(listener); }),
         makeLast: vi.fn((event, listener) => { host.listeners[event] = listener; }),
         emit: vi.fn(async () => {}),
     },
-    event_types: { APP_READY: 'app_ready', WORLDINFO_ENTRIES_LOADED: 'worldinfo_entries_loaded', WORLDINFO_FORCE_ACTIVATE: 'worldinfo_force_activate' },
+    event_types: {
+        APP_READY: 'app_ready', WORLDINFO_ENTRIES_LOADED: 'worldinfo_entries_loaded', WORLDINFO_FORCE_ACTIVATE: 'worldinfo_force_activate',
+        WORLDINFO_SCAN_DONE: 'worldinfo_scan_done',
+    },
 }));
 vi.mock('../src/sillytavern/identifiers.js', () => ({ getCharaFilename: () => 'keeper-orrin' }));
 vi.mock('../src/sillytavern/world-info.js', () => ({
@@ -57,8 +64,12 @@ vi.mock('../src/sillytavern/log.js', () => ({
 const { eventSource } = await import('../src/sillytavern/events.js');
 const { log } = await import('../src/sillytavern/log.js');
 const { loadWorldInfo } = await import('../src/sillytavern/world-info.js');
-const { holdLoreForNextScan, initializeLoreBaseDelivery, loreBasePicksCarriedBy, scanLeftToSillyTavern } = await import('../src/features/lorebase/lorebase-delivery.js');
+const {
+    holdLoreForNextScan, initializeLoreBaseDelivery, loreBasePicksCarriedBy, pickOutcomeOf, scanLeftToSillyTavern,
+} = await import('../src/features/lorebase/lorebase-delivery.js');
 
+// An extension that loaded before VectFox, whose work at a loop's end a test may set.
+eventSource.on('worldinfo_scan_done', scanDone => host.atLoopEnd?.(scanDone));
 initializeLoreBaseDelivery();
 
 // A reply's lore with one pick, sent whole.
@@ -90,6 +101,7 @@ beforeEach(() => {
     host.chatId = 'chat-harbor';
     host.context = { characters: { 3: { name: 'Keeper Orrin', avatar: 'keeper-orrin.png' } }, characterId: '3' };
     host.isWorldInfoSearchOn = false;
+    host.atLoopEnd = null;
     host.settings.vectfox = {
         enabled: true,
         lorebase_enabled: true,
@@ -218,6 +230,106 @@ describe('where LoreBase leaves the scan alone', () => {
         keeper.selections.push({ id: 'elsewhere', name: 'Elsewhere', selectedEntries: ['7'], lockedToChatIds: ['chat-other'], lockedToCharacterAvatars: [] });
         const loaded = await scan();
         expect(keysOf(loaded)).toEqual([['lighthouse'], [], ['bell'], ['lamp']]);
+    });
+});
+
+describe("what SillyTavern's scan did with a reply's picks (§5.10)", () => {
+    const [lighthousePick] = lighthouseLore.sentPicks;
+    /** The end of a scan's loop, as SillyTavern tells it, the entries it activated added to the scan's own map. */
+    const loopEnds = ({ reached = [], activated = [], isOverBudget = false, entries = new Map() } = {}) => {
+        for (const entry of activated) entries.set(`${entry.world}.${entry.uid}`, entry);
+        const scanDone = { new: { all: reached }, activated: { entries }, budget: { overflowed: isOverBudget } };
+        for (const listener of host.addedListeners.worldinfo_scan_done) listener(scanDone);
+        return entries;
+    };
+    const forcedBlock = () => forcedActivations().at(-1)[0];
+    /** The entry as SillyTavern activates it: every macro in its text replaced. */
+    const withMacrosReplaced = entry => ({ ...entry, content: entry.content.replaceAll('{{user}}', 'Wren').replaceAll(/\{\{random::[^}]+\}\}/gu, 'gull') });
+
+    it('finds a pick in the prompt whose macros SillyTavern replaced as it activated the block (#40)', async () => {
+        const loaded = loadedScan();
+        loaded.globalLore[0].content = '{{user}} keeps the lamp with a {{random::gull::tern}}.';
+        holdLoreForNextScan(lighthouseLore);
+        await scan(loaded);
+        const activated = withMacrosReplaced(forcedBlock());
+        expect(activated.content).toContain('Wren keeps the lamp with a gull.');
+        loopEnds({ reached: [activated], activated: [activated] });
+        expect(pickOutcomeOf(lighthouseLore, lighthousePick)).toBe('in_prompt');
+    });
+
+    it('says what kept the pick out when the scan activated no entry: the budget, or the filters of its entry', async () => {
+        holdLoreForNextScan(lighthouseLore);
+        await scan();
+        loopEnds({ reached: [forcedBlock()], isOverBudget: true });
+        expect(pickOutcomeOf(lighthouseLore, lighthousePick)).toBe('cut');
+
+        holdLoreForNextScan(lighthouseLore);
+        await scan();
+        loopEnds();
+        expect(pickOutcomeOf(lighthouseLore, lighthousePick)).toBe('filtered');
+    });
+
+    it('says a pick was removed when another extension disabled its entry as the scan loaded it', async () => {
+        const loaded = loadedScan();
+        loaded.globalLore[0].disable = true;
+        holdLoreForNextScan(lighthouseLore);
+        await scan(loaded);
+        expect(forcedActivations()).toEqual([]);
+        loopEnds();
+        expect(pickOutcomeOf(lighthouseLore, lighthousePick)).toBe('removed');
+    });
+
+    it("says a pick was removed when another extension's own listener takes its block out of the loop's lists, as MagVarUpdate does", async () => {
+        holdLoreForNextScan(lighthouseLore);
+        await scan();
+        const block = forcedBlock();
+        host.atLoopEnd = ({ new: { all }, activated }) => {
+            all.splice(0);
+            activated.entries.clear();
+        };
+        loopEnds({ reached: [block], activated: [block] });
+        expect(pickOutcomeOf(lighthouseLore, lighthousePick)).toBe('removed');
+    });
+
+    it("keeps to the reply's own scan: not one before its picks, nor a quiet or dry one after, nor the tester's as SillyTavern alone", async () => {
+        const lore = { sentPicks: [...lighthouseLore.sentPicks] };
+        await scan();
+        holdLoreForNextScan(lore);
+        loopEnds();
+        expect(pickOutcomeOf(lore, lighthousePick)).toBeNull();
+
+        await scan();
+        const block = forcedBlock();
+        await scanLeftToSillyTavern(async () => loopEnds({ reached: [block], isOverBudget: true }));
+        expect(pickOutcomeOf(lore, lighthousePick)).toBeNull();
+        const entries = loopEnds({ reached: [block], activated: [block] });
+        expect(pickOutcomeOf(lore, lighthousePick)).toBe('in_prompt');
+
+        // A quiet generation's scan, which holds no pick, then the end of a loop of it that activates nothing.
+        holdLoreForNextScan(null);
+        await scan();
+        loopEnds({ isOverBudget: true });
+        expect(pickOutcomeOf(lore, lighthousePick)).toBe('in_prompt');
+
+        // Another extension's cut after the reply's last loop, on the scan's own map.
+        entries.delete('Harbor Atlas.0');
+        expect(pickOutcomeOf(lore, lighthousePick)).toBe('removed');
+    });
+
+    it('says nothing when no scan took the picks: the chat changed, or LoreBase was turned off, before it', async () => {
+        const lore = { sentPicks: [...lighthouseLore.sentPicks] };
+        holdLoreForNextScan(lore);
+        host.chatId = 'chat-other';
+        await scan();
+        loopEnds();
+        expect(pickOutcomeOf(lore, lighthousePick)).toBeNull();
+
+        host.chatId = 'chat-harbor';
+        holdLoreForNextScan(lore);
+        host.settings.vectfox.lorebase_enabled = false;
+        await scan();
+        loopEnds();
+        expect(pickOutcomeOf(lore, lighthousePick)).toBeNull();
     });
 });
 

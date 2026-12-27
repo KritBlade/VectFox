@@ -22,9 +22,9 @@ import { entryTitle } from './lorebase-splitter.js';
  * @property {string} needs - What Luna wanted from it
  * @property {number|null} yes - On Fast and Cheap [Jev], Jev's chance of yes for it (D16); null for Luna's picks
  * @property {string} wholeText - The entry as SillyTavern sends it whole, which is what the pick sends
- * @property {boolean} isSent - Whether it goes in, or the lore budget leaves it out
- * @property {boolean|null} isInPrompt - For a pick that goes in, whether the reply's World Info scan kept it, as
- *   SillyTavern's World Info budget is the last cut; null until that scan is seen
+ * @property {boolean} isSent - Whether it goes to the reply's World Info scan, or the lore budget leaves it out
+ * @property {import('./lorebase-delivery-core.js').PickOutcome|null} scanOutcome - What that scan did with a pick that
+ *   went to it; null until the reply ends, or when no scan of the reply was read
  */
 
 /**
@@ -56,7 +56,7 @@ export function replyReport({ lore, books, seconds }) {
     const sent = new Set(lore.sentPicks.map(pick => scanKey(pick.bookName, pick.uid)));
     const picks = lore.picks.map(({ bookName, uid, title, basis, certain, why, needs, yes }) => ({
         bookName, uid, title, basis, certain, why, needs, yes: Number.isFinite(yes) ? yes : null,
-        wholeText: withoutDecoratorLines(entryOf(bookName, uid)?.content), isSent: sent.has(scanKey(bookName, uid)), isInPrompt: null,
+        wholeText: withoutDecoratorLines(entryOf(bookName, uid)?.content), isSent: sent.has(scanKey(bookName, uid)), scanOutcome: null,
     }));
     const picked = new Set(picks.map(pick => scanKey(pick.bookName, pick.uid)));
     const skipped = books.flatMap(({ bookName, entries }) => entries

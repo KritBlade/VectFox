@@ -219,6 +219,15 @@ But picky cuts both ways. Of the 94 entries those scenes needed, the keys sent 8
 
 So if a reply forgets something, open the tester and look. If LoreBase left that entry out, you can leave it to SillyTavern.
 
+And if LoreBase did pick it? Then it got stuck on the way to the prompt. It's like the librarian hands you the right book, and the guard at the door takes it back. The tester puts a pill on that pick, and the pill tells you who stopped it.
+
+| Pill | Who stopped it | What you can do |
+|---|---|---|
+| **Over the Lore budget** | LoreBase. The other picks filled the budget. | Raise the **Lore budget** on the model card. |
+| **Cut by SillyTavern's budget** | SillyTavern. Its own World Info budget had no room left. | Raise **Context %** in SillyTavern's World Info settings, and **Budget Cap** if you set one. |
+| **Kept out by its filters** | The entry itself. Its character filter, generation triggers or delay in World Info say "not in this reply". | Change them on the entry, if you want it there. |
+| **Taken out of the scan** | Most of the time, another extension. It turned the entry off or took it out AFTER LoreBase picked it. | Check your other extensions. |
+
 If you play in another language than your book, like Chinese against an English book, turn on more. Keys miss across languages. The LoreBase model doesn't.
 
 The rest of this page goes through the Choose entries screen and the **LoreBase books** card, button by button, for when you need it.

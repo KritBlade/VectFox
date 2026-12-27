@@ -3,10 +3,13 @@
  * lorebase-delivery-core.js, plan §5.7 and D14 of InternalProject/Vectfox/plans/lorebook-semantic-overhaul-passage-
  * index.md): the picks a scan sends, each whole, and how a scan is armed: the keys of every entry LoreBase decides
  * blanked in the scan's copy, never in SillyTavern's cached book, and the picks force-activated in one <VectLorebook>
- * block for each place in the prompt they take, each pick in a tag of its own.
+ * block for each place in the prompt they take, each pick in a tag of its own; and what the scan did with each pick,
+ * read from the end of each of its loops by the block that carries the pick.
  */
 import { describe, expect, it } from 'vitest';
-import { addedBooksToLoad, armScan, chatLoreEntriesOf, scanDeliveries, scanKey } from '../src/features/lorebase/lorebase-delivery-core.js';
+import {
+    addedBooksToLoad, armScan, chatLoreEntriesOf, pickOutcomeIn, readPicksScanLoop, scanDeliveries, scanKey, unreadPicksScan,
+} from '../src/features/lorebase/lorebase-delivery-core.js';
 
 const sentPick = (uid, extra = {}) => ({ bookName: 'Harbor Atlas', uid, title: `entry ${uid}`, hasFrame: false, ...extra });
 
@@ -187,5 +190,64 @@ describe('armScan', () => {
         expect(loaded.globalLore.map(entry => entry.key)).toEqual([['lamp'], ['tide'], []]);
         expect(sentCount).toBe(1);
         expect(forced.map(entry => [entry.uid, entry.content])).toEqual([[2, '<VectLorebook>\n<Bell>\nThe bell rings at dusk.\n</Bell>\n</VectLorebook>']]);
+    });
+});
+
+describe('what the scan did with each pick', () => {
+    // The lamp's block carries the tide too; the oil has a block of its own.
+    const lamp = { bookName: 'Harbor Atlas', uid: 0 };
+    const tide = { bookName: 'Harbor Atlas', uid: 1 };
+    const oil = { bookName: 'Keeper Notes', uid: 7 };
+    const lampBlock = { world: 'Harbor Atlas', uid: 0 };
+    const oilBlock = { world: 'Keeper Notes', uid: 7 };
+    const bell = { world: 'Harbor Atlas', uid: 2 };
+
+    /** A scan and its loops' ends, as SillyTavern tells each: what the loop let past the filters, and what it activated. */
+    const scanOf = (...loops) => {
+        const scan = unreadPicksScan([{ key: 'Harbor Atlas.0', picks: [lamp, tide] }, { key: 'Keeper Notes.7', picks: [oil] }]);
+        const entries = new Map();
+        for (const { reached, activated = [], isOverBudget = false } of loops) {
+            for (const entry of activated) entries.set(scanKey(entry.world, entry.uid), entry);
+            readPicksScanLoop(scan, { new: { all: reached }, activated: { entries }, budget: { overflowed: isOverBudget } });
+        }
+        return { scan, entries };
+    };
+    const outcomes = ({ scan }, picks = [lamp, tide, oil]) => picks.map(pick => pickOutcomeIn(scan, pick));
+
+    it('puts every pick of an activated block in the prompt', () => {
+        expect(outcomes(scanOf({ reached: [bell, lampBlock, oilBlock], activated: [bell, lampBlock, oilBlock] }))).toEqual(['in_prompt', 'in_prompt', 'in_prompt']);
+    });
+
+    it('says the World Info budget cut a block it had no room for, also when the scan activated no entry at all', () => {
+        expect(outcomes(scanOf({ reached: [oilBlock, lampBlock], activated: [oilBlock], isOverBudget: true }))).toEqual(['cut', 'cut', 'in_prompt']);
+        expect(outcomes(scanOf({ reached: [lampBlock, oilBlock], isOverBudget: true }))).toEqual(['cut', 'cut', 'cut']);
+    });
+
+    it('says the filters kept out a block no loop reached, over budget or not', () => {
+        expect(outcomes(scanOf({ reached: [oilBlock], activated: [oilBlock] }))).toEqual(['filtered', 'filtered', 'in_prompt']);
+        expect(outcomes(scanOf({ reached: [bell], isOverBudget: true }, { reached: [], isOverBudget: true }))).toEqual(['filtered', 'filtered', 'filtered']);
+    });
+
+    it('follows the scan to its last loop: a block cut in one stays cut, unless a later one activates it', () => {
+        const cutThenPassedBy = [{ reached: [lampBlock, oilBlock], isOverBudget: true }, { reached: [], isOverBudget: true }];
+        expect(outcomes(scanOf(...cutThenPassedBy))).toEqual(['cut', 'cut', 'cut']);
+        expect(outcomes(scanOf(...cutThenPassedBy, { reached: [lampBlock], activated: [lampBlock] }))).toEqual(['in_prompt', 'in_prompt', 'cut']);
+    });
+
+    it('says a block was removed when another extension takes it out after the last loop, or the scan never held the pick', () => {
+        const read = scanOf({ reached: [lampBlock, oilBlock], activated: [lampBlock, oilBlock] });
+        read.entries.delete('Harbor Atlas.0');
+        expect(outcomes(read, [lamp, oil, { bookName: 'Harbor Atlas', uid: 9 }])).toEqual(['removed', 'in_prompt', 'removed']);
+    });
+
+    it('blames neither the budget nor the filters for a block another extension took out: one that went in over budget, or one gone from a loop with room left', () => {
+        const overBudget = scanOf({ reached: [lampBlock, oilBlock], activated: [lampBlock], isOverBudget: true });
+        overBudget.entries.delete('Harbor Atlas.0');
+        expect(outcomes(overBudget)).toEqual(['removed', 'removed', 'cut']);
+        expect(outcomes(scanOf({ reached: [lampBlock, oilBlock], activated: [oilBlock] }))).toEqual(['removed', 'removed', 'in_prompt']);
+    });
+
+    it('says nothing of a pick the scan holds before its first loop ended', () => {
+        expect(outcomes(scanOf(), [lamp, { bookName: 'Harbor Atlas', uid: 9 }])).toEqual([null, 'removed']);
     });
 });

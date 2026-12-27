@@ -66,7 +66,7 @@ Each question LoreBase answers has 1 route that every caller asks. So a fix in o
 - **Unlink**, on the books card's row of a book the chat loads through its Chat Lorebook, its characters' Additional Lorebooks, SillyTavern's global list or LoreBase's own Add to this chat, runs the same question and removal, then unlinks the book from those (`unlinkLoreBookFromChat` in `lorebase-chat-books.js`). A book only the character's own lorebook or the persona's loads has no Unlink, as those reach other chats.
 - **The trash on a book row** whose dropdown shows 1 of its 2 or more selections in use here deletes that selection alone, through the same selection delete as Choose entries' Delete (`deleteLoreSelectionAfterConfirm` in `lorebase-removal.js`, which prunes the vectors no other selection holds).
 - Its calls to Similharity's key and storage routes go through `lorebase-routes.js`, which gets Similharity's Qdrant connection ready first, as Similharity holds none after a SillyTavern restart until a VectFox sends one. Jev's call, `/lorebase/decisions`, fetches on its own (`lorebase-jev.js`).
-- Its tester (`lorebase-tester.js`) keeps a report of each reply in page memory, for the WorldInfo page's tester card.
+- Its tester (`lorebase-tester.js`) keeps a report of each reply in page memory, for the WorldInfo page's tester card. What SillyTavern's scan did with a pick is read from the block that carries it, at the end of each of the scan's loops (`pickOutcomeOf` in `lorebase-delivery.js`). It's never read from the pick's text, because SillyTavern replaces the macros in it.
 
 </details>
 

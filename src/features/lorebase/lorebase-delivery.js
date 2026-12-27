@@ -15,7 +15,8 @@
  *
  * Each armed scan keeps the picks its blocks carry until the next, so the reply lore list (the wand menu's Last reply's
  * lore) tells LoreBase's picks from SillyTavern's own entries among those the scan activated, with Jev's chance of yes
- * on each pick of Fast and Cheap [Jev].
+ * on each pick of Fast and Cheap [Jev]. The scan that took a reply's picks is read at the end of each of its loops, so
+ * the tester says which of them SillyTavern kept out of the prompt, and what kept them out (pickOutcomeOf).
  *
  * The tester (§5.10) scans as SillyTavern alone, dry, to learn what SillyTavern's keys would send: that scan is left
  * alone, and what is held stays held. It runs only while no generation's scan is due, from an interceptor run to the
@@ -31,14 +32,18 @@ import { eventSource, event_types } from '../../sillytavern/events.js';
 import { log } from '../../sillytavern/log.js';
 import { loadWorldInfo, world_names } from '../../sillytavern/world-info.js';
 import { addedChatBookNames, selectionInUseHere } from './lorebase-chat-books.js';
-import { LOREBOOK_TAG, addedBooksToLoad, armScan, chatLoreEntriesOf, scanDeliveries, scanKey } from './lorebase-delivery-core.js';
+import {
+    LOREBOOK_TAG, addedBooksToLoad, armScan, chatLoreEntriesOf, pickOutcomeIn, readPicksScanLoop, scanDeliveries, scanKey, unreadPicksScan,
+} from './lorebase-delivery-core.js';
 import { selectedUidsOf } from './lorebase-selections-core.js';
 import { isLoreBaseActive } from './lorebase-switch.js';
 
-// The picks of the last reply's interceptor, until a scan takes them: {chatId, deliveries}, or null.
+// The picks of the last reply's interceptor, until a scan takes them: {chatId, lore, deliveries}, or null.
 let heldLore = null;
-// The picks each block of the last armed scan carries, by the scan key of the entry that carries the block.
-let lastScanBlocks = new Map();
+// The last armed scan as far as it was read (PicksScan in lorebase-delivery-core.js), or null when it took no picks.
+let lastPicksScan = null;
+// The scan that took each reply's picks, by the reply's lore.
+const picksScanOfLore = new WeakMap();
 // Whether scans are armed: from the moment the app is ready, when the listener is first made the last.
 let isArmingScans = false;
 // Interceptor runs so far: each holds a reply's picks or none, and a World Info scan follows it.
@@ -63,7 +68,7 @@ function makeScanListenerLast() {
  */
 export function holdLoreForNextScan(lore) {
     const deliveries = lore ? scanDeliveries(lore.sentPicks) : null;
-    heldLore = deliveries?.size ? { chatId: getCurrentChatId() ?? null, deliveries } : null;
+    heldLore = deliveries?.size ? { chatId: getCurrentChatId() ?? null, lore, deliveries } : null;
     holdCount += 1;
     isScanDue = true;
     if (isArmingScans) makeScanListenerLast();
@@ -139,7 +144,7 @@ async function armLoadedScan(loaded) {
     // The tester's scan as SillyTavern alone, with no interceptor run since it began: left as SillyTavern loaded it.
     if (scanAloneAtHold !== null && scanAloneAtHold === holdCount) return;
     isScanDue = false;
-    lastScanBlocks = new Map();
+    lastPicksScan = null;
     const held = heldLore;
     heldLore = null;
     if (!isLoreBaseActive()) return;
@@ -153,9 +158,12 @@ async function armLoadedScan(loaded) {
         return;
     }
     const { forced, sentCount, blocks } = armed;
-    lastScanBlocks = new Map(blocks.map(block => [block.key, block.picks]));
-    if (deliveries && sentCount < deliveries.size) {
-        log.verbose(`LoreBase: ${deliveries.size - sentCount} of ${deliveries.size} picks are not in this scan's books, so they are not sent`);
+    if (deliveries) {
+        lastPicksScan = unreadPicksScan(blocks);
+        picksScanOfLore.set(held.lore, lastPicksScan);
+        if (sentCount < deliveries.size) {
+            log.verbose(`LoreBase: ${deliveries.size - sentCount} of ${deliveries.size} picks are not in this scan's books, so they are not sent`);
+        }
     }
     if (!forced.length) return;
     await eventSource.emit(event_types.WORLDINFO_FORCE_ACTIVATE, forced);
@@ -169,15 +177,38 @@ async function armLoadedScan(loaded) {
  * @returns {Array<{bookName: string, uid: number|string, title: string, jevChance: number|null}>|null}
  */
 export function loreBasePicksCarriedBy(activatedEntry) {
-    return lastScanBlocks.get(scanKey(activatedEntry?.world, activatedEntry?.uid)) ?? null;
+    return lastPicksScan?.blocks.get(scanKey(activatedEntry?.world, activatedEntry?.uid)) ?? null;
 }
 
 /**
- * Add the chat's added books to every World Info scan from now on (loadAddedChatBooks), and arm every scan once the app
- * is ready, after the listeners SillyTavern's extensions added as they loaded, so the books are in before it is armed.
+ * Read the end of a scan's loop into the last armed scan. While the tester scans as SillyTavern alone, a loop may be
+ * that scan's, which carries no block, so none is read. Made the event's first listener, so it reads the loop as
+ * SillyTavern left it: another extension may take entries out of the loop's own lists, as MagVarUpdate does.
+ */
+function readScanLoop(scanDone) {
+    if (lastPicksScan && scanAloneAtHold === null) readPicksScanLoop(lastPicksScan, scanDone);
+}
+
+/**
+ * What SillyTavern's World Info scan did with one of a reply's picks, as far as that scan was read.
+ * @param {object} lore - The reply's lore, as holdLoreForNextScan had it
+ * @param {{bookName: string, uid: number|string}} pick - One of its picks that go in
+ * @returns {import('./lorebase-delivery-core.js').PickOutcome|null} Null when no scan took the reply's picks, or none of
+ *   its loops was read
+ */
+export function pickOutcomeOf(lore, pick) {
+    const picksScan = picksScanOfLore.get(lore);
+    return picksScan ? pickOutcomeIn(picksScan, pick) : null;
+}
+
+/**
+ * Add the chat's added books to every World Info scan from now on (loadAddedChatBooks), arm every scan once the app
+ * is ready, after the listeners SillyTavern's extensions added as they loaded, so the books are in before it is armed,
+ * and read each scan's loops.
  */
 export function initializeLoreBaseDelivery() {
     eventSource.on(event_types.WORLDINFO_ENTRIES_LOADED, loadAddedChatBooks);
+    eventSource.makeFirst(event_types.WORLDINFO_SCAN_DONE, readScanLoop);
     eventSource.once(event_types.APP_READY, () => {
         isArmingScans = true;
         makeScanListenerLast();
