@@ -1,23 +1,57 @@
 // world-info.js — SillyTavern's lorebooks: their names (`world_names`, a live binding), the globally selected books
 // (`selected_world_info`, a live binding) and the chat metadata key of a chat's book, loading one, the entries in
 // activation order, a scan of the books (`checkWorldInfo`) and whether it reads each message with its speaker's name
-// (`world_info_include_names`, a live binding), and the World Info settings. And adding a book to a character's
+// (`world_info_include_names`, a live binding), the World Info settings, the budget and the loops they give a scan, what
+// a loop of it can be (`scan_state`), and the list of entries it reads last. And adding a book to a character's
 // Additional Lorebooks, and taking one out of them, the way SillyTavern's own controls do; taking one off a chat as its
 // Chat Lorebook, as its Chat Lore button does, and out of the global list every chat loads; creating a book, adding an
-// entry to one, saving one entry's title, text and keys, and deleting one entry, the way its World Info commands do;
-// and saving a whole book over the one of its name, or as a new one, as a LoreBase lorebook file's import does.
-// The rest of VectFox imports these here, never from SillyTavern (tools/check-host-imports.mjs).
+// entry to one, saving one entry's title, text and keys, and deleting one entry, the way its World Info commands do; and
+// saving a whole book over the one of its name, or as a new one, as a LoreBase lorebook file's import does. The rest of
+// VectFox imports these here, never from SillyTavern (tools/check-host-imports.mjs).
 import {
     METADATA_KEY, charSetAuxWorlds, charUpdateAddAuxWorld, createWorldInfoEntry, deleteWorldInfoEntry, getWorldInfoSettings, loadWorldInfo,
-    reloadEditor, saveWorldInfo, selected_world_info, updateWorldInfoList, world_names,
+    reloadEditor, saveWorldInfo, selected_world_info, updateWorldInfoList, world_info_insertion_strategy, world_names,
 } from '../../../../../world-info.js';
-import { chat_metadata, saveMetadata } from '../../../../../../script.js';
+import { chat_metadata, getMaxContextSize, saveMetadata } from '../../../../../../script.js';
 import { equalsIgnoreCaseAndAccents } from '../../../../../utils.js';
 import { getSanitizedFilename } from './identifiers.js';
 
 export {
-    METADATA_KEY, checkWorldInfo, getSortedEntries, getWorldInfoSettings, loadWorldInfo, selected_world_info, world_info_include_names, world_names,
+    METADATA_KEY, checkWorldInfo, getSortedEntries, getWorldInfoSettings, loadWorldInfo, scan_state, selected_world_info, world_info_include_names,
+    world_names,
 } from '../../../../../world-info.js';
+
+/**
+ * SillyTavern's World Info budget, as its scan works it out (checkWorldInfo): Context % of the most tokens a prompt may
+ * take, the context size less the response's, and no more than Budget Cap when one is set.
+ * @returns {{tokens: number, setBy: 'context_percent'|'budget_cap'|'context_size'}} setBy: what the user would raise for
+ *   a bigger one, the context size itself once Context % is all of it
+ */
+export function worldInfoBudget() {
+    const { world_info_budget: contextPercent, world_info_budget_cap: budgetCap } = getWorldInfoSettings();
+    const tokens = Math.round(contextPercent * getMaxContextSize() / 100) || 1;
+    if (budgetCap > 0 && tokens > budgetCap) return { tokens: budgetCap, setBy: 'budget_cap' };
+    return { tokens, setBy: contextPercent >= 100 ? 'context_size' : 'context_percent' };
+}
+
+/**
+ * The most loops a World Info scan takes: SillyTavern's Max Recursion Steps, which sets no limit at 0.
+ * @returns {number} Infinity for no limit
+ */
+export function scanLoopLimit() {
+    return Number(getWorldInfoSettings().world_info_max_recursion_steps) || Infinity;
+}
+
+/**
+ * The list of a scan's entries SillyTavern reads last, by its Insertion Strategy (getSortedEntries): the chat's and the
+ * persona's lore always come first, then the character's and the global, whichever the strategy puts last. Sorted evenly,
+ * the character's is added after the global and the two are put in Order as one list.
+ * @returns {'characterLore'|'globalLore'}
+ */
+export function loreListReadLast() {
+    const strategy = Number(getWorldInfoSettings().world_info_character_strategy);
+    return strategy === world_info_insertion_strategy.character_first ? 'globalLore' : 'characterLore';
+}
 
 /**
  * Add a lorebook to a character's Additional Lorebooks, as the character's World Info button in SillyTavern does: the

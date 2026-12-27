@@ -9,7 +9,7 @@ const DECORATOR_OPENER = '@@';
 const FALLBACK_OPENER = '@@@';
 /** Has SillyTavern's scan send an entry every time, whatever its keys. */
 export const ACTIVATE_DECORATOR = '@@activate';
-/** Keeps SillyTavern's scan from ever sending an entry, or an entry an extension forces in its place. */
+/** Keeps SillyTavern's scan from ever sending an entry, whatever its keys. */
 export const DONT_ACTIVATE_DECORATOR = '@@dont_activate';
 // The decorators SillyTavern knows, in the order its scan reads them.
 const KNOWN_DECORATORS = [ACTIVATE_DECORATOR, DONT_ACTIVATE_DECORATOR];
@@ -41,8 +41,8 @@ function parseDecorators(content) {
 }
 
 /**
- * An entry's content without the decorator lines that open it, as SillyTavern sends a scanned entry. A forced entry
- * skips that step, so LoreBase gives what it forces as SillyTavern would send it.
+ * An entry's content without the decorator lines that open it, as SillyTavern sends a scanned entry. A pick's text goes
+ * inside LoreBase's block, where the scan no longer finds those lines, so LoreBase takes them off itself.
  * @param {string} content
  * @returns {string}
  */
@@ -52,8 +52,8 @@ export function withoutDecoratorLines(content) {
 
 /**
  * The decorator by which SillyTavern's scan decides an entry whatever its keys, or null: @@activate sends it every
- * time, and @@dont_activate never. The scan reads them before the entry's keys and before an entry an extension forces
- * in its place, @@activate first, and only as written: a line such as `@@activate_now` decides nothing.
+ * time, and @@dont_activate never. The scan reads them before the entry's keys and whether it is constant, @@activate
+ * first, and only as written: a line such as `@@activate_now` decides nothing.
  * @param {string} content - The entry's content, its decorator lines included
  * @returns {string|null} ACTIVATE_DECORATOR or DONT_ACTIVATE_DECORATOR, or null
  */

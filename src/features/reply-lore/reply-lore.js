@@ -12,7 +12,7 @@ import { log } from '../../sillytavern/log.js';
 import { noticePopup } from '../../sillytavern/popup.js';
 import { activationOf, startReadingActivations, stopReadingActivations } from '../../sillytavern/world-info-activations.js';
 import { generationPastCommands } from '../../shared/last-generation-core.js';
-import { entryTitle, isReplyGeneration, loreBasePicksCarriedBy } from '../lorebase/index.js';
+import { entryTitle, isReplyGeneration, loreBasePickOf } from '../lorebase/index.js';
 import { replyLoreBooks } from './reply-lore-core.js';
 import { replyLoreLines, replyLoreMarkup } from './reply-lore-markup.js';
 
@@ -25,7 +25,7 @@ function noteReplyLore(activatedEntries) {
     if (!isReplyScanDue) return;
     isReplyScanDue = false;
     try {
-        latestBooks = replyLoreBooks(activatedEntries, loreBasePicksCarriedBy, entryTitle, activationOf);
+        latestBooks = replyLoreBooks(activatedEntries, loreBasePickOf, entryTitle, activationOf);
     } catch (error) {
         log.warn('VectFox: the lorebook entries of the latest reply could not be listed:', error);
     } finally {

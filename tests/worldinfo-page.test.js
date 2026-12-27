@@ -505,12 +505,12 @@ describe('loreBaseBooksMarkup', () => {
 describe("the tester's report (§5.10)", () => {
     const lighthouse = {
         bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', basis: 'named in the chat', certain: true,
-        why: 'Wren asks who keeps the lamp.', needs: 'the keeper', yes: null, wholeText: 'whole', isSent: true, scanOutcome: 'in_prompt',
+        why: 'Wren asks who keeps the lamp.', needs: 'the keeper', yes: null, wholeText: 'whole', isSent: true, isOversized: false, scanOutcome: 'in_prompt',
     };
     // Picked, and left out: the Lore budget was full before it.
     const tidewardens = {
         bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', basis: 'in the scene, not named', certain: false,
-        why: 'The bells may ring.', needs: 'the bells', yes: null, wholeText: 'whole', isSent: false, scanOutcome: null,
+        why: 'The bells may ring.', needs: 'the bells', yes: null, wholeText: 'whole', isSent: false, isOversized: false, scanOutcome: null,
     };
     const measured = {
         id: 7, chatId: 'chat', type: 'swipe', accuracy: 'high', madeAt: Date.UTC(2026, 10, 15, 15, 42, 10),
@@ -580,7 +580,7 @@ describe("the tester's report (§5.10)", () => {
     it("shows Jev's rating on a Fast and Cheap [Jev] pick, which has no reasons of Luna's (D16), and the tokens alone when every pick went in", () => {
         const jevPick = {
             bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', basis: undefined, certain: undefined, why: undefined, needs: undefined, yes: 0.64,
-            wholeText: 'The lighthouse stands on the north cliff.', isSent: true, scanOutcome: 'in_prompt',
+            wholeText: 'The lighthouse stands on the north cliff.', isSent: true, isOversized: false, scanOutcome: 'in_prompt',
         };
         const { summary, records } = drawn({ ...measured, accuracy: 'fast', picks: [jevPick], tokens: { sent: 9, picked: 9, picks: [9], promptWorldInfo: 5000 } });
         expect(records[0].pills).toEqual([]);
@@ -622,6 +622,13 @@ describe("the tester's report (§5.10)", () => {
         ]);
         expect(marksOf('in_prompt')).toEqual([]);
         expect(marksOf(null)).toEqual([]);
+    });
+
+    it("marks a pick as big as SillyTavern's whole World Info budget as cut by that budget, not by the Lore budget, and says it sends nothing", () => {
+        const [, { pills, lines }] = drawn({ ...measured, picks: [lighthouse, { ...tidewardens, isOversized: true }], skipped: [] }).records;
+        expect(pills).toEqual(['Might', "Cut by SillyTavern's budget"]);
+        expect(lines.filter(line => line.startsWith('Sends') || line.startsWith('Not in the prompt')))
+            .toEqual(["Sends nothing: it is as big as SillyTavern's whole World Info budget, 818 tokens"]);
     });
 
     it("names each entry's book when the reply read several", () => {

@@ -1,8 +1,8 @@
 /**
  * LoreBase's tester, the pure rules (src/features/lorebase/lorebase-tester-core.js, plan §5.10 of InternalProject/
  * Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): a reply's report joins each pick with Luna's reasons,
- * the entry it sends whole as the World Info scan gets it, and whether the lore budget left it out; lists the selected
- * entries the pick skipped; keeps a failed pick; counts the picks' tokens; and finds what SillyTavern's keys would send
+ * the entry it sends whole as the World Info scan gets it, and whether the lore budget left it out or it is as big as
+ * SillyTavern's whole World Info budget; lists the selected entries the pick skipped; keeps a failed pick; counts the picks' tokens; and finds what SillyTavern's keys would send
  * among the entries a scan as SillyTavern alone activated.
  */
 import { describe, expect, it } from 'vitest';
@@ -34,6 +34,7 @@ const lore = {
         { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', hasFrame: false },
         { bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', hasFrame: false },
     ],
+    oversizedPicks: [],
     failure: null,
 };
 const wordCount = async text => text.split(/\s+/u).filter(Boolean).length;
@@ -43,12 +44,19 @@ describe("a reply's report", () => {
         const report = replyReport({ lore, books, seconds: 3.2 });
         const reasons = (number, certain = true) => ({ basis: 'named in the chat', certain, why: `why ${number}`, needs: `needs ${number}`, yes: null });
         expect(report.picks).toEqual([
-            { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', ...reasons(1), wholeText: lighthouse.content, isSent: true, scanOutcome: null },
+            { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', ...reasons(1), wholeText: lighthouse.content, isSent: true, isOversized: false, scanOutcome: null },
             {
                 bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', ...reasons(2, false), wholeText: 'The tidewardens read the harbor bells.',
-                isSent: true, scanOutcome: null,
+                isSent: true, isOversized: false, scanOutcome: null,
             },
-            { bookName: 'Wren Journal', uid: 4, title: 'Fog Season', ...reasons(4), wholeText: fogSeason.content, isSent: false, scanOutcome: null },
+            { bookName: 'Wren Journal', uid: 4, title: 'Fog Season', ...reasons(4), wholeText: fogSeason.content, isSent: false, isOversized: false, scanOutcome: null },
+        ]);
+    });
+
+    it("tells a pick as big as SillyTavern's whole World Info budget from one the lore budget left out", () => {
+        const { picks } = replyReport({ lore: { ...lore, oversizedPicks: [{ bookName: 'Wren Journal', uid: 4, title: 'Fog Season' }] }, books, seconds: 3.2 });
+        expect(picks.map(pick => [pick.title, pick.isSent, pick.isOversized])).toEqual([
+            ['Lighthouse of Vell', true, false], ['Tidewardens', true, false], ['Fog Season', false, true],
         ]);
     });
 
@@ -79,7 +87,7 @@ describe("a reply's report", () => {
 
     it('skips every selected entry when the pick fails, and keeps what it reported without its error', () => {
         const failed = {
-            contentCount: 4, picks: [], unreadItemCount: 0, pickSeconds: 30, sentPicks: [], failure: { detail: 'its answer could not be read', error: timeout },
+            contentCount: 4, picks: [], unreadItemCount: 0, pickSeconds: 30, sentPicks: [], oversizedPicks: [], failure: { detail: 'its answer could not be read', error: timeout },
         };
         const report = replyReport({ lore: failed, books, seconds: 30.1 });
         expect(report.picks).toEqual([]);

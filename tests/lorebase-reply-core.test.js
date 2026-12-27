@@ -130,6 +130,15 @@ describe('the lore budget, on both choices', () => {
         expect(keep(5000)).toEqual(['a', 'b', 'c', 'd']);
         expect(keep(1000, [])).toEqual([]);
     });
+
+    it("lets a pick that takes nothing of it through wherever it stands, without counting it as the first or ending the fill", () => {
+        const sizes = { big: 0, a: 2000, small: 0, b: 300 };
+        for (const shouldStopAtFirstMisfit of [false, true]) {
+            const keep = budget => withinLoreBudget(['big', 'a', 'small', 'b'], pick => sizes[pick], budget, { shouldStopAtFirstMisfit });
+            expect(keep(1000)).toEqual(['big', 'a', 'small']);
+            expect(keep(2300)).toEqual(['big', 'a', 'small', 'b']);
+        }
+    });
 });
 
 describe("the Pick timeout, the pick's model call's limit on both choices", () => {
@@ -179,6 +188,24 @@ describe("a reply's pick and what it sends (D18)", () => {
         expect(tight.sentPicks.map(pick => pick.title)).toEqual(['Lighthouse of Vell']);
     });
 
+    it("passes over a pick as big as SillyTavern's whole World Info budget, which takes none of the lore budget, but not one on Ignore budget", async () => {
+        const ask = vi.fn(async () => [pickItem(1), pickItem(3), pickItem(2)]);
+        const [first, second, third] = [lighthouse, fogSeason, tidewardens].map(wholeEntryTokens);
+        expect(first).toBeGreaterThan(second);
+        const titles = lore => [lore.sentPicks, lore.oversizedPicks].map(picks => picks.map(pick => pick.title));
+        const books = [harborAtlas, wrenJournal];
+        const lore = await loreForReply({ scene, books, ask, pickLimit: 6, loreBudget: second + third, worldInfoBudget: first });
+        expect(titles(lore)).toEqual([['Fog Season', 'Tidewardens'], ['Lighthouse of Vell']]);
+        expect(lore.picks.map(pick => pick.title)).toEqual(['Lighthouse of Vell', 'Fog Season', 'Tidewardens']);
+        expect(lore.oversizedPicks).toEqual([{ bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell' }]);
+
+        const roomier = await loreForReply({ scene, books, ask, pickLimit: 6, loreBudget: 6000, worldInfoBudget: first + 1 });
+        expect(titles(roomier)).toEqual([['Lighthouse of Vell', 'Fog Season', 'Tidewardens'], []]);
+        const past = [{ ...harborAtlas, entries: [{ ...lighthouse, ignoreBudget: true }, tidewardens] }, wrenJournal];
+        const exempt = await loreForReply({ scene, books: past, ask, pickLimit: 6, loreBudget: 6000, worldInfoBudget: third });
+        expect(titles(exempt)).toEqual([['Lighthouse of Vell'], ['Fog Season', 'Tidewardens']]);
+    });
+
     it('marks a pick whose entry has wrapper tags, which go into the block as they are', async () => {
         const wrapped = { uid: 7, comment: 'Vell Lamp', content: '<VellLamp>\nThe lamp burns whale oil.\n</VellLamp>' };
         const ask = vi.fn(async () => [pickItem(1)]);
@@ -205,7 +232,7 @@ describe("a reply's pick and what it sends (D18)", () => {
     it('sends nothing when the pick names none', async () => {
         const ask = vi.fn(async () => []);
         const lore = await loreForReply({ scene, books: [harborAtlas], ask, ...roomy });
-        expect(lore).toMatchObject({ picks: [], sentPicks: [], failure: null });
+        expect(lore).toMatchObject({ picks: [], sentPicks: [], oversizedPicks: [], failure: null });
     });
 
     it('times the pick for the tester (§5.10)', async () => {
@@ -223,7 +250,7 @@ describe("a reply's pick and what it sends (D18)", () => {
         const lore = await loreForReply({ scene, books: [harborAtlas], ask, ...roomy });
         expect(ask).toHaveBeenCalledTimes(1);
         expect(lore).toEqual({
-            contentCount: 2, picks: [], unreadItemCount: 0, pickSeconds: expect.any(Number), pickTokens: null, sentPicks: [],
+            contentCount: 2, picks: [], unreadItemCount: 0, pickSeconds: expect.any(Number), pickTokens: null, sentPicks: [], oversizedPicks: [],
             failure: { detail: 'LoreBase: profile "Harbor" could not be used: the server answered HTTP 500', error },
         });
     });

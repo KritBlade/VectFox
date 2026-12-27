@@ -438,6 +438,23 @@ describe('Dead code is removed (cleanup contract)', () => {
         });
     });
 
+    describe("LoreBase's delivery — picks forced into the scan, several to one shared block (#42)", () => {
+        it("no source forces an entry into SillyTavern's scan, whose budget pays for forced entries before the user's own", () => {
+            const offenders = grepSourcesWithLines(/WORLDINFO_FORCE_ACTIVATE|worldinfo_force_activate/);
+            expect(offenders, offenders.join('\n')).toEqual([]);
+        });
+
+        it('no source puts several picks in one entry, or reads them back from it', () => {
+            const offenders = grepSourcesWithLines(/\b(?:sharedBlockKey|placementOf|filterInUse|lorebookBlock|unreadPicksScan|readPicksScanLoop|loreBasePicksCarriedBy|picksCarriedBy)\b/);
+            expect(offenders, offenders.join('\n')).toEqual([]);
+        });
+
+        it('one toast tells the lore a reply goes on without, whatever left it out', () => {
+            const shown = grepSourcesWithLines(/VectFox — LoreBase left lore out/);
+            expect(shown.map(line => line.split(':')[0])).toEqual(['src/features/lorebase/lorebase-left-out-toast.js']);
+        });
+    });
+
     describe('LoreBase B7 — the old vectorized lorebook path', () => {
         it('features/world-info, its vector search and rename check, is gone', () => {
             expect(existsRel('src/features/world-info')).toBe(false);

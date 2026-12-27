@@ -37,7 +37,9 @@ EventBase is the only thing VectFox vectorizes and searches for a chat's memory.
 
 ## LoreBase, beside it
 
-Lorebooks aren't part of EventBase. While **Use LoreBase** is on, on the WorldInfo page, LoreBase picks the entries a reply needs and hands them to SillyTavern's own World Info scan, inside 1 `<VectLorebook>` block for each place in the prompt they take. SillyTavern takes or leaves a block by the settings of the 1 entry that carries it, so picks whose character filter, generation triggers, delay or Ignore budget differ get blocks of their own (`sharedBlockKey` in `lorebase-delivery-core.js`). On Fast and Cheap [Jev], it searches its entries' vectors on every reply first. It never runs beside the World Info search of SillyTavern's Vector Storage.
+Lorebooks aren't part of EventBase. While **Use LoreBase** is on, on the WorldInfo page, LoreBase picks the entries a reply needs and hands them to SillyTavern's own World Info scan, each in a `<VectLorebook>` block of its own. On Fast and Cheap [Jev], it searches its entries' vectors on every reply first. It never runs beside the World Info search of SillyTavern's Vector Storage.
+
+SillyTavern's World Info budget pays for its own entries first, then for the picks, the most needed first. The most needed one goes in even when nothing is left. [SillyTavern's own budget](../features/lorebase.md#sillytaverns-own-budget) has the example.
 
 Each question LoreBase answers has 1 route that every caller asks. So a fix in one place reaches every page that shows the answer.
 
@@ -49,6 +51,23 @@ Each question LoreBase answers has 1 route that every caller asks. So a fix in o
 - **Whether an entry is ready,** with its keys and its vectors from the embedding model set now. Those are the only entries a reply sends, and the ones every page counts: `isEntryReady` in `lorebase-readiness.js`.
 - **Whether keys or vectors can be written,** and the model card's setup line: `writingProblem` and `loreBaseSetupProblem` in `lorebase-setup.js`.
 - **Which selection of a book a chat uses:** `selectionInUseHere` in `lorebase-chat-books.js`. It's the one locked to the chat, else the one locked to the character the chat loads the book through (`whereFor`). In a group chat it's the member drafted for the reply, and between replies the member whose lorebook it is, so the WorldInfo page lists every member's books. A book with none in use fires by its keys there.
+
+</details>
+
+<details>
+<summary>How the scan takes the picks</summary>
+
+SillyTavern's scan runs in loops. The first one takes the constant entries and the ones the chat fires, and each later one takes the ones the last loop's entries woke. Every loop ends with `WORLDINFO_SCAN_DONE`, where a listener can ask for 1 more loop. That's how the picks get a loop of their own, after all the others.
+
+- **Before the scan**, at `WORLDINFO_ENTRIES_LOADED`, every entry LoreBase decides loses its keys in the scan's copy of the books (`armScan` in `lorebase-delivery-core.js`). A pick stays the scan's own entry, with its block as its text and no inclusion group or chance. With no key, the scan skips it until its turn.
+- **Once SillyTavern's own scan would end**, the picks get their turn (`givePicksTheirTurn`). By then it has judged everything of its own: what recursion wakes, what waits for a recursion, and what Min Activations looks further back for. The picks turn constant, SillyTavern's own entries leave the scan's list for that 1 loop, and the budget is charged for everything that's in. Then SillyTavern takes or leaves each pick by that entry's own character filter, generation triggers, delay and Ignore budget.
+- **Which pick it judges first** goes by Order, list by list. So the picks go to the end of the list it reads last (`loreListReadLast` in `src/sillytavern/world-info.js`), on Orders below every other entry's, the most needed on the highest. The end of the list counts as much as the Order. If just 1 entry in it has no Order, SillyTavern's sort goes wrong, and only what's already last stays last.
+- **At the end of that loop**, the picks are settled (`settlePicksScan`). SillyTavern's own entries go back in the list, the most needed pick its filters let past goes in if the budget cut it, and each pick gets its entry's own Order back, which is what places it in the prompt. Another extension can still take a pick out after that.
+- **The order of the listeners** matters, because other extensions work at `WORLDINFO_SCAN_DONE` too. MagVarUpdate looks for its own entry in the scan's list, takes entries out, and rewrites the text SillyTavern counts. So VectFox settles as the first listener, which puts the list back before anyone else reads it, and gives the picks their turn as the last one, after everyone else is done.
+- **Max Recursion Steps** caps the loops. When SillyTavern's own entries still aren't through 1 loop before the cap, the picks join the last loop, after them by Order. At 1 step, that's the first loop, so the picks are constant from the start.
+- **A pick as big as the whole budget** is never sent, and takes no room in the Lore budget (`pickSizes` in `lorebase-reply-core.js`). SillyTavern's budget is read in 1 place, `worldInfoBudget` in `src/sillytavern/world-info.js`.
+- **The toast** for cut picks shows once per chat, and again when the budget changes (`tellCutPicks` in `lorebase-delivery.js`). The console names them on every reply.
+- **The limits.** An entry that only a pick's text wakes is judged after the picks, in the loop after theirs. SillyTavern before 1.15.0 has no `WORLDINFO_SCAN_DONE`, so the picks are constant from the start there and nothing is settled: every entry recursion wakes comes after them, the most needed pick can be cut, and the picks stand first at their position.
 
 </details>
 
@@ -66,7 +85,7 @@ Each question LoreBase answers has 1 route that every caller asks. So a fix in o
 - **Unlink**, on the books card's row of a book the chat loads through its Chat Lorebook, its characters' Additional Lorebooks, SillyTavern's global list or LoreBase's own Add to this chat, runs the same question and removal, then unlinks the book from those (`unlinkLoreBookFromChat` in `lorebase-chat-books.js`). A book only the character's own lorebook or the persona's loads has no Unlink, as those reach other chats.
 - **The trash on a book row** whose dropdown shows 1 of its 2 or more selections in use here deletes that selection alone, through the same selection delete as Choose entries' Delete (`deleteLoreSelectionAfterConfirm` in `lorebase-removal.js`, which prunes the vectors no other selection holds).
 - Its calls to Similharity's key and storage routes go through `lorebase-routes.js`, which gets Similharity's Qdrant connection ready first, as Similharity holds none after a SillyTavern restart until a VectFox sends one. Jev's call, `/lorebase/decisions`, fetches on its own (`lorebase-jev.js`).
-- Its tester (`lorebase-tester.js`) keeps a report of each reply in page memory, for the WorldInfo page's tester card. What SillyTavern's scan did with a pick is read from the block that carries it, at the end of each of the scan's loops (`pickOutcomeOf` in `lorebase-delivery.js`). It's never read from the pick's text, because SillyTavern replaces the macros in it.
+- Its tester (`lorebase-tester.js`) keeps a report of each reply in page memory, for the WorldInfo page's tester card. What SillyTavern's scan did with a pick is read by its book and uid, at the end of the loop that judges the picks (`pickOutcomeOf` in `lorebase-delivery.js`). It's never read from the pick's text, because SillyTavern replaces the macros in it.
 
 </details>
 

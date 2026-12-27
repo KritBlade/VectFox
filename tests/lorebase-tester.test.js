@@ -62,6 +62,7 @@ const replyLore = () => ({
     unreadItemCount: 0,
     pickSeconds: 2.1,
     sentPicks: [{ bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', hasFrame: false }],
+    oversizedPicks: [],
     failure: null,
 });
 const replyChat = [{ name: 'Keeper Orrin', mes: 'The lamp is lit.' }, { name: 'Wren', mes: 'Who keeps it tonight?' }];

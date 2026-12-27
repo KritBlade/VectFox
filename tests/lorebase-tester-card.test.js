@@ -27,7 +27,7 @@ const { bindLoreBaseTester, refreshLoreBaseTester } = await import('../src/featu
 
 const lighthouse = {
     bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', basis: 'named in the chat', certain: true, why: 'Wren asks.',
-    needs: 'the keeper', yes: null, wholeText: 'whole', isSent: true, scanOutcome: null,
+    needs: 'the keeper', yes: null, wholeText: 'whole', isSent: true, isOversized: false, scanOutcome: null,
 };
 const report = (id, picks = [lighthouse]) => ({
     id, chatId: 'chat-harbor', type: 'normal', accuracy: 'high', madeAt: Date.UTC(2026, 10, 15, 15, 0, id % 60),

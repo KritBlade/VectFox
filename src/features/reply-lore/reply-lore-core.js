@@ -1,9 +1,8 @@
 /**
  * The lore of a reply, the pure rules: the lorebook entries SillyTavern's World Info scan put in the latest
- * reply's prompt, by book, each marked by what chose it. LoreBase's picks go in inside its blocks, each block carried
- * by one activated entry and able to hold picks of several books, so a block is listed as its picks, each with Jev's
- * chance of yes on Fast and Cheap [Jev]; every other activated entry is SillyTavern's own, with what fired it as the
- * scan said: its keyword, a constant entry or another of its rules, and the loop it went in. Pure: no SillyTavern.
+ * reply's prompt, by book, each marked by what chose it: LoreBase's picks, each with Jev's chance of yes on Fast and
+ * Cheap [Jev], and SillyTavern's own entries, each with what fired it as the scan said: its keyword, a constant entry or
+ * another of its rules, and the loop it went in. Pure: no SillyTavern.
  */
 
 /** What chose an entry: LoreBase's pick, or SillyTavern's own World Info. */
@@ -21,33 +20,22 @@ export const SILLYTAVERN_SOURCE = 'sillytavern';
 /**
  * The reply's entries by book, the books and their entries in the order SillyTavern activated them.
  * @param {object[]|null} activatedEntries - WORLD_INFO_ACTIVATED's entries
- * @param {(entry: object) => Array<{bookName: string, uid: number|string, title: string, jevChance?: number|null}>|null}
- *   picksCarriedBy - LoreBase's picks in the block an activated entry carries, or null
- *   for one of SillyTavern's own
+ * @param {(entry: object) => {title: string, jevChance: number|null}|null} loreBasePickOf - LoreBase's pick an
+ *   activated entry is, or null for one of SillyTavern's own
  * @param {(entry: object) => string} titleOf - An entry's title
  * @param {(entry: object) => EntryActivation|null} [activationOf] - What fired one of SillyTavern's own entries
  * @returns {ReplyLoreBook[]}
  */
-export function replyLoreBooks(activatedEntries, picksCarriedBy, titleOf, activationOf = () => null) {
+export function replyLoreBooks(activatedEntries, loreBasePickOf, titleOf, activationOf = () => null) {
     const books = new Map();
-    const add = (bookName, entry) => {
-        if (!books.has(bookName)) books.set(bookName, []);
-        books.get(bookName).push(entry);
-    };
     for (const entry of activatedEntries ?? []) {
         if (!entry) continue;
-        const picks = picksCarriedBy(entry);
-        if (picks) {
-            for (const pick of picks) {
-                add(pick.bookName, {
-                    uid: pick.uid, title: pick.title, source: LOREBASE_SOURCE, jevChance: pick.jevChance ?? null, activation: null,
-                });
-            }
-        } else {
-            add(String(entry.world ?? ''), {
-                uid: entry.uid, title: titleOf(entry), source: SILLYTAVERN_SOURCE, jevChance: null, activation: activationOf(entry) ?? null,
-            });
-        }
+        const bookName = String(entry.world ?? '');
+        const pick = loreBasePickOf(entry);
+        if (!books.has(bookName)) books.set(bookName, []);
+        books.get(bookName).push(pick
+            ? { uid: entry.uid, title: pick.title, source: LOREBASE_SOURCE, jevChance: pick.jevChance, activation: null }
+            : { uid: entry.uid, title: titleOf(entry), source: SILLYTAVERN_SOURCE, jevChance: null, activation: activationOf(entry) ?? null });
     }
     return [...books].map(([bookName, entries]) => ({ bookName, entries }));
 }

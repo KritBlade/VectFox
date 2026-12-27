@@ -14,7 +14,7 @@ It's like asking a librarian instead of a search box. The search box gives you e
 
 On the first scene I tested, the keys fired 64 of the entries I gave LoreBase, 23,361 tokens. LoreBase on High Accuracy sent 6 entries, 5,109 tokens, and 5 of the 6 were ones the scene needed.
 
-In the prompt, everything LoreBase sends sits inside a `<VectLorebook>` block, each entry in a tag named after it, like `<Lighthouse_of_Vell>`. So you can tell it apart from SillyTavern's own entries, and so can the AI. The block goes where those entries would go by their World Info position, and picks set to different positions get a block each.
+In the prompt, every entry LoreBase sends sits inside a `<VectLorebook>` block of its own, in a tag named after it, like `<Lighthouse_of_Vell>`. So you can tell it apart from SillyTavern's own entries, and so can the AI. The block goes right where that entry would go by its own position and **Order** in World Info.
 
 Who an entry is for, and when it may go in, is still up to its own settings in World Info. Say Orrin's Secret has a character filter, so it's only for Keeper Orrin. If LoreBase picks it in another character's chat, SillyTavern still keeps it out. ONLY that one, the other picks of the reply go in like normal. It's the same with generation triggers and a delay. And an entry on **Ignore budget** still goes in when SillyTavern's World Info budget is full.
 
@@ -95,7 +95,7 @@ Jev is a small model that only answers yes or no questions, with how sure it is.
    ```
    It answers every question with its chance of yes, from 0 to 1, all in 1 call.
 3. **The cut.** Every entry Jev rates above 0.25 is a candidate. The rest are out.
-4. **The lore budget.** The candidates go in whole, the best first, until the next one doesn't fit in the **Lore budget** on the model card. Choosing Fast and Cheap sets it to 4,000 tokens, and you can move it from 1,000 to 12,000 tokens. The best one always goes in, even when it's bigger than the budget. After that, the first one that doesn't fit ends it. The smaller ones Jev rated lower stay out, even when they'd still fit: in my test, they were mostly off the scene's topic.
+4. **The lore budget.** The candidates go in whole, the best first, until the next one doesn't fit in the **Lore budget** on the model card. Choosing Fast and Cheap sets it to 4,000 tokens, and you can move it from 1,000 to 12,000 tokens. The best one always goes in, even when it's bigger than the Lore budget, unless it's too big for [SillyTavern's own budget](#sillytaverns-own-budget). After that, the first one that doesn't fit ends it. The smaller ones Jev rated lower stay out, even when they'd still fit: in my test, they were mostly off the scene's topic.
 
    Jev's ratings come in hundredths, so 2 candidates often tie. Then the one the search ranked higher goes first. With 100 entries or fewer there's no search, so the one higher up in your book goes first.
 
@@ -125,6 +125,32 @@ On High Accuracy, the LoreBase model picks the entries itself, in 1 call per rep
 It's slower than Jev because of how it picks. For every pick, it thinks first, then writes down why the reply needs it and what in it the reply needs. That's what makes it pick well, and you can read every one of those reasons in the **LoreBase tester**. In my test, asking for shorter reasons saved about 1 second, and turning its thinking off saved about 2, but both picked worse.
 
 High Accuracy never searches, so it never uses the vectors. Every entry still needs them, though, so you can switch between the 2 any time and no entry drops out.
+
+### SillyTavern's own budget
+
+The Lore budget is LoreBase's. SillyTavern has a budget of its own too, for everything World Info puts in a reply: the entries you left to SillyTavern, and LoreBase's picks. It's **Context %** in SillyTavern's World Info settings, and **Budget Cap** if you set one.
+
+Your own entries get their room first, ALL of them: the constant ones, the ones the chat fires by their keys, and the ones another entry fires through recursion. Then the picks go in, the most needed first, until that budget is full. So a pick never pushes one of your entries out.
+
+Think of a restaurant with 10 seats. The guests with a reservation sit down first, then LoreBase's guests take the seats that are left. And when there's no seat left at all, the waiter still brings 1 extra chair, for the most important guest.
+
+That's the most needed pick. It goes in even when SillyTavern's budget is already full, so a reply NEVER goes without its best lore.
+
+Say that budget is 4,000 tokens, your own entries take 3,000 of them, and LoreBase picked these 3:
+
+| Entry | Size | What happens |
+|---|---|---|
+| Lighthouse of Vell | 700 tokens | Goes in, 3,700 tokens so far |
+| Keeper Orrin | 600 tokens | Doesn't fit, it would make 4,300 tokens, so SillyTavern cuts it |
+| Vell Market | 200 tokens | Cut too. After the first one that doesn't fit, SillyTavern takes no more |
+
+When that happens, a toast tells you how many picks were cut, and what to raise to fit them all. You get it once per chat, and again when you change that budget. The **LoreBase tester** marks every one of them, on every reply.
+
+There's 1 kind of pick SillyTavern has no chair for: an entry as big as that whole budget. LoreBase skips it, and the next pick takes its place. An entry on **Ignore budget** goes in at any size.
+
+And 1 kind of your own entries comes after the picks: the ones only a PICK fires. Say LoreBase picks Keeper Orrin, the text of that entry says "bell", and "bell" is a key of your Bell of Vell entry. The bell only comes in because Orrin did. So it goes in after the picks, if there's still room.
+
+On a SillyTavern older than 1.15.0, there's no extra chair, and every entry recursion fires comes after the picks. The most needed pick can be cut like any other there, and neither the toast nor the tester can tell you.
 
 ### When a call fails
 
@@ -228,7 +254,7 @@ And if LoreBase did pick it? Then it got stuck on the way to the prompt. It's li
 | Pill | Who stopped it | What you can do |
 |---|---|---|
 | **Over the Lore budget** | LoreBase. The other picks filled the budget. | Raise the **Lore budget** on the model card. |
-| **Cut by SillyTavern's budget** | SillyTavern. Its own World Info budget had no room left. | Raise **Context %** in SillyTavern's World Info settings, and **Budget Cap** if you set one. |
+| **Cut by SillyTavern's budget** | SillyTavern. [Its own World Info budget](#sillytaverns-own-budget) had no room left for it, or the entry is as big as that whole budget. | Raise **Context %** in SillyTavern's World Info settings, and **Budget Cap** if you set one. |
 | **Kept out by its filters** | The entry itself. Its character filter, generation triggers or delay in World Info say "not in this reply". | Change them on the entry, if you want it there. |
 | **Taken out of the scan** | Most of the time, another extension. It turned the entry off or took it out AFTER LoreBase picked it. | Check your other extensions. |
 

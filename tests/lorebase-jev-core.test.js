@@ -113,6 +113,25 @@ describe('a reply on Fast and Cheap [Jev]', () => {
         expect(roomy.picks.map(pick => pick.title)).toEqual(['Lighthouse of Vell', 'Tidewardens']);
     });
 
+    it("passes over an entry as big as SillyTavern's whole World Info budget: it takes no room, sends nothing and does not end the fill", async () => {
+        const chronicle = { uid: 2, comment: 'Harbor Chronicle', content: 'The chronicle names every keeper since the first lamp was lit, and every storm that put it out.' };
+        const three = [{ ...books[0], entries: [lighthouse, tidewardens, chronicle] }];
+        const [first, second, big] = [lighthouse, tidewardens, chronicle].map(wholeEntryTokens);
+        expect(big).toBeGreaterThan(second);
+        const titlesOf = picks => picks.map(pick => pick.title);
+        const lore = await loreForReplyByJev({
+            scene, books: three, ask: async () => ({ yes: { e1: 0.2, e2: 0.4, e3: 0.9 } }), searchPool: noSearch, loreBudget: second, worldInfoBudget: big,
+        });
+        expect([lore.picks, lore.sentPicks, lore.oversizedPicks].map(titlesOf)).toEqual([['Harbor Chronicle', 'Tidewardens'], ['Tidewardens'], ['Harbor Chronicle']]);
+        expect(lore.oversizedPicks).toEqual([{ bookName: 'Harbor Atlas', uid: 2, title: 'Harbor Chronicle' }]);
+
+        // One rated below where the lore budget ended the fill was left out by that budget, as any other.
+        const stopped = await loreForReplyByJev({
+            scene, books: three, ask: async () => ({ yes: { e1: 0.8, e2: 0.6, e3: 0.4 } }), searchPool: noSearch, loreBudget: first, worldInfoBudget: Math.max(first, second) + 1,
+        });
+        expect([stopped.sentPicks, stopped.oversizedPicks].map(titlesOf)).toEqual([['Lighthouse of Vell'], []]);
+    });
+
     describe('above 100 entries', () => {
         const many = Array.from({ length: POOL_SEATS + 5 }, (_, uid) => ({ uid, comment: `Entry ${uid}`, content: `Text of entry ${uid}.` }));
         const bigBooks = [{ bookName: 'Harbor Atlas', entries: many, keysByUid: {} }];
@@ -146,7 +165,7 @@ describe('a reply on Fast and Cheap [Jev]', () => {
             expect(ask).not.toHaveBeenCalled();
             expect(lore).toEqual({
                 contentCount: 105, picks: [], unreadItemCount: 0, pickSeconds: null,
-                search: { seats: POOL_SEATS, poolCount: null, seconds: expect.any(Number) }, sentPicks: [],
+                search: { seats: POOL_SEATS, poolCount: null, seconds: expect.any(Number) }, sentPicks: [], oversizedPicks: [],
                 failure: { detail: 'the search failed: Query embedding failed', error },
             });
         });
@@ -164,7 +183,7 @@ describe('a reply on Fast and Cheap [Jev]', () => {
         const lore = await loreForReplyByJev({ scene, books, ask: async () => { throw error; }, searchPool: noSearch, loreBudget: 3000 });
         expect(lore).toEqual({
             contentCount: 2, picks: [], unreadItemCount: 0, pickSeconds: expect.any(Number),
-            search: { seats: POOL_SEATS, poolCount: null, seconds: null }, sentPicks: [],
+            search: { seats: POOL_SEATS, poolCount: null, seconds: null }, sentPicks: [], oversizedPicks: [],
             failure: { detail: 'Jev could not answer through Similharity (HTTP 502): refused', error },
         });
     });

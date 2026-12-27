@@ -2,8 +2,8 @@
  * LoreBase's delivery through SillyTavern's World Info scan (plan §5.7, §6.6 and §6.8 of InternalProject/Vectfox/plans/
  * executed/lorebook-semantic-overhaul-passage-index.md). The generation interceptor holds a reply's picks for the scan that
  * follows it; at WORLDINFO_ENTRIES_LOADED, before SillyTavern scans, every entry LoreBase decides loses its keys in
- * the scan's copy, and the held picks are force-activated inside LoreBase's <VectLorebook> block (lorebase-delivery-core.js),
- * so a selected entry goes in only when LoreBase picks it, Jev or Luna (D14, D16).
+ * the scan's copy, and each held pick becomes an entry the scan sends without keys, judged after SillyTavern's own
+ * (lorebase-delivery-core.js), so a selected entry goes in only when LoreBase picks it, Jev or Luna (D14, D16).
  * A scan with nothing held, such as a quiet generation's or a dry run's, sends no selected entry. While LoreBase does
  * not act (lorebase-switch.js), every scan is left to SillyTavern.
  *
@@ -13,10 +13,13 @@
  * the app is ready, and again each time the interceptor holds, as a listener added later, such as a TavernHelper
  * script's when its chat loads, would otherwise run after it and could give a selected entry its keys back.
  *
- * Each armed scan keeps the picks its blocks carry until the next, so the reply lore list (the wand menu's Last reply's
- * lore) tells LoreBase's picks from SillyTavern's own entries among those the scan activated, with Jev's chance of yes
- * on each pick of Fast and Cheap [Jev]. The scan that took a reply's picks is read at the end of each of its loops, so
- * the tester says which of them SillyTavern kept out of the prompt, and what kept them out (pickOutcomeOf).
+ * SillyTavern's World Info budget pays for its own entries first, those recursion wakes too, then for the picks, most
+ * needed first, and the most needed one goes in whatever is left: the picks get their turn once that scan is through with
+ * SillyTavern's own (startPicksTurn), and are settled at the end of the loop that judges them (settleScannedPicks). A
+ * reply whose other picks it cut says so, as a toast once per chat and again when the budget changes (tellCutPicks), and
+ * the tester says what kept each of its picks out of the prompt (pickOutcomeOf). Each armed scan keeps its picks until
+ * the next, so the reply lore list (the wand menu's Last reply's lore) tells them from SillyTavern's own entries among
+ * those the scan activated, with Jev's chance of yes on each pick of Fast and Cheap [Jev].
  *
  * The tester (§5.10) scans as SillyTavern alone, dry, to learn what SillyTavern's keys would send: that scan is left
  * alone, and what is held stays held. It runs only while no generation's scan is due, from an interceptor run to the
@@ -27,24 +30,31 @@
  * only while LoreBase acts: with LoreBase off, nothing set up in LoreBase reaches the prompt (D12), and SillyTavern's
  * own places load as SillyTavern makes them, LoreBase on or off (D10).
  */
-import { getCurrentChatId } from '../../sillytavern/chat.js';
+import { getCurrentChatId, substituteParams } from '../../sillytavern/chat.js';
 import { eventSource, event_types } from '../../sillytavern/events.js';
 import { log } from '../../sillytavern/log.js';
-import { loadWorldInfo, world_names } from '../../sillytavern/world-info.js';
+import { loadWorldInfo, loreListReadLast, scanLoopLimit, scan_state, worldInfoBudget, world_names } from '../../sillytavern/world-info.js';
+import { counted } from '../../shared/counted.js';
 import { addedChatBookNames, selectionInUseHere } from './lorebase-chat-books.js';
 import {
-    LOREBOOK_TAG, addedBooksToLoad, armScan, chatLoreEntriesOf, pickOutcomeIn, readPicksScanLoop, scanDeliveries, scanKey, unreadPicksScan,
+    addedBooksToLoad, armScan, chatLoreEntriesOf, cutPicksMessage, givePicksTheirTurn, isLoopOfPicksScan, pickOutcomeIn, scanDeliveries, scanKey,
+    settlePicksScan, unsettledPicksScan,
 } from './lorebase-delivery-core.js';
+import { showLeftOutLoreToast } from './lorebase-left-out-toast.js';
 import { selectedUidsOf } from './lorebase-selections-core.js';
 import { isLoreBaseActive } from './lorebase-switch.js';
 
 // The picks of the last reply's interceptor, until a scan takes them: {chatId, lore, deliveries}, or null.
 let heldLore = null;
-// The last armed scan as far as it was read (PicksScan in lorebase-delivery-core.js), or null when it took no picks.
+// The last armed scan (PicksScan in lorebase-delivery-core.js), or null when it took no picks.
 let lastPicksScan = null;
+// The scan that took the last reply's picks, with the reply's lore, {picksScan, lore}, until its picks are settled; or null.
+let unsettledScan = null;
 // The scan that took each reply's picks, by the reply's lore.
 const picksScanOfLore = new WeakMap();
-// Whether scans are armed: from the moment the app is ready, when the listener is first made the last.
+// The World Info budget, in tokens, that each chat's last toast about picks it cut was shown at, by chat.
+const toastedBudgetOfChat = new Map();
+// Whether scans are armed: from the moment the app is ready, when the listeners are first made the last.
 let isArmingScans = false;
 // Interceptor runs so far: each holds a reply's picks or none, and a World Info scan follows it.
 let holdCount = 0;
@@ -55,23 +65,49 @@ let scanAloneAtHold = null;
 // The books added to a chat that SillyTavern no longer has, each said once in the console this session.
 const missingAddedBooksSaid = new Set();
 
-/** Make the scan listener SillyTavern's last, after every listener added before now. */
-function makeScanListenerLast() {
+/**
+ * Make the listeners that arm a scan and that give its picks their turn SillyTavern's last at their events, after every
+ * listener added before now.
+ */
+function makeScanListenersLast() {
     eventSource.makeLast(event_types.WORLDINFO_ENTRIES_LOADED, armLoadedScan);
+    eventSource.makeLast(event_types.WORLDINFO_SCAN_DONE, startPicksTurn);
+}
+
+/**
+ * Tell which of a reply's picks SillyTavern's World Info budget had no room for, those its scan cut and those too big
+ * for the whole budget: in the console on every reply, and as a toast once per chat, and again when the budget the
+ * settings give changes, as a generation may trim a little off it by itself.
+ * @param {{sentPicks: object[], oversizedPicks: object[]}} lore - The reply's
+ * @param {Set<string>} cutKeys - The picks its scan cut, by scan key
+ * @param {number} budgetTokens - The scan's World Info budget
+ */
+function tellCutPicks({ sentPicks, oversizedPicks }, cutKeys, budgetTokens) {
+    const cutPicks = [...sentPicks.filter(pick => cutKeys.has(scanKey(pick.bookName, pick.uid))), ...oversizedPicks];
+    if (!cutPicks.length) return;
+    const { tokens: tokensBySettings, setBy } = worldInfoBudget();
+    const message = cutPicksMessage({ cutCount: cutPicks.length, pickCount: sentPicks.length + oversizedPicks.length, budgetTokens, setBy });
+    log.verbose(`LoreBase: ${message} Left out: ${cutPicks.map(pick => `"${pick.title}"`).join(', ')}`);
+    const chatId = getCurrentChatId() ?? null;
+    if (toastedBudgetOfChat.get(chatId) === tokensBySettings) return;
+    toastedBudgetOfChat.set(chatId, tokensBySettings);
+    showLeftOutLoreToast(message);
 }
 
 /**
  * Hold a reply's picks for the scan that follows, or hold none. Each interceptor run replaces what the last one held,
- * and makes the scan listener the last again, after any listener added since.
- * @param {{sentPicks: object[]}|null} lore - From loreForReply or loreForReplyByJev, or null for a generation that gets
- *   no pick
+ * and makes the scan listeners the last again, after any listener added since.
+ * @param {{sentPicks: object[], oversizedPicks: object[]}|null} lore - From loreForReply or loreForReplyByJev, or null
+ *   for a generation that gets no pick
  */
 export function holdLoreForNextScan(lore) {
     const deliveries = lore ? scanDeliveries(lore.sentPicks) : null;
     heldLore = deliveries?.size ? { chatId: getCurrentChatId() ?? null, lore, deliveries } : null;
+    // Picks that are all too big for the whole budget go to no scan, whose end would tell of them.
+    if (lore && !heldLore) tellCutPicks(lore, new Set(), worldInfoBudget().tokens);
     holdCount += 1;
     isScanDue = true;
-    if (isArmingScans) makeScanListenerLast();
+    if (isArmingScans) makeScanListenersLast();
 }
 
 /**
@@ -139,8 +175,18 @@ async function loadAddedChatBooks(loaded) {
     }
 }
 
+/**
+ * Say in the console when the last scan that took a reply's picks gave them their turn and then ended without the loop
+ * that judges them, so that reply went without them.
+ */
+function tellUnjudgedPicks() {
+    if (!unsettledScan?.picksScan.sortedEntries || !unsettledScan.picksScan.isPicksTurn) return;
+    log.warn("LoreBase: SillyTavern's World Info scan ended before it judged the last reply's picks, so that reply went without them. "
+        + 'Another extension may have ended that scan, or this SillyTavern may no longer give a scan the loop VectFox asks for.');
+}
+
 /** Arm the scan that fired WORLDINFO_ENTRIES_LOADED, taking the picks held for it. */
-async function armLoadedScan(loaded) {
+function armLoadedScan(loaded) {
     // The tester's scan as SillyTavern alone, with no interceptor run since it began: left as SillyTavern loaded it.
     if (scanAloneAtHold !== null && scanAloneAtHold === holdCount) return;
     isScanDue = false;
@@ -150,51 +196,72 @@ async function armLoadedScan(loaded) {
     if (!isLoreBaseActive()) return;
     // A chat changed since the picks were made loads another chat's books: the picks are not for it.
     const deliveries = held && held.chatId === (getCurrentChatId() ?? null) ? held.deliveries : null;
-    let armed;
+    let picksScan;
     try {
-        armed = armScan(loaded, { takingPartUidsOf: takingPartLookup(), deliveries });
+        // SillyTavern before 1.15.0 does not tell the end of a loop, so there the first one judges the picks.
+        const loopLimit = event_types.WORLDINFO_SCAN_DONE ? scanLoopLimit() : 1;
+        const picks = armScan(loaded, { takingPartUidsOf: takingPartLookup(), deliveries, listReadLast: loreListReadLast(), loopLimit });
+        picksScan = unsettledPicksScan(picks, loopLimit);
     } catch (error) {
         log.error('LoreBase: arming the World Info scan failed, so this scan may send entries selected for LoreBase by their keys:', error);
         return;
     }
-    const { forced, sentCount, blocks } = armed;
-    if (deliveries) {
-        lastPicksScan = unreadPicksScan(blocks);
-        picksScanOfLore.set(held.lore, lastPicksScan);
-        if (sentCount < deliveries.size) {
-            log.verbose(`LoreBase: ${deliveries.size - sentCount} of ${deliveries.size} picks are not in this scan's books, so they are not sent`);
-        }
+    if (!deliveries) return;
+    tellUnjudgedPicks();
+    lastPicksScan = picksScan;
+    unsettledScan = { picksScan, lore: held.lore };
+    picksScanOfLore.set(held.lore, picksScan);
+    const { picks } = picksScan;
+    if (picks.size < deliveries.size) {
+        log.verbose(`LoreBase: ${deliveries.size - picks.size} of ${deliveries.size} picks are not in this scan's books, so they are not sent`);
     }
-    if (!forced.length) return;
-    await eventSource.emit(event_types.WORLDINFO_FORCE_ACTIVATE, forced);
-    log.verbose(`LoreBase: ${sentCount} picked entries go to this scan, in ${forced.length} <${LOREBOOK_TAG}> block(s)`);
+    if (picks.size) log.verbose(`LoreBase: this scan judges ${counted(picks.size, 'pick')} after SillyTavern's own entries`);
 }
 
 /**
- * LoreBase's picks in the block an entry the last scan activated carries, most needed first; null for an entry that
- * carries none, one of SillyTavern's own.
+ * LoreBase's pick that an entry the last scan activated is; null for one of SillyTavern's own.
  * @param {{world: string, uid: number|string}} activatedEntry - One of WORLD_INFO_ACTIVATED's entries
- * @returns {Array<{bookName: string, uid: number|string, title: string, jevChance: number|null}>|null}
+ * @returns {import('./lorebase-delivery-core.js').ScanPick|null}
  */
-export function loreBasePicksCarriedBy(activatedEntry) {
-    return lastPicksScan?.blocks.get(scanKey(activatedEntry?.world, activatedEntry?.uid)) ?? null;
+export function loreBasePickOf(activatedEntry) {
+    return lastPicksScan?.picks.get(scanKey(activatedEntry?.world, activatedEntry?.uid)) ?? null;
 }
 
 /**
- * Read the end of a scan's loop into the last armed scan. While the tester scans as SillyTavern alone, a loop may be
- * that scan's, which carries no block, so none is read. Made the event's first listener, so it reads the loop as
- * SillyTavern left it: another extension may take entries out of the loop's own lists, as MagVarUpdate does.
+ * At the end of the loop that judged the last reply's picks, settle them (settlePicksScan) and tell which of them the
+ * World Info budget had no room for. A loop of any other scan, a dry one's, a quiet generation's or the tester's, is left
+ * alone. Made the event's first listener, so it reads the loop as SillyTavern left it, and the scan's list holds
+ * SillyTavern's own entries again for every other listener: MagVarUpdate finds its own marker in that list, and takes
+ * entries out of the loop's.
  */
-function readScanLoop(scanDone) {
-    if (lastPicksScan && scanAloneAtHold === null) readPicksScanLoop(lastPicksScan, scanDone);
+function settleScannedPicks(scanDone) {
+    if (!unsettledScan || !isLoopOfPicksScan(unsettledScan.picksScan, scanDone) || !unsettledScan.picksScan.isPicksTurn) return;
+    const { picksScan, lore } = unsettledScan;
+    unsettledScan = null;
+    settlePicksScan(picksScan, scanDone, substituteParams);
+    tellCutPicks(lore, picksScan.cutKeys, scanDone.budget.current);
 }
 
 /**
- * What SillyTavern's World Info scan did with one of a reply's picks, as far as that scan was read.
+ * At the end of a loop of the scan that took the last reply's picks, give them their turn once SillyTavern has none of
+ * its own entries left to judge (givePicksTheirTurn). Made the event's last listener, so the picks come after what other
+ * extensions do at that end: MagVarUpdate takes the entries out that the reply does not need, and sets the text SillyTavern
+ * counts.
+ */
+function startPicksTurn(scanDone) {
+    if (!unsettledScan || !isLoopOfPicksScan(unsettledScan.picksScan, scanDone)) return;
+    const { picksScan } = unsettledScan;
+    givePicksTheirTurn(picksScan, scanDone, scan_state);
+    // Another extension took every pick out before their turn, so no loop follows to settle them at.
+    if (!picksScan.picks.size) settleScannedPicks(scanDone);
+}
+
+/**
+ * What SillyTavern's World Info scan did with one of a reply's picks.
  * @param {object} lore - The reply's lore, as holdLoreForNextScan had it
  * @param {{bookName: string, uid: number|string}} pick - One of its picks that go in
- * @returns {import('./lorebase-delivery-core.js').PickOutcome|null} Null when no scan took the reply's picks, or none of
- *   its loops was read
+ * @returns {import('./lorebase-delivery-core.js').PickOutcome|null} Null when no scan took the reply's picks, or the one
+ *   that did never judged them
  */
 export function pickOutcomeOf(lore, pick) {
     const picksScan = picksScanOfLore.get(lore);
@@ -204,13 +271,13 @@ export function pickOutcomeOf(lore, pick) {
 /**
  * Add the chat's added books to every World Info scan from now on (loadAddedChatBooks), arm every scan once the app
  * is ready, after the listeners SillyTavern's extensions added as they loaded, so the books are in before it is armed,
- * and read each scan's loops.
+ * and give the picks their turn and settle them in the scan that took them.
  */
 export function initializeLoreBaseDelivery() {
     eventSource.on(event_types.WORLDINFO_ENTRIES_LOADED, loadAddedChatBooks);
-    eventSource.makeFirst(event_types.WORLDINFO_SCAN_DONE, readScanLoop);
+    eventSource.makeFirst(event_types.WORLDINFO_SCAN_DONE, settleScannedPicks);
     eventSource.once(event_types.APP_READY, () => {
         isArmingScans = true;
-        makeScanListenerLast();
+        makeScanListenersLast();
     });
 }

@@ -17,16 +17,21 @@
  * entry as /delentry does, through SillyTavern's delete with no question of its own, saved at once and the editor drawn
  * again; a book or entry SillyTavern lacks refused, saving nothing. Saving a whole book, as a LoreBase lorebook file's
  * import does: over the one of its name, never deleted first, or as a new one under the name a file holds; the list
- * read again and the editor drawn again; a book the list lacks once saved refused.
+ * read again and the editor drawn again; a book the list lacks once saved refused. SillyTavern's World Info budget as its
+ * scan works it out, with what sets it, the most loops its scan takes, and the list of entries it reads last.
  */
 /* global document -- this file runs under the jsdom environment */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const host = vi.hoisted(() => ({ worldNames: [], globalBooks: [], books: {}, charLore: [], chatMetadata: {}, savedNames: [], isServerRefusing: false }));
+const host = vi.hoisted(() => ({
+    worldNames: [], globalBooks: [], books: {}, charLore: [], chatMetadata: {}, savedNames: [], isServerRefusing: false, scanSettings: {}, maxPromptTokens: 0,
+}));
 
-// SillyTavern's script.js, as this folder reaches it when served beside src/: the open chat's metadata, a live binding.
+// SillyTavern's script.js, as this folder reaches it when served beside src/: the open chat's metadata, a live binding,
+// and the most tokens a prompt may take.
 vi.mock('../../../../../script.js', () => ({
     get chat_metadata() { return host.chatMetadata; },
+    getMaxContextSize: () => host.maxPromptTokens,
     saveMetadata: vi.fn(async () => {}),
 }));
 
@@ -57,7 +62,7 @@ vi.mock('../../../../world-info.js', () => ({
         return data.entries[uid];
     }),
     getSortedEntries: vi.fn(),
-    getWorldInfoSettings: vi.fn(() => ({ world_info: { charLore: host.charLore } })),
+    getWorldInfoSettings: vi.fn(() => ({ world_info: { charLore: host.charLore }, ...host.scanSettings })),
     // SillyTavern hands out a copy of its cached book.
     loadWorldInfo: vi.fn(async bookName => (host.books[bookName] ? structuredClone(host.books[bookName]) : null)),
     reloadEditor: vi.fn(),
@@ -69,6 +74,7 @@ vi.mock('../../../../world-info.js', () => ({
     // A live binding: SillyTavern's change handler assigns a new list.
     get selected_world_info() { return host.globalBooks; },
     world_info_include_names: true,
+    world_info_insertion_strategy: { evenly: 0, character_first: 1, global_first: 2 },
     world_names: host.worldNames,
 }));
 
@@ -77,8 +83,8 @@ const {
 } = await import('../../../../world-info.js');
 const { saveMetadata } = await import('../../../../../script.js');
 const {
-    addCharacterLorebook, createLorebook, createLorebookEntry, deleteLorebookEntry, lorebookNameFor, removeCharacterLorebook, removeChatLorebook,
-    removeGlobalLorebook, saveLorebookEntry, saveWholeLorebook,
+    addCharacterLorebook, createLorebook, createLorebookEntry, deleteLorebookEntry, lorebookNameFor, loreListReadLast, removeCharacterLorebook,
+    removeChatLorebook, removeGlobalLorebook, saveLorebookEntry, saveWholeLorebook, scanLoopLimit, worldInfoBudget,
 } = await import('../src/sillytavern/world-info.js');
 
 let changeCount = 0;
@@ -103,7 +109,49 @@ beforeEach(() => {
     host.charLore = [{ name: 'keeper-orrin', extraBooks: ['Voyage, Log', 'Harbor Atlas'] }];
     host.savedNames = [];
     host.isServerRefusing = false;
+    host.scanSettings = {};
     changeCount = 0;
+});
+
+describe('worldInfoBudget', () => {
+    const budgetAt = (contextPercent, budgetCap, maxPromptTokens) => {
+        host.scanSettings = { world_info_budget: contextPercent, world_info_budget_cap: budgetCap };
+        host.maxPromptTokens = maxPromptTokens;
+        return worldInfoBudget();
+    };
+
+    it("is Context % of the most tokens a prompt may take, rounded as SillyTavern's scan rounds it, and never none", () => {
+        expect(budgetAt(25, 0, 8001)).toEqual({ tokens: 2000, setBy: 'context_percent' });
+        expect(budgetAt(25, 0, 8002)).toEqual({ tokens: 2001, setBy: 'context_percent' });
+        expect(budgetAt(1, 0, 40)).toEqual({ tokens: 1, setBy: 'context_percent' });
+    });
+
+    it('is Budget Cap when one is set below that, and the context size sets it once Context % is all of it', () => {
+        expect(budgetAt(25, 1500, 8000)).toEqual({ tokens: 1500, setBy: 'budget_cap' });
+        expect(budgetAt(25, 2000, 8000)).toEqual({ tokens: 2000, setBy: 'context_percent' });
+        expect(budgetAt(100, 0, 8000)).toEqual({ tokens: 8000, setBy: 'context_size' });
+        expect(budgetAt(100, 1500, 8000)).toEqual({ tokens: 1500, setBy: 'budget_cap' });
+    });
+});
+
+describe('scanLoopLimit', () => {
+    it("is SillyTavern's Max Recursion Steps, no limit at 0", () => {
+        const limitAt = (maxSteps) => {
+            host.scanSettings = { world_info_max_recursion_steps: maxSteps };
+            return scanLoopLimit();
+        };
+        expect([0, 1, 3, '2'].map(limitAt)).toEqual([Infinity, 1, 3, 2]);
+    });
+});
+
+describe('loreListReadLast', () => {
+    it("is the global lore when the character's goes first, else the character's, after the global or sorted evenly with it", () => {
+        const lastByStrategy = [0, 1, '1', 2, '2'].map(strategy => {
+            host.scanSettings = { world_info_character_strategy: strategy };
+            return loreListReadLast();
+        });
+        expect(lastByStrategy).toEqual(['characterLore', 'globalLore', 'globalLore', 'characterLore', 'characterLore']);
+    });
 });
 
 describe('createLorebook', () => {

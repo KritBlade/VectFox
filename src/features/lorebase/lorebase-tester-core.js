@@ -1,11 +1,11 @@
 /**
  * LoreBase's tester, the pure rules (plan §5.10 of InternalProject/Vectfox/plans/
  * executed/lorebook-semantic-overhaul-passage-index.md): one reply's report, built from its lore as the pick left it: each
- * pick with Luna's reasons or Jev's rating, and whether it went in whole or the lore budget left it out; the selected
- * entries the pick skipped; on Fast and Cheap [Jev] the search before Jev, or that none ran; on High Accuracy the pick's
- * prompt tokens and those read from the provider's cache; and the seconds, the search's among them. Its token counts
- * come from a counter the caller supplies, and what SillyTavern's keys would send from the entries a scan as
- * SillyTavern alone activated. Pure: no SillyTavern, no network.
+ * pick with Luna's reasons or Jev's rating, and whether it went in whole, the lore budget left it out, or it is as big as
+ * SillyTavern's whole World Info budget; the selected entries the pick skipped; on Fast and Cheap [Jev] the search before
+ * Jev, or that none ran; on High Accuracy the pick's prompt tokens and those read from the provider's cache; and the
+ * seconds, the search's among them. Its token counts come from a counter the caller supplies, and what SillyTavern's keys
+ * would send from the entries a scan as SillyTavern alone activated. Pure: no SillyTavern, no network.
  */
 import { withoutDecoratorLines } from './lorebase-decorators-core.js';
 import { scanKey } from './lorebase-delivery-core.js';
@@ -22,7 +22,9 @@ import { entryTitle } from './lorebase-splitter.js';
  * @property {string} needs - What Luna wanted from it
  * @property {number|null} yes - On Fast and Cheap [Jev], Jev's chance of yes for it (D16); null for Luna's picks
  * @property {string} wholeText - The entry as SillyTavern sends it whole, which is what the pick sends
- * @property {boolean} isSent - Whether it goes to the reply's World Info scan, or the lore budget leaves it out
+ * @property {boolean} isSent - Whether it goes to the reply's World Info scan
+ * @property {boolean} isOversized - Whether it does not as it is as big as SillyTavern's whole World Info budget; a pick
+ *   neither sent nor oversized is one the lore budget leaves out
  * @property {import('./lorebase-delivery-core.js').PickOutcome|null} scanOutcome - What that scan did with a pick that
  *   went to it; null until the reply ends, or when no scan of the reply was read
  */
@@ -54,9 +56,11 @@ import { entryTitle } from './lorebase-splitter.js';
 export function replyReport({ lore, books, seconds }) {
     const entryOf = (bookName, uid) => books.find(book => book.bookName === bookName)?.entries.find(entry => entry.uid === uid);
     const sent = new Set(lore.sentPicks.map(pick => scanKey(pick.bookName, pick.uid)));
+    const oversized = new Set(lore.oversizedPicks.map(pick => scanKey(pick.bookName, pick.uid)));
     const picks = lore.picks.map(({ bookName, uid, title, basis, certain, why, needs, yes }) => ({
         bookName, uid, title, basis, certain, why, needs, yes: Number.isFinite(yes) ? yes : null,
-        wholeText: withoutDecoratorLines(entryOf(bookName, uid)?.content), isSent: sent.has(scanKey(bookName, uid)), scanOutcome: null,
+        wholeText: withoutDecoratorLines(entryOf(bookName, uid)?.content), isSent: sent.has(scanKey(bookName, uid)),
+        isOversized: oversized.has(scanKey(bookName, uid)), scanOutcome: null,
     }));
     const picked = new Set(picks.map(pick => scanKey(pick.bookName, pick.uid)));
     const skipped = books.flatMap(({ bookName, entries }) => entries
@@ -76,8 +80,8 @@ export function replyReport({ lore, books, seconds }) {
 }
 
 /**
- * The reply's picks in tokens, each whole: those that went in, those of every pick, the lore budget's left out among
- * them, and each pick's.
+ * The reply's picks in tokens, each whole: those that went in, those of every pick, the ones left out among them, and
+ * each pick's.
  * @param {ReplyReportBody} report
  * @param {(text: string) => Promise<number>} countTokens
  * @returns {Promise<{sent: number, picked: number, picks: number[]}>}
