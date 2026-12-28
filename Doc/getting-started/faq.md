@@ -49,6 +49,27 @@ Adding that is a big job, way outside what a memory extension should do. If you 
 
 SillyTavern itself can keep users apart, with `enableUserAccounts: true`. That covers its own chats, settings and characters, but not a Qdrant they share.
 
+### My model only has 4k to 8k of context. What should I turn on?
+
+1 or 2 things, NOT everything.
+
+The memories and the lore share 1 context with your chat, and SillyTavern gives them their room before your older messages. So the more you turn on, the less of your chat the AI still sees.
+
+Think of a small suitcase. You can pack for the beach, or you can pack for the snow. Pack half of each, and you're not ready for either.
+
+So on 8k, here's where I'd start:
+
+- **Keep the search.** It's the part that brings the old events back. With the default **DenseText** format, 10 events are roughly 2,000 tokens on an English story, and more than double that on my Chinese one. Set **Injection format** on the **ChatHistory** page to **Summary only**, and the same 10 English events are roughly 800. You lose the who, where and when under each one. Or keep them, and lower **Events per reply** on the same page, in the **Advanced** view.
+- **Leave Summarizer Injection and Ghosting off.** Your last few turns are already in the prompt word for word, so a recap of them mostly says the same thing 2 times.
+- **Leave StoryArc off.** Its block holds up to 10 lines on a short story and up to 40 on a long one, and that's made for a bigger context.
+- **Turn on LoreBase only if your lorebook matters that much to the story.** It already can't take over your context. Its picks have to fit in SillyTavern's own World Info budget, **Context %**, 25% by default, together with your other entries. On 8k that's a bit under 2,000 tokens. Only the most needed pick can go past it.
+
+On 4k, I'd run the search alone.
+
+What I would NOT do is turn everything on and squeeze each one until it fits. I tested that on LoreBase, with a book of long entries. At a lore budget of 4,500 tokens, it kept 70% of the lore the scenes needed. At 3,000 it was 57%. At 1,500, only 36%.
+
+So, in short, 1 memory that works beats 3 that are starving.
+
 ### This all sounds way too technical!
 
 I agree. VectFox might be overkill for a typical SillyTavern chat. Who chats for 10,000+ replies? But on a long story, the quality of what comes back really does matter. And you don't have to understand any of it to use it: set it up once, and play.
@@ -80,6 +101,14 @@ Most of the time, Qdrant keeps its data in a Windows folder mounted into Docker.
 ### "Qdrant failed"
 
 Qdrant answered with an error from inside itself, not from VectFox. Its own log says why: run `docker logs qdrant`. That log is also what to share when you ask for help.
+
+### "System message must be at the beginning", or "roles must alternate"
+
+These come from your local model's chat template, not from VectFox. The template takes only 1 system message, at the very top, or wants you and the AI to take turns. SillyTavern sends several system messages, and starts the chat with the AI's greeting. So a model like that refuses the prompt, with VectFox or without it.
+
+In SillyTavern's **API Connections**, set **Prompt Post-Processing** to **Strict**. SillyTavern then reshapes the whole prompt for the model, VectFox's memory included, and it goes through.
+
+There's also a **Role** for VectFox's blocks: pick the **Advanced** view, go to **Core**, then **Injection**. It says who the memory speaks as in the chat: **System**, which is the default, **User** or **Assistant**. It's there when **Position** is **In chat, at a depth**. Changing it alone won't fix these errors, since SillyTavern's own system messages are still in the prompt. So set **Strict** first.
 
 ### Vectorizing is slow
 

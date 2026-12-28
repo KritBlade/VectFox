@@ -1,5 +1,6 @@
 // memory-cut-warning-core.js — Which of VectFox's blocks a prompt SillyTavern built left out, and the warning that gives
-// the Context Size to set. Pure: memory-cut-warning.js reads the blocks, the prompt and the token counts, and shows it.
+// the Context Size to set and the settings to lower. Pure: memory-cut-warning.js reads the blocks, the prompt and the
+// token counts, and shows it.
 
 const PROBE_LENGTH = 40;
 // The memory changes size from turn to turn, so the Context Size to set leaves this much room above what this turn
@@ -49,24 +50,25 @@ export function blocksLeftOut(blocks, promptText) {
 }
 
 /**
- * The warning, with the Context Size to set. SillyTavern's room for the prompt is Context Size minus Response length,
- * so the prompt it built, the blocks it left out and the Response length together are the Context Size this turn
- * needed.
+ * The warning, with the Context Size to set, and what to lower for a model that cannot take a bigger one. SillyTavern's
+ * room for the prompt is Context Size minus Response length, so the prompt it built, the blocks it left out and the
+ * Response length together are the Context Size this turn needed.
  *
  * @param {object} counts - In tokens
  * @param {number} counts.contextTokens - SillyTavern's Context Size
  * @param {number} counts.responseTokens - SillyTavern's Response length
  * @param {number} counts.promptTokens - The prompt SillyTavern built, as SillyTavern counted it; NaN when unknown
  * @param {number} counts.leftOutTokens - The blocks it left out
+ * @param {string[]} waysToShrink - What makes each block left out smaller, as an instruction: "lower <setting> on the <page> page"
  * @returns {string}
  */
-export function describeBlocksLeftOut({ contextTokens, responseTokens, promptTokens, leftOutTokens }) {
+export function describeBlocksLeftOut({ contextTokens, responseTokens, promptTokens, leftOutTokens }, waysToShrink) {
     const contextSize = `Context Size ${tokens.format(contextTokens)} tokens`;
     const neededTokens = promptTokens + leftOutTokens + responseTokens;
-    if (!Number.isFinite(neededTokens)) return `${contextSize} is not enough for VectFox's memory. Raise Context Size, then regenerate.`;
     if (neededTokens <= contextTokens) {
         return `VectFox's memory was left out of this prompt, though ${contextSize} had room for it. Another extension or a regex may have taken it out.`;
     }
     const toSet = Math.ceil((neededTokens + HEADROOM_TOKENS) / ROUND_TO_TOKENS) * ROUND_TO_TOKENS;
-    return `${contextSize} is not enough for VectFox's memory. Set Context Size to ${tokens.format(toSet)} tokens, then regenerate.`;
+    const raise = Number.isFinite(toSet) ? `Set Context Size to ${tokens.format(toSet)} tokens` : 'Raise Context Size';
+    return `${contextSize} is not enough for VectFox's memory. ${raise}, or if your model can't take that, ${waysToShrink.join(', and ')}. Then regenerate.`;
 }

@@ -1,10 +1,10 @@
 /**
  * LoreBase's tester (src/features/lorebase/lorebase-tester.js, plan §5.10 of InternalProject/Vectfox/plans/
  * executed/lorebook-semantic-overhaul-passage-index.md): this session's reports, the newest 20, each listed only in its own
- * chat; at the interceptor's end a report keeps what the World Info scan reads next, as SillyTavern reads it; the scan
- * that follows says which picks SillyTavern kept; the reply's end ties the report to its message and the World Info
- * its prompt held; and a report is measured once its reply ended, with what SillyTavern's keys would send waiting for a
- * scan that was due, the card told only of a change.
+ * chat; at the interceptor's end a report keeps what the World Info scan reads next, as SillyTavern reads it; the
+ * reply's end gives the report what that scan did with each pick that went to it, and ties it to its message and the
+ * World Info its prompt held; and a report is measured once its reply ended, with what SillyTavern's keys would send
+ * waiting for a scan that was due, the card told only of a change.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,6 +14,7 @@ const host = vi.hoisted(() => ({
     context: { chat: [] },
     itemized: [],
     isScanDue: false,
+    outcomeOf: () => null,
     fields: {
         persona: 'A lamp-keeper\'s apprentice.', description: 'Keeper Orrin keeps the lighthouse.', personality: 'Patient.',
         charDepthPrompt: '', scenario: 'A storm night in Vell.', creatorNotes: '',
@@ -27,7 +28,7 @@ vi.mock('../src/sillytavern/chat.js', () => ({
 }));
 vi.mock('../src/sillytavern/events.js', () => ({
     eventSource: { on: (event, handler) => { host.handlers[event] = handler; } },
-    event_types: { WORLD_INFO_ACTIVATED: 'world_info_activated', GENERATION_ENDED: 'generation_ended' },
+    event_types: { GENERATION_ENDED: 'generation_ended' },
 }));
 vi.mock('../src/sillytavern/itemized-prompts.js', () => ({ itemizedPrompts: host.itemized }));
 vi.mock('../src/sillytavern/log.js', () => ({
@@ -38,6 +39,7 @@ vi.mock('../src/sillytavern/tokenizers.js', () => ({
 }));
 vi.mock('../src/sillytavern/world-info.js', () => ({ checkWorldInfo: vi.fn(), world_info_include_names: true }));
 vi.mock('../src/features/lorebase/lorebase-delivery.js', () => ({
+    pickOutcomeOf: (lore, pick) => host.outcomeOf(lore, pick),
     scanLeftToSillyTavern: vi.fn(async scan => (host.isScanDue ? null : scan())),
 }));
 
@@ -60,13 +62,13 @@ const replyLore = () => ({
     unreadItemCount: 0,
     pickSeconds: 2.1,
     sentPicks: [{ bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', hasFrame: false }],
+    oversizedPicks: [],
     failure: null,
 });
 const replyChat = [{ name: 'Keeper Orrin', mes: 'The lamp is lit.' }, { name: 'Wren', mes: 'Who keeps it tonight?' }];
 
 /** A reply as the interceptor and SillyTavern run it: the report, the scan kept, and the reply's end at message 2. */
-function reply({ type = 'normal', isEnded = true } = {}) {
-    const lore = replyLore();
+function reply({ type = 'normal', isEnded = true, lore = replyLore() } = {}) {
     tester.recordReplyReport({ lore, books, type, accuracy: 'default', seconds: 5.6 });
     tester.keepReplyScan(lore, { chat: replyChat, maxContext: 8000, type });
     if (isEnded) {
@@ -80,6 +82,7 @@ beforeEach(() => {
     vi.clearAllMocks();
     host.chatId = `chat-${Math.random()}`;
     host.isScanDue = false;
+    host.outcomeOf = () => null;
     host.itemized.splice(0, host.itemized.length);
     checkWorldInfo.mockResolvedValue({
         worldInfoBefore: 'Keeper Orrin keeps the lamp.', worldInfoAfter: ' The old pier fell.',
@@ -128,18 +131,18 @@ describe("this session's reports", () => {
         expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('could not make'), expect.any(TypeError));
     });
 
-    it("notes a pick in the prompt when an entry the reply's scan activated carries what it sent, as LoreBase's block does", () => {
-        const report = reply({ isEnded: false });
-        host.handlers.world_info_activated([{ world: 'Harbor Atlas', uid: 0, content: `<VectLorebook>\n<Lighthouse_of_Vell>\n${lighthouse.content}\n</Lighthouse_of_Vell>\n</VectLorebook>` }]);
-        expect(report.picks[0].isInPrompt).toBe(true);
+    it("notes at the reply's end what its own scan did with each pick that went to it, and nothing on one the lore budget left out", () => {
+        const lore = replyLore();
+        lore.picks.push({ ...lore.picks[0], number: 2, uid: 1, title: 'Tidewardens' });
+        host.outcomeOf = (loreOfScan, pick) => (loreOfScan === lore ? `outcome of ${pick.uid}` : 'the outcome of another reply');
+        const report = reply({ lore, isEnded: false });
+        expect(report.picks.map(pick => pick.scanOutcome)).toEqual([null, null]);
+        host.handlers.generation_ended(3);
+        expect(report.picks.map(pick => [pick.isSent, pick.scanOutcome])).toEqual([[true, 'outcome of 0'], [false, null]]);
     });
 
-    it("notes which picks the reply's scan kept, then ties the report to the reply's message and its prompt's World Info", () => {
+    it("ties the report to the reply's message and its prompt's World Info", () => {
         const report = reply({ isEnded: false });
-        host.handlers.world_info_activated([{ world: 'Harbor Atlas', uid: 1, content: tidewardens.content }]);
-        host.handlers.world_info_activated([{ world: 'Harbor Atlas', uid: 0, content: lighthouse.content }]);
-        expect(report.picks[0].isInPrompt).toBe(false);
-
         host.itemized.push({ mesId: 1, worldInfoString: 'older' }, { mesId: 2, worldInfoString: 'Keeper Orrin keeps the lamp.' });
         host.context.chat = [{ mes: 'a' }, { mes: 'b' }, { mes: 'c', swipe_id: 1 }];
         changes.mockClear();
@@ -148,10 +151,16 @@ describe("this session's reports", () => {
         expect(changes).toHaveBeenCalledTimes(1);
     });
 
-    it('lets go of a reply that never ended once the next reply is under way', () => {
-        const stranded = reply({ isEnded: false });
+    it('lets go of a reply that never ended, as when its model called a tool, once the next is under way, noting what its scan did', () => {
+        const strandedLore = replyLore();
+        host.outcomeOf = lore => (lore === strandedLore ? 'cut' : 'in_prompt');
+        const stranded = reply({ lore: strandedLore, isEnded: false });
         const next = reply({ isEnded: false });
         expect([stranded.isUnderWay, next.isUnderWay]).toEqual([false, true]);
+        expect([stranded.picks[0].scanOutcome, next.picks[0].scanOutcome]).toEqual(['cut', null]);
+        host.handlers.generation_ended(3);
+        expect([stranded.picks[0].scanOutcome, next.picks[0].scanOutcome]).toEqual(['cut', 'in_prompt']);
+        expect([stranded.messageIndex, next.messageIndex]).toEqual([null, 2]);
     });
 
     it('keeps the report without a scan, with a warning, when the card\'s fields cannot be read', () => {

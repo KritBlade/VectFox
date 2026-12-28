@@ -61,7 +61,10 @@ const mocks = vi.hoisted(() => {
 vi.mock('../src/sillytavern/chat.js', () => ({
     getCurrentChatId: vi.fn(() => 'chat-1'), substituteParams: vi.fn(text => text), getContext: () => ({ chat: mocks.chat }),
 }));
-vi.mock('../src/sillytavern/prompt-injection.js', () => ({ setExtensionPrompt: mocks.setExtensionPrompt }));
+vi.mock('../src/sillytavern/prompt-injection.js', () => ({
+    extension_prompt_roles: { SYSTEM: 0, USER: 1, ASSISTANT: 2 }, extension_prompt_types: { IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
+    setExtensionPrompt: mocks.setExtensionPrompt,
+}));
 vi.mock('../src/sillytavern/settings.js', () => ({ extension_settings: { vectfox: {} } }));
 vi.mock('../src/sillytavern/log.js', () => ({ log: mocks.log }));
 vi.mock('../src/shared/collection-ids.js', () => ({ getChatUUID: vi.fn(() => 'uuid-1') }));
@@ -120,9 +123,9 @@ beforeEach(() => {
 
 describe('clearInterceptorPrompts', () => {
     it('empties the EventBase and Summarizer blocks, at the injection\'s position and depth, and writes no other', () => {
-        clearInterceptorPrompts({ position: 1, depth: 2 });
+        clearInterceptorPrompts({ position: 1, depth: 2, injection_role: 0 });
         for (const tag of REPLY_STEP_TAGS) expect(valueOf(tag)).toBe('');
-        expect(mocks.setExtensionPrompt.mock.calls).toEqual(REPLY_STEP_TAGS.map(tag => [tag, '', 1, 2, false]));
+        expect(mocks.setExtensionPrompt.mock.calls).toEqual(REPLY_STEP_TAGS.map(tag => [tag, '', 1, 2, false, 0]));
     });
 
     it("leaves other extensions' blocks alone", () => {

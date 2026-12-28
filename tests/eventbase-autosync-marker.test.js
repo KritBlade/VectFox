@@ -1,8 +1,10 @@
 /**
- * Auto-sync's windows start at its start marker. A marker that is not a multiple of auto-sync's window size, as
- * max(source_window_end) + 1 from windows of another size or the chat's length at Keep up from here leave it, has a
- * window start exactly there, so auto-sync reads no message before the marker again and skips none after it. The
- * quick-exit and the AutoSync page's status count windows the same way, and the stamp counts the chat as a run does.
+ * Auto-sync reads whole turns from its start marker on. Whatever window size stamped the marker, as
+ * max(source_window_end) + 1 or the chat's length at Keep up from here leave it, a window starts at the turn it falls
+ * in, so auto-sync skips no message after it and reads again at most the one before it. The quick-exit and the AutoSync
+ * page's status count windows the same way, and the stamp counts the chat as a run does. The greeting is a window of
+ * its own, read whenever auto-sync was on from the start. A collection read with its windows counted from the greeting
+ * goes on with whole turns, nothing of it read again but the message where the two meet.
  *
  * Drives the real runEventBaseIngestion and stampAutoSyncMarker with the real window record, tip and marker; only ST,
  * the LLM extractor and the vector backend are stubbed. The stub backend keeps its points in `state.points`.
@@ -102,11 +104,12 @@ vi.mock('../../../../textgen-settings.js', () => ({}));
 vi.mock('../../../../utils.js', () => ({}));
 
 const { isChatFullyVectorized, runEventBaseIngestion } = await import('../src/features/eventbase/eventbase-workflow.js');
-const { autoSyncFirstWindowStart, getAutoSyncMarker, stampAutoSyncMarker } = await import('../src/features/eventbase/eventbase-store.js');
+const { autoSyncTurnWindowsStart, getAutoSyncMarker, markWindowExtracted, setVectorizationTip, stampAutoSyncMarker } = await import('../src/features/eventbase/eventbase-store.js');
 const { extractEvents } = await import('../src/features/eventbase/eventbase-extractor.js');
+const { hashSourceMessage } = await import('../src/features/eventbase/eventbase-message-hash.js');
 
 // Vectorize Content reads windows of 2. Auto-sync reads the AutoSync page's turns, two messages each, and holds back
-// the latest turn.
+// what the user's next message has not settled.
 const settingsAtTurns = turns => ({ eventbase_window_size: 2, eventbase_window_overlap: 0, eventbase_min_importance_store: 1, eventbase_autosync_window_turns: turns });
 const SETTINGS = settingsAtTurns(1);
 
@@ -140,31 +143,31 @@ beforeEach(() => {
     vi.clearAllMocks();
 });
 
-describe('auto-sync from a marker that is not a multiple of its window size', () => {
+describe('auto-sync from its marker', () => {
     it('reads from the marker at a new window size, neither reading the messages before it again nor skipping those after it', async () => {
         const chatUUID = newChatUUID();
         const registryKey = collectionKeyOf(chatUUID);
-        // Messages 0 and 1 read at a window of 2; auto-sync then reads at 2 turns, a window of 4.
-        await vectorize(story(0, 1), chatUUID);
-        expect(await stampAutoSyncMarker(registryKey, SETTINGS)).toBe(2);
-        expect(autoSyncFirstWindowStart(registryKey, 4)).toBe(2);
+        // The greeting and the first turn read at a window of 2; auto-sync then reads at 2 turns, a window of 4.
+        await vectorize(story(0, 2), chatUUID);
+        expect(await stampAutoSyncMarker(registryKey, SETTINGS)).toBe(3);
+        expect(autoSyncTurnWindowsStart(registryKey, 4)).toBe(3);
         extractEvents.mockClear();
 
-        // 10 messages, the latest turn of 4 held back: the window of messages 2 to 5 is read.
-        await autoSync(story(0, 9), chatUUID, 2);
-        expect(windowsRead()).toEqual([['message 2', 'message 3', 'message 4', 'message 5']]);
+        // 11 messages, the latest 4 held back: the window of messages 3 to 6 is read.
+        await autoSync(story(0, 10), chatUUID, 2);
+        expect(windowsRead()).toEqual([['message 3', 'message 4', 'message 5', 'message 6']]);
 
-        // 14 messages: the next window, of messages 6 to 9.
+        // The user's message 11 settles them all: the next window, of messages 7 to 10.
         extractEvents.mockClear();
-        await autoSync(story(0, 13), chatUUID, 2);
-        expect(windowsRead()).toEqual([['message 6', 'message 7', 'message 8', 'message 9']]);
+        await autoSync(story(0, 11), chatUUID, 2);
+        expect(windowsRead()).toEqual([['message 7', 'message 8', 'message 9', 'message 10']]);
     });
 
-    it('reads the first message after Keep up from here on a chat with an odd number of messages', async () => {
+    it('reads the first turn after Keep up from here, and leaves the messages before it to Catch up', async () => {
         const chatUUID = newChatUUID();
         const registryKey = collectionKeyOf(chatUUID);
-        // Messages 0 to 3 read, then Keep up from here at 13 messages: 4 to 12 are left unread on purpose.
-        await vectorize(story(0, 3), chatUUID);
+        // Messages 0 to 4 read, then Keep up from here at 13 messages: 5 to 12 are left unread on purpose.
+        await vectorize(story(0, 4), chatUUID);
         state.chat = story(0, 12);
         expect(await stampAutoSyncMarker(registryKey, SETTINGS, { floor: 'chatLength' })).toBe(13);
         extractEvents.mockClear();
@@ -173,27 +176,136 @@ describe('auto-sync from a marker that is not a multiple of its window size', ()
         await autoSync(story(0, 14), chatUUID);
         expect(windowsRead()).toEqual([]);
 
-        // The next turn settles them: messages 13 and 14 are read, and none left unread before the marker.
-        await autoSync(story(0, 16), chatUUID);
+        // The user's next message settles them: messages 13 and 14 are read.
+        await autoSync(story(0, 15), chatUUID);
         expect(windowsRead()).toEqual([['message 13', 'message 14']]);
 
-        // The status counts windows as the run does: up to date, though message 12 before the marker was never read,
-        // and still once message 15 starts the next window.
-        const firstWindowStart = autoSyncFirstWindowStart(registryKey, 2);
-        expect(isChatFullyVectorized(story(0, 14), SETTINGS, registryKey, 2, 0, firstWindowStart)).toBe(true);
-        expect(isChatFullyVectorized(story(0, 14), SETTINGS, registryKey, 2, 0, 0)).toBe(false);
-        expect(isChatFullyVectorized(story(0, 15), SETTINGS, registryKey, 2, 0, firstWindowStart)).toBe(true);
+        // The status counts windows as the run does: up to date, and still once message 15 starts the next window.
+        const turnWindowsStart = autoSyncTurnWindowsStart(registryKey, 2);
+        expect(isChatFullyVectorized(story(0, 14), SETTINGS, registryKey, 2, 0, turnWindowsStart)).toBe(true);
+        expect(isChatFullyVectorized(story(0, 15), SETTINGS, registryKey, 2, 0, turnWindowsStart)).toBe(true);
 
         // And the next run with nothing new takes the quick-exit, building no window.
         extractEvents.mockClear();
         expect(await autoSync(story(0, 16), chatUUID)).toEqual({ eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 });
         expect(windowsRead()).toEqual([]);
 
-        // Catch up in Vectorize Content counts its windows from the chat's first message, marker or not, and reads
-        // the messages Keep up from here left unread.
+        // Catch up in Vectorize Content reads the messages Keep up from here left unread, marker or not.
         extractEvents.mockClear();
         await vectorize(story(0, 16), chatUUID);
-        expect(extractEvents.mock.calls.map(([{ windowStart }]) => windowStart).sort((a, b) => a - b)).toEqual([4, 6, 8, 10, 12, 14]);
+        expect(extractEvents.mock.calls.map(([{ windowStart }]) => windowStart).sort((a, b) => a - b)).toEqual([5, 7, 9, 11, 15]);
+    });
+
+    it('reads the whole turn after Keep up from here pressed between the user\'s message and its reply', async () => {
+        const chatUUID = newChatUUID();
+        const registryKey = collectionKeyOf(chatUUID);
+        await vectorize(story(0, 4), chatUUID);
+        // 14 messages, the user's message 13 the newest, so the marker falls on its reply, message 14.
+        state.chat = story(0, 13);
+        expect(await stampAutoSyncMarker(registryKey, SETTINGS, { floor: 'chatLength' })).toBe(14);
+        extractEvents.mockClear();
+
+        await autoSync(story(0, 15), chatUUID);
+        expect(windowsRead()).toEqual([['message 13', 'message 14']]);
+    });
+});
+
+describe('the turn a message of the user settles', () => {
+    it('is read whole as soon as that message is in, and not while its reply is the newest', async () => {
+        const chatUUID = newChatUUID();
+        await vectorize(story(0, 2), chatUUID);
+        await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS);
+        extractEvents.mockClear();
+
+        // The reply, message 4, is the newest: it can still be swiped.
+        await autoSync(story(0, 4), chatUUID);
+        expect(windowsRead()).toEqual([]);
+
+        await autoSync(story(0, 5), chatUUID);
+        expect(windowsRead()).toEqual([['message 3', 'message 4']]);
+    });
+});
+
+describe('the greeting', () => {
+    it('is read by Vectorize Content when it is the only message, and not again with the first turn', async () => {
+        const chatUUID = newChatUUID();
+        await vectorize(story(0, 0), chatUUID);
+        expect(windowsRead()).toEqual([['message 0']]);
+
+        extractEvents.mockClear();
+        await vectorize(story(0, 2), chatUUID);
+        expect(windowsRead()).toEqual([['message 1', 'message 2']]);
+    });
+
+    it('is read by auto-sync turned on with only the greeting there, once the user answers it', async () => {
+        const chatUUID = newChatUUID();
+        state.chat = story(0, 0);
+        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS)).toBe(1);
+
+        // Alone it can still be swiped for another greeting.
+        await autoSync(story(0, 0), chatUUID);
+        expect(windowsRead()).toEqual([]);
+
+        await autoSync(story(0, 1), chatUUID);
+        expect(windowsRead()).toEqual([['message 0']]);
+
+        extractEvents.mockClear();
+        await autoSync(story(0, 3), chatUUID);
+        expect(windowsRead()).toEqual([['message 1', 'message 2']]);
+    });
+
+    it('is read at every window size of auto-sync, before the first window of turns is full', async () => {
+        const chatUUID = newChatUUID();
+        await autoSync(story(0, 3), chatUUID, 3);
+        expect(windowsRead()).toEqual([['message 0']]);
+    });
+});
+
+describe('a collection an earlier version read, its windows counted from the greeting', () => {
+    /** As VectFox up to 4.1.34 read these messages at a window of 2: messages 0 and 1, 2 and 3... with an event each. */
+    const readByEarlierVersion = (messages, chatUUID) => {
+        for (let start = 0; start + 2 <= messages.length; start += 2) {
+            const hashes = messages.slice(start, start + 2).map(hashSourceMessage);
+            markWindowExtracted(hashes, collectionKeyOf(chatUUID));
+            state.points.push({ hash: 9000 + start, text: `event of window ${start}`, metadata: {
+                event_id: `eb_1_${start}_0_earlier`, eventbase: true, source_window_start: start, source_window_end: start + 1, source_message_hashes: hashes, created_at: 1,
+            } });
+        }
+        setVectorizationTip(collectionKeyOf(chatUUID), messages.length - (messages.length % 2));
+    };
+
+    it('goes on with whole turns under auto-sync, reading one message twice and no other', async () => {
+        const chatUUID = newChatUUID();
+        const registryKey = collectionKeyOf(chatUUID);
+        readByEarlierVersion(story(0, 9), chatUUID);
+        expect(await stampAutoSyncMarker(registryKey, SETTINGS)).toBe(10);
+        extractEvents.mockClear();
+
+        await autoSync(story(0, 11), chatUUID);
+        expect(windowsRead()).toEqual([['message 9', 'message 10']]);
+
+        extractEvents.mockClear();
+        await autoSync(story(0, 13), chatUUID);
+        expect(windowsRead()).toEqual([['message 11', 'message 12']]);
+        // Every event of the earlier version stays.
+        expect(state.points.filter(point => point.hash >= 9000 && point.hash < 9010)).toHaveLength(5);
+    });
+
+    it('is caught up by Vectorize Content the same way', async () => {
+        const chatUUID = newChatUUID();
+        readByEarlierVersion(story(0, 9), chatUUID);
+
+        await vectorize(story(0, 14), chatUUID);
+        expect(windowsRead().sort()).toEqual([['message 11', 'message 12'], ['message 13', 'message 14'], ['message 9', 'message 10']]);
+    });
+
+    it('is read whole when it holds every message, so no window is sent', async () => {
+        const chatUUID = newChatUUID();
+        readByEarlierVersion(story(0, 9), chatUUID);
+
+        await vectorize(story(0, 9), chatUUID);
+        expect(windowsRead()).toEqual([]);
+        expect(isChatFullyVectorized(story(0, 9), SETTINGS, collectionKeyOf(chatUUID), 2, 0)).toBe(true);
     });
 });
 

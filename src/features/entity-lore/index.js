@@ -6,7 +6,7 @@
 // and of names merged on StoryArc's Entity tab (onEntityNamesMerged), which make an entry under any of them the kept name's,
 // or split off there (onEntityNameSplit), which has the entity's entry written afresh without that name; and hands each
 // change of a chat's Entity-Lore (onEntityLoreChange) to the public API, which sends it on.
-// The WorldInfo page's Entity-Lore card turns it on, sets its two counts, runs it now (runEntityLoreNow), and lists the
+// The WorldInfo page's Entity-Lore card turns it on, sets its two counts and its Max tokens, runs it now (runEntityLoreNow), and lists the
 // open chat's characters (readEntityLoreCharacters), each row drawn here (entity-lore-ui.js) with its state and the
 // buttons that state offers (entityLoreRowActions): one entry written or rewritten now (writeEntityLoreEntryNow) or
 // caught up now (catchUpEntityLoreEntryNow), Allow again (allowEntityLoreAgain), Disallow again (disallowEntityLoreAgain),
@@ -21,8 +21,8 @@ export {
     readEntityLoreCharacters, runEntityLoreNow, writeEntityLoreEntryNow,
 } from './entity-lore.js';
 export {
-    CATCH_UP_EVERY_EVENTS, ENTITY_LORE_FIX_AT, ENTITY_LORE_SETTING, ENTITY_STATE, WRITE_AT_EVENTS, catchUpEveryEventsOf, isEntityLoreOn,
-    isSameName, writeAtEventsOf, writeNowQuestion,
+    CATCH_UP_EVERY_EVENTS, ENTITY_LORE_FIX_AT, ENTITY_LORE_MAX_TOKENS, ENTITY_LORE_SETTING, ENTITY_STATE, WRITE_AT_EVENTS, catchUpEveryEventsOf,
+    entityLoreMaxTokensOf, isEntityLoreOn, isSameName, writeAtEventsOf, writeNowQuestion,
 } from './entity-lore-core.js';
 export {
     ENTITY_LORE_ACTION, anywayQuestionOf, disallowQuestionOf, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup, entityLoreNoticeMarkup,

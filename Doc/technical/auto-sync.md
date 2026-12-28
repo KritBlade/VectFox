@@ -8,6 +8,7 @@ These are my notes on how EventBase keeps track of what it has read in a chat, f
 - [The window record](#the-window-record)
 - [When a window fails](#when-a-window-fails)
 - [When a window is read again](#when-a-window-is-read-again)
+- [Where the windows start](#where-the-windows-start)
 - [Where auto-sync starts](#where-auto-sync-starts)
 - [Turning auto-sync on far behind](#turning-auto-sync-on-far-behind)
 - [Waiting for the latest turn to settle](#waiting-for-the-latest-turn-to-settle)
@@ -39,8 +40,9 @@ The pointer is `eventbaseProgress` in `extension_settings.vectfox.collections[<r
 | `vectorizationTip` | 1 past the last message any window read covers (the tip, see [The count on the page](#the-count-on-the-page)) |
 | `extractedWindows` | The fingerprints of the windows read that the collection's events don't show ([The window record](#the-window-record)) |
 | `isTrimmed` | Set once a load of the collection's events trimmed off the record the windows they show. From then on, the record can't be read without them |
+| `isKnownEmpty` | A run saw that the collection holds no event, and none was stored since. Its windows were read and found nothing, as a greeting often does |
 | `unfinishedWindows` | The fingerprints of the windows that failed |
-| `autoSyncStartMarker` | The first message auto-sync reads, where its windows start ([Where auto-sync starts](#where-auto-sync-starts)) |
+| `autoSyncStartMarker` | Where auto-sync was turned on. Its windows start at the turn that message is in ([Where auto-sync starts](#where-auto-sync-starts)) |
 | `windowSize` | The window size Vectorize reads it with ([The window size a collection keeps](#the-window-size-a-collection-keeps)) |
 
 - **1 pair of functions** in [eventbase-store.js](../../src/features/eventbase/eventbase-store.js) reads and writes it: `readEventBaseProgress(registryKey)` and `writeEventBaseProgress(registryKey, parts)`, which merges inside `eventbaseProgress`, as `setCollectionMeta` replaces a record's fields whole. Every store function on this page that takes a `registryKey` reads or writes that collection's pointer. A run reads into its collection's key (`buildRegistryKey(collectionId, settings)`). The AutoSync page, Sync chat and ghosting read the pointer of the chat's collection in use (`status.registryKey`, `collectionInUse`).
@@ -83,16 +85,16 @@ Each run, the auto-sync status, a chat file's Vectorize and a fork load the coll
 | `keepWindowsOfRemovedEvents(collectionId, events, settings)` | Called through `deleteEventPoints` (`eventbase-event-edits.js`) by the Database Browser's delete, compaction and the public API's event delete, once their events are gone: puts the removed events' windows on the record, so the next Catch up doesn't write them again. Not called by a read-again's replacement, whose windows the new events cover, or by Start over, which clears the record |
 | `markWindowUnfinished(sourceHashes, registryKey)` | Called by `runEventBaseIngestion` for each window that failed or timed out. Adds the fingerprint to the collection's `unfinishedWindows`. See [When a window fails](#when-a-window-fails) |
 | `isWindowAlreadyExtracted(sourceHashes, registryKey)` | The check for each window inside the run: true when the window's fingerprint is on the record or among the windows the loaded events show, or when every message in it is in a window read already, of any size, so no message is read twice (§2.7 of `InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md`) |
-| `isLastWindowExtracted(messages, windowSize, step, registryKey, hashFn, firstWindowStart?)` | Auto-sync's quick exit at the top of `runEventBaseIngestion`, and the AutoSync page's status (`isChatFullyVectorized`). When the last possible window for the message count is on the record, the auto-sync run does nothing, without even building the window list. That's the cheapest "anything new?" there is, for a check that runs every turn. It says nothing about earlier windows, as a run carries on past a failed one. So a manual run doesn't use it: it checks every window of its stretch with `isWindowAlreadyExtracted`, and ends before its progress panel opens when each is read and none is on the unfinished record. Windows count from `firstWindowStart`, auto-sync's start marker (`autoSyncFirstWindowStart`) |
+| `isLastWindowExtracted(messages, windowSize, step, registryKey, hashFn, turnWindowsStart?)` | Auto-sync's quick exit at the top of `runEventBaseIngestion`, and the AutoSync page's status (`isChatFullyVectorized`). When the last possible window for the message count (`lastChatWindowOf`) is on the record, the auto-sync run does nothing, without even building the window list. That's the cheapest "anything new?" there is, for a check that runs every turn. It says nothing about earlier windows, as a run carries on past a failed one. So a manual run doesn't use it: it checks every window of its stretch with `isWindowAlreadyExtracted`, and ends before its progress panel opens when each is read and none is on the unfinished record. The windows after the greeting's count from `turnWindowsStart`, auto-sync's from its start marker (`autoSyncTurnWindowsStart`) |
 
 What the record makes safe:
 
-1. You vectorize a chat at 2 messages. Window `[0-1]` is read, and `markWindowExtracted` records its fingerprint.
-2. You reply twice. Now the chat has 6 messages, and windows `[2-3]` and `[4-5]` aren't on the record.
+1. You vectorize a chat at 3 messages: the greeting and 1 turn. Windows `[0]` and `[1-2]` are read, and `markWindowExtracted` records their fingerprints.
+2. You reply twice. Now the chat has 7 messages, and windows `[3-4]` and `[5-6]` aren't on the record.
 3. You turn on **Auto-sync this chat**. The next trigger calls `runEventBaseIngestion`.
-4. `isLastWindowExtracted` checks `[4-5]`: not on the record, so the run goes on.
-5. For `[0-1]`, `isWindowAlreadyExtracted` is true, so it's skipped, with no LLM call and no duplicate event. `[2-3]` and `[4-5]` are read, and `markWindowExtracted` records each.
-6. The next trigger: `isLastWindowExtracted` finds `[4-5]`, and the run exits at once.
+4. You send your next message, which settles the turn before it. `isLastWindowExtracted` checks `[5-6]`: not on the record, so the run goes on.
+5. For `[0]` and `[1-2]`, `isWindowAlreadyExtracted` is true, so they're skipped, with no LLM call and no duplicate event. `[3-4]` and `[5-6]` are read, and `markWindowExtracted` records each.
+6. The next trigger: `isLastWindowExtracted` finds `[5-6]`, and the run exits at once.
 
 </details>
 
@@ -108,7 +110,7 @@ What the record makes safe:
 - The saved array is what survives a reload. The Sets are what make a lookup O(1). `array.includes` would be O(N), and a chat with thousands of windows would slow down. Keyed by the array itself, a Set never outlives it, so a record whose array is replaced, as an import replaces it, is read again.
 - **A message's hash** is of its name and its words (`hashSourceMessage`). Every HTML comment and every tag, with its attributes, is set aside, and runs of white space count as 1. So when another extension rewrites markup in an old reply, like a picture or a background you re-roll, the message stays read. The words between tags, like a `<maintext>`'s story, still count. Earlier versions hashed the whole text, markup and all, and their records and events still hold those hashes. So every check takes a message as read under either one (`sourceMessageHashes`), and looks a window up under both fingerprints (`windowFingerprintsOf`). What VectFox writes from now on is the new hash.
 - **A fingerprint** is the window's message hashes, sorted and joined by commas, like `"123,456,789"` (`windowFingerprint(hashes)`), 1 hash per message. A fingerprint from window size 2 never equals one from size 4, but `isWindowAlreadyExtracted` also reads each message's hash out of the fingerprints, so a window whose messages were all read in windows of other sizes counts as read. A window holding messages read and unread doesn't, which is why [the start marker](#where-auto-sync-starts) is a second layer.
-- **Failed windows:** `getUnfinishedWindowFingerprints(registryKey, windowSize)` reads the windows of 1 size, counting the hashes in each fingerprint.
+- **Failed windows:** `getUnfinishedWindowFingerprints(registryKey, windowSize)` reads the windows of 1 size, counting the hashes in each fingerprint, and the greeting's, the 1 window of a single message, at every size.
 - **Forgetting it:** `clearWindowCache(registryKey)` drops the collection's window list, its trim mark, its unfinished record and the windows its events showed, a load under way included, so its next run reads every window its events don't show. The far-behind tip check calls it. `clearExtractionCaches` clears them together with the tip, as a chat's first read, Start over and a chat file's Vectorize do before reading. Don't call it on a window size change, which would read the whole chat again. Stamp the marker instead (`stampAutoSyncMarker`).
 - **Why not `chat_metadata`:** SillyTavern saves `chat_metadata` only when it saves the chat, like when a message is generated. Stop a run halfway and reload, and every fingerprint of that run would be lost. `extension_settings` is saved by `saveSettingsDebounced` moments after each mark, whatever happens to the chat.
 - `windowFingerprint` lives in [eventbase-window-record-core.js](../../src/features/eventbase/eventbase-window-record-core.js), with the windows events show, whether a listing holds their payload, and what a record keeps once trimmed. `eventbase-store.js` exports it again. These functions run inside the run's loop. Don't call them from other code, and never write your own version, which breaks the record.
@@ -144,17 +146,35 @@ The events replaced are the stored events of the same window, the same first and
 
 1. **When.** `createWindowReplacement` in `eventbase-store.js` removes them after each batch is stored. At the end of the run, the StoryArc links that went to them point at the window's first new event.
 2. **What it reads.** The collection, once per run, and only when a window can hold earlier events: one before the tip, any window when no tip is known, or any run that reads more than 1 window. A run that reads only the window after the newest, as an ordinary turn does, reads nothing more.
-3. **Which window is the same.** A run numbers its windows from the chat's first message, and auto-sync from its start marker (`autoSyncFirstWindowStart`), so one of its windows starts at the marker whatever window size stamped it. A run from a later message (`startFromMessage` in `runEventBaseIngestion`) keeps the chat's numbering and starts at the window that holds the message. So a window has the same first and last message in every run that numbers it the same way, and the tip and StoryArc's message numbers count from the chat's start.
-4. **How messages are counted.** Every run counts the chat's messages the same way, in story order (`storyMessages` in [src/shared/chat-messages.js](../../src/shared/chat-messages.js)): the messages with text, and a summary a message source answers for, as the messages it stands for. So a summarizer that registered one moves no number when it replaces messages or puts them back. An auto-sync window counted from a marker that isn't a multiple of its size has another first and last message than a Vectorize window of that size, as a window at another size has.
-5. **What stays.** A window whose new read found no events keeps its earlier ones. A window at another size has another first and last message: one whose messages were all read isn't read at all, and one holding messages read and unread leaves the read messages' events at both sizes. An event of other messages stored under the window's number stays when it shares no message with the new read, as a message deleted or added earlier in the chat can leave them. That check is loose: a message repeated word for word has the same hash wherever it sits.
+3. **Which window is the same.** A run numbers its windows from the chat's first message: the greeting alone, then full windows from message 1 on ([Where the windows start](#where-the-windows-start)). Auto-sync's start at the turn its start marker is in (`autoSyncReadStart`), whatever window size stamped it. A run from a later message (`startFromMessage` in `runEventBaseIngestion`) keeps the chat's numbering and starts at the window that holds the message. So a window has the same first and last message in every run that numbers it the same way, and the tip and StoryArc's message numbers count from the chat's start.
+4. **How messages are counted.** Every run counts the chat's messages the same way, in story order (`storyMessages` in [src/shared/chat-messages.js](../../src/shared/chat-messages.js)): the messages with text, and a summary a message source answers for, as the messages it stands for. So a summarizer that registered one moves no number when it replaces messages or puts them back. At a size above 2, an auto-sync window counted from its marker can have another first and last message than a Vectorize window of that size, as a window at another size has.
+5. **What stays.** A window whose new read found no events keeps its earlier ones. A window at another size has another first and last message, and so does every window VectFox 4.1.34 or earlier read, as those counted from the greeting (`[0-1]`, `[2-3]`): one whose messages were all read isn't read at all, and one holding messages read and unread leaves the read messages' events in both windows. So reading a stretch again there keeps the earlier events beside the new ones. Start over reads the whole chat in the current windows. An event of other messages stored under the window's number stays when it shares no message with the new read, as a message deleted or added earlier in the chat can leave them. That check is loose: a message repeated word for word has the same hash wherever it sits.
+
+</details>
+
+## Where the windows start
+
+A chat opens with the character's greeting, and after that you and the AI take turns. So the greeting is a window of its own, and the next window starts at your first message. At 2 messages a window, that's your message with its reply, every time: what you did, and what came of it, in 1 read. Count the greeting into the first pair instead, and every window holds a reply with your NEXT message, so a cause and its result land in 2 different reads.
+
+It's like the title page of a book. It gets its own page, and chapter 1 starts on the next.
+
+<details>
+<summary>Technical detail</summary>
+
+`chatWindowsOf` in [eventbase-window-grid-core.js](../../src/features/eventbase/eventbase-window-grid-core.js) builds them, and every run and count uses it. With messages counted from 0: `[0]`, then `[1-2]`, `[3-4]` at size 2, or `[1-4]`, `[5-8]` at size 4.
+
+- **The greeting is read right away**, without waiting for a full window. Vectorize Content on a chat with only its greeting reads it, and auto-sync reads it once you've answered it, as it can be swiped until then.
+- **The first message always counts as the greeting**, whoever wrote it. A chat that opens with your message reads that 1 alone.
+- **2 messages in a row from the same side shift the pairs** from there on, until another such pair shifts them back. The windows go by message numbers, so a window keeps its first and last message from run to run.
+- **An odd window size, or an overlap,** can't hold whole turns every time. The greeting still gets its own window.
 
 </details>
 
 ## Where auto-sync starts
 
-The window record skips a window, of any size, once every message in it was read. But a window that holds both read and unread messages is read whole. So after `[0-1]` was read at window size 2, auto-sync at size 4 would read `[0-3]`, messages 0 and 1 a second time.
+The window record skips a window, of any size, once every message in it was read. But a window that holds both read and unread messages is read whole. So after `[1-2]` was read at window size 2, auto-sync at size 4 would read `[1-4]`, messages 1 and 2 a second time.
 
-The start marker catches that. It's the first message auto-sync reads, and auto-sync's windows start right at it. So whatever window size stamped the marker, auto-sync never reads a message before it again, and never skips one after it.
+The start marker catches that. It's where auto-sync was turned on, and auto-sync's windows start at the turn that message is in. So whatever window size stamped the marker, auto-sync never skips a message after it, and reads again at most the 1 before it.
 
 Like starting a fresh page in your notebook where you turned auto-sync on. Everything before that page is already written up, by whatever means.
 
@@ -166,39 +186,40 @@ They're in [eventbase-store.js](../../src/features/eventbase/eventbase-store.js)
 | Function | What it does |
 | --- | --- |
 | `stampAutoSyncMarker(registryKey, settings, options?)` | Called when the user turns auto-sync on, with the chat's collection in use, and again when the auto-sync window size changes, as turning Summarizer Injection on does. When the collection has events, the marker is `max(source_window_end) + 1`. When it's empty, it's the chat's length. `{ floor: 'chatLength' }` puts it at the chat's length whatever the coverage, which is the "Keep up from here" choice. The chat's length counts its messages with text in story order, as a run does |
-| `getAutoSyncMarker(registryKey)` | Read by `runEventBaseIngestion` to filter the window list. `undefined` when none is stamped: manual runs, and chats from before auto-sync |
-| `autoSyncFirstWindowStart(registryKey, step)` | Where auto-sync's windows start counting: the marker's place among windows of the step (`marker % step`), or 0 with no marker. The run's window list and quick exit, and the AutoSync page's status (`isChatFullyVectorized`), count from it, so 1 window starts at the marker |
+| `getAutoSyncMarker(registryKey)` | The marker as stamped. `undefined` when none is: chats from before auto-sync |
+| `autoSyncReadStart(registryKey)` | The first message auto-sync reads, by which `runEventBaseIngestion` filters the window list. The marker, or the message before it when the marker is even, as that's a reply and its turn starts with your message. 0, the greeting, with no marker, and when auto-sync was turned on with only the greeting there |
+| `autoSyncTurnWindowsStart(registryKey, step)` | Where auto-sync's windows after the greeting's start counting: the place of that first turn among windows of the step, from 1 to `step`. The run's window list and quick exit, and the AutoSync page's status (`isChatFullyVectorized`), count from it, so 1 window starts at that turn |
 | `clearAutoSyncMarker(registryKey)` | Called when auto-sync is turned off, so turning it on later works out a fresh marker |
 | `capAutoSyncMarker(registryKey, messages, { windowSize, step, hashFn })` | Called by `runEventBaseIngestion` at the start of an auto-sync run, before its quick exit. When the chat got shorter than the marker, from deleted messages, or a summary no message source answers for, it moves the marker back to the chat's unread end and stores it: after the last message read, by the window record or the loaded events, among the chat's last `windowSize + step - 1` messages, which is the most auto-sync leaves unread while it keeps up. So auto-sync reads the turn it held back with the chat's new messages, instead of nothing until the chat grows past the old marker, and reads no message again |
 
-The windows come from `chatWindowsOf` in [eventbase-window-grid-core.js](../../src/features/eventbase/eventbase-window-grid-core.js), full windows only (`start + windowSize <= boundary`), and the filter is in [eventbase-workflow.js](../../src/features/eventbase/eventbase-workflow.js):
+The windows come from `chatWindowsOf` in [eventbase-window-grid-core.js](../../src/features/eventbase/eventbase-window-grid-core.js), the greeting's and then full windows only (`start + windowSize <= boundary`), and the filter is in [eventbase-workflow.js](../../src/features/eventbase/eventbase-workflow.js):
 
 ```js
-const firstWindowStart = isAutoSync ? autoSyncFirstWindowStart(registryKey, step) : 0;
-let windows = chatWindowsOf({ messageCount: messages.length, windowSize, step, firstWindowStart, boundary: commitBoundary })
+const turnWindowsStart = isAutoSync ? autoSyncTurnWindowsStart(registryKey, step) : FIRST_TURN_START;
+let windows = chatWindowsOf({ messageCount: messages.length, windowSize, step, turnWindowsStart, boundary: commitBoundary })
     .map(({ start, end }) => ({ start, end, msgs: messages.slice(start, end + 1) }));
 // ...
 if (isAutoSync) {
-    const marker = getAutoSyncMarker(registryKey);
-    if (typeof marker === 'number') {
-        windows = windows.filter(w => w.start >= marker);
-    }
+    const readStart = autoSyncReadStart(registryKey);
+    windows = windows.filter(w => w.start >= readStart);
 }
 ```
 
-- **Why `>=` and not `>`.** A window starts exactly at the marker, so `>` would skip it and leave a gap. TEST 015's phase 4 checks that edge.
-- **Why the windows start at the marker.** Counted from the chat's first message, a marker that isn't a multiple of auto-sync's window size falls inside a window that starts before it, which the filter drops, so the messages between the marker and the next window would never be read. `max(source_window_end) + 1` from windows of another size, and the chat's length at Keep up from here, both land there.
+- **Why `>=` and not `>`.** A window starts exactly at that turn, so `>` would skip it and leave a gap. TEST 015's phase 3 checks that edge.
+- **Why the windows start at the marker's turn.** Counted from message 1, a marker can fall inside a window that starts before it, which the filter drops, so the messages between the marker and the next window would never be read. `max(source_window_end) + 1` from windows of another size, and the chat's length at Keep up from here, both land there.
+- **Why an even marker moves back 1.** VectFox 4.1.34 and earlier counted the greeting into the first pair, so the markers those collections hold are even. Keep up from here, pressed between your message and its reply, leaves one too. Starting at your message reads the turn whole, for 1 message read twice.
+- **Why the filter can drop the greeting.** With a later marker, message 0 isn't always the greeting: a summarizer with no message source puts its summary there, and auto-sync would read every new summary. The greeting itself was read by the first Vectorize, or skipped by you with Start from message or Keep up from here.
 - **Why a manual run ignores the marker.** The filter applies only while `isAutoSync` is true. Vectorize Content's Catch up fills old gaps on purpose, like one Keep up from here left, and the window record keeps it from reading a window whose messages were all read. The marker is a safety for auto-sync, not a "never read this again" for everything.
 
 What it makes safe:
 
-1. You vectorize a chat at window size 2, with 2 messages. Window `[0-1]` is read, and its event has `source_window_end=1`.
-2. You reply, and now the chat has 10 messages.
+1. You vectorize a chat at window size 2, with 3 messages. Windows `[0]` and `[1-2]` are read, and the last event has `source_window_end=2`.
+2. You go on, and now the chat has 11 messages.
 3. You change the window size to 4, then turn on auto-sync.
-4. `stampAutoSyncMarker` reads the collection: `max(source_window_end)` is 1, so the marker is 2.
-5. The next trigger builds windows at size 4 from message 2 (`2 % 4`): `[2-5]`. `[6-9]` waits for the next turn, as [the latest turn settles](#waiting-for-the-latest-turn-to-settle) first.
-6. The filter keeps `[2-5]`, as 2 is at least 2. Messages 2 to 5 are read, and 0 and 1 aren't read again.
-7. Without the marker, the windows would start at 0, and `[0-3]` would read messages 0 and 1 a second time. Counted from 0 WITH the marker, the filter would drop `[0-3]`, and messages 2 and 3 would never be read.
+4. `stampAutoSyncMarker` reads the collection: `max(source_window_end)` is 2, so the marker is 3.
+5. The next trigger builds windows at size 4 from message 3: `[3-6]`. `[7-10]` waits for your next message, as [the latest turn settles](#waiting-for-the-latest-turn-to-settle) first.
+6. The filter keeps `[3-6]`, as 3 is at least 3. Messages 3 to 6 are read, and 0 to 2 aren't read again.
+7. Without the marker, the windows would start at 1, and `[1-4]` would read messages 1 and 2 a second time. Counted from 1 WITH the marker, the filter would drop `[1-4]`, and messages 3 and 4 would never be read.
 
 </details>
 
@@ -211,7 +232,7 @@ Auto-sync catches up the whole gap, from the tip to now, on its next trigger. It
 
 The switch's handler ([settings-panel.js](../../src/features/settings-panel/settings-panel.js), the `#VectFox_autosync_enabled` `input` event) does this:
 
-1. It counts the windows behind: `countWindowsBehind(commitBoundary, getVectorizationTip(status.registryKey), getAutoSyncWindowSize(settings))`, where `commitBoundary` is `status.commitBoundary`, the chat's length less the turn held back to settle. Counting only up to it keeps the turn left unread on purpose out of the backlog.
+1. It counts the windows behind: `countWindowsBehind(commitBoundary, getVectorizationTip(status.registryKey), getAutoSyncWindowSize(settings))`, where `commitBoundary` is `status.commitBoundary`, the chat's length less the messages held back to settle. Counting only up to it keeps what's left unread on purpose out of the backlog.
 2. At `FAR_BEHIND_WINDOW_COUNT` (5) windows or more, `choicePopup` asks **Catch up now**, **Keep up from here** or **Cancel**. Cancel and Escape leave auto-sync off.
    - **Catch up now** runs `backfillCurrentChatWithProgress()` ([content-vectorizer.js](../../src/features/eventbase/content-vectorizer.js)), the Resume path with the progress panel, and the marker then lands at the tip it just moved.
    - **Keep up from here** stamps `stampAutoSyncMarker(status.registryKey, settings, { floor: 'chatLength' })` and skips the backlog.
@@ -225,7 +246,7 @@ The catch-up reads at the collection's window size (`getCollectionWindowSize`), 
 
 Auto-sync fires on a swipe too. Without a wait, every swipe of the latest reply would change its text, so its window's fingerprint, so it would be read again, leaving the events of every reply you threw away.
 
-So auto-sync doesn't read the latest turn while it can still be swiped. It reads it once a newer message comes after it. A swipe is a draft, and auto-sync files a letter only once it's sent.
+So auto-sync doesn't read the latest turn while it can still be swiped. It reads the whole turn once you send your next message. A swipe is a draft, and auto-sync files a letter only once it's sent.
 
 <details>
 <summary>Technical detail</summary>
@@ -236,9 +257,11 @@ The Summarizer makes it worse without the wait, as it sets the window to 1 turn 
 // src/features/eventbase/eventbase-workflow.js
 getCommitBoundary(messages, settings)
 //  settings.eventbase_autosync_settle_lag === false ? messages.length
-//  : max(0, messages.length - getAutoSyncWindowSize(settings))   // holds back 1 turn
+//  : the newest message is yours ? messages.length - 1           // holds back that message
+//  : max(0, messages.length - getAutoSyncWindowSize(settings))   // holds back 1 auto-sync window
 ```
 
+- **Your message settles the turn before it.** While a reply is the newest message, 1 auto-sync window is held back. Once you send, only your new message is, so the turn before it is read whole while the reply to it is on its way, and Ghosting can take it out of that very prompt.
 - On an auto-sync run (`isAutoSync === true`), `runEventBaseIngestion` cuts its window list AND its quick exit to `messages.slice(0, commitBoundary)`. A manual Vectorize Content or catch-up ignores the wait and covers the whole chat.
 - `getChatAutoSyncStatus` checks `isChatFullyVectorized` against the same committed part, so "up to date" means every committed window is read, not the turn still settling. Otherwise the turn left unread on purpose would keep the status on Behind forever.
 - The swipes you don't keep only ever live on that last turn, past the boundary, so they never reach the window list, and a thrown-away reply leaves 0 embeddings. When you send the next turn, the one before falls inside the boundary and is read exactly once.
@@ -253,13 +276,13 @@ getCommitBoundary(messages, settings)
 | Layer | Function | Catches | When |
 | --- | --- | --- | --- |
 | 1 | `isLastWindowExtracted`, `isWindowAlreadyExtracted` (the window record) | Reading a window again, or one of any size whose messages were all read | Always |
-| 2 | `getAutoSyncMarker`, `autoSyncFirstWindowStart` and `windows.filter(w => w.start >= marker)` | Reading a window that starts before where auto-sync was turned on, which may hold messages read at another size, and skipping the messages after the marker | Auto-sync runs |
+| 2 | `autoSyncReadStart`, `autoSyncTurnWindowsStart` and `windows.filter(w => w.start >= readStart)` | Reading a window that starts before where auto-sync was turned on, which may hold messages read at another size, and skipping the messages after the marker | Auto-sync runs |
 | 3 | `getCommitBoundary`, the wait for the latest turn | Embedding the swipes and regenerates of the turn still open | Auto-sync runs, on by default |
 
 The tests:
 
 - TEST 014 in `tests/Eventbase-test.spec.js`, the window record.
-- TEST 015 in the same file, the marker as pure functions: a fresh collection gives `undefined`, a stamp reads back through the getter, the `>= marker` filter drops the windows before the marker and keeps those after, `start === marker` is kept, and `clearAutoSyncMarker` removes it cleanly. `tests/eventbase-autosync-marker.test.js` covers the windows built from the marker.
+- TEST 015 in the same file, the marker as pure functions: a fresh collection gives `undefined`, a stamp reads back through the getter, the `>= readStart` filter drops the windows before the marker's turn and keeps those from it on, a marker on a reply reads from the message before it, and `clearAutoSyncMarker` removes it cleanly. `tests/eventbase-autosync-marker.test.js` covers the windows built from the marker, the greeting, and a collection VectFox 4.1.34 or earlier read.
 - `tests/eventbase-settle-lag.test.js`, the boundary's math, which runs in CI, and TEST 023 in the spec: a swipe on the open turn is never read, and the kept turn is read once a newer message comes.
 - `tests/eventbase-progress.test.js` for the pointer itself, `tests/eventbase-window-resend.test.js` for failed windows, `tests/eventbase-window-replacement.test.js` for windows read again, and `tests/eventbase-start-from-message.test.js` for a run from a later message.
 

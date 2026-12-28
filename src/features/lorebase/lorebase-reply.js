@@ -21,6 +21,7 @@
  */
 import { eventSource, event_types } from '../../sillytavern/events.js';
 import { log } from '../../sillytavern/log.js';
+import { worldInfoBudget } from '../../sillytavern/world-info.js';
 import { counted } from '../../shared/counted.js';
 import { lastGenerationPastCommands } from '../../shared/last-generation.js';
 import { generationPastCommands } from '../../shared/last-generation-core.js';
@@ -37,6 +38,7 @@ import { INPUT_FILTER_REFUSAL, JEV_PICK_CUT, loreForReplyByJev } from './lorebas
 import { pickLimitOf, tableOfContents } from './lorebase-pick-core.js';
 import { holdLoreForNextScan, initializeLoreBaseDelivery } from './lorebase-delivery.js';
 import { readBookKeys, storedDescriptionsOf } from './lorebase-keys.js';
+import { showLeftOutLoreToast } from './lorebase-left-out-toast.js';
 import {
     couldNotPickMessage, inputFilterRefusalMessage, isReplyGeneration, loreBaseAccuracyOf, loreBudgetOf, loreForReply, pickTimeoutSecondsOf,
     pickedEntryOf, unreadyEntriesNotice, wholeEntryTokens,
@@ -217,12 +219,6 @@ function reportJevRatings(lore, isNamingBooks) {
     log.trace(`LoreBase: Jev's ratings, best first:\n${lines.join('\n')}`);
 }
 
-/** A reply's toast for the lore it goes on without: a failed pick, or selected entries that are not ready. */
-function showLeftOutLoreToast(message) {
-    // toastr is SillyTavern's page global, absent where no page is loaded.
-    globalThis.toastr?.warning(message, 'VectFox — LoreBase left lore out', { timeOut: 30000, extendedTimeOut: 10000 });
-}
-
 // A failed call on a setup that cannot run, for the sticky popup: a model the provider does not know, or an embedding
 // setup that cannot run.
 const isConfigurationFailure = failure => failure.error?.kind === 'model_config' || failure.error?.code === 'invalid_model_config';
@@ -268,9 +264,13 @@ function reportReplyLore(lore, books, { seconds, isReply }) {
     if (lore.unreadItemCount) log.warn(`LoreBase: the pick named ${lore.unreadItemCount} item(s) not in its table of contents, which were skipped`);
     if (lore.sentPicks.length) {
         const tokens = lore.sentPicks.reduce((total, pick) => total + wholeEntryTokens(pickedEntryOf(books, pick)), 0);
-        const leftOut = lore.picks.length - lore.sentPicks.length;
+        const leftOut = lore.picks.length - lore.sentPicks.length - lore.oversizedPicks.length;
         log.verbose(`LoreBase: sends ${counted(lore.sentPicks.length, 'pick')} whole, about ${tokens} tokens`
             + (leftOut ? `; the lore budget leaves out ${leftOut} more` : ''));
+    }
+    if (lore.oversizedPicks.length) {
+        log.verbose(`LoreBase: passed over ${counted(lore.oversizedPicks.length, 'pick')} as big as SillyTavern's whole World Info budget: `
+            + lore.oversizedPicks.map(pick => `"${pick.title}"`).join(', '));
     }
     if (!lore.failure) return;
     log.warn('LoreBase: the pick failed:', lore.failure.error ?? lore.failure.detail);
@@ -281,7 +281,8 @@ function reportReplyLore(lore, books, { seconds, isReply }) {
 /**
  * A reply's lore on the dropdown's choice (loreBaseAccuracyOf): Jev's picks on Fast and Cheap [Jev] (D16), above 100
  * entries among the search's best (§5 of lorebook-multi-vector.md), else High Accuracy, Luna's pick of at most the Pick
- * limit (D18); on both within the Lore budget. null, with the setup notice, when the choice's connection cannot run.
+ * limit (D18); on both within the Lore budget, a pick too big for SillyTavern's World Info budget passed over. null, with
+ * the setup notice, when the choice's connection cannot run.
  * The search's requests and the model's call are steps of the pick's run, the call's through callStep on either choice,
  * with the Pick timeout as its own limit. Either model's call waits its turn on its connection first
  * (modelCallQueueOf), Jev's on Jev's profile, with every call on that connection: the wait comes before the step, goes
@@ -297,7 +298,7 @@ async function askForReplyLore(settings, { books, scene, messages }, run) {
         notifySetupIncomplete(LOREBASE, model.problem);
         return null;
     }
-    const loreBudget = loreBudgetOf(settings.lorebase_lore_budget_tokens);
+    const budgets = { loreBudget: loreBudgetOf(settings.lorebase_lore_budget_tokens), worldInfoBudget: worldInfoBudget().tokens };
     if (model.isJev) {
         const { connection } = model.jev;
         const jevCall = { label: "Jev's rating", detail: llmConnectionLabel({ ...connection, model: model.jev.fields.model }), advice: JEV_CALL_ADVICE };
@@ -309,7 +310,7 @@ async function askForReplyLore(settings, { books, scene, messages }, run) {
                 { signal: run.signal, isUrgent: true },
             ),
             searchPool: contents => searchReplyPool(books, contents, messages, settings, run),
-            loreBudget,
+            ...budgets,
         });
     }
     const pickCall = { label: "the LoreBase model's call", detail: llmConnectionLabel(model.connection), advice: LOREBASE_MODEL_CALL_ADVICE };
@@ -319,7 +320,7 @@ async function askForReplyLore(settings, { books, scene, messages }, run) {
         // Its answer is read after the step, so one that cannot be read leaves the run going and is told as before.
         ask: askOnLoreBase(model.connection, { timeoutMs: null, asStep: call => callStep(run, settings, pickCall, call), signal: run.signal, isUrgent: true }),
         pickLimit: pickLimitOf(settings.lorebase_pick_limit),
-        loreBudget,
+        ...budgets,
     });
 }
 
@@ -418,7 +419,7 @@ function tellPickRunEnd(settings, failure, turn, { type, isReply, seconds }) {
         return null;
     }
     const lore = {
-        contentCount: tableOfContents(turn.books).length, picks: [], unreadItemCount: 0, pickSeconds: null, sentPicks: [],
+        contentCount: tableOfContents(turn.books).length, picks: [], unreadItemCount: 0, pickSeconds: null, sentPicks: [], oversizedPicks: [],
         failure: pickFailure,
     };
     tellTurnLore(settings, lore, turn, { type, isReply, seconds });

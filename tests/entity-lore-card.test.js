@@ -8,6 +8,7 @@
  * Guards that:
  *   - the switch shows as saved, disabled while StoryArc or LoreBase keeps it off, free while it is on, with the notice;
  *     turning it on saves it and asks Run now's question, saying nothing when nothing is due,
+ *   - Write at, Catch up every and Max tokens each show their saved number in its range and save under their own key,
  *   - the characters are read only while the card is shown, again as its tab opens and as Entity-Lore changes, through
  *     the card or outside it, as the public API changes it, and drawn with the book line, searched by name and paged,
  *   - each row's button does what its state offers: Write now and Rewrite now write that entry, Catch up now catches it
@@ -85,6 +86,7 @@ vi.mock('../src/features/entity-lore/index.js', async () => {
 
 const { saveSettingsDebounced } = await import('../src/sillytavern/settings.js');
 const { confirmPopup } = await import('../src/sillytavern/popup.js');
+const { bindNumberSetting } = await import('../src/features/settings-panel/number-setting.js');
 const { showPanelTab } = await import('../src/features/settings-panel/panel-shell.js');
 const { editLoreBookEntry } = await import('../src/features/lorebase/index.js');
 const {
@@ -127,6 +129,19 @@ beforeEach(() => {
         lastRun: null, isYes: true, isEntrySaved: true,
     });
     bindEntityLoreCard(host.settings);
+});
+
+describe('the numbers', () => {
+    it('show what is saved, held to its range, or the default, and each saves a whole number under its own key', () => {
+        bindNumberSetting.mockClear();
+        const settings = { ...host.settings, entity_lore_write_at_events: 12, entity_lore_max_tokens: 99000 };
+        bindEntityLoreCard(settings);
+        expect(bindNumberSetting.mock.calls).toEqual([
+            [settings, { id: ENTITY_LORE_ELEMENT_ID.writeAt, key: 'entity_lore_write_at_events', initial: 12, isInteger: true }],
+            [settings, { id: ENTITY_LORE_ELEMENT_ID.catchUpEvery, key: 'entity_lore_catch_up_every_events', initial: 30, isInteger: true }],
+            [settings, { id: ENTITY_LORE_ELEMENT_ID.maxTokens, key: 'entity_lore_max_tokens', initial: 32000, isInteger: true }],
+        ]);
+    });
 });
 
 describe('the switch and the notice', () => {

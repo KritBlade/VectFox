@@ -268,6 +268,17 @@ const STORY_ARC_HEADER_BY_SHAPE = {
 };
 
 /**
+ * Whether a memory block is StoryArc's, by the note every StoryArc header ends with. Block size sets how many lines
+ * such a block has, on an ordinary turn too, where Events per reply sets the length of any other memory block.
+ *
+ * @param {string} text - The memory block, as placed in the prompt
+ * @returns {boolean}
+ */
+export function isStoryArcBlock(text) {
+    return text.includes(STORY_LINE_NOTE);
+}
+
+/**
  * Format a StoryArc recipe's events as one short line each, under a header that
  * says what the block is. A line takes about half the tokens of a full event.
  * Events are expected in time order; each conversation frame stays together, as in

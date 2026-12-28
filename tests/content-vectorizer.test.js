@@ -874,11 +874,11 @@ describe('/vf-vectorize\'s stretch, named by message IDs', () => {
     beforeEach(() => {
         host.root.vectfox = { eventbase_window_size: 4, eventbase_window_overlap: 0 };
         host.keptWindowSize = 4;
-        host.context = { ...host.context, chat: chatOf(12) };
-        host.syncStatus = { state: 'partial', registryKey: 'qdrant:vf_eventbase_chat-uuid', chatMessageCount: 12, vectorizationTip: 8, unfinishedWindowCount: 0 };
-        // The window holding messages 5 to 8 is read; the one holding 9 to 12 failed before.
-        host.readHashes = new Set(['5', '6', '7', '8']);
-        host.unfinishedFingerprints = new Set([windowFingerprint([9, 10, 11, 12])]);
+        host.context = { ...host.context, chat: chatOf(13) };
+        host.syncStatus = { state: 'partial', registryKey: 'qdrant:vf_eventbase_chat-uuid', chatMessageCount: 13, vectorizationTip: 9, unfinishedWindowCount: 0 };
+        // The window holding messages 6 to 9 is read; the one holding 10 to 13 failed before.
+        host.readHashes = new Set(['6', '7', '8', '9']);
+        host.unfinishedFingerprints = new Set([windowFingerprint([10, 11, 12, 13])]);
     });
 
     it("asks with the unread messages of the windows that hold it and those that failed before, and reads nothing on Cancel", async () => {
@@ -906,16 +906,16 @@ describe('/vf-vectorize\'s stretch, named by message IDs', () => {
     });
 
     it('counts its messages in story order, a message with no words taking no place', async () => {
-        host.context = { ...host.context, chat: chatOf(13, [2]) };
+        host.context = { ...host.context, chat: chatOf(14, [2]) };
         host.answer = false;
         await vectorizeOpenChatStretch({ startMessageId: 2, endMessageId: 6, isReadingAgain: false });
         // #2 has no words, so the stretch runs from #3, story message 3, to #6, story message 6: the windows of story
-        // messages 1 to 4 and 5 to 8, holding the hashes of #0 to #8 but #2.
+        // messages 2 to 5 and 6 to 9, holding the hashes of #1 to #9 but #2.
         expect(confirmPopup.mock.calls[0][0][0]).toEqual({ icon: 'fa-rotate', text: 'Messages EventBase has not read, in the windows that hold messages #2 to #6:', name: '4' });
     });
 
     it('says in a dialog that the windows holding it are read, and asks nothing', async () => {
-        host.readHashes = new Set(Array.from({ length: 12 }, (_, index) => String(index + 1)));
+        host.readHashes = new Set(Array.from({ length: 13 }, (_, index) => String(index + 1)));
         host.unfinishedFingerprints = new Set();
         expect(await vectorizeOpenChatStretch({ startMessageId: 5, endMessageId: 9, isReadingAgain: false })).toBe('up-to-date');
         expect(noticePopup).toHaveBeenCalledWith([
@@ -927,11 +927,11 @@ describe('/vf-vectorize\'s stretch, named by message IDs', () => {
     });
 
     it('says in a dialog that no whole window holds it yet, or that none of its messages holds words', async () => {
-        host.context = { ...host.context, chat: chatOf(14, [13]) };
-        expect(await vectorizeOpenChatStretch({ startMessageId: 12, endMessageId: 12, isReadingAgain: false })).toBe('up-to-date');
-        expect(noticePopup).toHaveBeenLastCalledWith([{ icon: 'fa-circle-info', text: 'No whole window of 4 messages holds messages #12 to #12 yet: EventBase reads a window once it is full.' }]);
-        expect(await vectorizeOpenChatStretch({ startMessageId: 13, endMessageId: 13, isReadingAgain: true })).toBe('up-to-date');
-        expect(noticePopup).toHaveBeenLastCalledWith([{ icon: 'fa-circle-info', text: 'None of messages #13 to #13 holds words EventBase reads.' }]);
+        host.context = { ...host.context, chat: chatOf(15, [14]) };
+        expect(await vectorizeOpenChatStretch({ startMessageId: 13, endMessageId: 13, isReadingAgain: false })).toBe('up-to-date');
+        expect(noticePopup).toHaveBeenLastCalledWith([{ icon: 'fa-circle-info', text: 'No whole window of 4 messages holds messages #13 to #13 yet: EventBase reads a window once it is full.' }]);
+        expect(await vectorizeOpenChatStretch({ startMessageId: 14, endMessageId: 14, isReadingAgain: true })).toBe('up-to-date');
+        expect(noticePopup).toHaveBeenLastCalledWith([{ icon: 'fa-circle-info', text: 'None of messages #14 to #14 holds words EventBase reads.' }]);
         expect(confirmPopup).not.toHaveBeenCalled();
         expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
     });

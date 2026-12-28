@@ -2,9 +2,9 @@
  * The WorldInfo page's Entity-Lore card (InternalProject/Vectfox/plans/entity-lore.md §3), on the page's Entity-Lore
  * tab: Use Entity-Lore, which StoryArc mode and LoreBase not acting disable while it is off, and which asks Run now's
  * question as it is turned on; the notice naming what keeps Entity-Lore from running, with the button to where it is
- * fixed; Write at and Catch up every; the line naming the chat's book; Run now; the status line, the last run's outcome
- * in this chat or why a button did nothing, which a row's button says in a toast as well, as the rows sit below the
- * status line, often out of view; and the open chat's characters, each with its state and the buttons that state
+ * fixed; Write at, Catch up every and Max tokens; the line naming the chat's book; Run now; the status line, the last
+ * run's outcome in this chat or why a button did nothing, which a row's button says in a toast as well, as the rows sit
+ * below the status line, often out of view; and the open chat's characters, each with its state and the buttons that state
  * offers, Lock among them, a toggle that locks and unlocks its character, and Disallow again, which asks first when it
  * deletes an entry, searched by name and paged, a cleared search showing again the page it was typed on. The switch and
  * the notice are drawn as the page opens, as LoreBase's switch changes and as the chat changes; the characters are read
@@ -20,9 +20,10 @@ import { showSubTab } from '../../shared/gui-dna/gene-behaviours.js';
 import { listViewAfterSearchWord } from '../../shared/list-view-on-search.js';
 import {
     ENTITY_LORE_ACTION, ENTITY_LORE_FIX_AT, ENTITY_LORE_SETTING, allowEntityLoreAgain, anywayQuestionOf, catchUpEntityLoreEntryNow,
-    catchUpEveryEventsOf, disallowEntityLoreAgain, disallowQuestionOf, entityLoreBlocker, entityLoreBookLine, entityLoreLastRunText, entityLoreListMarkup, entityLoreNoticeMarkup,
-    entityLoreProblemMarkup, isEntityLoreOn, isSwitchGatedBy, lastEntityLoreRun, lockEntityLoreCharacter, onEntityLoreChange,
-    onEntityLoreRunEnded, readEntityLoreCharacters, runEntityLoreNow, writeAtEventsOf, writeEntityLoreEntryNow,
+    catchUpEveryEventsOf, disallowEntityLoreAgain, disallowQuestionOf, entityLoreBlocker, entityLoreBookLine, entityLoreLastRunText,
+    entityLoreListMarkup, entityLoreMaxTokensOf, entityLoreNoticeMarkup, entityLoreProblemMarkup, isEntityLoreOn, isSwitchGatedBy,
+    lastEntityLoreRun, lockEntityLoreCharacter, onEntityLoreChange, onEntityLoreRunEnded, readEntityLoreCharacters, runEntityLoreNow,
+    writeAtEventsOf, writeEntityLoreEntryNow,
 } from '../entity-lore/index.js';
 import { filterEntities } from '../eventbase/index.js';
 import { editLoreBookEntry, onLoreBaseSwitchChange } from '../lorebase/index.js';
@@ -209,8 +210,8 @@ function readAfterCountChange() {
 }
 
 /**
- * Wire the card: its switch, its two counts, Run now, its buttons, the search, the opening of its tab, LoreBase's
- * switch, each run's end and each change of Entity-Lore. Called once, as the panel is mounted.
+ * Wire the card: its switch, its two counts, Max tokens, Run now, its buttons, the search, the opening of its tab,
+ * LoreBase's switch, each run's end and each change of Entity-Lore. Called once, as the panel is mounted.
  * @param {object} settings - VectFox settings
  */
 export function bindEntityLoreCard(settings) {
@@ -223,6 +224,9 @@ export function bindEntityLoreCard(settings) {
     bindNumberSetting(settings, { id: id.writeAt, key: ENTITY_LORE_SETTING.writeAtEvents, initial: writeAtEventsOf(settings[ENTITY_LORE_SETTING.writeAtEvents]), isInteger: true });
     bindNumberSetting(settings, {
         id: id.catchUpEvery, key: ENTITY_LORE_SETTING.catchUpEveryEvents, initial: catchUpEveryEventsOf(settings[ENTITY_LORE_SETTING.catchUpEveryEvents]), isInteger: true,
+    });
+    bindNumberSetting(settings, {
+        id: id.maxTokens, key: ENTITY_LORE_SETTING.maxTokens, initial: entityLoreMaxTokensOf(settings[ENTITY_LORE_SETTING.maxTokens]), isInteger: true,
     });
     for (const countId of [id.writeAt, id.catchUpEvery]) elementOf(countId)?.addEventListener('input', readAfterCountChange);
     elementOf(id.runNow)?.addEventListener('click', () => {

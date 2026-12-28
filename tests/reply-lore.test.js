@@ -10,7 +10,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const host = vi.hoisted(() => ({ listeners: {}, carried: new Map(), activations: new Map() }));
+const host = vi.hoisted(() => ({ listeners: {}, picks: new Map(), activations: new Map() }));
 
 vi.mock('../src/sillytavern/events.js', () => ({
     eventSource: { on: vi.fn((event, listener) => { (host.listeners[event] ??= []).push(listener); }) },
@@ -30,7 +30,7 @@ vi.mock('../src/features/lorebase/index.js', () => ({
     entryTitle: entry => entry.comment || `entry ${entry.uid}`,
     isReplyGeneration: (type, lastGeneration) => ['normal', 'swipe', 'regenerate', 'continue'].includes(type)
         || (type === 'quiet' && lastGeneration?.isQuietToLoud === true),
-    loreBasePicksCarriedBy: entry => host.carried.get(`${entry.world}.${entry.uid}`) ?? null,
+    loreBasePickOf: entry => host.picks.get(`${entry.world}.${entry.uid}`) ?? null,
 }));
 
 const { noticePopup } = await import('../src/sillytavern/popup.js');
@@ -66,7 +66,7 @@ const SCAN = [
 beforeEach(() => {
     emit('chat_id_changed');
     vi.clearAllMocks();
-    host.carried = new Map([['Harbor Atlas.0', [{ bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', jevChance: null }]]]);
+    host.picks = new Map([['Harbor Atlas.0', { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', jevChance: null }]]);
     host.activations = new Map();
 });
 
@@ -119,10 +119,10 @@ describe('the latest reply', () => {
     });
 
     it("shows what brought each entry in: Jev's chance on a pick of Fast and Cheap [Jev], SillyTavern's keyword, keywords and logic, or rule, and the loop after the first", async () => {
-        host.carried = new Map([['Harbor Atlas.0', [
-            { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', jevChance: 0.823 },
-            { bookName: 'Harbor Atlas', uid: 5, title: 'Lantern Room', jevChance: null },
-        ]]]);
+        host.picks = new Map([
+            ['Harbor Atlas.0', { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', jevChance: 0.823 }],
+            ['Harbor Atlas.5', { bookName: 'Harbor Atlas', uid: 5, title: 'Lantern Room', jevChance: null }],
+        ]);
         host.activations = new Map([
             ['Tide Tables.3', { primaryKey: ' spring tide ', loop: 1 }],
             ['Tide Tables.4', { primaryKey: 'neap', logic: 'AND ANY', secondaryKeys: ['moon', 'quarter'], loop: 2 }],
@@ -132,6 +132,7 @@ describe('the latest reply', () => {
         startGeneration('normal');
         activate([
             { world: 'Harbor Atlas', uid: 0 },
+            { world: 'Harbor Atlas', uid: 5 },
             { world: 'Tide Tables', uid: 3, comment: 'Spring tides' },
             { world: 'Tide Tables', uid: 4, comment: 'Neap tides' },
             { world: 'Notes', uid: 9, comment: 'Background' },

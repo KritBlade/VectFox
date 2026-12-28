@@ -32,6 +32,7 @@ function held() {
 }
 
 vi.mock('../../../../../script.js', () => ({
+    extension_prompt_roles: { SYSTEM: 0, USER: 1, ASSISTANT: 2 }, extension_prompt_types: { IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
     setExtensionPrompt: vi.fn((key, value) => { state.prompts[key] = value; }),
     extension_prompts: {}, getCurrentChatId: () => 'late-memory-chat', substituteParams: (s) => s,
     saveSettingsDebounced: vi.fn(), getRequestHeaders: () => ({}),

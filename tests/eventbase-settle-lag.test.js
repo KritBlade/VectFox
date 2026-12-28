@@ -93,6 +93,18 @@ describe('getCommitBoundary (settle/commit lag)', () => {
         expect(getCommitBoundary(null, { eventbase_autosync_settle_lag: false })).toBe(0);
     });
 
+    it("holds back only the user's newest message, at any window size, as it settles the turn before it", () => {
+        // A greeting, then the user's message and its reply by turns.
+        const chatOf = count => Array.from({ length: count }, (_, i) => ({ mes: `m${i}`, is_user: i % 2 === 1 }));
+        // Message 20 is the reply: its turn, 19 and 20, is held back. Message 21, sent next, settles it.
+        expect(getCommitBoundary(chatOf(21), {})).toBe(19);
+        expect(getCommitBoundary(chatOf(22), {})).toBe(21);
+        expect(getCommitBoundary(chatOf(22), { eventbase_autosync_window_turns: 3 })).toBe(21);
+        expect(getCommitBoundary(chatOf(22), { eventbase_autosync_settle_lag: false })).toBe(22);
+        // Two messages of the user in a row: the newest alone is held back.
+        expect(getCommitBoundary([...chatOf(22), { mes: 'm22', is_user: true }], {})).toBe(22);
+    });
+
     it('self-correction: a new turn moves the boundary forward by one turn', () => {
         // 50 turns extracted up to boundary 98; user sends turn 51 → length 102.
         expect(getCommitBoundary(msgs(100), {})).toBe(98);

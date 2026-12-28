@@ -15,7 +15,6 @@
  */
 import { getCurrentChatId, substituteParams } from '../../sillytavern/chat.js';
 import { log } from '../../sillytavern/log.js';
-import { setExtensionPrompt } from '../../sillytavern/prompt-injection.js';
 import { chatMessages } from '../../shared/chat-messages.js';
 import { getChatUUID } from '../../shared/collection-ids.js';
 import { EVENTBASE_PROMPT_TAG, SUMMARIZER_PROMPT_TAG } from '../../shared/constants.js';
@@ -29,6 +28,7 @@ import { collectionInUse, showNoCollectionInUse } from './eventbase-chat-collect
 import { runAutoSyncBeforeReply } from './eventbase-chat-sync.js';
 import { feedFieldsOfStoredEvent } from './eventbase-feed.js';
 import { EVENTBASE_SEARCH_RUN_NAME, previewEventBaseRetrieval, runEventBaseRetrieval } from './eventbase-workflow.js';
+import { placePromptBlock } from './prompt-block-placement.js';
 import { isStoryArcActive } from './story-arc-core.js';
 import {
     applyGhosting, isGhostingOn, loadMessagesReadForGhosting, messagesReadForGhosting, runSummarizerInjection,
@@ -107,8 +107,8 @@ function warnOfReplyWithoutCollection(inUse, settings, hasSearch) {
  * @param {object} settings - VectFox settings
  */
 export function clearInterceptorPrompts(settings) {
-    setExtensionPrompt(EVENTBASE_PROMPT_TAG, '', settings.position, settings.depth, false);
-    setExtensionPrompt(SUMMARIZER_PROMPT_TAG, '', settings.position, settings.depth, false);
+    placePromptBlock(EVENTBASE_PROMPT_TAG, '', settings);
+    placePromptBlock(SUMMARIZER_PROMPT_TAG, '', settings);
 }
 
 /**

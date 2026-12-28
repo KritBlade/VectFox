@@ -1,7 +1,9 @@
 /**
  * Text VectFox logs and shows, free of credentials (src/shared/server-error-text.js): a server's answer to a failed
- * request with anything shaped like an API key removed, a masked key included, and ordinary error text left as it is;
- * and a URL the user stored with its user, password and query values removed.
+ * request with anything shaped like an API key removed, a masked key included, a web page shown by its title, and
+ * ordinary error text left as it is; and a URL the user stored with its user, password and query values removed.
+ *
+ * @vitest-environment jsdom
  */
 
 import { describe, expect, it } from 'vitest';
@@ -71,6 +73,38 @@ describe('redactUrl', () => {
 describe('readErrorBody', () => {
     it('reads a failed reply with any key removed', async () => {
         expect(await readErrorBody(new Response(MASKED_ECHO, { status: 401 }))).not.toMatch(/sk-proj|Ab1C/);
+    });
+
+    const shown = body => readErrorBody(new Response(body, { status: 502 }));
+
+    it("shows a proxy's error page by its title, never its markup", async () => {
+        // The start and end of the page Cloudflare puts in place of a server's own 502 reply.
+        const cloudflarePage = '<!DOCTYPE html>\n<!--[if lt IE 7]> <html class="no-js ie6 oldie" lang="en-US"> <![endif]-->\n'
+            + '<!--[if gt IE 8]><!--> <html class="no-js" lang="en-US"> <!--<![endif]-->\n<head>\n'
+            + '<title>tavern.example.test | 502: Bad gateway</title>\n<meta charset="UTF-8" />\n</head>\n<body>\n'
+            + '<h1><span>Bad gateway</span> <span>Error code 502</span></h1>\n</body>\n</html>\n';
+        expect(await shown(cloudflarePage)).toBe('web page "tavern.example.test | 502: Bad gateway"');
+        expect(await shown('<html>\r\n<head><title>504 Gateway Time-out</title></head>\r\n<body><center>nginx</center></body></html>'))
+            .toBe('web page "504 Gateway Time-out"');
+    });
+
+    it("adds what failed to Express's page, which is titled Error whatever failed", async () => {
+        const expressPage = failure => '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n'
+            + `</head>\n<body>\n<pre>${failure}</pre>\n</body>\n</html>\n`;
+        expect(await shown(expressPage('PayloadTooLargeError: request entity too large<br> &nbsp; &nbsp;at readStream (raw-body/index.js:163:17)')))
+            .toBe('web page "Error: PayloadTooLargeError: request entity too large"');
+        expect(await shown(expressPage('SyntaxError: Unexpected token &#39;x&#39;'))).toBe(`web page "Error: SyntaxError: Unexpected token 'x'"`);
+    });
+
+    it('says a page has no title, and removes a key a title holds', async () => {
+        expect(await shown('<html><body>Down for maintenance</body></html>')).toBe('web page with no title');
+        expect(await shown(`<html><head><title>Refused sk-or-v1-${'a1b2c3d4'.repeat(8)}</title></head></html>`)).toBe('web page "Refused [key removed]"');
+    });
+
+    it('leaves a reply that only quotes a page as it is', async () => {
+        for (const reply of ['{"error":"Custom embedding: 502 Bad Gateway"}', '{"error":"<html><title>Bad gateway</title></html>"}', 'Forbidden', '<html-like> words', '']) {
+            expect(await shown(reply)).toBe(reply);
+        }
     });
 
     it('gives the fallback for a body that cannot be read', async () => {

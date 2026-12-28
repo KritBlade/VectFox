@@ -10,7 +10,7 @@
  */
 
 import { eventSource, event_types } from './sillytavern/events.js';
-import { extension_prompt_types } from './sillytavern/prompt-injection.js';
+import { extension_prompt_roles, extension_prompt_types } from './sillytavern/prompt-injection.js';
 import { debounce, debounce_timeout } from './sillytavern/extension-runtime.js';
 import { extension_settings } from './sillytavern/settings.js';
 import { accountPersonaNames } from './sillytavern/user.js';
@@ -67,8 +67,8 @@ import {
 import { initializeReplyLore } from './features/reply-lore/index.js';
 import { registerSlashCommands } from './features/slash-commands/index.js';
 import {
-    CATCH_UP_EVERY_EVENTS, ENTITY_LORE_SETTING, WRITE_AT_EVENTS, onEntityLoreChange, onEntityNameSplit, onEntityNamesMerged,
-    onEventBaseRunEnded,
+    CATCH_UP_EVERY_EVENTS, ENTITY_LORE_MAX_TOKENS, ENTITY_LORE_SETTING, WRITE_AT_EVENTS, onEntityLoreChange, onEntityNameSplit,
+    onEntityNamesMerged, onEventBaseRunEnded,
 } from './features/entity-lore/index.js';
 import {
     announceCollectionInUseChanged, announceEntityLoreChanged, announceEventBaseEventsRemoved, announceEventBaseRunEnded,
@@ -176,6 +176,8 @@ const defaultSettings = {
     // Placement of every VectFox block (memory, summarizer). Their text changes each
     // turn, so In-Chat keeps it below the static prompt and leaves that prefix cacheable.
     position: extension_prompt_types.IN_CHAT,
+    // Who those blocks speak as while they are In-Chat (placePromptBlock).
+    injection_role: extension_prompt_roles.SYSTEM,
     protect: 5,
     min_chat_length: 0, // Minimum number of messages in chat before injection starts (0 = no minimum)
     // Search memory on each reply (Core page → Retrieval): false = a reply neither searches EventBase nor sends its
@@ -273,10 +275,11 @@ const defaultSettings = {
     lorebase_enabled: false,                // LoreBase's switch on the WorldInfo page: off until the user turns it on
     lorebase_key_calls_at_once: KEY_CALLS_AT_ONCE_DEFAULT, // Entries at once on the WorldInfo page: entries keyed at once, 1 to 8
 
-    // Entity-Lore (entity-lore plan §8): its switch on the WorldInfo page's Entity-Lore tab, off until the user turns it on, and its two counts
+    // Entity-Lore (entity-lore plan §8): its switch on the WorldInfo page's Entity-Lore tab, off until the user turns it on, its two counts and its token limit
     [ENTITY_LORE_SETTING.enabled]: false,
     [ENTITY_LORE_SETTING.writeAtEvents]: WRITE_AT_EVENTS.default,           // Write at: a named character's entry is written at this many events, 3 to 50
     [ENTITY_LORE_SETTING.catchUpEveryEvents]: CATCH_UP_EVERY_EVENTS.default, // Catch up every: caught up after this many more events, 10 to 100
+    [ENTITY_LORE_SETTING.maxTokens]: ENTITY_LORE_MAX_TOKENS.default,        // Max tokens, in the Advanced view: the most each call may write, thinking included, 2,000 to 32,000
 
     // How text splits into words for BM25
     cjk_tokenizer_mode: CJK_TOKENIZER_MODES.intl, // intl | jieba | jieba_tw | tiny_segmenter | korean | others

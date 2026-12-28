@@ -6,12 +6,13 @@
 // taking part, the scene read from the stored chat, the search and the pick as the trials asked them, and a toast for
 // lore a failed call left out. The picks are held for SillyTavern's World Info scan, whose copy of the books LoreBase
 // arms so that a selected entry goes in only when picked, after adding to it the books added to the chat through
-// LoreBase, which load only while it acts (L1 of InternalProject/Vectfox/plans/entity-lore.md). All of it waits for
-// LoreBase's switch on the WorldInfo page, off by default, and never runs beside the World Info search of
-// SillyTavern's Vector Storage: turning LoreBase on, or a reply that finds that search on again, asks the user which of
-// the two to keep. A book holds one or more selections of its entries, a chat using one of them, the one locked to it or
-// its character. The selection screen is where the user chooses a selection's entries, locks it to the chat or
-// character, and makes, renames and deletes selections; the WorldInfo page lists the open chat's
+// LoreBase, which load only while it acts (L1 of InternalProject/Vectfox/plans/entity-lore.md). SillyTavern's World Info
+// budget pays for its own entries first, then for the picks, the most needed one always in, and a toast says when it cut
+// the others. All of it waits for LoreBase's switch on the WorldInfo page, off by default, and never runs beside the
+// World Info search of SillyTavern's Vector Storage: turning LoreBase on, or a reply that finds that search on again,
+// asks the user which of the two to keep. A book holds one or more selections of its entries, a chat using one of them,
+// the one locked to it or its character. The selection screen is where the user chooses a selection's entries, locks it
+// to the chat or character, and makes, renames and deletes selections; the WorldInfo page lists the open chat's
 // books with the selection each uses here, which its switcher changes or makes anew, and their locks,
 // adds a book the chat does not load, to the chat's own books, any number of them, or through the character's
 // Additional Lorebooks, locked where it was added (Add a lorebook),
@@ -25,14 +26,14 @@
 // entry's title and text into the lorebook through SillyTavern, then its vectors. Each
 // selected entry's vectors, one point per part, live in Qdrant, every book of an account a tenant of one collection,
 // and an entry takes part once it has its keys and vectors. The tester keeps this session's reports of each reply, the
-// search, what was picked and why, which picks the lore budget left out, the tokens against what SillyTavern's keys would
-// send, and the seconds, for the WorldInfo page's tester card. The folder also holds the entry splitter, which cuts the
-// parts the vectors are written for; the per-book record of selections, locks and seen entries, whose locks on chats and characters
-// that no longer exist the Action page's Clean up locks removes; LoreBase's model connection, whose
-// Test connection the WorldInfo page runs; the first thing LoreBase's setup lacks, which the page's model card names;
-// and the start-up deletion of the old vectorized lorebook collections
-// LoreBase replaced, whose locks move to their books, with a notice naming the books. Each armed scan keeps the picks
-// its blocks carry, so the reply lore list (features/reply-lore) tells LoreBase's picks from SillyTavern's own entries.
+// search, what was picked and why, which picks the lore budget or SillyTavern's own left out, the tokens against what
+// SillyTavern's keys would send, and the seconds, for the WorldInfo page's tester card. The folder also holds the entry
+// splitter, which cuts the parts the vectors are written for; the per-book record of selections, locks and seen entries,
+// whose locks on chats and characters that no longer exist the Action page's Clean up locks removes; LoreBase's model
+// connection, whose Test connection the WorldInfo page runs; the first thing LoreBase's setup lacks, which the page's
+// model card names; and the start-up deletion of the old vectorized lorebook collections LoreBase replaced, whose locks
+// move to their books, with a notice naming the books. Each armed scan keeps its picks, so the reply lore list
+// (features/reply-lore) tells LoreBase's picks from SillyTavern's own entries.
 // Entity-Lore adds a chat's name for a character to the keys of that character's entry in a book it did not write, and
 // takes it off them (setNamesInLoreBaseKeys), and reads which entries LoreBase decides in the open chat (decidedUidsHere).
 // The public API reads every book's record with its selections (loreBookRecords), and where each entry of a book
@@ -52,7 +53,7 @@ export {
     ADD_TO_CHAT, addLoreBookToChat, booksToAdd, chatBookLocks, chatBookNames, chatCharacters, decidedUidsHere, newLoreSelectionHere,
     selectionInUseHere, useLoreSelectionHere,
 } from './lorebase-chat-books.js';
-export { loreBasePicksCarriedBy } from './lorebase-delivery.js';
+export { loreBasePickOf } from './lorebase-delivery.js';
 export { editLoreBookEntry } from './lorebase-entry-editor.js';
 export { askTextOnLoreBase, resolveLoreBaseLlmConfig, testLoreBaseConnection } from './lorebase-connection.js';
 export { loreBaseSetupProblem, writingProblem } from './lorebase-setup.js';
@@ -63,8 +64,8 @@ export { deleteOldLorebookCollections } from './lorebase-old-collections.js';
 export { PICK_LIMIT_DEFAULT, pickLimitOf } from './lorebase-pick-core.js';
 export { initializeLoreBase, prepareLoreBesideRetrieval, tryLoreBasePick } from './lorebase-reply.js';
 export {
-    FAST_AND_CHEAP, LORE_BUDGET_DEFAULT, PICK_TIMEOUT_SECONDS_DEFAULT, THINKING_TOKEN_ALLOWANCE, accuracyPresetOf, isReplyGeneration,
-    loreBaseAccuracyOf, loreBudgetOf, pickTimeoutSecondsOf,
+    FAST_AND_CHEAP, LORE_BUDGET_DEFAULT, PICK_TIMEOUT_SECONDS_DEFAULT, accuracyPresetOf, isReplyGeneration, loreBaseAccuracyOf, loreBudgetOf,
+    pickTimeoutSecondsOf,
 } from './lorebase-reply-core.js';
 export { openLoreBaseSelection, selectionScreenBookName } from './lorebase-selection-screen.js';
 export { deleteSelectionLines } from './lorebase-selection-markup.js';

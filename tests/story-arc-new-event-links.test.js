@@ -80,7 +80,7 @@ const COLLECTION = 'vf_eventbase_links';
 /** Each chat reads into a collection of its own, so no test sees another's pointer. */
 const collectionIdOf = chatUUID => `${COLLECTION}_${chatUUID}`;
 const buildChat = (count) => Array.from({ length: count }, (_, i) => ({
-    name: i % 2 === 0 ? 'User' : 'Bot', is_user: i % 2 === 0, mes: `message ${i}`,
+    name: i % 2 === 0 ? 'Bot' : 'User', is_user: i % 2 === 1, mes: `message ${i}`,
 }));
 const ingest = (settings, chatUUID, extra = {}) => runEventBaseIngestion({
     messages: buildChat(4),
@@ -124,7 +124,10 @@ describe('new events after an ingestion run', () => {
     });
 
     it('does nothing when the run stored no events', async () => {
-        await ingest({ story_arc_mode_enabled: true }, 'links-empty-uuid', { messages: buildChat(1) });
+        // Every window of the chat was read by the run before, so this one stores nothing.
+        await ingest({ story_arc_mode_enabled: true }, 'links-empty-uuid');
+        linkNewStoryEventsMock.mockClear();
+        await ingest({ story_arc_mode_enabled: true }, 'links-empty-uuid');
         expect(linkNewStoryEventsMock).not.toHaveBeenCalled();
     });
 

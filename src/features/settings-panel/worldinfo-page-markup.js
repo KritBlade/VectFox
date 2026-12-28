@@ -6,8 +6,8 @@
  * LoreBase's switch, its books for the open chat, each with its state, with the
  * door to its selection screen and Add a lorebook, and LoreBase's model with its
  * setup notice, its Accuracy and the embedding model that writes its vectors.
- * Entity-Lore holds its card: its switch, its two counts, its book, Run now and
- * the open chat's characters. LoreBase tester holds the tester.
+ * Entity-Lore holds its card: its switch, its two counts, its Max tokens, its
+ * book, Run now and the open chat's characters. LoreBase tester holds the tester.
  * Every control keeps the id settings-panel.js, lorebase-books-card.js,
  * lorebase-model-card.js, lorebase-tester-card.js, entity-lore-card.js or
  * connection-rows.js wires it by. The LoreBase book list and the tester's
@@ -18,8 +18,8 @@
 
 import { chatProviderOptions, connectionProfileRows, testConnectionButton } from '../../shared/connection-profile-rows-markup.js';
 import {
-    button, controlRow, detail, emptyState, field, fieldLabel, groupTitle, hint, iconButton, listRow, notice, recordCard, resultList,
-    select, selectOption, stack, statusPill, subTabs,
+    button, controlRow, detail, emptyState, field, fieldLabel, groupTitle, hint, iconButton, input, listRow, notice, recordCard,
+    resultList, select, selectOption, stack, statusPill, subTabs,
 } from '../../shared/gui-dna/gui-dna-core.js';
 import { buttonWithId, cardHeader, sliderNumber, switchRow } from '../../shared/gui-dna/panel-page-genes.js';
 import { inUseSwitcherMarkup } from './in-use-switcher-markup.js';
@@ -181,6 +181,7 @@ export const ENTITY_LORE_ELEMENT_ID = Object.freeze({
     notice: 'VectFox_entity_lore_notice',
     writeAt: 'VectFox_entity_lore_write_at_events',
     catchUpEvery: 'VectFox_entity_lore_catch_up_every_events',
+    maxTokens: 'VectFox_entity_lore_max_tokens',
     book: 'VectFox_entity_lore_book',
     runNow: 'VectFox_entity_lore_run_now',
     status: 'VectFox_entity_lore_status',
@@ -191,8 +192,9 @@ export const ENTITY_LORE_ELEMENT_ID = Object.freeze({
 
 // Entity-Lore's card (§3 of entity-lore.md): Use Entity-Lore, off by default, and the notice entity-lore-card.js fills
 // with what keeps it from running; Write at (10 events by default, 3 to 50, WRITE_AT_EVENTS in entity-lore-core.js) and
-// Catch up every (30 by default, 10 to 100, CATCH_UP_EVERY_EVENTS); the line naming the chat's book; Run now and the
-// last run's line; then the open chat's characters, searched by name, a page at a time, which entity-lore-ui.js draws.
+// Catch up every (30 by default, 10 to 100, CATCH_UP_EVERY_EVENTS); Max tokens, in the Advanced view alone (14,000 by
+// default, 2,000 to 32,000, ENTITY_LORE_MAX_TOKENS); the line naming the chat's book; Run now and the last run's line;
+// then the open chat's characters, searched by name, a page at a time, which entity-lore-ui.js draws.
 function entityLoreCard() {
     const id = ENTITY_LORE_ELEMENT_ID;
     return `<section id="${id.card}" class="vfx-card">
@@ -210,6 +212,12 @@ function entityLoreCard() {
                 sliderNumber({ id: id.catchUpEvery, min: 10, max: 100, step: 1, title: 'Events' }),
                 hint({ text: 'After this many more events, their entry catches up on the events since its last write.' }),
             ])}
+            ${field([
+                fieldLabel({ text: 'Max tokens', forId: id.maxTokens, hasHelp: true }),
+                input({ id: id.maxTokens, type: 'number', min: 2000, max: 32000, step: 500 }),
+                hint({ text: 'Raise it when a thinking model runs out of tokens before its answer.' }),
+                detail({ text: 'Default 14,000 tokens, from 2,000 to 32,000. The name check, every entry and the notes on a long story each get this many tokens, thinking included. A call that runs out writes nothing, and its character stays due for the next run. A model bills only the tokens it writes, so a higher limit costs nothing by itself. A call may take 180 seconds, and longer above 14,000 tokens, up to 411 seconds at 32,000. A server may reject a limit above what its model can write.' }),
+            ], { isAdvanced: true })}
             <p id="${id.book}" class="vfx-hint" hidden></p>
             ${field([
                 controlRow([buttonWithId({ id: id.runNow, text: 'Run now', icon: 'fa-play' })]),
@@ -514,12 +522,28 @@ function pickCacheLines({ accuracy, pickTokens, failure }) {
     return [{ icon: 'fa-database', text, name: `${formatCount(pickTokens.cached)} of the pick's ${formatCount(pickTokens.prompt)} prompt tokens` }];
 }
 
+// The pill of a pick SillyTavern's World Info budget kept out: cut by its scan, or never sent, as big as all of it.
+const CUT_BY_SILLYTAVERN = { text: "Cut by SillyTavern's budget", icon: 'fa-scissors' };
+
+// What kept a pick LoreBase sent out of the reply's prompt (PickOutcome in lorebase-delivery-core.js): its pill, and the
+// reason its record gives. A pick in the prompt, or whose scan was not read, has neither.
+const KEPT_OUT_BY_SCAN = {
+    cut: { ...CUT_BY_SILLYTAVERN, reason: "SillyTavern's World Info budget had no room for it" },
+    filtered: { text: 'Kept out by its filters', icon: 'fa-filter', reason: 'its character filter, generation triggers or delay in World Info kept it out' },
+    removed: { text: 'Taken out of the scan', icon: 'fa-ban', reason: 'it was turned off or taken out after LoreBase picked it, often by another extension' },
+};
+
+// What kept a pick from the scan: its pill, and what its record says of it.
+const notSentReason = pick => (pick.isOversized
+    ? { ...CUT_BY_SILLYTAVERN, reason: "it is as big as SillyTavern's whole World Info budget" }
+    : { text: 'Over the Lore budget', icon: 'fa-scale-unbalanced', reason: 'the Lore budget was full before it' });
+
 function pickPills(pick) {
     const pills = [];
     if (pick.certain === true) pills.push(statusPill({ text: 'Certain', status: 'success' }));
     if (pick.certain === false) pills.push(statusPill({ text: 'Might', status: 'neutral' }));
-    if (!pick.isSent) pills.push(statusPill({ text: 'Over the Lore budget', icon: 'fa-scale-unbalanced', status: 'warning' }));
-    if (pick.isInPrompt === false) pills.push(statusPill({ text: "Cut by SillyTavern's budget", icon: 'fa-scissors', status: 'warning' }));
+    const keptOut = pick.isSent ? KEPT_OUT_BY_SCAN[pick.scanOutcome] : notSentReason(pick);
+    if (keptOut) pills.push(statusPill({ text: keptOut.text, icon: keptOut.icon, status: 'warning' }));
     return pills;
 }
 
@@ -527,7 +551,7 @@ function pickRecord(pick, index, report) {
     const tokens = report.tokens ? `, ${formatCount(report.tokens.picks[index])} tokens` : '';
     const sends = pick.isSent
         ? { text: 'Sends', name: `the whole entry${tokens}` }
-        : { status: 'warning', text: 'Sends nothing', name: `the Lore budget was full before it${tokens}` };
+        : { status: 'warning', text: 'Sends nothing', name: `${notSentReason(pick).reason}${tokens}` };
     return recordCard({
         icon: 'fa-book', name: pick.title, pills: pickPills(pick),
         body: resultList({ lines: [
@@ -537,6 +561,7 @@ function pickRecord(pick, index, report) {
             { text: 'Why', name: pick.why },
             { text: 'Wants', name: pick.needs },
             sends,
+            { status: 'warning', text: 'Not in the prompt', name: KEPT_OUT_BY_SCAN[pick.scanOutcome]?.reason },
         ] }),
     });
 }
@@ -560,8 +585,9 @@ function skippedRecord(report) {
 /**
  * One of the tester's reports in full: what was picked, on Fast and Cheap [Jev] the search before Jev, on High Accuracy
  * the pick's prompt tokens read from the provider's cache, the time, the tokens against what SillyTavern's keys would
- * send, and a failed pick; each pick with Luna's reasons or Jev's rating, and whether it went in whole or the Lore
- * budget left it out; then the selected entries the pick left out. An empty state when the open chat has no report.
+ * send, and a failed pick; each pick with Luna's reasons or Jev's rating, and whether it went in whole, the Lore
+ * budget left it out, or SillyTavern's World Info budget or scan kept it out; then the selected entries the pick left
+ * out. An empty state when the open chat has no report.
  *
  * @param {object|null} report - LoreBase's report, from loreBaseReports
  * @returns {string}

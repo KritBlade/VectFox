@@ -4,7 +4,8 @@
  * The settings panel's Core page on GUI-DNA (src/features/settings-panel/core-page-markup.js) and the number boxes on
  * it (number-setting.js): every control keeps the id settings-panel.js wires it by, the rows the wiring shows and hides
  * start hidden, a slider sits beside each short-range number box, the insert batch size sits in the Embedding card,
- * the query keyword budget in the Keyword scoring card and Search memory on each reply first in the Retrieval card, and
+ * the query keyword budget in the Keyword scoring card, Search memory on each reply first in the Retrieval card and the
+ * blocks' Role beside their Depth in the Injection card, and
  * a number box saves a typed value held to its limits, saves nothing while half-typed, and shows the saved value once
  * left.
  */
@@ -44,6 +45,7 @@ const WIRED_IDS = [
     'VectFox_min_chat_length', 'VectFox_deduplication_depth', 'VectFox_eventbase_dedup_window_gap', 'VectFox_eventbase_anchor_boost',
     'VectFox_retrieval_timeout_ms', 'VectFox_eventbase_native_rerank_wrapper', 'VectFox_eventbase_native_rerank', 'VectFox_retrieval_popup_on_start',
     'VectFox_retrieval_popup_on_result', 'VectFox_injection_position', 'VectFox_injection_depth_row', 'VectFox_injection_depth',
+    'VectFox_injection_role_row', 'VectFox_injection_role',
     'VectFox_keyword_method_section', 'VectFox_keyword_scoring_method', 'VectFox_native_hybrid_info', 'VectFox_bm25_params', 'VectFox_bm25_k1',
     'VectFox_bm25_b', 'VectFox_bm25_use_corpus_idf', 'VectFox_hybrid_keyword_budget_wrapper', 'VectFox_hybrid_keyword_level', 'VectFox_hybrid_params',
     'VectFox_hybrid_fusion_method', 'VectFox_hybrid_weights', 'VectFox_hybrid_vector_weight', 'VectFox_hybrid_text_weight', 'VectFox_hybrid_rrf_settings',
@@ -64,19 +66,19 @@ describe('Core page markup', () => {
         expect(new Set(ids).size).toBe(ids.length);
     });
 
-    it('shows the rate limits, the insert batch size, Hedge slow calls and every retrieval setting but the toasts only in the Advanced view', () => {
-        const advanced = [...document.querySelectorAll('.is-advanced')].map(box => box.querySelector('input[id]').id);
+    it('shows the rate limits, the insert batch size, Hedge slow calls, every retrieval setting but the toasts and the blocks\' Role only in the Advanced view', () => {
+        const advanced = [...document.querySelectorAll('.is-advanced')].map(box => box.querySelector('input[id], select[id]').id);
         expect(advanced).toEqual([
             'VectFox_rate_limit_calls', 'VectFox_insert_batch_size', 'VectFox_vector_hedge_enabled', 'VectFox_generation_rate_limit_calls',
             'VectFox_should_search_eventbase_on_reply', 'VectFox_query_depth', 'VectFox_min_chat_length', 'VectFox_deduplication_depth', 'VectFox_eventbase_dedup_window_gap', 'VectFox_eventbase_anchor_boost',
-            'VectFox_retrieval_timeout_ms', 'VectFox_eventbase_native_rerank',
+            'VectFox_retrieval_timeout_ms', 'VectFox_eventbase_native_rerank', 'VectFox_injection_role',
         ]);
     });
 
     it('starts every row the wiring shows on demand hidden', () => {
         const startsHidden = ['VectFox_qdrant_plugin_notice', 'VectFox_qdrant_plugin_error', 'VectFox_qdrant_settings', 'VectFox_qdrant_cloud_settings',
             'VectFox_summarize_settings', 'VectFox_summarize_openrouter_row', 'VectFox_summarize_vllm_url_row', 'VectFox_openrouter_model_list',
-            'VectFox_summarize_model_list', 'VectFox_injection_depth_row', 'VectFox_native_hybrid_info', 'VectFox_hybrid_keyword_budget_wrapper',
+            'VectFox_summarize_model_list', 'VectFox_injection_depth_row', 'VectFox_injection_role_row', 'VectFox_native_hybrid_info', 'VectFox_hybrid_keyword_budget_wrapper',
             'VectFox_hybrid_weights', 'VectFox_ollama_alt_endpoint_row', 'VectFox_vllm_alt_endpoint_row'];
         for (const id of startsHidden) expect(document.getElementById(id).style.display, id).toBe('none');
         const providers = [...document.querySelectorAll('#VectFox_provider_settings > [data-provider]')];
@@ -104,6 +106,15 @@ describe('Core page markup', () => {
         expect(cardTitleOf('VectFox_should_search_eventbase_on_reply')).toBe('Retrieval');
         expect(row.parentElement.firstElementChild).toBe(row);
         expect(row.textContent).toContain('Search memory on each reply');
+    });
+
+    it("offers SillyTavern's three roles beside the Depth, by its own numbers for them, and names the setting of its own to try first", () => {
+        expect(cardTitleOf('VectFox_injection_role')).toBe('Injection');
+        const row = document.getElementById('VectFox_injection_role_row');
+        expect(row.previousElementSibling.id).toBe('VectFox_injection_depth_row');
+        expect([...row.querySelectorAll('option')].map(option => [option.value, option.textContent])).toEqual([['0', 'System'], ['1', 'User'], ['2', 'Assistant']]);
+        expect(row.querySelector('label[for="VectFox_injection_role"]')).not.toBeNull();
+        expect(row.querySelector('.vfx-detail').textContent).toContain('Prompt Post-Processing to Strict');
     });
 
     it('pairs a slider with each short-range number box, on the same limits', () => {

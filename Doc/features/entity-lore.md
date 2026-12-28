@@ -57,6 +57,7 @@ Everything is on VectFox's **WorldInfo** page, on the **Entity-Lore** tab.
 - **Use Entity-Lore** turns it on. It's off by default, and it needs StoryArc mode and **Use LoreBase**. This switch is for ALL your chats, not just the one you have open. When you turn it on and something is due, it asks Run now's question right away.
 - **Write at** (10 events by default, 3 to 50): a named character gets an entry once this many events name them.
 - **Catch up every** (30 events by default, 10 to 100): after this many more events, their entry catches up.
+- **Max tokens**, in the **Advanced** view (14,000 by default, 2,000 to 32,000): the most each call may write, thinking included. Raise it when a thinking model runs out of tokens before its answer.
 - **Run now** writes, catches up and rewrites every entry that's due. It asks first, with how many of each, and the question opens on **Cancel**, because yes costs calls.
 
 Under that is the list of characters, 1 row each. The row says where they stand, and its buttons are what you can do about it.
@@ -131,6 +132,10 @@ Each write also sends the entry to your embedding model for its vectors. That's 
 After every EventBase run that adds events to this chat, Entity-Lore runs on its own: new entries first, then rewrites, then catch-ups, at most 5 of them. **Run now** does everything that's due, after asking. And a row's buttons do just that one character.
 
 The progress panel shows each entry as it goes, like `Catching up Mira, 1 of 3`, and ends on what the run did. Names it couldn't get to stay due for the next run, and the panel counts them, like `1 entry written; 2 names still due`. It writes up to 3 entries at the same time. **Stop** sends no more requests: an entry whose last request is already on its way is still saved, and every other entry waits for the next run, like the book's LoreBase keys and vectors. The panel then starts with `Stopped by you:`.
+
+Some thinking models run out of tokens before they finish the entry. They think first and write second, and both come out of the same **Max tokens**. Think of an exam where you get 1 sheet of paper. Fill it with your draft, and there's no room left for the answer.
+
+When that happens, nothing gets written for that character, they stay due, and a red popup tells you. Raise **Max tokens**, in the **Advanced** view, press **Run now**, and they get their entry.
 
 ## Before you turn it on
 

@@ -2,24 +2,29 @@
  * LoreBase's delivery through SillyTavern's World Info scan, the pure rules (plan §5.7 and D14 of InternalProject/
  * Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): the picks a scan sends, each whole, and how a scan is
  * armed with them. In the scan's copy of the books, every entry LoreBase decides loses its keys, so SillyTavern's keyword
- * step skips it, and the picks go in as one <VectLorebook> block for each place in the prompt they take, so the prompt
- * shows what LoreBase sent: each pick inside a tag of its own, and the block force-activated as its most needed pick, which
- * SillyTavern loaded, so it goes where that entry goes. The book file is never changed. And which books added to the
- * chat through LoreBase a scan still lacks, with their entries as SillyTavern's chat lore holds them (L1 of
- * InternalProject/Vectfox/plans/entity-lore.md). Pure: no SillyTavern, no network.
+ * step skips it, and each pick becomes an entry SillyTavern sends without keys, its text in a <VectLorebook> block of its
+ * own, so the prompt shows what LoreBase sent. The scan takes or leaves each pick by its entry's own filters, delay and
+ * Ignore budget. It judges every entry of SillyTavern's own first, those recursion wakes too, then the picks, in a loop
+ * of their own (givePicksTheirTurn), most needed first, so a full World Info budget cuts the least needed picks. At the end
+ * of that loop the picks are settled (settlePicksScan): the most needed one goes in even when the budget cut it, each
+ * stands where its entry's own Order puts it, and what the scan did with each is kept (pickOutcomeIn), with what a reply
+ * says of those cut (cutPicksMessage). The book file is never changed. And which books added to the chat through LoreBase
+ * a scan still lacks, with their entries as SillyTavern's chat lore holds them (L1 of InternalProject/Vectfox/plans/
+ * entity-lore.md). Pure: no SillyTavern, no network.
  */
 import { withoutDecoratorLines } from './lorebase-decorators-core.js';
 import { isDecidedEntry } from './lorebase-reply-core.js';
 
-/** The tag LoreBase's block of picks goes inside, in the prompt. */
-export const LOREBOOK_TAG = 'VectLorebook';
+// The tag each of LoreBase's picks goes inside, in the prompt.
+const LOREBOOK_TAG = 'VectLorebook';
 
 /** The lists of the books a scan loads, as SillyTavern's WORLDINFO_ENTRIES_LOADED carries them. */
 const SCAN_LISTS = ['globalLore', 'characterLore', 'chatLore', 'personaLore'];
-// SillyTavern's World Info positions that take more than the position to place an entry: at a depth, by its depth and
-// role, and an outlet, by its name.
-const AT_DEPTH_POSITION = 4;
-const OUTLET_POSITION = 7;
+// The Order the most needed pick is scanned at, each next one lower: below the Order of any entry of SillyTavern's own, as
+// its scan reads a list from the highest Order to the lowest.
+const FIRST_PICK_SCAN_ORDER = -1_000_000;
+// The Order SillyTavern gives an entry that holds none (newWorldInfoEntryDefinition in its world-info.js).
+const DEFAULT_ORDER = 100;
 
 /**
  * The books added to the chat through LoreBase that a scan still lacks (L1 of entity-lore.md): each once, in the order
@@ -47,7 +52,7 @@ export function chatLoreEntriesOf(bookName, book) {
 }
 
 /**
- * How SillyTavern's scan names an entry, in its forced activations and in what it activated.
+ * How SillyTavern's scan names an entry, in what it activated.
  * @param {string} bookName
  * @param {number|string} uid
  * @returns {string}
@@ -58,8 +63,7 @@ export function scanKey(bookName, uid) {
 
 /**
  * The picks a scan sends, keyed by scanKey, most needed first (§5.6, D18): each the whole entry, as the scan loads it,
- * with its title and whether it has wrapper tags, for its place in the block, and Jev's chance of yes, for the reply
- * lore list.
+ * with its title and whether it has wrapper tags, for its block, and Jev's chance of yes, for the reply lore list.
  * @param {Array<{bookName: string, uid: number, title: string, hasFrame: boolean, jevChance?: number}>} sentPicks -
  *   From loreForReply, or loreForReplyByJev, whose picks alone carry Jev's chance
  * @returns {Map<string, {title: string, hasFrame: boolean, jevChance: number|null}>}
@@ -68,104 +72,251 @@ export function scanDeliveries(sentPicks) {
     return new Map(sentPicks.map(({ bookName, uid, title, hasFrame, jevChance = null }) => [scanKey(bookName, uid), { title, hasFrame, jevChance }]));
 }
 
-/** Where SillyTavern puts an entry in the prompt: its position, with the depth and role, or outlet, that position reads. */
-function placementOf(entry) {
-    const isAtDepth = entry.position === AT_DEPTH_POSITION;
-    return JSON.stringify([
-        entry.position ?? null,
-        isAtDepth ? entry.depth ?? null : null,
-        isAtDepth ? entry.role ?? null : null,
-        entry.position === OUTLET_POSITION ? entry.outletName ?? null : null,
-    ]);
-}
-
 /**
  * A pick's tag in its block: the words of its title joined by underscores, as Lighthouse_of_Vell, with no apostrophe,
- * so the tag that opens it also closes it; entry_ and the uid when the title has no word, entry_ before a name that
- * starts with a digit, and a number after a name the block already holds.
+ * so the tag that opens it also closes it; entry_ and the uid when the title has no word, and entry_ before a name that
+ * starts with a digit.
  * @param {string} title
  * @param {number|string} uid
- * @param {Set<string>} taken - The names the block holds so far; the new one is added
  * @returns {string}
  */
-function pickTagName(title, uid, taken) {
+function pickTagName(title, uid) {
     const words = String(title ?? '').replace(/['’]/gu, '').match(/[\p{L}\p{N}]+/gu) ?? [];
     const joined = words.join('_');
-    const name = !joined ? `entry_${uid}` : /^\p{N}/u.test(joined) ? `entry_${joined}` : joined;
-    let unique = name;
-    for (let count = 2; taken.has(unique); count += 1) unique = `${name}_${count}`;
-    taken.add(unique);
-    return unique;
+    if (!joined) return `entry_${uid}`;
+    return /^\p{N}/u.test(joined) ? `entry_${joined}` : joined;
 }
 
 /**
- * A block's text: the LOREBOOK_TAG around the picks, most needed first, each inside a tag named by its title, or
- * inside its own wrapper tags when it has them.
- * @param {Array<{text: string, title: string, uid: number|string, hasFrame: boolean}>} picks
+ * A pick's text in the prompt: the entry whole inside the LOREBOOK_TAG, in a tag named by its title, or in its own
+ * wrapper tags when it has them.
+ * @param {{content?: string, uid: number|string}} entry
+ * @param {{title: string, hasFrame: boolean}} delivery
  * @returns {string}
  */
-function lorebookBlock(picks) {
-    const taken = new Set();
-    const lines = picks.map(({ text, title, uid, hasFrame }) => {
-        if (hasFrame) return text;
-        const tag = pickTagName(title, uid, taken);
-        return `<${tag}>\n${text}\n</${tag}>`;
-    });
-    return [`<${LOREBOOK_TAG}>`, ...lines, `</${LOREBOOK_TAG}>`].join('\n');
+function pickBlock(entry, { title, hasFrame }) {
+    const text = withoutDecoratorLines(entry.content);
+    const tag = pickTagName(title, entry.uid);
+    return [`<${LOREBOOK_TAG}>`, hasFrame ? text : `<${tag}>\n${text}\n</${tag}>`, `</${LOREBOOK_TAG}>`].join('\n');
 }
 
 /**
- * Arm one scan: blank the keys of every entry LoreBase decides in it, and return the forced activations of the picks
- * it holds. Keys are blanked by giving the entry a new empty list, as the scan's entries share their key lists with
- * SillyTavern's cached book. The picks go in as one block for each place in the prompt they take (lorebookBlock),
- * most needed first: a block is its most needed pick as the scan loaded it, its own keys, position, depth, role and
- * order kept, so it goes where that entry goes, with the block as its content, and no inclusion group or chance, so
- * the block goes in whole (§5.7). A delivery whose entry the scan does not hold, or no longer decides, is not sent.
- * @param {{[list: string]: object[]}} loaded - WORLDINFO_ENTRIES_LOADED's data; its entries are changed in place
+ * One of a reply's picks in the scan that took it.
+ * @typedef {object} ScanPick
+ * @property {string} bookName
+ * @property {number|string} uid
+ * @property {string} title
+ * @property {number|null} jevChance - Jev's chance of yes, on a pick of Fast and Cheap [Jev]
+ * @property {number} order - Its entry's own Order, which decides its place in the prompt
+ * @property {number} scanOrder - The Order the scan judges it by, until it is settled
+ */
+
+/**
+ * Arm one scan: blank the keys of every entry LoreBase decides in it, and make each pick it holds an entry SillyTavern
+ * sends without keys. Keys are blanked by giving the entry a new empty list, as the scan's entries share their key lists
+ * with SillyTavern's cached book. Its Delay until recursion is cleared too: with it, the scan keeps an entry for a
+ * recursion to wake, while LoreBase alone wakes these entries. A pick is its entry as the scan loaded it, its position,
+ * depth, role, filters, delay and Ignore budget kept, with its text in its block (pickBlock); with no inclusion group or
+ * chance, so it goes in whole (§5.7), and never Non-recursable, as a recursion's loop may be the one that judges it; and
+ * at the end of the list the scan reads last, most needed first, by an Order below every other's until it is settled
+ * (settlePicksScan). With no key it waits, skipped by the scan's loops, until its turn makes it constant, which is how
+ * SillyTavern sends an entry with no key: givePicksTheirTurn, or here when the scan's first loop is its only one. A
+ * delivery whose entry the scan does not hold, or no longer decides, is not sent.
+ * @param {{[list: string]: object[]}} loaded - WORLDINFO_ENTRIES_LOADED's data; its lists and entries are changed in place
  * @param {object} lore
  * @param {(bookName: string) => Set<string>|null} lore.takingPartUidsOf - A book's selected uids where it takes part in
  *   this scan (D11), or null where LoreBase decides none of its entries
  * @param {Map<string, {title: string, hasFrame: boolean, jevChance?: number|null}>|null} lore.deliveries - From
  *   scanDeliveries, for this scan's reply, or null for a scan that is not one
- * @returns {{forced: object[], sentCount: number, blocks: Array<{key: string, picks: Array<{bookName: string,
- *   uid: number|string, title: string, jevChance: number|null}>}>}} The blocks' forced activations, for
- *   WORLDINFO_FORCE_ACTIVATE; how many picks they carry; and each block's picks, most needed first, by the scan key of
- *   the entry that carries it, for the reply lore list
+ * @param {string} lore.listReadLast - The list the scan reads last, from loreListReadLast in sillytavern/world-info.js
+ * @param {number} lore.loopLimit - The most loops of the scan that can judge the picks, Infinity for no limit
+ * @returns {Map<string, ScanPick>} The picks this scan holds, most needed first, by scan key
  */
-export function armScan(loaded, { takingPartUidsOf, deliveries }) {
-    const sent = new Map();
+export function armScan(loaded, { takingPartUidsOf, deliveries, listReadLast, loopLimit }) {
+    const pickedEntries = new Map();
     for (const list of SCAN_LISTS) {
         for (const entry of loaded[list] ?? []) {
             const selectedUids = takingPartUidsOf(entry.world);
             if (!selectedUids || !isDecidedEntry(entry, selectedUids)) continue;
-            const key = scanKey(entry.world, entry.uid);
-            const delivery = deliveries?.get(key);
-            // Copied before its keys are blanked, so the block keeps the entry as the scan loaded it.
-            if (delivery) sent.set(key, { entry: { ...entry }, delivery });
             entry.key = [];
+            entry.delayUntilRecursion = false;
+            const key = scanKey(entry.world, entry.uid);
+            if (deliveries?.has(key)) pickedEntries.set(key, { entry, entriesOfList: loaded[list] });
         }
     }
-    const blocks = new Map();
-    for (const key of deliveries?.keys() ?? []) {
-        const pick = sent.get(key);
-        if (!pick) continue;
-        const placement = placementOf(pick.entry);
-        if (!blocks.has(placement)) blocks.set(placement, []);
-        blocks.get(placement).push(pick);
-    }
-    const forced = [...blocks.values()].map(picks => ({
-        ...picks[0].entry,
-        content: lorebookBlock(picks.map(({ entry, delivery }) => ({
-            text: withoutDecoratorLines(entry.content), title: delivery.title, uid: entry.uid, hasFrame: delivery.hasFrame,
-        }))),
-        group: '',
-        useProbability: false,
-    }));
-    const carried = [...blocks.values()].map(picks => ({
-        key: scanKey(picks[0].entry.world, picks[0].entry.uid),
-        picks: picks.map(({ entry, delivery }) => ({
+    const picks = new Map();
+    for (const [key, delivery] of deliveries ?? []) {
+        if (!pickedEntries.has(key)) continue;
+        const { entry, entriesOfList } = pickedEntries.get(key);
+        const scanOrder = FIRST_PICK_SCAN_ORDER - picks.size;
+        picks.set(key, {
             bookName: entry.world, uid: entry.uid, title: delivery.title, jevChance: delivery.jevChance ?? null,
-        })),
-    }));
-    return { forced, sentCount: sent.size, blocks: carried };
+            order: entry.order ?? DEFAULT_ORDER, scanOrder,
+        });
+        Object.assign(entry, {
+            content: pickBlock(entry, delivery), constant: loopLimit === 1, group: '', useProbability: false, excludeRecursion: false, order: scanOrder,
+        });
+        entriesOfList.splice(entriesOfList.indexOf(entry), 1);
+        loaded[listReadLast].push(entry);
+    }
+    return picks;
+}
+
+/**
+ * What SillyTavern's World Info scan did with a pick LoreBase gave it. `in_prompt`: it went in. `cut`: the World Info
+ * budget had no room for it. `filtered`: its character filter, generation triggers or delay kept it out. `removed`: the
+ * scan's books no longer held the pick, or another extension took it out of what the scan activated.
+ * @typedef {'in_prompt'|'cut'|'filtered'|'removed'} PickOutcome
+ */
+
+/**
+ * A scan that took a reply's picks.
+ * @typedef {object} PicksScan
+ * @property {Map<string, ScanPick>} picks - From armScan, less those another extension took out before their turn
+ * @property {number} loopLimit - The most loops of the scan that can judge them, Infinity for no limit
+ * @property {boolean} isPicksTurn - Whether the loop running judges them, or the next one at a loop's end
+ * @property {object[]|null} sortedEntries - The scan's list of entries, one list for all its loops; null before its first
+ *   loop ended
+ * @property {object[]} ownEntries - SillyTavern's own entries, while they are out of that list for the picks' own loop
+ * @property {Set<string>} reachedKeys - The picks the scan let past their filters, by scan key
+ * @property {Set<string>} cutKeys - Those of them the World Info budget had no room for
+ * @property {Map<string, object>|null} activatedEntries - What the scan activated, by scan key; null before its picks
+ *   were settled. It is the scan's own map, never a copy, as another extension may take an entry out after that
+ */
+
+/**
+ * A scan that took a reply's picks, before its first loop.
+ * @param {Map<string, ScanPick>} picks - From armScan
+ * @param {number} loopLimit - The most loops of the scan that can judge them, as armScan had it
+ * @returns {PicksScan}
+ */
+export function unsettledPicksScan(picks, loopLimit) {
+    return {
+        picks, loopLimit, isPicksTurn: loopLimit === 1, sortedEntries: null, ownEntries: [], reachedKeys: new Set(), cutKeys: new Set(), activatedEntries: null,
+    };
+}
+
+/**
+ * Whether a loop's end is of the scan that took these picks. SillyTavern gives a scan no identity: its first loop is told
+ * by the Orders the picks were armed with, which only that scan's entries hold, and the later ones by its list of
+ * entries, kept from the first.
+ * @param {PicksScan} picksScan - Its sortedEntries is set at the first loop
+ * @param {{sortedEntries: object[]}} scanDone - WORLDINFO_SCAN_DONE's data
+ * @returns {boolean}
+ */
+export function isLoopOfPicksScan(picksScan, { sortedEntries }) {
+    const { picks } = picksScan;
+    const hasArmedPick = () => sortedEntries.some(entry => {
+        const pick = picks.get(scanKey(entry.world, entry.uid));
+        return pick !== undefined && entry.order === pick.scanOrder;
+    });
+    if (!picksScan.sortedEntries && hasArmedPick()) picksScan.sortedEntries = sortedEntries;
+    return picksScan.sortedEntries === sortedEntries;
+}
+
+/**
+ * Give a scan's picks their turn at the end of the loop SillyTavern would end the scan with, every entry of its own
+ * judged: those its recursion wakes, those delayed until one, and those its Min Activations looks further back for. So
+ * the picks change nothing about which of those go in. They get a loop of their own: SillyTavern's entries leave the
+ * scan's list until it ends (settlePicksScan), so none is judged a second time, and the World Info budget is charged for
+ * everything the scan activated, where SillyTavern counts, after its first loop, only the entries that may wake others.
+ * When the scan goes on and its next loop is the last it may take, the picks join that one, after SillyTavern's own by
+ * their Order. A pick another extension took out of the scan's list is no longer one of its picks.
+ * @param {PicksScan} picksScan - Changed in place
+ * @param {{state: {next: number, loopCount: number}, sortedEntries: object[], activated: {entries: Map<string, object>,
+ *   text: string}}} scanDone - WORLDINFO_SCAN_DONE's data as its other listeners left it, changed in place
+ * @param {{NONE: number, INITIAL: number}} scanStates - SillyTavern's scan_state
+ */
+export function givePicksTheirTurn(picksScan, { state, sortedEntries, activated }, scanStates) {
+    const isGoingOn = state.next !== scanStates.NONE;
+    if (isGoingOn && state.loopCount + 1 < picksScan.loopLimit) return;
+    const { picks } = picksScan;
+    const isPick = entry => picks.has(scanKey(entry.world, entry.uid));
+    const pickEntries = sortedEntries.filter(isPick);
+    const keysLeft = new Set(pickEntries.map(entry => scanKey(entry.world, entry.uid)));
+    for (const key of picks.keys()) if (!keysLeft.has(key)) picks.delete(key);
+    for (const entry of pickEntries) entry.constant = true;
+    picksScan.isPicksTurn = true;
+    if (isGoingOn || !pickEntries.length) return;
+    picksScan.ownEntries = sortedEntries.filter(entry => !isPick(entry));
+    sortedEntries.splice(0, sortedEntries.length, ...pickEntries);
+    activated.text = [...activated.entries.values()].map(entry => entry.content).join('\n');
+    state.next = scanStates.INITIAL;
+}
+
+/**
+ * Settle a scan's picks at the end of the loop that judged them, SillyTavern's own entries back in the scan's list, ahead
+ * of the picks. The most needed of the picks their filters let past goes in when the World Info budget cut it, its macros
+ * replaced as SillyTavern replaces them on the entries it activates, so a reply never goes without its best pick; the
+ * budget keeps out the others it cut. Each pick in the prompt takes its entry's own Order back, which places it, and is
+ * no longer constant. They go last in the scan's map, the least needed first, as SillyTavern puts the later of two
+ * entries with the same place and Order higher in the prompt.
+ * @param {PicksScan} picksScan - Changed in place
+ * @param {{sortedEntries: object[], new: {all: object[]}, activated: {entries: Map<string, object>}, budget: {overflowed:
+ *   boolean}}} scanDone - WORLDINFO_SCAN_DONE's data; its list and its activated entries are changed in place, which the
+ *   scan goes on with
+ * @param {(text: string) => string} replaceMacros - SillyTavern's substituteParams
+ */
+export function settlePicksScan(picksScan, { sortedEntries, new: { all: reachedEntries }, activated: { entries: activatedEntries }, budget }, replaceMacros) {
+    const { picks, ownEntries, reachedKeys, cutKeys } = picksScan;
+    sortedEntries.unshift(...ownEntries.splice(0));
+    picksScan.activatedEntries = activatedEntries;
+    const reached = new Map(reachedEntries.map(entry => [scanKey(entry.world, entry.uid), entry]));
+    for (const key of picks.keys()) if (reached.has(key)) reachedKeys.add(key);
+    const isCut = key => budget.overflowed && !activatedEntries.has(key);
+    const [mostNeededKey] = reachedKeys;
+    if (mostNeededKey !== undefined && isCut(mostNeededKey)) {
+        const entry = reached.get(mostNeededKey);
+        entry.content = replaceMacros(entry.content);
+        activatedEntries.set(mostNeededKey, entry);
+    }
+    for (const key of [...reachedKeys].reverse()) {
+        if (isCut(key)) cutKeys.add(key);
+        const entry = activatedEntries.get(key);
+        if (!entry) continue;
+        entry.order = picks.get(key).order;
+        entry.constant = false;
+        activatedEntries.delete(key);
+        activatedEntries.set(key, entry);
+    }
+}
+
+/**
+ * What the scan did with a pick, by its scan key: never by its text, as SillyTavern replaces the macros in the text of
+ * every entry it activates.
+ * @param {PicksScan} picksScan
+ * @param {{bookName: string, uid: number|string}} pick
+ * @returns {PickOutcome|null} Null for a pick the scan holds, before its picks were settled
+ */
+export function pickOutcomeIn({ picks, reachedKeys, cutKeys, activatedEntries }, { bookName, uid }) {
+    const key = scanKey(bookName, uid);
+    if (!picks.has(key)) return 'removed';
+    if (!activatedEntries) return null;
+    if (activatedEntries.has(key)) return 'in_prompt';
+    if (cutKeys.has(key)) return 'cut';
+    return reachedKeys.has(key) ? 'removed' : 'filtered';
+}
+
+/**
+ * What a reply says when SillyTavern's World Info budget had no room for some of its picks: how many, and what to raise
+ * to fit them all.
+ * @param {object} cut
+ * @param {number} cut.cutCount - The picks it had no room for
+ * @param {number} cut.pickCount - Every pick the reply would send
+ * @param {number} cut.budgetTokens - The scan's World Info budget
+ * @param {'context_percent'|'budget_cap'|'context_size'} cut.setBy - What sets that budget, from worldInfoBudget in
+ *   sillytavern/world-info.js
+ * @returns {string}
+ */
+export function cutPicksMessage({ cutCount, pickCount, budgetTokens, setBy }) {
+    const isOne = pickCount === 1;
+    let which = `${cutCount} of LoreBase's ${pickCount} picks`;
+    if (cutCount === pickCount) which = isOne ? "LoreBase's only pick" : `any of LoreBase's ${pickCount} picks`;
+    const advice = {
+        context_percent: "Raise Context % in SillyTavern's World Info settings",
+        budget_cap: "Raise Budget Cap in SillyTavern's World Info settings",
+        context_size: 'Context % is already at 100%, so raise Context Size, or turn off some World Info entries,',
+    }[setBy];
+    return `SillyTavern's World Info budget (${budgetTokens.toLocaleString('en-US')} tokens) had no room for ${which} for this reply. `
+        + `${advice} to fit ${isOne ? 'it' : 'them all'}.`;
 }

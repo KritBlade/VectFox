@@ -300,8 +300,8 @@ export async function refreshAutoSyncCheckbox(settings) {
     $checkbox.prop('checked', isOnForChat);
 
     // How far vectorization reaches (getChatAutoSyncStatus's readMessageCount): the live tip, kept current by the
-    // ingestion loop, before the marker, which stays where auto-sync was turned on and stands in only while the tip
-    // cache is empty and the probe found no events.
+    // ingestion loop, before the message auto-sync starts reading at, which stands in only while the tip cache is
+    // empty and the probe found no events.
     const vectorizedCount = status.readMessageCount;
     // Settle/commit lag: when fully synced, the active last turn is held back (it is already in
     // live context), so vectorization can sit one turn behind the chat without being a backlog.
@@ -1528,14 +1528,22 @@ function bindSettingsEvents(settings, callbacks) {
             settings.position = value;
             Object.assign(extension_settings.vectfox, settings);
             saveSettingsDebounced();
-            // Show/hide depth slider based on position
-            $('#VectFox_injection_depth_row').toggle(value === 1);
+            // Depth and Role count for the in-chat position alone
+            $('#VectFox_injection_depth_row, #VectFox_injection_role_row').toggle(value === 1);
         });
-    // Initialize depth row visibility
-    $('#VectFox_injection_depth_row').toggle(settings.position === 1);
+    $('#VectFox_injection_depth_row, #VectFox_injection_role_row').toggle(settings.position === 1);
 
     // Injection depth (for in-chat position)
     bindNumberSetting(settings, { id: 'VectFox_injection_depth', key: 'depth', initial: settings.depth ?? 2, isInteger: true });
+
+    // Injection role (for in-chat position): SillyTavern's extension_prompt_roles
+    $('#VectFox_injection_role')
+        .val(settings.injection_role)
+        .on('change', function() {
+            settings.injection_role = Number($(this).val());
+            Object.assign(extension_settings.vectfox, settings);
+            saveSettingsDebounced();
+        });
 
     // RAG page: the context prompt and the XML tag
     $('#VectFox_rag_context')

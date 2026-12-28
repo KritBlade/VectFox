@@ -8,6 +8,8 @@
  * carries the Pick timeout; each call is reported once it ends, as LoreBase's, with no key ID, one the caller's signal
  * ended as cancelled, or as timed out when its step's own limit passed; and Test connection asks one made-up question
  * in the time every Test connection gets. The real profile wrapper reads a stand-in for SillyTavern's context.
+ *
+ * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -125,6 +127,13 @@ describe("Jev's connection", () => {
         const refused = await failureOf('{"error":"Jev on Google: 403 Forbidden (the server refused the API key)"}');
         expect(refused.kind).toBeUndefined();
         expect(refused.filterReason).toBeUndefined();
+    });
+
+    it("names the page a proxy put in place of Similharity's answer, never its markup", async () => {
+        const page = '<!DOCTYPE html>\n<html lang="en-US">\n<head>\n<title>tavern.example.test | 502: Bad gateway</title>\n</head>\n<body></body>\n</html>';
+        globalThis.fetch = vi.fn(async () => ({ ok: false, status: 502, statusText: '', text: async () => page }));
+        await expect(askJev({ fields: { source: 'openrouter', model: 'typesafe/jev-1.14' }, profileName: 'Jev on OpenRouter' }, STATE, QUESTIONS, OWN_LIMIT))
+            .rejects.toThrow(/^Jev could not answer through Similharity \(HTTP 502\): web page "tavern\.example\.test \| 502: Bad gateway"$/);
     });
 });
 

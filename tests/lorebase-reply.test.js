@@ -7,9 +7,9 @@
  * call could not get, with the toast for it (D14); says, once per chat and again when their number changes, which
  * selected entries a reply leaves out for not being ready, with no keys (D17) or no vectors from the embedding model set
  * now (§4.4 of lorebook-multi-vector.md); on Fast and Cheap [Jev] searches above 100 entries and sends Jev's picks
- * within the lore budget (§5), a search failed on the embedding setup raising the sticky popup; holds a reply's picks
- * for the World Info scan that follows once
- * the retrieval beside them is done, where a generation with no pick sends no selected entry (§5.7, §6.8); hands
+ * within the lore budget (§5), a search failed on the embedding setup raising the sticky popup; on either choice passes
+ * over a pick as big as SillyTavern's whole World Info budget; holds a reply's picks for the World Info scan that follows
+ * once the retrieval beside them is done, where a generation with no pick sends no selected entry (§5.7, §6.8); hands
  * each reply's outcome to the tester, with what that scan reads (§5.10); and runs Try a pick, which answers why it
  * picked nothing, a failed pick worded for a try, and toasts nothing of its own (§5.10).
  */
@@ -31,6 +31,8 @@ const host = vi.hoisted(() => ({
     // Each wait for a turn on a model connection: the connection, and the signal that ends the wait.
     connectionQueueRuns: [],
     isWorldInfoSearchOn: false,
+    // SillyTavern's World Info budget, in tokens.
+    worldInfoBudgetTokens: 10000,
     // Every entry has keys but these ("book/uid"), and a read of the keys fails with this error when one is set.
     unkeyedUids: new Set(),
     keysReadError: null,
@@ -58,12 +60,12 @@ vi.mock('../src/sillytavern/events.js', () => ({
             (host.listeners[event] ??= []).push(handler);
         },
         once: (event, handler) => { host.handlers[event] = handler; },
+        makeFirst: (event, handler) => { host.handlers[event] = handler; },
         makeLast: (event, handler) => { host.handlers[event] = handler; },
-        emit: vi.fn(async () => {}),
     },
     event_types: {
         GENERATION_AFTER_COMMANDS: 'generation_after_commands', CHARACTER_RENAMED: 'character_renamed', CHAT_RENAMED: 'chat_renamed',
-        APP_READY: 'app_ready', WORLDINFO_ENTRIES_LOADED: 'worldinfo_entries_loaded', WORLDINFO_FORCE_ACTIVATE: 'worldinfo_force_activate',
+        APP_READY: 'app_ready', WORLDINFO_ENTRIES_LOADED: 'worldinfo_entries_loaded', WORLDINFO_SCAN_DONE: 'worldinfo_scan_done',
     },
 }));
 vi.mock('../src/sillytavern/identifiers.js', () => ({
@@ -77,7 +79,10 @@ vi.mock('../src/sillytavern/world-info.js', () => ({
     getWorldInfoSettings: () => ({ world_info: { charLore: host.charLore } }),
     characterLorebooks: characterFileName => host.charLore.find(item => item.name === characterFileName)?.extraBooks ?? [],
     loadWorldInfo: vi.fn(async name => host.books[name] ?? null),
+    loreListReadLast: () => 'globalLore',
+    scanLoopLimit: () => Infinity,
     selected_world_info: host.globalBooks,
+    worldInfoBudget: () => ({ tokens: host.worldInfoBudgetTokens, setBy: 'context_percent' }),
 }));
 vi.mock('../src/sillytavern/settings.js', () => ({ extension_settings: host.settings, saveSettingsDebounced: vi.fn() }));
 vi.mock('../src/sillytavern/log.js', () => ({
@@ -164,7 +169,6 @@ vi.mock('../src/features/lorebase/lorebase-keys.js', () => ({
         .map(entry => [String(entry.uid), `description of ${entry.comment}`])),
 }));
 
-const { eventSource } = await import('../src/sillytavern/events.js');
 const { loadWorldInfo } = await import('../src/sillytavern/world-info.js');
 const { getSanitizedFilename } = await import('../src/sillytavern/identifiers.js');
 const { log } = await import('../src/sillytavern/log.js');
@@ -176,7 +180,7 @@ const { turnOffVectorStorageWorldInfo } = await import('../src/sillytavern/vecto
 const { initializeLoreBaseTester, keepReplyScan, recordReplyReport } = await import('../src/features/lorebase/lorebase-tester.js');
 const { askJev } = await import('../src/features/lorebase/lorebase-jev.js');
 const { INPUT_FILTER_REFUSAL } = await import('../src/features/lorebase/lorebase-jev-core.js');
-const { inputFilterRefusalMessage } = await import('../src/features/lorebase/lorebase-reply-core.js');
+const { inputFilterRefusalMessage, wholeEntryTokens } = await import('../src/features/lorebase/lorebase-reply-core.js');
 const { searchReplyPool } = await import('../src/features/lorebase/lorebase-vectors.js');
 const { initializeLoreBase, prepareLoreBesideRetrieval, prepareLoreForReply, tryLoreBasePick } = await import('../src/features/lorebase/lorebase-reply.js');
 const { followGenerations } = await import('../src/shared/last-generation.js');
@@ -192,6 +196,7 @@ const afterCommands = (type, options, isDryRun = false) => Promise.all(host.list
 const LIGHTHOUSE = { uid: 0, comment: 'Lighthouse of Vell', content: '[Cliff]\nThe lighthouse stands on the north cliff of Vell.\n[Lamp]\nIts lamp burns through every storm.' };
 const TIDEWARDENS = { uid: 1, comment: 'Tidewardens', content: '[Duties]\nThe tidewardens read the harbor bells.\n[Ranks]\nA warden rises by the bells they read.' };
 const LAMP_RULES = { uid: 7, comment: 'Lamp Rules', content: 'The lamp is never left dark.' };
+const LIGHTHOUSE_TOKENS = wholeEntryTokens(LIGHTHOUSE);
 const ON_PROFILE = {
     ok: true, provider: 'connection_profile', model: 'openai/gpt-6-luna', connectionProfileId: 'p-harbor', connectionProfilePage: 'WorldInfo',
     parameterStyle: { sendTemperature: false, tokenLimitParameter: 'max_tokens', reasoningEffort: null },
@@ -225,6 +230,7 @@ beforeEach(() => {
     settings = { enabled: true, lorebase_enabled: true, vector_backend: 'qdrant', lorebase_accuracy: 'high' };
     host.connection = ON_PROFILE;
     host.isWorldInfoSearchOn = false;
+    host.worldInfoBudgetTokens = 10000;
     host.unkeyedUids = new Set();
     host.keysReadError = null;
     host.unvectorizedUids = new Set();
@@ -347,6 +353,14 @@ describe('Fast and Cheap [Jev] (D16)', () => {
         // At the least budget, which a saved value below it reads as, the lighthouse, rated best, goes alone.
         const tight = await prepareLoreForReply('normal', { ...settings, lorebase_accuracy: 'fast', lorebase_lore_budget_tokens: 1 });
         expect(tight.picks.map(pick => pick.title)).toEqual(['Lighthouse of Vell']);
+    });
+
+    it("passes over a pick as big as SillyTavern's whole World Info budget, and sends the next", async () => {
+        host.jevAnswer = { yes: { e1: 0.64, e2: 0.5 } };
+        host.worldInfoBudgetTokens = LIGHTHOUSE_TOKENS;
+        const lore = await prepareLoreForReply('normal', { ...settings, lorebase_accuracy: 'fast' });
+        expect([lore.sentPicks, lore.oversizedPicks].map(picks => picks.map(pick => pick.title))).toEqual([['Tidewardens'], ['Lighthouse of Vell']]);
+        expect(log.verbose).toHaveBeenCalledWith('LoreBase: passed over 1 pick as big as SillyTavern\'s whole World Info budget: "Lighthouse of Vell"');
     });
 
     describe('above 100 entries', () => {
@@ -664,6 +678,15 @@ describe("the calls on LoreBase's connection", () => {
         expect(log.verbose).toHaveBeenCalledWith(expect.stringMatching(/^LoreBase: sends 1 pick whole, about [0-9]+ tokens; the lore budget leaves out 1 more$/u));
     });
 
+    it("passes over a pick as big as SillyTavern's whole World Info budget, sends the next, and counts it apart from those the Lore budget left out", async () => {
+        postChatCompletion.mockResolvedValueOnce(pickOf(1, 2));
+        host.worldInfoBudgetTokens = LIGHTHOUSE_TOKENS;
+        const lore = await prepareLoreForReply('normal', settings);
+        expect([lore.sentPicks, lore.oversizedPicks].map(picks => picks.map(pick => pick.title))).toEqual([['Tidewardens'], ['Lighthouse of Vell']]);
+        expect(log.verbose).toHaveBeenCalledWith(expect.stringMatching(/^LoreBase: sends 1 pick whole, about [0-9]+ tokens$/u));
+        expect(log.verbose).toHaveBeenCalledWith('LoreBase: passed over 1 pick as big as SillyTavern\'s whole World Info budget: "Lighthouse of Vell"');
+    });
+
     it("asks the pick for at most the saved Pick limit, the trials' 6 while none is saved, and keeps no more", async () => {
         postChatCompletion.mockResolvedValueOnce(pickOf()).mockResolvedValueOnce(pickOf(2, 1));
         await prepareLoreForReply('normal', settings);
@@ -885,13 +908,14 @@ describe('the World Info scan that follows the reply (§5.7)', () => {
         await host.handlers.worldinfo_entries_loaded(loaded);
         return loaded;
     };
-    const forcedActivations = () => eventSource.emit.mock.calls.filter(([event]) => event === 'worldinfo_force_activate').map(([, forced]) => forced);
+    // The picks the scan holds, each in its block.
+    const picksIn = loaded => loaded.globalLore.filter(entry => entry.content.startsWith('<VectLorebook>'));
 
     const noRetrieval = async () => {};
-    const tidewardensSent = [{
-        ...TIDEWARDENS, world: 'Harbor Atlas', key: ['tidewardens'], group: '', useProbability: false,
-        content: `<VectLorebook>\n<Tidewardens>\n${TIDEWARDENS.content}\n</Tidewardens>\n</VectLorebook>`,
-    }];
+    const tidewardensSent = {
+        ...TIDEWARDENS, world: 'Harbor Atlas', key: [], constant: false, delayUntilRecursion: false, excludeRecursion: false, group: '', useProbability: false,
+        order: expect.any(Number), content: `<VectLorebook>\n<Tidewardens>\n${TIDEWARDENS.content}\n</Tidewardens>\n</VectLorebook>`,
+    };
 
     it('sends the pick whole, and keeps every selected entry from firing by its keys', async () => {
         postChatCompletion.mockResolvedValueOnce(pickOf(2));
@@ -899,7 +923,7 @@ describe('the World Info scan that follows the reply (§5.7)', () => {
         const loaded = await scan();
 
         expect(loaded.globalLore.map(entry => entry.key)).toEqual([[], []]);
-        expect(forcedActivations()).toEqual([tidewardensSent]);
+        expect(picksIn(loaded)).toEqual([tidewardensSent]);
     });
 
     it('holds the picks only once the retrieval beside them is done, so a scan before then gets none of them (§6.8)', async () => {
@@ -909,21 +933,19 @@ describe('the World Info scan that follows the reply (§5.7)', () => {
         // The pick is done, and reported, while the retrieval still runs.
         await vi.waitFor(() => expect(log.lifecycle).toHaveBeenCalled());
         const between = await scan();
-        expect(forcedActivations()).toEqual([]);
+        expect(picksIn(between)).toEqual([]);
         expect(between.globalLore.map(entry => entry.key)).toEqual([[], []]);
 
         finishRetrieval();
         await interceptor;
-        await scan();
-        expect(forcedActivations()).toEqual([tidewardensSent]);
+        expect(picksIn(await scan())).toEqual([tidewardensSent]);
     });
 
     it('holds the picks when the retrieval beside them fails, and throws its failure again, as the reply goes on', async () => {
         postChatCompletion.mockResolvedValueOnce(pickOf(2));
         const timedOut = new Error('EventBase retrieval timed out');
         await expect(prepareLoreBesideRetrieval('normal', settings, async () => { throw timedOut; })).rejects.toBe(timedOut);
-        await scan();
-        expect(forcedActivations()).toEqual([tidewardensSent]);
+        expect(picksIn(await scan())).toEqual([tidewardensSent]);
     });
 
     it("sends no selected entry on a quiet generation's scan, which gets no pick (D8)", async () => {
@@ -933,15 +955,16 @@ describe('the World Info scan that follows the reply (§5.7)', () => {
         await prepareLoreBesideRetrieval('quiet', settings, noRetrieval);
         const loaded = await scan();
 
-        expect(forcedActivations()).toEqual([]);
+        expect(picksIn(loaded)).toEqual([]);
         expect(loaded.globalLore.map(entry => entry.key)).toEqual([[], []]);
     });
 
     it('sends none of the selected entries when the pick fails (D14)', async () => {
         postChatCompletion.mockRejectedValueOnce(new Error('Too Many Requests'));
         await prepareLoreBesideRetrieval('normal', settings, noRetrieval);
-        await scan();
-        expect(forcedActivations()).toEqual([]);
+        const loaded = await scan();
+        expect(picksIn(loaded)).toEqual([]);
+        expect(loaded.globalLore.map(entry => entry.key)).toEqual([[], []]);
     });
 });
 

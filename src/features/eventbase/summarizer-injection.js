@@ -21,7 +21,6 @@
  * ============================================================================
  */
 
-import { setExtensionPrompt } from '../../sillytavern/prompt-injection.js';
 import { getContext } from '../../sillytavern/chat.js';
 import { getWorldInfoSettings, getSortedEntries } from '../../sillytavern/world-info.js';
 import { chatMessages, openChatStoryOrder } from '../../shared/chat-messages.js';
@@ -31,6 +30,7 @@ import { vectorDatabaseOf } from './eventbase-search.js';
 import { loadEventWindows, messageReadCheckAsItStands, messageReadCheckOf } from './eventbase-store.js';
 import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS } from '../../shared/timed-run.js';
 import { isMessageKnown, sourceMessageHashes } from './eventbase-message-hash.js';
+import { placePromptBlock } from './prompt-block-placement.js';
 import { SUMMARIZER_PROMPT_TAG } from '../../shared/constants.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import { log } from '../../sillytavern/log.js';
@@ -48,7 +48,7 @@ import { log } from '../../sillytavern/log.js';
  * @returns {Promise<{ injected: number, error?: string }>}
  */
 export async function runSummarizerInjection(settings, inUse, run) {
-    const clear = () => setExtensionPrompt(SUMMARIZER_PROMPT_TAG, '', settings.position, settings.depth, false);
+    const clear = () => placePromptBlock(SUMMARIZER_PROMPT_TAG, '', settings);
 
     if (!settings?.summarizer_injection_enabled) { clear(); return { injected: 0 }; }
 
@@ -57,7 +57,7 @@ export async function runSummarizerInjection(settings, inUse, run) {
         log.lifecycle(`[Summarizer] The read's run ended (${run.endReason().kind}) with ${count} event(s) built: the reply went without them, so nothing is injected`);
         return { injected: 0 };
     }
-    setExtensionPrompt(SUMMARIZER_PROMPT_TAG, text, settings.position, settings.depth, false);
+    placePromptBlock(SUMMARIZER_PROMPT_TAG, text, settings);
     if (count > 0) log.domain('injection', 'trace', `[Summarizer] Injected ${count} event(s) under ${SUMMARIZER_PROMPT_TAG}`);
     return { injected: count };
 }
@@ -362,7 +362,7 @@ export function applyGhosting(chat, settings, inUse = null, isMessageRead = null
 /**
  * Compute the would-be summarizer injection content WITHOUT injecting it. This is
  * the exact path runSummarizerInjection uses (resolve → listChunks → filter → sort
- * → slice → format) minus the `setExtensionPrompt` and the `enabled` gate, so the
+ * → slice → format) minus the `placePromptBlock` and the `enabled` gate, so the
  * Action page's Summarizer preview shows the real result even while the feature is off.
  *
  * @param {object} settings - extension_settings.vectfox

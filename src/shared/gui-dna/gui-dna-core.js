@@ -269,10 +269,10 @@ export function switchInput({ title, isChecked = false, data } = {}) {
     return `<input type="checkbox" role="switch" class="vfx-switch"${titleAttributes(title)}${isChecked ? ' checked' : ''}${dataAttributes(data)}>`;
 }
 
-/** Check list: a plain checkbox for each member of a set — items are { name, isChecked, data }. */
+/** Check list: a plain checkbox for each member of a set — items are { text | name, isChecked, data }. */
 export function checkList({ items = [] } = {}) {
-    const checks = items.map(({ name, isChecked = false, data }) => '<label class="vfx-check-item">'
-        + `<input type="checkbox" class="vfx-check"${isChecked ? ' checked' : ''}${dataAttributes(data)}><span>${escape(String(name ?? ''))}</span></label>`);
+    const checks = items.map(({ text, name, isChecked = false, data }) => '<label class="vfx-check-item">'
+        + `<input type="checkbox" class="vfx-check"${isChecked ? ' checked' : ''}${dataAttributes(data)}><span>${label({ text, name })}</span></label>`);
     return `<div class="vfx-check-list">${checks.join('')}</div>`;
 }
 

@@ -2,9 +2,10 @@
  * LoreBase on a reply, the pure rules (plan §5.6, §5.8, D8 and D18 of InternalProject/Vectfox/plans/
  * executed/lorebook-semantic-overhaul-passage-index.md): which generations it serves, the books taking part and the
  * entries it decides in them, the pick on a call the caller supplies, timed for the tester (§5.10), the Pick timeout its
- * model call gets on either choice, its picks sent whole within the lore budget, the Pick limit and Lore budget each
- * Accuracy choice starts from, what a failed pick says, for a reply that goes on without its lore (D14) or for Try a
- * pick, and when a reply says it leaves out selected entries that have no keys (D17). Pure: no SillyTavern, no network.
+ * model call gets on either choice, its picks sent whole within the lore budget, but for one as big as SillyTavern's whole
+ * World Info budget, which no scan has room for, the Pick limit and Lore budget each Accuracy choice starts from, what a
+ * failed pick says, for a reply that goes on without its lore (D14) or for Try a pick, and when a reply says it leaves out
+ * selected entries that have no keys (D17). Pure: no SillyTavern, no network.
  */
 import { counted } from '../../shared/counted.js';
 import { isQuietToLoud } from '../../shared/last-generation-core.js';
@@ -96,11 +97,11 @@ export function activeBookNames({ globalBooks, characterBooks, chatBook, persona
 
 /**
  * Why LoreBase cannot decide an entry, so it cannot be selected (§5.2), or null. SillyTavern keeps it its own when it is
- * constant, which it always sends; has sticky or cooldown, whose timers it finds again by a hash a forced entry lacks;
- * or an @@activate or @@dont_activate line opens it (activationDecoratorOf), which its scan sends every time or never,
- * read before the keys and before the LoreBase block that would go in the entry's place. An entry with no text has
- * nothing to key, pick or send ('empty'), so its keys would fail at every writing. The one list of these: isDecidedEntry
- * and the selection screen's rows (undecidableReason) both read it.
+ * constant, which it always sends; has sticky or cooldown, whose timers it finds again by a hash of the entry as
+ * scanned, which a pick's block changes; or an @@activate or @@dont_activate line opens it (activationDecoratorOf), by
+ * which its scan sends it every time or never, whatever its keys. An entry with no text has nothing to key, pick or send
+ * ('empty'), so its keys would fail at every writing. The one list of these: isDecidedEntry and the selection screen's
+ * rows (undecidableReason) both read it.
  * @param {{content?: string, constant?: boolean, sticky?: number, cooldown?: number}} entry
  * @returns {'constant'|'sticky'|'cooldown'|'activate_decorator'|'dont_activate_decorator'|'empty'|null}
  */
@@ -188,7 +189,8 @@ export function pickTimeoutSecondsOf(value) {
  * needed first, the first always, and each next one when it keeps the lore within the budget. On High Accuracy one
  * that would pass the budget is skipped and the next tried; Fast and Cheap [Jev]'s fill stops there
  * (shouldStopAtFirstMisfit), as the smaller entries Jev rates lower that would still fit are mostly off the scene's
- * topic (T54, T55 in InternalProject/Vectfox/plans/lorebase-vector-test.md).
+ * topic (T54, T55 in InternalProject/Vectfox/plans/lorebase-vector-test.md). A pick of no tokens, one that sends nothing
+ * (pickSizes), always stays, and neither fills the budget nor ends the fill.
  * @template {object} Pick
  * @param {Pick[]} picks - Most needed first
  * @param {(pick: Pick) => number} tokensOf - A pick's tokens, as it goes whole
@@ -202,7 +204,7 @@ export function withinLoreBudget(picks, tokensOf, budget, { shouldStopAtFirstMis
     let tokens = 0;
     for (const pick of picks) {
         const size = tokensOf(pick);
-        if (kept.length && tokens + size > budget) {
+        if (size && tokens && tokens + size > budget) {
             if (shouldStopAtFirstMisfit) break;
             continue;
         }
@@ -232,7 +234,24 @@ export function wholeEntryTokens(entry) {
 }
 
 /**
- * A pick as it goes in, whole: its entry, and whether the entry has wrapper tags, for its place in the block.
+ * How big a reply's picks are for its two budgets, on both choices. SillyTavern's World Info budget never has room for an
+ * entry as big as all of it, so such a pick is oversized: it sends nothing, and takes none of the lore budget from the
+ * picks that go in. One with SillyTavern's Ignore budget on goes in past that budget, whatever its size.
+ * @param {Array<{bookName: string, entries: object[]}>} books - The books taking part
+ * @param {number} worldInfoBudget - SillyTavern's World Info budget, in tokens
+ * @returns {{isOversized: (pick: {bookName: string, uid: number}) => boolean,
+ *   loreTokensOf: (pick: {bookName: string, uid: number}) => number}} loreTokensOf: what a pick takes of the lore budget
+ */
+export function pickSizes(books, worldInfoBudget) {
+    const isOversized = (pick) => {
+        const entry = pickedEntryOf(books, pick);
+        return !entry.ignoreBudget && wholeEntryTokens(entry) >= worldInfoBudget;
+    };
+    return { isOversized, loreTokensOf: pick => (isOversized(pick) ? 0 : wholeEntryTokens(pickedEntryOf(books, pick))) };
+}
+
+/**
+ * A pick as it goes in, whole: its entry, and whether the entry has wrapper tags, for its block.
  * @param {{bookName: string, uid: number, title: string}} pick
  * @param {Array<{bookName: string, entries: object[]}>} books - The books taking part
  * @returns {{bookName: string, uid: number, title: string, hasFrame: boolean}}
@@ -259,7 +278,7 @@ const secondsSince = startedAt => (performance.now() - startedAt) / 1000;
  * @typedef {object} ReplyLore
  * @property {number} contentCount - Entries in the table of contents the pick read
  * @property {object[]} picks - Most needed first: on High Accuracy Luna's, from readPicks, those the lore budget left
- *   out among them; on Fast and Cheap [Jev] Jev's, from jevPicks, all within the budget
+ *   out among them; on Fast and Cheap [Jev] Jev's, from jevPicks, all within the budget; on both the oversized ones too
  * @property {number} unreadItemCount - Items of the pick's answer that named no entry of the table
  * @property {number|null} pickSeconds - How long the pick took to answer, or to fail; null when it was not asked, as
  *   when Fast and Cheap [Jev]'s search failed or found nothing
@@ -273,6 +292,8 @@ const secondsSince = startedAt => (performance.now() - startedAt) / 1000;
  * @property {Array<{bookName: string, uid: number, title: string, hasFrame: boolean, jevChance?: number}>} sentPicks -
  *   The picks that go in, each whole, most needed first, within the lore budget (sentPickOf); on Fast and Cheap [Jev]
  *   each with Jev's chance of yes, for the reply lore list
+ * @property {Array<{bookName: string, uid: number, title: string}>} oversizedPicks - The picks that send nothing, each as
+ *   big as SillyTavern's whole World Info budget (pickSizes)
  * @property {{detail: string, error?: unknown}|null} failure - The failed pick, which sends no lore, or null; `error`
  *   is what the call threw, and an answer that could not be read has none
  * @property {Array<{bookName: string, uid: number, title: string, yes: number, searchRank?: number}>} [jevRatings] - On
@@ -283,7 +304,7 @@ const secondsSince = startedAt => (performance.now() - startedAt) / 1000;
 /**
  * The lore for one reply on High Accuracy (D18): the pick of at most `pickLimit` entries over the table of contents of
  * the books taking part, at low reasoning effort, its picks sent whole, most needed first, within the lore budget
- * (withinLoreBudget). A failed pick leaves every selected entry out (D14).
+ * (withinLoreBudget), the oversized ones passed over (pickSizes). A failed pick leaves every selected entry out (D14).
  * @param {object} turn
  * @param {string} turn.scene - From sceneText
  * @param {Array<{bookName: string, entries: object[], keysByUid?: Record<string, string[]>,
@@ -294,9 +315,10 @@ const secondsSince = startedAt => (performance.now() - startedAt) / 1000;
  *   parseJsonArrayFromLlm reads them; throws when the call fails
  * @param {number} turn.pickLimit - The most entries the pick names, from pickLimitOf
  * @param {number} turn.loreBudget - In tokens, from loreBudgetOf
+ * @param {number} turn.worldInfoBudget - SillyTavern's World Info budget, in tokens
  * @returns {Promise<ReplyLore>}
  */
-export async function loreForReply({ scene, books, ask, pickLimit, loreBudget }) {
+export async function loreForReply({ scene, books, ask, pickLimit, loreBudget, worldInfoBudget }) {
     const contents = tableOfContents(books);
     let picked;
     let pickTokens = null;
@@ -310,11 +332,12 @@ export async function loreForReply({ scene, books, ask, pickLimit, loreBudget })
     } catch (error) {
         return {
             contentCount: contents.length, picks: [], unreadItemCount: 0, pickSeconds: secondsSince(pickStartedAt), pickTokens,
-            sentPicks: [], failure: { detail: callFailureDetail(error), error },
+            sentPicks: [], oversizedPicks: [], failure: { detail: callFailureDetail(error), error },
         };
     }
     const pickSeconds = secondsSince(pickStartedAt);
-    const sent = withinLoreBudget(picked.picks, pick => wholeEntryTokens(pickedEntryOf(books, pick)), loreBudget);
+    const { isOversized, loreTokensOf } = pickSizes(books, worldInfoBudget);
+    const sent = withinLoreBudget(picked.picks, loreTokensOf, loreBudget).filter(pick => !isOversized(pick));
     return {
         contentCount: contents.length,
         picks: picked.picks,
@@ -322,6 +345,7 @@ export async function loreForReply({ scene, books, ask, pickLimit, loreBudget })
         pickSeconds,
         pickTokens,
         sentPicks: sent.map(pick => sentPickOf(pick, books)),
+        oversizedPicks: picked.picks.filter(isOversized).map(({ bookName, uid, title }) => ({ bookName, uid, title })),
         failure: null,
     };
 }

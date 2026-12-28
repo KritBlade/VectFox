@@ -140,46 +140,46 @@ describe('a run from a later message', () => {
 
     it('numbers its windows from the chat and starts at the window that holds the message', async () => {
         const chatUUID = newChatUUID();
-        const chat = buildChat(8);
+        const chat = buildChat(7);
 
-        await run(chat, chatUUID, { startFromMessage: 4 });
+        await run(chat, chatUUID, { startFromMessage: 3 });
 
-        expect(windowsSent()).toEqual([2, 4, 6]);
-        const eventOfWindow2 = state.points.find(point => point.metadata.source_window_start === 2).metadata;
-        expect(eventOfWindow2.source_message_hashes).toEqual(chat.slice(2, 4).map(hashSourceMessage));
-        expect(getVectorizationTip(collectionKeyOf(chatUUID))).toBe(8);
+        expect(windowsSent()).toEqual([1, 3, 5]);
+        const eventOfWindow1 = state.points.find(point => point.metadata.source_window_start === 1).metadata;
+        expect(eventOfWindow1.source_message_hashes).toEqual(chat.slice(1, 3).map(hashSourceMessage));
+        expect(getVectorizationTip(collectionKeyOf(chatUUID))).toBe(7);
     });
 
     it('skips by the tip only the windows before it', async () => {
         const chatUUID = newChatUUID();
-        const chat = buildChat(10);
-        await run(chat.slice(0, 6), chatUUID);
-        // The record is lost, as an older settings file can lose it, and the tip stays at message 6.
+        const chat = buildChat(9);
+        await run(chat.slice(0, 5), chatUUID);
+        // The record is lost, as an older settings file can lose it, and the tip stays at message 5.
         clearWindowCache(collectionKeyOf(chatUUID));
         extractEvents.mockClear();
 
         await run(chat, chatUUID, { startFromMessage: 3 });
 
-        expect(windowsSent()).toEqual([6, 8]);
+        expect(windowsSent()).toEqual([5, 7]);
     });
 
     it('keeps the unfinished windows before the message on record', async () => {
         const chatUUID = newChatUUID();
-        const chat = buildChat(8);
-        const firstWindowHashes = chat.slice(0, 2).map(hashSourceMessage);
-        markWindowUnfinished(firstWindowHashes, collectionKeyOf(chatUUID));
+        const chat = buildChat(7);
+        const earlierWindowHashes = chat.slice(1, 3).map(hashSourceMessage);
+        markWindowUnfinished(earlierWindowHashes, collectionKeyOf(chatUUID));
 
-        await run(chat, chatUUID, { startFromMessage: 3 });
+        await run(chat, chatUUID, { startFromMessage: 4 });
 
-        expect(windowsSent()).toEqual([2, 4, 6]);
-        expect(getUnfinishedWindowFingerprints(collectionKeyOf(chatUUID), 2)).toEqual(new Set([windowFingerprint(firstWindowHashes)]));
+        expect(windowsSent()).toEqual([3, 5]);
+        expect(getUnfinishedWindowFingerprints(collectionKeyOf(chatUUID), 2)).toEqual(new Set([windowFingerprint(earlierWindowHashes)]));
     });
 
     it('counts its chunk progress from the chat\'s first message, as the planned chunks are', async () => {
         const chatUUID = newChatUUID();
 
-        await run(buildChat(8), chatUUID, { startFromMessage: 5, progressPlan: { strategy: 'per_message', batchSize: 1, totalChunks: 8 } });
+        await run(buildChat(7), chatUUID, { startFromMessage: 5, progressPlan: { strategy: 'per_message', batchSize: 1, totalChunks: 7 } });
 
-        expect(progressTracker.updateEmbeddingProgress).toHaveBeenLastCalledWith(8, 8);
+        expect(progressTracker.updateEmbeddingProgress).toHaveBeenLastCalledWith(7, 7);
     });
 });
