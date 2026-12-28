@@ -2,7 +2,8 @@
  * A run on a window record that keeps only what its collection cannot show (InternalProject/Vectfox/plans/
  * eventbase-window-record.md): once trimmed, a run reads no window the events show; it stops before reading when the
  * record was trimmed and the events cannot be read, and goes on with the record alone when it never was; a window whose
- * only event was removed stays read.
+ * only event was removed stays read. And a collection with no event in it: a window that found none is read once, while
+ * one whose events were deleted outside VectFox is read again.
  *
  * Drives the real runEventBaseIngestion with the real window record and the windows its events show; only ST, the LLM
  * extractor and the vector backend are stubbed. The stub backend keeps its points in `state.points`.
@@ -17,6 +18,8 @@ const state = vi.hoisted(() => ({
     // The open chat, which story order reads (src/shared/chat-messages.js).
     chat: [],
     isListingRefused: false,
+    // The first message of each window the extractor finds no event in.
+    windowsWithoutEvent: new Set(),
 }));
 
 vi.mock('../../../../../script.js', () => ({
@@ -36,7 +39,10 @@ vi.mock('../src/features/collections/collection-loader.js', () => ({
     collectionNameOf: registryKey => `💬 Chat: ${registryKey.split('_').pop()}`,
 }));
 vi.mock('../src/features/vector-backend/vector-api.js', () => ({
-    queryCollection: vi.fn(), insertVectorItems: vi.fn(), updateChunkMetadata: vi.fn(),
+    queryCollection: vi.fn(), updateChunkMetadata: vi.fn(),
+    insertVectorItems: vi.fn(async (collectionId, items) => {
+        state.points.push(...items.map(({ hash, text, metadata }) => ({ hash, text, metadata })));
+    }),
     deleteVectorItems: vi.fn(async (collectionId, hashes) => {
         state.points = state.points.filter(point => !hashes.includes(point.hash));
     }),
@@ -53,6 +59,7 @@ vi.mock('../src/features/eventbase/eventbase-extractor.js', async () => {
         extractionCallQueue: () => ({ run: call => call() }),
         extractEvents: vi.fn(async ({ messages, windowStart, windowEnd }) => {
             state.clock += 1000;
+            if (state.windowsWithoutEvent.has(windowStart)) return [];
             return [{
                 event_id: `eb_${state.clock}_${windowStart}_0_t`,
                 importance: 5,
@@ -73,15 +80,6 @@ vi.mock('../src/features/eventbase/eventbase-chat-collections.js', async () => {
         noCollectionInUseText: () => null, resolveEventBaseRunTarget: () => null,
         sharedCollectionsLockedHere: () => ({ otherChats: [], archives: [] }),
         useChatCollection: vi.fn(registryKey => setCollectionMeta(registryKey, { scope: 'chat' })),
-    };
-});
-vi.mock('../src/features/eventbase/eventbase-store.js', async (importOriginal) => {
-    const original = await importOriginal();
-    return {
-        ...original,
-        insertEvents: vi.fn(async (events) => {
-            state.points.push(...events.map(event => ({ hash: original.eventPointHash(event.event_id), text: event.summary, metadata: { ...event, eventbase: true } })));
-        }),
     };
 });
 vi.mock('../src/features/vector-backend/backend-registry.js', () => ({
@@ -126,8 +124,8 @@ const newChatUUID = () => `record-chat-uuid-${++chatNumber}`;
 const collectionIdOf = chatUUID => `vf_eventbase_record_${chatUUID}`;
 const collectionKeyOf = chatUUID => `qdrant:${collectionIdOf(chatUUID)}`;
 
-const vectorize = (messages, chatUUID) => runEventBaseIngestion({
-    messages, chatUUID, settings: SETTINGS, isAutoSync: false, parallelWindows: 8, collectionIdOverride: collectionIdOf(chatUUID),
+const vectorize = (messages, chatUUID, { isAutoSync = false } = {}) => runEventBaseIngestion({
+    messages, chatUUID, settings: SETTINGS, isAutoSync, parallelWindows: 8, collectionIdOverride: collectionIdOf(chatUUID),
 });
 
 /** The first message of each window sent to the extractor, counted from 0. */
@@ -143,7 +141,69 @@ beforeEach(() => {
     state.extensionSettings.vectfox = {};
     state.chat = [];
     state.isListingRefused = false;
+    state.windowsWithoutEvent = new Set();
     vi.clearAllMocks();
+});
+
+describe('a run on a collection with no event in it', () => {
+    /** The windows a run sends to the extractor, by their first message. */
+    const readBy = async (messages, chatUUID, options) => {
+        extractEvents.mockClear();
+        await vectorize(messages, chatUUID, options);
+        return windowsSent();
+    };
+
+    it('reads a greeting that holds no event once, whatever number of auto-sync runs follow, after a reload too', async () => {
+        const chatUUID = newChatUUID();
+        state.windowsWithoutEvent.add(0);
+        expect(await readBy(story(0, 1), chatUUID, { isAutoSync: true })).toEqual([0]);
+        expect(await readBy(story(0, 1), chatUUID, { isAutoSync: true })).toEqual([]);
+        expect(await readBy(story(0, 2), chatUUID, { isAutoSync: true })).toEqual([]);
+        reload(chatUUID);
+        expect(await readBy(story(0, 2), chatUUID, { isAutoSync: true })).toEqual([]);
+        // The user's next message settles the first turn, the only window read then.
+        expect(await readBy(story(0, 3), chatUUID, { isAutoSync: true })).toEqual([1]);
+        expect(state.points).toHaveLength(1);
+    });
+
+    it('reads every window that found no event once, before the first event is stored', async () => {
+        const chatUUID = newChatUUID();
+        state.windowsWithoutEvent = new Set([0, 1, 3]);
+        expect(await readBy(story(0, 4), chatUUID)).toEqual([0, 1, 3]);
+        expect(await readBy(story(0, 6), chatUUID)).toEqual([5]);
+    });
+
+    it('reads the whole chat again once its events were deleted outside VectFox, the windows that found none too', async () => {
+        const chatUUID = newChatUUID();
+        state.windowsWithoutEvent.add(0);
+        expect(await readBy(story(0, 4), chatUUID)).toEqual([0, 1, 3]);
+        expect(readEventBaseProgress(collectionKeyOf(chatUUID)).isKnownEmpty).toBeUndefined();
+        state.points = [];
+        reload(chatUUID);
+        expect(await readBy(story(0, 4), chatUUID)).toEqual([0, 1, 3]);
+        expect(state.points).toHaveLength(2);
+    });
+
+    it('reads the chat again after an insert that failed, as it can still have stored some of its events', async () => {
+        const chatUUID = newChatUUID();
+        const { insertVectorItems } = await import('../src/features/vector-backend/vector-api.js');
+        state.windowsWithoutEvent.add(0);
+        await readBy(story(0, 0), chatUUID);
+        expect(readEventBaseProgress(collectionKeyOf(chatUUID)).isKnownEmpty).toBe(true);
+        const store = insertVectorItems.getMockImplementation();
+        insertVectorItems.mockRejectedValue(new Error('Qdrant is not answering'));
+        vi.useFakeTimers();
+        try {
+            const failing = expect(vectorize(story(0, 2), chatUUID)).rejects.toThrow('Qdrant is not answering');
+            await vi.runAllTimersAsync();
+            await failing;
+        } finally {
+            vi.useRealTimers();
+            insertVectorItems.mockImplementation(store);
+        }
+        expect(await readBy(story(0, 2), chatUUID)).toEqual([0, 1]);
+        expect(state.points).toHaveLength(1);
+    });
 });
 
 describe('a run on a record trimmed to what its events cannot show', () => {

@@ -42,6 +42,8 @@ import { saveHiddenEntityNames } from './story-arc-entities.js';
 //                          is read when this holds it or an event read back from the collection carries its
 //                          message hashes (the event windows, loadEventWindows), so no message is read twice
 //   isTrimmed            — set once a trim left windows to the events: the record cannot be read without them
+//   isKnownEmpty         — a run saw the collection hold no event, and none was stored since: the windows on the
+//                          record found no event, so the empty collection is no sign that its events were deleted
 //   unfinishedWindows    — the fingerprints of the windows that failed, sent again
 //   autoSyncStartMarker  — where auto-sync was turned on: it reads the turns from there (autoSyncReadStart)
 //   windowSize           — the window size Vectorize read it with, which Catch up reads with too: set at
@@ -84,7 +86,7 @@ const NO_WINDOWS = Object.freeze([]);
  * change it through writeEventBaseProgress.
  *
  * @param {string} registryKey - The collection's registry key ("backend:id")
- * @returns {{vectorizationTip?: number, extractedWindows?: string[], isTrimmed?: boolean, unfinishedWindows?: string[], autoSyncStartMarker?: number, windowSize?: number}}
+ * @returns {{vectorizationTip?: number, extractedWindows?: string[], isTrimmed?: boolean, isKnownEmpty?: boolean, unfinishedWindows?: string[], autoSyncStartMarker?: number, windowSize?: number}}
  */
 export function readEventBaseProgress(registryKey) {
     if (!registryKey) return {};
@@ -487,15 +489,18 @@ export async function insertEvents(events, settings, abortSignal, collectionId) 
         hashSeen.set(item.hash, evid);
     }
 
-    log.lifecycle(`[EventBase] Inserting ${items.length} event(s) into collection "${collectionId}"`);
-
-    await insertVectorItems(collectionId, items, settings, null, abortSignal);
-
-    // Register collection so it appears in the registry / DB browser.
-    // Use backend:collectionId format so the key survives plugin-based discovery
+    // backend:collectionId format, so the key survives plugin-based discovery
     // (which only knows about vectra/standard collections, not qdrant).
     const registryBackend = getRegistryBackend(settings?.vector_backend);
     const registryKey = `${registryBackend}:${collectionId}`;
+
+    log.lifecycle(`[EventBase] Inserting ${items.length} event(s) into collection "${collectionId}"`);
+
+    // Before the insert, as one that fails can still have stored some of its events.
+    writeEventBaseProgress(registryKey, { isKnownEmpty: undefined });
+    await insertVectorItems(collectionId, items, settings, null, abortSignal);
+
+    // Register collection so it appears in the registry / DB browser.
     registerCollection(registryKey);
 
     log.verbose(`[EventBase] Insert complete for collection "${collectionId}"`);

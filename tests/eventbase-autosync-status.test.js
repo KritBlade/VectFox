@@ -41,7 +41,7 @@ vi.mock('../src/features/eventbase/eventbase-extractor.js', () => ({ extractEven
 vi.mock('../src/features/eventbase/eventbase-store.js', () => ({
     insertEvents: vi.fn(), isWindowAlreadyExtracted: vi.fn(), markWindowExtracted: vi.fn(), getUnfinishedWindowFingerprints: vi.fn(() => new Set()),
     clearExtractionCaches: vi.fn(), isLastWindowExtracted: vi.fn(() => false),
-    readEventBaseProgress: vi.fn(() => ({})), getAutoSyncMarker: vi.fn(), autoSyncTurnWindowsStart: vi.fn(() => 1),
+    readEventBaseProgress: vi.fn(() => ({})), getAutoSyncMarker: vi.fn(), autoSyncReadStart: vi.fn(), autoSyncTurnWindowsStart: vi.fn(() => 1),
     getVectorizationTip: mocks.getVectorizationTip, setVectorizationTip: vi.fn(),
     ensureVectorizationTip: mocks.ensureVectorizationTip, shouldUseTipFallback: vi.fn(),
     loadEventWindows: vi.fn(async () => ({ isRead: true })), hasReadWindows: vi.fn(() => false),
@@ -162,21 +162,24 @@ describe('getChatAutoSyncStatus — the collection it reports on', () => {
         expect(mocks.collectionInUse).toHaveBeenCalledWith({}, { chatUUID: 'uuid-1', chatId: 'chat-1' });
     });
 
-    it('carries its name, its auto-sync and how far EventBase has read: the tip, else the marker, else nothing known', async () => {
+    it('carries its name, its auto-sync and how far EventBase has read: the tip, else where auto-sync starts reading, else nothing known', async () => {
         mocks.collectionInUse.mockReturnValue({
             collection: { collectionId: 'vf_eventbase_c1', registryKey: 'qdrant:vf_eventbase_c1', name: 'Harbor Keeper', isAutoSyncOn: true },
             reason: null, collections: [], lockedElsewhere: [],
         });
         expect(await getChatAutoSyncStatus({})).toMatchObject({ collectionName: 'Harbor Keeper', isAutoSyncOn: true, readMessageCount: 4 });
-        const { getAutoSyncMarker } = await import('../src/features/eventbase/eventbase-store.js');
+        const { getAutoSyncMarker, autoSyncReadStart } = await import('../src/features/eventbase/eventbase-store.js');
         mocks.getVectorizationTip.mockReturnValue(undefined);
-        getAutoSyncMarker.mockReturnValue(3);
+        getAutoSyncMarker.mockReturnValue(1);
+        autoSyncReadStart.mockReturnValue(0);
         try {
-            expect((await getChatAutoSyncStatus({}, { shouldProbeBackend: false })).readMessageCount).toBe(3);
+            // Turned on with only the greeting there, which auto-sync still reads.
+            expect((await getChatAutoSyncStatus({}, { shouldProbeBackend: false })).readMessageCount).toBe(0);
             getAutoSyncMarker.mockReturnValue(undefined);
             expect((await getChatAutoSyncStatus({}, { shouldProbeBackend: false })).readMessageCount).toBeNull();
         } finally {
             getAutoSyncMarker.mockReset();
+            autoSyncReadStart.mockReset();
         }
     });
 });

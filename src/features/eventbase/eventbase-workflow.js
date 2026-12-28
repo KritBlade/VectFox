@@ -26,7 +26,7 @@ import { vectorDatabaseOf } from './eventbase-search.js';
 import { readStoryLanguage } from './story-language.js';
 import { hashSourceMessage, sourceMessageHashes } from './eventbase-message-hash.js';
 import { FIRST_TURN_START, chatWindowsOf, windowsInStretch } from './eventbase-window-grid-core.js';
-import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncReadStart, autoSyncTurnWindowsStart, loadEventWindows, hasReadWindows } from './eventbase-store.js';
+import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, writeEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncReadStart, autoSyncTurnWindowsStart, loadEventWindows, hasReadWindows } from './eventbase-store.js';
 import { retrieveEventsForTurn } from './agentic-retrieval.js';
 import { collectionInUse, noCollectionInUseText, resolveEventBaseRunTarget, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
 import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from './eventbase-injection.js';
@@ -317,20 +317,22 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
         throw Object.assign(new Error(`EventBase read nothing: it could not read the events of "${collectionNameOf(registryKey)}", which say which windows it has read. Try again once the database answers.`), { code: EVENT_WINDOWS_UNREAD, problem: eventWindows.problem });
     }
 
-    // If the window record says windows were extracted, or left them to the events, but Qdrant has no data
-    // (e.g. collection was deleted externally), reset the record so we start fresh.
+    // An empty collection whose record holds windows, or left them to the events, had its events deleted outside
+    // VectFox, so its record starts fresh, unless the collection is known empty (isKnownEmpty): then its windows found
+    // no event, as a chat's greeting often holds none, and they stay read.
     const record = readEventBaseProgress(registryKey);
-    if ((record.extractedWindows?.length ?? 0) > 0 || record.isTrimmed) {
+    if (!record.isKnownEmpty) {
         try {
-            const existingHashes = collectionId ? await getSavedHashes(collectionId, settings) : [];
+            const existingHashes = await getSavedHashes(collectionId, settings);
             if (!existingHashes?.length) {
-                log.verbose('[EventBase] Collection is empty but cache has entries — resetting extraction caches');
-                // Clear both window + tip caches. Dropping only the window cache left
-                // the tip-based fast-forward reading a stale tip (e.g. 2382 from a
-                // deleted collection) and skipping every window — the "0 events,
-                // N skipped" re-vectorize bug. ensureVectorizationTip only re-probes
-                // the backend on a cache MISS, so the tip has to be evicted here too.
-                clearExtractionCaches(registryKey);
+                if ((record.extractedWindows?.length ?? 0) > 0 || record.isTrimmed) {
+                    log.verbose('[EventBase] Collection is empty but cache has entries — resetting extraction caches');
+                    // Both the window record and the tip: a tip left behind makes the tip-based
+                    // fast-forward skip every window, as ensureVectorizationTip reads the
+                    // backend only when no tip is known.
+                    clearExtractionCaches(registryKey);
+                }
+                writeEventBaseProgress(registryKey, { isKnownEmpty: true });
             }
         } catch (err) {
             log.warn('[EventBase] Empty-collection check failed — keeping extraction caches:', err);
@@ -1591,8 +1593,8 @@ export function isChatFullyVectorized(messages, settings, registryKey, windowSiz
  *
  * Each of the last three also carries the collection's name (collectionName) and whether auto-sync is on for it
  * (isAutoSyncOn), as the AutoSync page shows them, and how many of the chat's messages EventBase has read
- * (readMessageCount), as that page counts them: the tip, else the auto-sync marker while no tip is known, null with
- * neither. /vf-status reads the same.
+ * (readMessageCount), as that page counts them: the tip, else the messages before the first one auto-sync reads
+ * (autoSyncReadStart) while no tip is known, null with neither. /vf-status reads the same.
  *
  * @param {object} settings - extension_settings.vectfox
  * @param {object} [options]
@@ -1665,6 +1667,6 @@ export async function getChatAutoSyncStatus(settings, { shouldProbeBackend = tru
         unfinishedWindowCount: getUnfinishedWindowFingerprints(match.registryKey, getAutoSyncWindowSize(settings)).size,
         markerValue: typeof markerValue === 'number' ? markerValue : undefined,
         vectorizationTip: typeof vectorizationTip === 'number' ? vectorizationTip : undefined,
-        readMessageCount: typeof vectorizationTip === 'number' ? vectorizationTip : (typeof markerValue === 'number' ? markerValue : null),
+        readMessageCount: typeof vectorizationTip === 'number' ? vectorizationTip : (typeof markerValue === 'number' ? autoSyncReadStart(match.registryKey) : null),
     };
 }

@@ -40,6 +40,7 @@ The pointer is `eventbaseProgress` in `extension_settings.vectfox.collections[<r
 | `vectorizationTip` | 1 past the last message any window read covers (the tip, see [The count on the page](#the-count-on-the-page)) |
 | `extractedWindows` | The fingerprints of the windows read that the collection's events don't show ([The window record](#the-window-record)) |
 | `isTrimmed` | Set once a load of the collection's events trimmed off the record the windows they show. From then on, the record can't be read without them |
+| `isKnownEmpty` | A run saw that the collection holds no event, and none was stored since. Its windows were read and found nothing, as a greeting often does |
 | `unfinishedWindows` | The fingerprints of the windows that failed |
 | `autoSyncStartMarker` | Where auto-sync was turned on. Its windows start at the turn that message is in ([Where auto-sync starts](#where-auto-sync-starts)) |
 | `windowSize` | The window size Vectorize reads it with ([The window size a collection keeps](#the-window-size-a-collection-keeps)) |
