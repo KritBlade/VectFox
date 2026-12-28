@@ -550,7 +550,7 @@ LoreBase's Fast and cheap choice asks a decisions model, Jev or Gemini Decision,
 }
 ```
 
-**Response:** `{ "yes": { "e1": 0.34 }, "inputTokens": 120, "usd": 0.000014 }`. A malformed request answers 400; a refusal answers 502 with its status and a fixed hint, never the server's reply. A request that Google's input filter blocks answers 502 naming the filter's reason, such as `safety`.
+**Response:** `{ "yes": { "e1": 0.34 }, "inputTokens": 120, "usd": 0.000014 }`. A malformed request answers 400; a refusal answers 500 with the server's status and a fixed hint, never the server's reply. A request that Google's input filter blocks answers 500 naming the filter's reason, such as `safety`. No failure answers 502 or 504, as Cloudflare puts a page of its own in place of those.
 
 ---
 

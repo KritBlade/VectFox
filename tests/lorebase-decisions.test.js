@@ -2,13 +2,15 @@
 // and a Custom profile's only to its own host, each read by the profile's key ID; the request carries the model, the
 // state and the questions, in System One's format or, on Google's API host, in Google's Decisions API's; the reply's
 // chances of yes, tokens and cost come back; a refusal names its status and a hint, never the server's reply; a block
-// by Google's input filter names the filter's reason alone; and a malformed request is refused before anything is
-// sent. SillyTavern's key lookup and fetch are stand-ins.
+// by Google's input filter names the filter's reason alone; a malformed request is refused before anything is sent; and
+// a failure answers with a status a proxy passes on. SillyTavern's key lookup and fetch are stand-ins.
 //
 //   node --test tests/
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { init } from '../index.js';
 import { askDecisions, decisionsEndpoint } from '../lorebase-decisions.js';
 
 const QUESTIONS = { e1: { type: 'noul', instructions: 'Does the next reply need the lorebook entry "Harbor lighthouse" (about: lighthouse, keeper)?' } };
@@ -177,4 +179,25 @@ test("Google's other refusals name their status and hints, never the reply", asy
         askDecisions(GOOGLE_REQUEST, host),
         error => error.message === 'Jev on Google: 404 Not Found (the server says the model was not found or is not valid)',
     );
+});
+
+test('a failure of the route answers 500 with its reason, a status Cloudflare passes on with its text', async () => {
+    const routes = new Map();
+    await init(new Proxy({}, { get: (_, method) => (path, handler) => routes.set(`${String(method)} ${path}`, handler) }));
+    const answer = { status: 200, body: undefined };
+    const res = {
+        status(code) { answer.status = code; return res; },
+        json(value) { answer.body = value; return res; },
+        once() { return res; },
+    };
+    // The route fails loading SillyTavern's own modules, which are not beside the plugin here.
+    await routes.get('post /lorebase/decisions')({ body: { source: 'openrouter', model: 'typesafe/jev-1.14', state: STATE, questions: QUESTIONS }, user: { directories: {} } }, res);
+    assert.equal(answer.status, 500);
+    assert.match(answer.body.error, /Cannot find module/);
+});
+
+test('no route answers 502 or 504, which Cloudflare replaces with a page of its own', () => {
+    const answers = readFileSync(new URL('../index.js', import.meta.url), 'utf8').match(/\.status\([^)]*\)/g);
+    assert.ok(answers.length > 20, 'the statuses the routes answer with are found');
+    assert.deepEqual(answers.filter(answer => /\b50[24]\b/.test(answer)), []);
 });

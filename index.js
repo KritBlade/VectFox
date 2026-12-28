@@ -1614,7 +1614,8 @@ async function getVectorsForSource(source, texts, model, directories, req, signa
      * profile chosen for it (lorebase-decisions.js). The key is read here by its ID and goes only where SillyTavern
      * sends that key.
      * Body: { source: 'openrouter'|'custom', apiUrl?, model, secret_id?, state, questions }.
-     * Response: { yes: { [question]: number }, inputTokens, usd }.
+     * Response: { yes: { [question]: number }, inputTokens, usd }. A failure answers 500, never 502 or 504: Cloudflare
+     * puts a page of its own in place of those, so the browser would not get the reason.
      */
     router.post('/lorebase/decisions', async (req, res) => {
         const browserCancel = browserCancelSignal(res);
@@ -1626,7 +1627,7 @@ async function getVectorsForSource(source, texts, model, directories, req, signa
         } catch (error) {
             if (browserCancel.aborted) return logBrowserCancel('lorebase/decisions', browserCancel);
             console.error(`[${pluginName}] lorebase/decisions error:`, error);
-            res.status(error instanceof RangeError ? 400 : 502).json({ error: formatError(errorWithoutServerReply(error)) });
+            res.status(error instanceof RangeError ? 400 : 500).json({ error: formatError(errorWithoutServerReply(error)) });
         }
     });
 
