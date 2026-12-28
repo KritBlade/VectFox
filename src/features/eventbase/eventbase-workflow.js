@@ -11,7 +11,7 @@
  * ============================================================================
  */
 
-import { setExtensionPrompt, extension_prompts } from '../../sillytavern/prompt-injection.js';
+import { extension_prompts } from '../../sillytavern/prompt-injection.js';
 import { getCurrentChatId, substituteParams } from '../../sillytavern/chat.js';
 import { storyMessages } from '../../shared/chat-messages.js';
 import { getChatUUID, COLLECTION_PREFIXES, buildRegistryKey } from '../../shared/collection-ids.js';
@@ -30,6 +30,7 @@ import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindow
 import { retrieveEventsForTurn } from './agentic-retrieval.js';
 import { collectionInUse, noCollectionInUseText, resolveEventBaseRunTarget, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
 import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from './eventbase-injection.js';
+import { placePromptBlock } from './prompt-block-placement.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
 import { waitUnlessAborted } from '../../shared/abortable-wait.js';
 import { isInvalidModelConfigError, notifyInvalidModel, notifyMemoryNotInjected } from '../../shared/model-config-notifier.js';
@@ -1299,7 +1300,7 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
     if (!queryEventbase && archiveCollections.length === 0) {
         log.verbose('[EventBase] No live collection and no archive collections — skipping Phase A');
         if (dryRun) return previewOf({});
-        setExtensionPrompt(EVENTBASE_PROMPT_TAG, '', settings.position, settings.depth, false);
+        placePromptBlock(EVENTBASE_PROMPT_TAG, '', settings);
         return;
     }
 
@@ -1398,7 +1399,7 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
             else if (!hasFailedSearch) toastr.info('EventBase: no events matched', 'VectFox Retrieval');
         }
         if (dryRun) return previewOf({ failureMessage });
-        setExtensionPrompt(EVENTBASE_PROMPT_TAG, '', settings.position, settings.depth, false);
+        placePromptBlock(EVENTBASE_PROMPT_TAG, '', settings);
         return;
     }
 
@@ -1410,7 +1411,7 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
     if (!injectionText) {
         log.verbose('[EventBase] Injection text empty after formatting');
         if (dryRun) return previewOf({ failureMessage });
-        setExtensionPrompt(EVENTBASE_PROMPT_TAG, '', settings.position, settings.depth, false);
+        placePromptBlock(EVENTBASE_PROMPT_TAG, '', settings);
         return;
     }
 
@@ -1437,15 +1438,11 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
         return previewOf({ injectionText, eventCount: injectedCount, events, failureMessage, storyArc: debug?.storyArc ?? null });
     }
 
-    // Clear any previous EventBase injection
-    setExtensionPrompt(EVENTBASE_PROMPT_TAG, '', settings.position, settings.depth, false);
-
-    // Inject using the same slot mechanism as legacy chunks
-    setExtensionPrompt(EVENTBASE_PROMPT_TAG, injectionText, settings.position, settings.depth, false);
+    placePromptBlock(EVENTBASE_PROMPT_TAG, injectionText, settings);
 
     if (log.domainEnabled('injection')) {
         log.domain('injection', 'trace', `[EventBase] Injected ${injectedCount} event(s) (requested ${events.length}), text length: ${injectionText.length}`);
-        log.domain('injection', 'trace', `[EventBase] setExtensionPrompt tag="${EVENTBASE_PROMPT_TAG}" position=${settings.position} depth=${settings.depth}`);
+        log.domain('injection', 'trace', `[EventBase] Placed tag="${EVENTBASE_PROMPT_TAG}" position=${settings.position} depth=${settings.depth} role=${extension_prompts[EVENTBASE_PROMPT_TAG]?.role}`);
         // Verify the slot is actually populated
         const slotContent = extension_prompts[EVENTBASE_PROMPT_TAG];
         log.domain('injection', 'trace', `[EventBase] Slot verification — key exists: ${EVENTBASE_PROMPT_TAG in extension_prompts}, value type: ${typeof slotContent?.value}, length: ${slotContent?.value?.length ?? slotContent?.length ?? '?'}`);

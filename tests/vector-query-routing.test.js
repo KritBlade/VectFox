@@ -23,6 +23,7 @@ vi.mock('../../../../../script.js', () => ({
     getRequestHeaders: vi.fn(() => ({ 'Content-Type': 'application/json' })),
     getCurrentChatId: vi.fn(() => 'chat-harbor'),
     chat_metadata: { integrity: 'chat-uuid-123' },
+    extension_prompt_roles: { SYSTEM: 0, USER: 1, ASSISTANT: 2 }, extension_prompt_types: { IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
     setExtensionPrompt: vi.fn(),
     eventSource: { on: vi.fn(), removeListener: vi.fn() },
     event_types: {},

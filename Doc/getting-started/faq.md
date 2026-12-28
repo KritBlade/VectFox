@@ -81,6 +81,14 @@ Most of the time, Qdrant keeps its data in a Windows folder mounted into Docker.
 
 Qdrant answered with an error from inside itself, not from VectFox. Its own log says why: run `docker logs qdrant`. That log is also what to share when you ask for help.
 
+### "System message must be at the beginning", or "roles must alternate"
+
+These come from your local model's chat template, not from VectFox. The template takes only 1 system message, at the very top, or wants you and the AI to take turns. SillyTavern sends several system messages, and starts the chat with the AI's greeting. So a model like that refuses the prompt, with VectFox or without it.
+
+In SillyTavern's **API Connections**, set **Prompt Post-Processing** to **Strict**. SillyTavern then reshapes the whole prompt for the model, VectFox's memory included, and it goes through.
+
+There's also a **Role** for VectFox's blocks: pick the **Advanced** view, go to **Core**, then **Injection**. It says who the memory speaks as in the chat: **System**, which is the default, **User** or **Assistant**. It's there when **Position** is **In chat, at a depth**. Changing it alone won't fix these errors, since SillyTavern's own system messages are still in the prompt. So set **Strict** first.
+
 ### Vectorizing is slow
 
 VectFox limits the embedding calls to 60 a minute by default, to protect free tiers. To go faster, pick the **Advanced** view, go to **Core**, then **Embedding**, and set **Max calls** to 0, which means no limit. On your own Qdrant you can also go to 100+ calls a minute, as long as your server keeps up.

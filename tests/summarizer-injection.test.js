@@ -34,7 +34,10 @@ const mocks = vi.hoisted(() => ({
 }));
 const IN_USE = { collection: { collectionId: 'c', registryKey: 'k', isPaused: false }, reason: null, collections: [], lockedElsewhere: [] };
 
-vi.mock('../../../../../script.js', () => ({ setExtensionPrompt: mocks.setExtensionPrompt }));
+vi.mock('../../../../../script.js', () => ({
+    extension_prompt_roles: { SYSTEM: 0, USER: 1, ASSISTANT: 2 }, extension_prompt_types: { IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 },
+    setExtensionPrompt: mocks.setExtensionPrompt,
+}));
 // Host modules that summarizer-injection.js imports but the tests don't drive.
 // They don't exist in the repo (ST provides them at runtime) and an unmocked
 // host module throws on import (vitest.config.js), so stub them here.
@@ -81,6 +84,7 @@ const SETTINGS = (over = {}) => ({
     summarizer_injection_full_detail: false, // summary-only for the format/sort tests
     position: 1,
     depth: 4,
+    injection_role: 0,
     vector_backend: 'qdrant',
     ...over,
 });
@@ -115,15 +119,24 @@ describe('runSummarizerInjection', () => {
     it('clears the slot and no-ops when disabled', async () => {
         const r = await runSummarizer(SETTINGS({ summarizer_injection_enabled: false }));
         expect(r.injected).toBe(0);
-        expect(mocks.setExtensionPrompt).toHaveBeenCalledWith('3_vectfox_summarizer', '', 1, 4, false);
+        expect(mocks.setExtensionPrompt).toHaveBeenCalledWith('3_vectfox_summarizer', '', 1, 4, false, 0);
         expect(mocks.listChunks).not.toHaveBeenCalled();
+    });
+
+    it('sets the recap in the role chosen for the chat, and empties it in the same one', async () => {
+        mocks.listChunks.mockResolvedValue({ items: [ev(3, 'Mira found the compass')] });
+        await runSummarizer(SETTINGS({ injection_role: 1 }));
+        expect(lastInjected()[1]).toContain('Mira found the compass');
+        expect(lastInjected().slice(2)).toEqual([1, 4, false, 1]);
+        await runSummarizer(SETTINGS({ injection_role: 1, summarizer_injection_enabled: false }));
+        expect(lastInjected()).toEqual(['3_vectfox_summarizer', '', 1, 4, false, 1]);
     });
 
     it('clears the slot when no chat is open', async () => {
         mocks.collectionInUse.mockReturnValue({ collection: null, reason: 'no-chat', collections: [], lockedElsewhere: [] });
         const r = await runSummarizer(SETTINGS());
         expect(r.injected).toBe(0);
-        expect(lastInjected()).toEqual(['3_vectfox_summarizer', '', 1, 4, false]);
+        expect(lastInjected()).toEqual(['3_vectfox_summarizer', '', 1, 4, false, 0]);
     });
 
     it('clears the slot, reading nothing, while the chat has collections and none in use', async () => {

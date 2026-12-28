@@ -232,8 +232,13 @@ function injectionCard() {
         selectOption({ value: '0', text: 'After main prompt' }),
         selectOption({ value: '1', text: 'In chat, at a depth' }),
     ];
+    const roles = [
+        selectOption({ value: '0', text: 'System' }),
+        selectOption({ value: '1', text: 'User' }),
+        selectOption({ value: '2', text: 'Assistant' }),
+    ];
     return `<section class="vfx-card">
-        ${cardHeader({ icon: 'fa-arrow-right-to-bracket', title: 'Injection', description: 'Where VectFox\'s blocks go in the prompt.' })}
+        ${cardHeader({ icon: 'fa-arrow-right-to-bracket', title: 'Injection', description: 'Where VectFox\'s blocks go in the prompt, and who they speak as.' })}
         <div class="vfx-card-body vfx-grid">
             ${field([
                 fieldLabel({ text: 'Position', forId: 'VectFox_injection_position', hasHelp: true }),
@@ -245,6 +250,12 @@ function injectionCard() {
                 ${fieldLabel({ text: 'Depth', forId: 'VectFox_injection_depth' })}
                 ${input({ id: 'VectFox_injection_depth', type: 'number', min: 0, max: 50, step: 1 })}
                 ${hint({ text: 'How many messages from the end of the chat the blocks go before.' })}
+            </div>
+            <div id="VectFox_injection_role_row" class="vfx-field is-advanced"${HIDDEN}>
+                ${fieldLabel({ text: 'Role', forId: 'VectFox_injection_role', hasHelp: true })}
+                ${select({ id: 'VectFox_injection_role', options: roles })}
+                ${hint({ text: 'Who the blocks speak as in the chat. System fits most models.' })}
+                ${detail({ text: 'Some local models refuse a system message in the middle of the chat. SillyTavern sends several of its own, so first set its Prompt Post-Processing to Strict. That fixes them all, VectFox\'s too. At depth 0, Assistant blocks become the start of the AI\'s reply, which some models refuse.' })}
             </div>
         </div>
     </section>`;

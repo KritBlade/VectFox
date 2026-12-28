@@ -10,7 +10,7 @@
  * (connection plan §1, §3); that start-up schedules the one-time notice on manual
  * OpenRouter and vLLM with the store itself, unshown on an install that never saw it (row N1);
  * that it hands the LLM calls the public API's marker for VectFox's own requests, its switch off on a new install
- * (U1); that Search memory on each reply starts on, for a new install and one that saved none (§3.6 of
+ * (U1); that Search memory on each reply starts on, for a new install and one that saved none, and the prompt blocks' Role on System (§3.6 of
  * InternalProject/Vectfox/plans/slash-commands.md); that LoreBase's Pick timeout starts at 30 s the same way; that it
  * hands LoreBase's notification of a changed book the public API's announcement (W4 of
  * InternalProject/Vectfox/plans/executed/public-api-writes.md); that it hands the panel's PublicAPI page the public API's
@@ -41,6 +41,7 @@ vi.mock('../src/sillytavern/events.js', () => ({
     event_types: {},
 }));
 vi.mock('../src/sillytavern/prompt-injection.js', () => ({
+    extension_prompt_roles: { SYSTEM: 0 },
     extension_prompt_types: { IN_CHAT: 1 },
 }));
 vi.mock('../src/sillytavern/extension-runtime.js', () => ({
@@ -326,6 +327,12 @@ describe('the mark on VectFox\'s own requests at start-up', () => {
     it('starts Search memory on each reply on for an install that saved none, and keeps an install\'s saved switch', async () => {
         expect((await loadPage({})).extension_settings.vectfox.should_search_eventbase_on_reply).toBe(true);
         expect((await loadPage({ should_search_eventbase_on_reply: false })).extension_settings.vectfox.should_search_eventbase_on_reply).toBe(false);
+    });
+
+    it("starts the blocks' Role on System on a new install and on one that chose its Position already, and keeps an install's saved role", async () => {
+        expect((await loadPage({})).extension_settings.vectfox.injection_role).toBe(0);
+        expect((await loadPage({ position: 1, depth: 4 })).extension_settings.vectfox.injection_role).toBe(0);
+        expect((await loadPage({ injection_role: 1 })).extension_settings.vectfox.injection_role).toBe(1);
     });
 
     it("starts LoreBase's Pick timeout at 30 s on a new install and on one that saved other settings, and keeps an install's saved seconds", async () => {
