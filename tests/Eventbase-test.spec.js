@@ -1831,11 +1831,12 @@ test('TEST 013 — Synthetic E2E qdrant: EventBase round-trip', async () => {
 //   skipped.
 //
 //   User scenario this exercises:
-//     1. Vectorize a chat at 2 messages (window size = 2) → window [0-1] done
-//     2. User replies twice — chat now has 6 messages
+//     1. Vectorize a chat at 3 messages, its greeting and a turn (window size = 2)
+//        → window [1-2] done
+//     2. User replies twice — chat now has 7 messages
 //     3. User checks "Enable Auto-Sync" → next trigger should backfill the
-//        4 new messages (windows [2-3] and [4-5]) WITHOUT re-processing the
-//        original [0-1] window.
+//        4 new messages (windows [3-4] and [5-6]) WITHOUT re-processing the
+//        original [1-2] window.
 //
 //   We test the dedup CONTRACT directly — fast and deterministic. No test
 //   in this suite runs the cache inside the LLM extraction pipeline
@@ -1880,10 +1881,11 @@ test('TEST 014 — Auto-sync backfill: fingerprint cache prevents duplicate wind
         const windowSize = 2;
         const step = 2;
 
-        // Build a fake 6-message chat. The hashes are arbitrary integers — what
+        // Build a fake 7-message chat: the greeting, then 3 turns. The hashes are arbitrary integers — what
         // matters is that they're stable across the test and unique per message,
         // which matches the windowFingerprint contract (sorted hashes joined).
         const messages = [
+            { mes: 'greeting',    name: 'AI'  },
             { mes: 'human msg 0', name: 'You' },
             { mes: 'ai msg 0',    name: 'AI'  },
             { mes: 'human msg 1', name: 'You' },
@@ -1891,34 +1893,34 @@ test('TEST 014 — Auto-sync backfill: fingerprint cache prevents duplicate wind
             { mes: 'human msg 2', name: 'You' },
             { mes: 'ai msg 2',    name: 'AI'  },
         ];
-        const hashes = [100, 200, 300, 400, 500, 600];
+        const hashes = [50, 100, 200, 300, 400, 500, 600];
         const hashFn = (m) => hashes[messages.indexOf(m)];
-        const win01 = [hashes[0], hashes[1]];   // initial vectorization window
-        const win23 = [hashes[2], hashes[3]];   // backfill window 1
-        const win45 = [hashes[4], hashes[5]];   // backfill window 2 (last)
+        const win12 = [hashes[1], hashes[2]];   // initial vectorization window
+        const win34 = [hashes[3], hashes[4]];   // backfill window 1
+        const win56 = [hashes[5], hashes[6]];   // backfill window 2 (last)
 
         try {
-            // ═══ Phase 1 — initial state: chat at 2 messages, window [0-1] done ═══
-            console.log(`${TEST} Phase 1: simulating initial vectorization (2 messages → window [0-1])`);
-            markWindowExtracted(win01, testKey);
+            // ═══ Phase 1 — initial state: chat at 3 messages, window [1-2] done ═══
+            console.log(`${TEST} Phase 1: simulating initial vectorization (3 messages → window [1-2])`);
+            markWindowExtracted(win12, testKey);
 
-            const phase1WindowDone = isWindowAlreadyExtracted(win01, testKey);
+            const phase1WindowDone = isWindowAlreadyExtracted(win12, testKey);
             if (!phase1WindowDone) {
-                console.error(`${TEST} [FAIL] Phase 1: marked window [0-1] reads back as NOT extracted — markWindowExtracted broken`);
+                console.error(`${TEST} [FAIL] Phase 1: marked window [1-2] reads back as NOT extracted — markWindowExtracted broken`);
                 return;
             }
-            console.log(`${TEST} Phase 1 ✓ window [0-1] correctly in cache`);
+            console.log(`${TEST} Phase 1 ✓ window [1-2] correctly in cache`);
 
-            // ═══ Phase 2 — chat grows to 6 messages, NEW windows not yet marked ═══
-            console.log(`${TEST} Phase 2: chat grew to 6 messages — verifying new windows [2-3] and [4-5] are NOT in cache`);
-            const phase2Win23 = isWindowAlreadyExtracted(win23, testKey);
-            const phase2Win45 = isWindowAlreadyExtracted(win45, testKey);
-            if (phase2Win23) {
-                console.error(`${TEST} [FAIL] Phase 2: window [2-3] reads as extracted but was never marked — false positive in dedup gate`);
+            // ═══ Phase 2 — chat grows to 7 messages, NEW windows not yet marked ═══
+            console.log(`${TEST} Phase 2: chat grew to 7 messages — verifying new windows [3-4] and [5-6] are NOT in cache`);
+            const phase2Win34 = isWindowAlreadyExtracted(win34, testKey);
+            const phase2Win56 = isWindowAlreadyExtracted(win56, testKey);
+            if (phase2Win34) {
+                console.error(`${TEST} [FAIL] Phase 2: window [3-4] reads as extracted but was never marked — false positive in dedup gate`);
                 return;
             }
-            if (phase2Win45) {
-                console.error(`${TEST} [FAIL] Phase 2: window [4-5] reads as extracted but was never marked — false positive in dedup gate`);
+            if (phase2Win56) {
+                console.error(`${TEST} [FAIL] Phase 2: window [5-6] reads as extracted but was never marked — false positive in dedup gate`);
                 return;
             }
             console.log(`${TEST} Phase 2 ✓ unmarked windows correctly report not-extracted`);
@@ -1927,23 +1929,23 @@ test('TEST 014 — Auto-sync backfill: fingerprint cache prevents duplicate wind
             // This is the gate runEventBaseIngestion checks first. If it
             // returned true here, auto-sync would no-op even though 4 messages
             // are unprocessed — exactly the bug the smart marker prevents.
-            console.log(`${TEST} Phase 3: isLastWindowExtracted should return false (last window [4-5] unmarked → work to do)`);
+            console.log(`${TEST} Phase 3: isLastWindowExtracted should return false (last window [5-6] unmarked → work to do)`);
             const quickExitBefore = isLastWindowExtracted(messages, windowSize, step, testKey, hashFn);
             if (quickExitBefore) {
-                console.error(`${TEST} [FAIL] Phase 3: quick-exit returned true despite last window [4-5] being unmarked — auto-sync would skip the 4-message backfill`);
+                console.error(`${TEST} [FAIL] Phase 3: quick-exit returned true despite last window [5-6] being unmarked — auto-sync would skip the 4-message backfill`);
                 return;
             }
             console.log(`${TEST} Phase 3 ✓ quick-exit correctly reports work pending`);
 
             // ═══ Phase 4 — simulate the auto-sync ingestion marking the 2 new windows ═══
-            console.log(`${TEST} Phase 4: simulating auto-sync sweep — marking windows [2-3] and [4-5]`);
-            markWindowExtracted(win23, testKey);
-            markWindowExtracted(win45, testKey);
+            console.log(`${TEST} Phase 4: simulating auto-sync sweep — marking windows [3-4] and [5-6]`);
+            markWindowExtracted(win34, testKey);
+            markWindowExtracted(win56, testKey);
 
-            const phase4Win23 = isWindowAlreadyExtracted(win23, testKey);
-            const phase4Win45 = isWindowAlreadyExtracted(win45, testKey);
-            if (!phase4Win23 || !phase4Win45) {
-                console.error(`${TEST} [FAIL] Phase 4: after marking, windows [2-3] (${phase4Win23}) or [4-5] (${phase4Win45}) still report as not-extracted`);
+            const phase4Win34 = isWindowAlreadyExtracted(win34, testKey);
+            const phase4Win56 = isWindowAlreadyExtracted(win56, testKey);
+            if (!phase4Win34 || !phase4Win56) {
+                console.error(`${TEST} [FAIL] Phase 4: after marking, windows [3-4] (${phase4Win34}) or [5-6] (${phase4Win56}) still report as not-extracted`);
                 return;
             }
             console.log(`${TEST} Phase 4 ✓ all 3 windows now marked in cache`);
@@ -1977,16 +1979,16 @@ test('TEST 014 — Auto-sync backfill: fingerprint cache prevents duplicate wind
             console.log(`${TEST} Phase 6 ✓ persisted array has exactly 3 fingerprints`);
 
             // ═══ Phase 7 — windows of another size follow the messages read ═══
-            console.log(`${TEST} Phase 7: window [1-2], its messages read in two windows, reads as extracted; window [5-6], message 6 unread, does not`);
-            const straddlingRead = isWindowAlreadyExtracted([hashes[1], hashes[2]], testKey);
-            const holdingUnread = isWindowAlreadyExtracted([hashes[5], 700], testKey);
+            console.log(`${TEST} Phase 7: window [2-3], its messages read in two windows, reads as extracted; window [6-7], message 7 unread, does not`);
+            const straddlingRead = isWindowAlreadyExtracted([hashes[2], hashes[3]], testKey);
+            const holdingUnread = isWindowAlreadyExtracted([hashes[6], 700], testKey);
             if (!straddlingRead || holdingUnread) {
-                console.error(`${TEST} [FAIL] Phase 7: window [1-2] extracted=${straddlingRead} (want true), window [5-6] extracted=${holdingUnread} (want false)`);
+                console.error(`${TEST} [FAIL] Phase 7: window [2-3] extracted=${straddlingRead} (want true), window [6-7] extracted=${holdingUnread} (want false)`);
                 return;
             }
             console.log(`${TEST} Phase 7 ✓ no message read twice, in windows of any size`);
 
-            console.log(`${TEST} [PASS] Fingerprint cache correctly gates auto-sync — 2-msg → 6-msg backfill processes only the 4 new messages, never the original 2`);
+            console.log(`${TEST} [PASS] Fingerprint cache correctly gates auto-sync — 3-msg → 7-msg backfill processes only the 4 new messages, never the first turn`);
         } finally {
             // Wipe the window record, then the synthetic collection's record.
             // Real user data is never touched — testKey is synthetic and unique.
@@ -2016,18 +2018,18 @@ test('TEST 014 — Auto-sync backfill: fingerprint cache prevents duplicate wind
 //   The window record (covered by TEST 014) skips a window once every
 //   message in it was read, in windows of any size. A window of a new size
 //   that holds messages read and unread is read: if the user vectorizes a
-//   chat at windowSize=2 (messages 0-1) and auto-sync then reads at
-//   windowSize=4, its window [0-3] holds messages 0 and 1, which would be
-//   read again, duplicating their events.
+//   chat at windowSize=2 (the greeting and messages 1-2) and auto-sync then
+//   reads at windowSize=4, its window [1-4] holds messages 1 and 2, which would
+//   be read again, duplicating their events.
 //
 //   The AUTO-SYNC START MARKER prevents this. When the user enables
-//   auto-sync, `stampAutoSyncMarker` records the first message auto-sync
-//   reads in the collection's pointer (`eventbaseProgress.autoSyncStartMarker`).
-//   On every auto-sync run, `runEventBaseIngestion` builds its windows from
-//   the marker's place among windows of its size (`autoSyncFirstWindowStart`),
-//   so one starts exactly at the marker, and filters them with
-//   `windows.filter(w => w.start >= marker)`. No window holding messages read
-//   before the marker is read, and no message after it is skipped.
+//   auto-sync, `stampAutoSyncMarker` records where auto-sync begins in the
+//   collection's pointer (`eventbaseProgress.autoSyncStartMarker`). On every
+//   auto-sync run, `runEventBaseIngestion` builds its windows from the turn the
+//   marker falls in (`autoSyncReadStart`), at its place among windows of its size
+//   (`autoSyncTurnWindowsStart`), so one starts exactly there, and filters them
+//   with `windows.filter(w => w.start >= readStart)`. No message after the marker
+//   is skipped, and none before it is read again but the one its turn starts with.
 //
 //   Smart-placement logic in stampAutoSyncMarker:
 //     - Collection non-empty: marker = max(source_window_end) + 1
@@ -2048,10 +2050,12 @@ test('TEST 014 — Auto-sync backfill: fingerprint cache prevents duplicate wind
 // What this test proves:
 //   - getAutoSyncMarker returns undefined for an un-stamped collection.
 //   - The marker round-trips through the collection's record correctly.
-//   - Windows counted from autoSyncFirstWindowStart, as runEventBaseIngestion
+//   - Windows counted from autoSyncTurnWindowsStart, as runEventBaseIngestion
 //     counts auto-sync's, start at the marker, and the filter
-//     `w.start >= marker` keeps them. This is the EXACT filter used inside
+//     `w.start >= readStart` keeps them. This is the EXACT filter used inside
 //     runEventBaseIngestion at its auto-sync marker block (eventbase-workflow.js).
+//   - A marker on a reply reads from the user's message before it, and one with
+//     only the greeting before it reads the greeting.
 //   - clearAutoSyncMarker removes the entry cleanly so the next enable
 //     stamps a fresh value for the current chat state.
 //
@@ -2067,8 +2071,10 @@ test('TEST 015 — Auto-sync window-size change: start marker filters obsolete w
             getAutoSyncMarker,
             clearAutoSyncMarker,
             writeEventBaseProgress,
-            autoSyncFirstWindowStart,
+            autoSyncReadStart,
+            autoSyncTurnWindowsStart,
         } = await import(base + 'src/features/eventbase/eventbase-store.js');
+        const { chatWindowsOf } = await import(base + 'src/features/eventbase/eventbase-window-grid-core.js');
         const { deleteCollectionMeta } = await import(base + 'src/features/collections/collection-metadata.js');
 
         const testKey = 'qdrant:vf_eventbase_qdrant_playwright___vf_playwright_test_015__autosync_marker';
@@ -2084,14 +2090,14 @@ test('TEST 015 — Auto-sync window-size change: start marker filters obsolete w
             console.log(`${TEST} Phase 1 ✓ no marker on a fresh collection`);
 
             // ═══ Phase 2 — stamp marker, simulating the smart-placement output ═══
-            // Scenario: user vectorized chat at length=2 with windowSize=2.
-            // Window [0-1] was extracted, so the EventBase event has
-            // source_window_end=1. User switches to windowSize=4 and enables
-            // auto-sync. stampAutoSyncMarker would compute:
-            //   marker = max(source_window_end) + 1 = 1 + 1 = 2
+            // Scenario: user vectorized chat at length=3 with windowSize=2.
+            // The greeting [0-0] and window [1-2] were extracted, so the last
+            // EventBase event has source_window_end=2. User switches to
+            // windowSize=4 and enables auto-sync. stampAutoSyncMarker would compute:
+            //   marker = max(source_window_end) + 1 = 2 + 1 = 3
             // We simulate the result directly (the math itself is trivial;
             // what we're testing here is the get/filter contract).
-            const stampedValue = 2;
+            const stampedValue = 3;
             writeEventBaseProgress(testKey, { autoSyncStartMarker: stampedValue });
 
             const readBack = getAutoSyncMarker(testKey);
@@ -2102,51 +2108,44 @@ test('TEST 015 — Auto-sync window-size change: start marker filters obsolete w
             console.log(`${TEST} Phase 2 ✓ marker=${stampedValue} stamped and read back via canonical getter`);
 
             // ═══ Phase 3 — the windows runEventBaseIngestion builds, then its filter ═══
-            // Now the chat has grown to 10 messages. Auto-sync's windows at the new
-            // windowSize=4 count from the marker's place among windows of that size
-            // (2 % 4 = 2): [2-5] and [6-9]. Counted from message 0 instead, [0-3]
-            // would hold messages 0,1 (read) and 2,3 (unread): the filter would drop
-            // it, and messages 2,3 would never be read.
+            // Now the chat has grown to 11 messages. Auto-sync's windows at the new
+            // windowSize=4 count from the marker's place among windows of that size:
+            // [3-6] and [7-10]. Counted from message 1 instead, [1-4] would hold
+            // messages 1,2 (read) and 3,4 (unread): the filter would drop it, and
+            // messages 3,4 would never be read.
             //
-            // The marker filter `w.start >= 2` keeps both, the first starting exactly
-            // at the marker. This is the EXACT logic in runEventBaseIngestion.
-            console.log(`${TEST} Phase 3: building auto-sync's windows for a chat of 10 messages at windowSize=4`);
-            const marker = getAutoSyncMarker(testKey);
+            // The marker filter `w.start >= 3` keeps both, the first starting exactly
+            // at the marker, and drops the greeting's window, read already. This is
+            // the EXACT logic in runEventBaseIngestion.
+            console.log(`${TEST} Phase 3: building auto-sync's windows for a chat of 11 messages at windowSize=4`);
+            const readStart = autoSyncReadStart(testKey);
             const windowSize = 4;
-            const windowsAtNewSize = [];
-            for (let start = autoSyncFirstWindowStart(testKey, windowSize); start + windowSize <= 10; start += windowSize) {
-                windowsAtNewSize.push({ start, end: start + windowSize - 1 });
-            }
-            const filtered = windowsAtNewSize.filter(w => w.start >= marker);
+            const windowsAtNewSize = chatWindowsOf({ messageCount: 11, windowSize, step: windowSize, turnWindowsStart: autoSyncTurnWindowsStart(testKey, windowSize) });
+            const filtered = windowsAtNewSize.filter(w => w.start >= readStart);
             const spans = windows => JSON.stringify(windows.map(w => `[${w.start}-${w.end}]`));
 
-            if (spans(filtered) !== JSON.stringify(['[2-5]', '[6-9]']) || filtered.length !== windowsAtNewSize.length) {
-                console.error(`${TEST} [FAIL] Phase 3: expected windows [2-5] and [6-9], all kept by the filter; built ${spans(windowsAtNewSize)}, kept ${spans(filtered)}`);
+            if (spans(windowsAtNewSize) !== JSON.stringify(['[0-0]', '[3-6]', '[7-10]']) || spans(filtered) !== JSON.stringify(['[3-6]', '[7-10]'])) {
+                console.error(`${TEST} [FAIL] Phase 3: expected windows [0-0], [3-6] and [7-10], the last two kept by the filter; built ${spans(windowsAtNewSize)}, kept ${spans(filtered)}`);
                 return;
             }
-            console.log(`${TEST} Phase 3 ✓ auto-sync's windows start at the marker: [2-5] and [6-9], messages 0 and 1 not read again, messages 2 and 3 read`);
+            console.log(`${TEST} Phase 3 ✓ auto-sync's windows start at the marker: [3-6] and [7-10], messages 0 to 2 not read again, messages 3 and 4 read`);
 
-            // ═══ Phase 4 — boundary check: start === marker should be KEPT ═══
-            // The filter uses `>=` not `>`. This matters because
-            // stampAutoSyncMarker uses max(source_window_end)+1, so the next
-            // legitimate window starts exactly AT the marker. A `>` filter
-            // would skip the first new window — extraction gap.
-            console.log(`${TEST} Phase 4: verifying boundary inclusion — start === marker survives the filter`);
-            const boundaryWindows = [
-                { start: 1, end: 4, msgs: [] },  // start=1 < 2 → out
-                { start: 2, end: 5, msgs: [] },  // start=2 === marker → in
-                { start: 3, end: 6, msgs: [] },  // start=3 > 2 → in
-            ];
-            const boundaryFiltered = boundaryWindows.filter(w => w.start >= marker);
-            if (boundaryFiltered.length !== 2) {
-                console.error(`${TEST} [FAIL] Phase 4: expected 2 windows (start=2 and start=3), got ${boundaryFiltered.length}`);
-                return;
+            // ═══ Phase 4 — a marker inside a turn, and one with only the greeting before it ═══
+            // An even marker falls on a reply, as a collection an earlier version
+            // read or Keep up from here leaves it: auto-sync reads from the user's
+            // message before it. With only the greeting there, or no marker, it
+            // reads from the greeting.
+            console.log(`${TEST} Phase 4: verifying where auto-sync reads from for other markers`);
+            for (const [marker, expected] of [[10, 9], [9, 9], [2, 1], [1, 0], [0, 0], [undefined, 0]]) {
+                writeEventBaseProgress(testKey, { autoSyncStartMarker: marker });
+                const got = autoSyncReadStart(testKey);
+                if (got !== expected) {
+                    console.error(`${TEST} [FAIL] Phase 4: marker ${marker} reads from message ${got}, expected ${expected}`);
+                    return;
+                }
             }
-            if (boundaryFiltered[0].start !== 2 || boundaryFiltered[1].start !== 3) {
-                console.error(`${TEST} [FAIL] Phase 4: surviving windows have wrong starts: ${JSON.stringify(boundaryFiltered.map(w => w.start))}`);
-                return;
-            }
-            console.log(`${TEST} Phase 4 ✓ boundary at start === marker correctly included`);
+            writeEventBaseProgress(testKey, { autoSyncStartMarker: stampedValue });
+            console.log(`${TEST} Phase 4 ✓ a turn is read whole from any marker, and the greeting when nothing was before it`);
 
             // ═══ Phase 5 — clearAutoSyncMarker removes the entry ═══
             // Called when auto-sync is disabled, so re-enabling later
@@ -2160,7 +2159,7 @@ test('TEST 015 — Auto-sync window-size change: start marker filters obsolete w
             }
             console.log(`${TEST} Phase 5 ✓ marker cleared, fresh re-enable would re-compute`);
 
-            console.log(`${TEST} [PASS] Auto-sync start marker correctly gates the window filter — windowSize-change protection holds: auto-sync's windows start at the marker, the filter keeps them, boundary at start === marker included`);
+            console.log(`${TEST} [PASS] Auto-sync start marker correctly gates the window filter — windowSize-change protection holds: auto-sync's windows start at the turn the marker falls in, and the filter keeps them`);
         } finally {
             try {
                 clearAutoSyncMarker(testKey);
@@ -2740,9 +2739,10 @@ test('TEST 019 — AutoSync refresh smoke: the refresh path does not mutate lock
 //   the window-builder, the quick-exit, and the LED all evaluate against the
 //   COMMITTED slice = messages minus the last auto-sync window. So a swipe on
 //   the active turn changes only messages beyond the boundary → the committed
-//   slice is unchanged → no re-extraction. Once the user sends a newer turn,
-//   the previously-active turn falls inside the boundary and extracts exactly
-//   once. See InternalProject/Vectfox/plans/executed/autosync-settle-lag.md.
+//   slice is unchanged → no re-extraction. Once the user sends their next
+//   message, only that one is held back, and the previously-active turn falls
+//   inside the boundary and extracts exactly once. See
+//   InternalProject/Vectfox/plans/executed/autosync-settle-lag.md.
 //
 // What it proves (using the SAME real functions the ingestion loop uses):
 //   - getCommitBoundary holds back exactly one turn by default, none when off.
@@ -2761,61 +2761,59 @@ test('TEST 023 — Auto-sync settle/commit lag: swipes on active turn never extr
         const testKey = 'qdrant:vf_eventbase_qdrant_playwright___vf_playwright_test_023__settle_lag';
         const windowSize = 2, step = 2;
 
-        // 8-message chat (4 turns). hashes are arbitrary-but-stable per message.
-        const messages = [
-            { mes: 'human 0', name: 'You' }, { mes: 'ai 0', name: 'AI' },
-            { mes: 'human 1', name: 'You' }, { mes: 'ai 1', name: 'AI' },
-            { mes: 'human 2', name: 'You' }, { mes: 'ai 2', name: 'AI' },
-            { mes: 'human 3', name: 'You' }, { mes: 'ai 3', name: 'AI' },
-        ];
+        // The greeting, 3 turns, and the user's next message. hashes are arbitrary-but-stable per message.
+        const human = mes => ({ mes, name: 'You', is_user: true });
+        const ai = mes => ({ mes, name: 'AI', is_user: false });
+        const messages = [ai('greeting'), human('human 0'), ai('ai 0'), human('human 1'), ai('ai 1'), human('human 2'), ai('ai 2'), human('human 3')];
         const hashes = [100, 200, 300, 400, 500, 600, 700, 800];
         const hashFn = (m) => hashes[messages.indexOf(m)];
 
         try {
             // ═══ Phase 1 — boundary math: hold back exactly one turn ═══
-            const chat6 = messages.slice(0, 6); // chat currently 6 messages (3 turns)
+            const chat7 = messages.slice(0, 7); // chat currently 7 messages (the greeting and 3 turns)
             const win = getAutoSyncWindowSize({});
-            const boundary6 = getCommitBoundary(chat6, {});
+            const boundary7 = getCommitBoundary(chat7, {});
             if (win !== 2) { console.error(`${TEST} [FAIL] Phase 1: auto-sync window=${win}, expected 2`); return; }
-            if (boundary6 !== 4) { console.error(`${TEST} [FAIL] Phase 1: commitBoundary=${boundary6} for 6 msgs, expected 4 (last turn held)`); return; }
-            if (getCommitBoundary(chat6, { eventbase_autosync_settle_lag: false }) !== 6) {
-                console.error(`${TEST} [FAIL] Phase 1: lag-off boundary should equal full length 6`); return;
+            if (boundary7 !== 5) { console.error(`${TEST} [FAIL] Phase 1: commitBoundary=${boundary7} for 7 msgs, expected 5 (last turn held)`); return; }
+            if (getCommitBoundary(chat7, { eventbase_autosync_settle_lag: false }) !== 7) {
+                console.error(`${TEST} [FAIL] Phase 1: lag-off boundary should equal full length 7`); return;
             }
-            console.log(`${TEST} Phase 1 ✓ commitBoundary holds back exactly one turn (6→4), off→6`);
+            console.log(`${TEST} Phase 1 ✓ commitBoundary holds back exactly one turn (7→5), off→7`);
 
             // ═══ Phase 2 — committed windows extracted → quick-exit reports DONE ═══
-            // The held-back turn [4-5] is intentionally NOT marked.
-            markWindowExtracted([hashes[0], hashes[1]], testKey);
-            markWindowExtracted([hashes[2], hashes[3]], testKey);
-            const committed6 = chat6.slice(0, boundary6); // msgs 0..3
-            if (!isLastWindowExtracted(committed6, windowSize, step, testKey, hashFn)) {
+            // The held-back turn [5-6] is intentionally NOT marked.
+            markWindowExtracted([hashes[0]], testKey);
+            markWindowExtracted([hashes[1], hashes[2]], testKey);
+            markWindowExtracted([hashes[3], hashes[4]], testKey);
+            const committed7 = chat7.slice(0, boundary7); // msgs 0..4
+            if (!isLastWindowExtracted(committed7, windowSize, step, testKey, hashFn)) {
                 console.error(`${TEST} [FAIL] Phase 2: committed quick-exit reports work pending, but all committed windows are marked → LED would stick yellow`); return;
             }
             console.log(`${TEST} Phase 2 ✓ committed slice fully extracted → quick-exit DONE (LED green)`);
 
-            // ═══ Phase 3 — SWIPE the active last turn (msg 5) ═══
+            // ═══ Phase 3 — SWIPE the active last turn (msg 6) ═══
             // Re-roll rewrites the AI reply text → new hash. The active turn is
             // beyond the boundary, so the committed slice is untouched and no
             // re-extraction is triggered. This is the anti-duplicate property.
-            messages[5] = { mes: 'ai 2 (re-rolled)', name: 'AI' };
-            hashes[5] = 99999; // swipe → different hash
-            const boundaryAfterSwipe = getCommitBoundary(messages.slice(0, 6), {});
-            if (boundaryAfterSwipe !== 4) { console.error(`${TEST} [FAIL] Phase 3: boundary changed to ${boundaryAfterSwipe} after swipe, expected still 4`); return; }
-            const committedAfterSwipe = messages.slice(0, 6).slice(0, boundaryAfterSwipe);
+            messages[6] = ai('ai 2 (re-rolled)');
+            hashes[6] = 99999; // swipe → different hash
+            const boundaryAfterSwipe = getCommitBoundary(messages.slice(0, 7), {});
+            if (boundaryAfterSwipe !== 5) { console.error(`${TEST} [FAIL] Phase 3: boundary changed to ${boundaryAfterSwipe} after swipe, expected still 5`); return; }
+            const committedAfterSwipe = messages.slice(0, 7).slice(0, boundaryAfterSwipe);
             if (!isLastWindowExtracted(committedAfterSwipe, windowSize, step, testKey, hashFn)) {
                 console.error(`${TEST} [FAIL] Phase 3: swipe on the active turn flipped committed quick-exit to "work pending" — it would re-extract a discarded generation`); return;
             }
             console.log(`${TEST} Phase 3 ✓ swipe on active turn leaves committed slice unchanged → NO re-extraction`);
 
-            // ═══ Phase 4 — SUPERSEDE: user sends the next turn (chat → 8 msgs) ═══
-            // The previously-active turn [4-5] now falls inside the boundary and
+            // ═══ Phase 4 — SUPERSEDE: user sends their next message (chat → 8 msgs) ═══
+            // The previously-active turn [5-6] now falls inside the boundary and
             // must extract. Quick-exit on the new committed slice reports pending
-            // because window [4-5] was never marked.
+            // because window [5-6] was never marked.
             const boundary8 = getCommitBoundary(messages, {});
-            if (boundary8 !== 6) { console.error(`${TEST} [FAIL] Phase 4: commitBoundary=${boundary8} for 8 msgs, expected 6`); return; }
-            const committed8 = messages.slice(0, boundary8); // msgs 0..5 — now includes the kept turn
+            if (boundary8 !== 7) { console.error(`${TEST} [FAIL] Phase 4: commitBoundary=${boundary8} for 8 msgs, expected 7 (only the user's new message held)`); return; }
+            const committed8 = messages.slice(0, boundary8); // msgs 0..6 — now includes the kept turn
             if (isLastWindowExtracted(committed8, windowSize, step, testKey, hashFn)) {
-                console.error(`${TEST} [FAIL] Phase 4: after superseding, committed quick-exit reports DONE — the kept turn [4-5] would never extract`); return;
+                console.error(`${TEST} [FAIL] Phase 4: after superseding, committed quick-exit reports DONE — the kept turn [5-6] would never extract`); return;
             }
             console.log(`${TEST} Phase 4 ✓ superseded turn now inside boundary → quick-exit reports the kept turn pending`);
 

@@ -41,7 +41,7 @@ vi.mock('../src/features/eventbase/eventbase-extractor.js', () => ({ extractEven
 vi.mock('../src/features/eventbase/eventbase-store.js', () => ({
     insertEvents: vi.fn(), isWindowAlreadyExtracted: vi.fn(), markWindowExtracted: vi.fn(), getUnfinishedWindowFingerprints: vi.fn(() => new Set()),
     clearExtractionCaches: vi.fn(), isLastWindowExtracted: vi.fn(() => false),
-    readEventBaseProgress: vi.fn(() => ({})), getAutoSyncMarker: vi.fn(), autoSyncFirstWindowStart: vi.fn(() => 0),
+    readEventBaseProgress: vi.fn(() => ({})), getAutoSyncMarker: vi.fn(), autoSyncTurnWindowsStart: vi.fn(() => 1),
     getVectorizationTip: mocks.getVectorizationTip, setVectorizationTip: vi.fn(),
     ensureVectorizationTip: mocks.ensureVectorizationTip, shouldUseTipFallback: vi.fn(),
     loadEventWindows: vi.fn(async () => ({ isRead: true })), hasReadWindows: vi.fn(() => false),
@@ -200,10 +200,10 @@ describe('getChatAutoSyncStatus — the messages it counts', () => {
 
 describe('getChatAutoSyncStatus — the windows it counts', () => {
     it('counts auto-sync\'s windows from its start marker, as an auto-sync run does', async () => {
-        const { autoSyncFirstWindowStart, isLastWindowExtracted } = await import('../src/features/eventbase/eventbase-store.js');
-        autoSyncFirstWindowStart.mockReturnValueOnce(1);
+        const { autoSyncTurnWindowsStart, isLastWindowExtracted } = await import('../src/features/eventbase/eventbase-store.js');
+        autoSyncTurnWindowsStart.mockReturnValueOnce(3);
         await getChatAutoSyncStatus({});
-        expect(autoSyncFirstWindowStart).toHaveBeenCalledWith('qdrant:vf_eventbase_c1', 2);
-        expect(isLastWindowExtracted).toHaveBeenCalledWith(expect.any(Array), 2, 2, 'qdrant:vf_eventbase_c1', expect.any(Function), 1);
+        expect(autoSyncTurnWindowsStart).toHaveBeenCalledWith('qdrant:vf_eventbase_c1', 2);
+        expect(isLastWindowExtracted).toHaveBeenCalledWith(expect.any(Array), 2, 2, 'qdrant:vf_eventbase_c1', expect.any(Function), 3);
     });
 });

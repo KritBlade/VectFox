@@ -92,8 +92,8 @@ const { RunEndedError, describeRunEnd, describeRunSteps, startTimedRun } = await
 
 const SETTINGS = { eventbase_window_size: 2, eventbase_window_overlap: 0, eventbase_min_importance_store: 1, eventbase_autosync_window_turns: 1 };
 
-/** A chat of alternating user and character messages, the last turn still open, as auto-sync holds it back. */
-const buildChat = count => Array.from({ length: count }, (_, i) => ({ name: i % 2 === 0 ? 'User' : 'Bot', is_user: i % 2 === 0, mes: `message ${i}` }));
+/** A chat of a greeting, then user and character messages by turns, the last turn still open, as auto-sync holds it back. */
+const buildChat = count => Array.from({ length: count }, (_, i) => ({ name: i % 2 === 0 ? 'Bot' : 'User', is_user: i % 2 === 1, mes: `message ${i}` }));
 const eventOf = (windowStart, windowEnd) => ({ event_id: `event-${windowStart}`, importance: 5, summary: `made-up event ${windowStart}`, source_window_start: windowStart, source_window_end: windowEnd });
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 /** Work that answers only its signal, rejecting with its reason once it fires, as a cancelled fetch does. */
@@ -123,7 +123,8 @@ const autoSyncRun = (messages, chat, { run = null, abortSignal = null, settings 
     messages, chatUUID: chat.chatUUID, settings, isAutoSync: true, parallelWindows: 1, run, abortSignal,
     collectionIdOverride: chat.collectionId, windowSizeOverride: 2, windowOverlapOverride: 0,
 });
-const isWindowRead = (messages, start, chat) => isWindowAlreadyExtracted(messages.slice(start, start + 2).map(sourceMessageHashes), chat.registryKey);
+/** Whether the window starting there was read: the greeting's holds 1 message, every other 2. */
+const isWindowRead = (messages, start, chat) => isWindowAlreadyExtracted(messages.slice(start, start === 0 ? 1 : start + 2).map(sourceMessageHashes), chat.registryKey);
 
 beforeEach(() => {
     globalThis.toastr = { info: vi.fn(), error: vi.fn(), success: vi.fn(), warning: vi.fn() };
@@ -141,14 +142,14 @@ describe('auto-sync before a reply, in its run', () => {
         const chat = newChat();
         const run = startTimedRun({ name: 'Auto-sync', timeLimitMs: 10000 });
 
-        await autoSyncRun(buildChat(6), chat, { run });
+        await autoSyncRun(buildChat(5), chat, { run });
 
         const steps = run.finishedSteps().map(step => [step.kind, step.label, step.detail, step.outcome]).sort();
         expect(steps).toEqual([
-            ['database-write', 'storing the events of messages 1 to 2', 'Qdrant', 'ok'],
-            ['database-write', 'storing the events of messages 3 to 4', 'Qdrant', 'ok'],
-            ['model-call', 'the extraction call for messages 1 to 2', 'openrouter (made-up/model)', 'ok'],
-            ['model-call', 'the extraction call for messages 3 to 4', 'openrouter (made-up/model)', 'ok'],
+            ['database-write', 'storing the events of message 1', 'Qdrant', 'ok'],
+            ['database-write', 'storing the events of messages 2 to 3', 'Qdrant', 'ok'],
+            ['model-call', 'the extraction call for message 1', 'openrouter (made-up/model)', 'ok'],
+            ['model-call', 'the extraction call for messages 2 to 3', 'openrouter (made-up/model)', 'ok'],
         ]);
         expect(state.extractions.map(call => call.signal)).toEqual([expect.any(AbortSignal), expect.any(AbortSignal)]);
         // Each call waits its turn on the connection as urgent, as the reply waits on it, and the run's end ends the wait.
@@ -159,27 +160,27 @@ describe('auto-sync before a reply, in its run', () => {
 
     it('at its limit cancels the call running, and starts no later window, insert or StoryArc link-writing', async () => {
         const chat = newChat();
-        const messages = buildChat(8);
+        const messages = buildChat(7);
         state.extract = async ({ windowStart, windowEnd, signal }) => (windowStart === 0 ? [eventOf(windowStart, windowEnd)] : untilAborted(signal));
         const run = startTimedRun({ name: 'Auto-sync', timeLimitMs: 200 });
 
         const result = await autoSyncRun(messages, chat, { run, settings: { ...SETTINGS, story_arc_mode_enabled: true } });
 
         expect(run.isCurrent()).toBe(false);
-        expect(state.extractions.map(call => call.windowStart)).toEqual([0, 2]);
+        expect(state.extractions.map(call => call.windowStart)).toEqual([0, 1]);
         expect(state.extractions[1].signal.reason).toBeInstanceOf(RunEndedError);
         expect(state.inserts).toHaveLength(1);
         expect(result.insertedEventIds).toEqual(['event-0']);
         expect(isWindowRead(messages, 0, chat)).toBe(true);
-        expect(isWindowRead(messages, 2, chat)).toBe(false);
+        expect(isWindowRead(messages, 1, chat)).toBe(false);
         expect(state.linkNewStoryEvents).not.toHaveBeenCalled();
-        expect(describeRunEnd(run)).toBe('Auto-sync stopped at its 0.2 s limit while the extraction call for messages 3 to 4 on openrouter (made-up/model) was still running. '
+        expect(describeRunEnd(run)).toBe('Auto-sync stopped at its 0.2 s limit while the extraction call for messages 2 to 3 on openrouter (made-up/model) was still running. '
             + 'Pick a faster EventBase model, or raise Retrieval timeout (Advanced view), on the Core page.');
     });
 
     it('lets an insert on its way at its end finish with its window record, listed as left to finish', async () => {
         const chat = newChat();
-        const messages = buildChat(6);
+        const messages = buildChat(5);
         const insert = held();
         state.insert = () => insert.promise;
         const run = startTimedRun({ name: 'Auto-sync', timeLimitMs: 100 });
@@ -189,22 +190,22 @@ describe('auto-sync before a reply, in its run', () => {
         await sleep(150);
         expect(run.isCurrent()).toBe(false);
         // The next window's call ran beside the insert, as the pipeline runs them; what it found waits for no insert.
-        expect(describeRunSteps(run)).toMatch(new RegExp('^the extraction call for messages 1 to 2 on openrouter \\(made-up/model\\): 0\\.\\d s, ok; '
-            + 'the extraction call for messages 3 to 4 on openrouter \\(made-up/model\\): 0\\.\\d s, ok; '
-            + 'storing the events of messages 1 to 2 on Qdrant: 0\\.\\d s, left to finish$'));
+        expect(describeRunSteps(run)).toMatch(new RegExp('^the extraction call for message 1 on openrouter \\(made-up/model\\): 0\\.\\d s, ok; '
+            + 'the extraction call for messages 2 to 3 on openrouter \\(made-up/model\\): 0\\.\\d s, ok; '
+            + 'storing the events of message 1 on Qdrant: 0\\.\\d s, left to finish$'));
         expect(isWindowRead(messages, 0, chat)).toBe(false);
 
         insert.release();
         await ingestion;
         expect(isWindowRead(messages, 0, chat)).toBe(true);
-        expect(getVectorizationTip(chat.registryKey)).toBe(2);
+        expect(getVectorizationTip(chat.registryKey)).toBe(1);
         expect(state.inserts).toHaveLength(1);
-        expect(isWindowRead(messages, 2, chat)).toBe(false);
+        expect(isWindowRead(messages, 1, chat)).toBe(false);
     });
 
     it('ends at once when a call fails, with no resend pass, the window left for the auto-sync after the reply', async () => {
         const chat = newChat();
-        const messages = buildChat(6);
+        const messages = buildChat(5);
         state.extract = async ({ windowStart }) => { throw new EventBaseExtractionError(`EventBase: model reply could not be used for window ${windowStart}`); };
         const run = startTimedRun({ name: 'Auto-sync', timeLimitMs: 10000 });
 
@@ -215,7 +216,7 @@ describe('auto-sync before a reply, in its run', () => {
         expect(state.extractions.map(call => call.windowStart)).toEqual([0]);
         expect(state.inserts).toHaveLength(0);
         expect(run.endReason()).toMatchObject({ kind: 'step-failed' });
-        expect(describeRunEnd(run)).toBe('Auto-sync stopped, as the extraction call for messages 1 to 2 on openrouter (made-up/model) failed: '
+        expect(describeRunEnd(run)).toBe('Auto-sync stopped, as the extraction call for message 1 on openrouter (made-up/model) failed: '
             + 'EventBase: model reply could not be used for window 0. Test connection under EventBase model on the Core page tests it.');
         expect(isWindowRead(messages, 0, chat)).toBe(false);
         expect(getUnfinishedWindowFingerprints(chat.registryKey, 2).size).toBe(0);
@@ -225,7 +226,7 @@ describe('auto-sync before a reply, in its run', () => {
 describe("the user's Stop", () => {
     it('lets an insert on its way finish with its window record, the insert taking no signal, its calls not urgent', async () => {
         const chat = newChat();
-        const messages = buildChat(6);
+        const messages = buildChat(5);
         const insert = held();
         state.insert = () => insert.promise;
         const stop = new AbortController();
@@ -241,13 +242,13 @@ describe("the user's Stop", () => {
         expect(state.queueWaits.length).toBeGreaterThan(0);
         expect(state.queueWaits.every(wait => wait.signal === stop.signal && wait.isUrgent === false)).toBe(true);
         expect(isWindowRead(messages, 0, chat)).toBe(true);
-        expect(isWindowRead(messages, 2, chat)).toBe(false);
+        expect(isWindowRead(messages, 1, chat)).toBe(false);
         expect(state.inserts).toHaveLength(1);
     });
 
     it("starts no insert retry after it, the wait before one ending at once", async () => {
         const chat = newChat();
-        const messages = buildChat(4);
+        const messages = buildChat(3);
         state.insert = async () => { throw new Error('Unexpected end of JSON input'); };
         const stop = new AbortController();
 

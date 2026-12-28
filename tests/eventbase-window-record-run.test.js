@@ -149,7 +149,7 @@ beforeEach(() => {
 describe('a run on a record trimmed to what its events cannot show', () => {
     it('reads nothing again: the events show the windows the record dropped', async () => {
         const chatUUID = newChatUUID();
-        await vectorize(story(0, 5), chatUUID);
+        await vectorize(story(0, 4), chatUUID);
         expect(readEventBaseProgress(collectionKeyOf(chatUUID)).extractedWindows).toHaveLength(3);
 
         reload(chatUUID);
@@ -159,20 +159,20 @@ describe('a run on a record trimmed to what its events cannot show', () => {
         extractEvents.mockClear();
 
         reload(chatUUID);
-        await vectorize(story(0, 7), chatUUID);
-        expect(windowsSent()).toEqual([6]);
+        await vectorize(story(0, 6), chatUUID);
+        expect(windowsSent()).toEqual([5]);
     });
 
     it('stops before reading when the events cannot be read, and sends no window', async () => {
         const chatUUID = newChatUUID();
-        await vectorize(story(0, 5), chatUUID);
+        await vectorize(story(0, 4), chatUUID);
         reload(chatUUID);
         await loadEventWindows(collectionKeyOf(chatUUID), SETTINGS);
         extractEvents.mockClear();
 
         reload(chatUUID);
         state.isListingRefused = true;
-        const stop = await vectorize(story(0, 7), chatUUID).catch(error => error);
+        const stop = await vectorize(story(0, 6), chatUUID).catch(error => error);
         expect(stop).toMatchObject({ code: EVENT_WINDOWS_UNREAD });
         expect(extractEvents).not.toHaveBeenCalled();
         // The user reads the collection by its name; the database's own words are kept for the console.
@@ -184,18 +184,18 @@ describe('a run on a record trimmed to what its events cannot show', () => {
 
     it('goes on with the record alone when it was never trimmed, as the record holds every window read', async () => {
         const chatUUID = newChatUUID();
-        await vectorize(story(0, 3), chatUUID);
+        await vectorize(story(0, 2), chatUUID);
         extractEvents.mockClear();
 
         reload(chatUUID);
         state.isListingRefused = true;
-        await vectorize(story(0, 5), chatUUID);
-        expect(windowsSent()).toEqual([4]);
+        await vectorize(story(0, 4), chatUUID);
+        expect(windowsSent()).toEqual([3]);
     });
 
     it('keeps a window read after its only event is removed, so the next run does not write it again', async () => {
         const chatUUID = newChatUUID();
-        await vectorize(story(0, 5), chatUUID);
+        await vectorize(story(0, 4), chatUUID);
         reload(chatUUID);
         await loadEventWindows(collectionKeyOf(chatUUID), SETTINGS);
         const removed = state.points.filter(point => point.metadata.source_window_start === 0);
@@ -204,7 +204,7 @@ describe('a run on a record trimmed to what its events cannot show', () => {
         extractEvents.mockClear();
 
         reload(chatUUID);
-        await vectorize(story(0, 5), chatUUID);
+        await vectorize(story(0, 4), chatUUID);
         expect(windowsSent()).toEqual([]);
     });
 });

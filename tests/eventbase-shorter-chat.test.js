@@ -149,38 +149,39 @@ beforeEach(() => {
 describe('auto-sync on a chat shorter than its start marker', () => {
     it('moves the marker back to the chat\'s unread end and reads the messages that come after it', async () => {
         const chatUUID = newChatUUID();
-        await vectorize(story(0, 9), chatUUID);
-        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS)).toBe(10);
+        await vectorize(story(0, 10), chatUUID);
+        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS)).toBe(11);
         extractEvents.mockClear();
 
-        // A summary replaces messages 0 to 4, and message 10 is sent: 7 messages, fewer than the marker's 10.
-        await autoSync([SUMMARY, ...story(5, 10)], chatUUID);
-        expect(getAutoSyncMarker(collectionKeyOf(chatUUID))).toBe(6);
+        // A summary replaces messages 0 to 4, and message 11 is sent: 8 messages, fewer than the marker's 11. The
+        // summary, now the chat's first message, is before the marker, so auto-sync leaves it.
+        await autoSync([SUMMARY, ...story(5, 11)], chatUUID);
+        expect(getAutoSyncMarker(collectionKeyOf(chatUUID))).toBe(7);
         expect(windowsSent()).toEqual([]);
 
-        // Once messages 10 and 11 make a settled window, at 6 and 7, auto-sync reads it.
+        // Once message 13 settles messages 11 and 12, at 7 and 8, auto-sync reads them.
         await autoSync([SUMMARY, ...story(5, 13)], chatUUID);
-        expect(windowsSent()).toEqual([6]);
-        expect(extractEvents.mock.calls[0][0].messages.map(message => message.mes)).toEqual(['message 10', 'message 11']);
+        expect(windowsSent()).toEqual([7]);
+        expect(extractEvents.mock.calls[0][0].messages.map(message => message.mes)).toEqual(['message 11', 'message 12']);
     });
 
     it('reads the turn auto-sync held back before the chat got shorter', async () => {
         const chatUUID = newChatUUID();
-        // Windows up to [10-11] read; with 14 messages, auto-sync holds back the latest turn, messages 12 and 13.
-        await vectorize(story(0, 11), chatUUID);
-        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS)).toBe(12);
+        // Windows up to [9-10] read; with 13 messages, auto-sync holds back the latest turn, messages 11 and 12.
+        await vectorize(story(0, 10), chatUUID);
+        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS)).toBe(11);
         extractEvents.mockClear();
 
-        // A summary replaces messages 0 to 6: 8 messages, fewer than the marker's 12, ending with the turn held back.
+        // A summary replaces messages 0 to 6: 7 messages, fewer than the marker's 11, ending with the turn held back.
         const summaryOfSeven = { name: 'Summary', is_user: false, mes: 'Summary of messages 0 to 6.' };
-        await autoSync([summaryOfSeven, ...story(7, 13)], chatUUID);
-        expect(getAutoSyncMarker(collectionKeyOf(chatUUID))).toBe(6);
+        await autoSync([summaryOfSeven, ...story(7, 12)], chatUUID);
+        expect(getAutoSyncMarker(collectionKeyOf(chatUUID))).toBe(5);
         expect(windowsSent()).toEqual([]);
 
-        // Once the next turn settles it, the turn held back is read, at 6 and 7.
-        await autoSync([summaryOfSeven, ...story(7, 15)], chatUUID);
-        expect(windowsSent()).toEqual([6]);
-        expect(extractEvents.mock.calls[0][0].messages.map(message => message.mes)).toEqual(['message 12', 'message 13']);
+        // Once the user's next message settles it, the turn held back is read, at 5 and 6.
+        await autoSync([summaryOfSeven, ...story(7, 13)], chatUUID);
+        expect(windowsSent()).toEqual([5]);
+        expect(extractEvents.mock.calls[0][0].messages.map(message => message.mes)).toEqual(['message 11', 'message 12']);
     });
 
     it('moves the marker back to the chat\'s unread end, and leaves one inside the chat as it is', () => {
@@ -211,39 +212,39 @@ describe('auto-sync on a chat shorter than its start marker', () => {
 describe('a run on a chat shorter than its tip', () => {
     it('reads the windows the record does not hold instead of recording every window below the tip as read', async () => {
         const chatUUID = newChatUUID();
-        await vectorize(story(0, 9), chatUUID);
-        expect(getVectorizationTip(collectionKeyOf(chatUUID))).toBe(10);
+        await vectorize(story(0, 10), chatUUID);
+        expect(getVectorizationTip(collectionKeyOf(chatUUID))).toBe(11);
         extractEvents.mockClear();
 
-        // A summary replaces messages 0 to 4, and messages 10 and 11 follow: 8 messages, and a first window never read.
-        await vectorize([SUMMARY, ...story(5, 11)], chatUUID);
+        // A summary replaces messages 0 to 4, and messages 11 and 12 follow: 9 messages, and a first window never read.
+        await vectorize([SUMMARY, ...story(5, 12)], chatUUID);
 
         // The summary's window and the new messages' are read; the windows of messages read before are not.
-        expect(windowsSent()).toEqual([0, 6]);
+        expect(windowsSent()).toEqual([0, 7]);
     });
 
     it('reads them too once the chat has grown back past the tip, as the record still holds windows', async () => {
         const chatUUID = newChatUUID();
-        await vectorize(story(0, 9), chatUUID);
+        await vectorize(story(0, 10), chatUUID);
         extractEvents.mockClear();
 
-        // A summary replaces messages 0 to 4, and messages 10 to 14 follow: 11 messages, past the tip of 10.
-        await vectorize([SUMMARY, ...story(5, 14)], chatUUID);
+        // A summary replaces messages 0 to 4, and messages 11 to 16 follow: 13 messages, past the tip of 11.
+        await vectorize([SUMMARY, ...story(5, 16)], chatUUID);
 
-        expect(windowsSent()).toEqual([0, 6, 8]);
+        expect(windowsSent()).toEqual([0, 7, 9, 11]);
     });
 
     it('trusts no tip past the chat\'s end when the record was lost, reading every window its events do not show', async () => {
         const chatUUID = newChatUUID();
-        await vectorize(story(0, 9), chatUUID);
-        // The record is lost, as an import without its pointer leaves it, and the tip stays at 10.
+        await vectorize(story(0, 10), chatUUID);
+        // The record is lost, as an import without its pointer leaves it, and the tip stays at 11.
         clearWindowCache(collectionKeyOf(chatUUID));
         extractEvents.mockClear();
 
-        await vectorize([SUMMARY, ...story(5, 11)], chatUUID);
+        await vectorize([SUMMARY, ...story(5, 12)], chatUUID);
 
-        // The stored events show messages 6 to 9 read; the summary's window and the new messages 10 and 11 are read.
-        expect(windowsSent()).toEqual([0, 6]);
+        // The stored events show messages 5 to 10 read; the summary's window and the new messages 11 and 12 are read.
+        expect(windowsSent()).toEqual([0, 7]);
     });
 });
 
@@ -268,25 +269,25 @@ describe('beside a summarizer that registered a message source', () => {
 
     it('reads nothing again after a summary or a restore, and reads the next messages at their story numbers', async () => {
         const chatUUID = newChatUUID();
-        state.chat = story(0, 9);
+        state.chat = story(0, 10);
         await vectorize(storyMessages(), chatUUID);
-        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS)).toBe(10);
+        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS)).toBe(11);
         extractEvents.mockClear();
 
-        // InlineSummary replaces messages 0 to 4 with one summary holding them: 6 messages in the chat, 10 in the story.
-        state.chat = [inlineSummaryOf(story(0, 4)), ...story(5, 9)];
-        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS, { floor: 'chatLength' })).toBe(10);
+        // InlineSummary replaces messages 0 to 4 with one summary holding them: 7 messages in the chat, 11 in the story.
+        state.chat = [inlineSummaryOf(story(0, 4)), ...story(5, 10)];
+        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS, { floor: 'chatLength' })).toBe(11);
         await autoSync(storyMessages(), chatUUID);
         await vectorize(storyMessages(), chatUUID);
-        expect(getAutoSyncMarker(collectionKeyOf(chatUUID))).toBe(10);
-        expect(getVectorizationTip(collectionKeyOf(chatUUID))).toBe(10);
+        expect(getAutoSyncMarker(collectionKeyOf(chatUUID))).toBe(11);
+        expect(getVectorizationTip(collectionKeyOf(chatUUID))).toBe(11);
         expect(windowsSent()).toEqual([]);
 
-        // Messages 10 to 13 follow: auto-sync reads the settled window, messages 10 and 11, by their story numbers.
+        // Messages 11 to 13 follow: auto-sync reads the settled window, messages 11 and 12, by their story numbers.
         state.chat = [inlineSummaryOf(story(0, 4)), ...story(5, 13)];
         await autoSync(storyMessages(), chatUUID);
-        expect(windowsSent()).toEqual([10]);
-        expect(extractEvents.mock.calls[0][0].messages.map(message => message.mes)).toEqual(['message 10', 'message 11']);
+        expect(windowsSent()).toEqual([11]);
+        expect(extractEvents.mock.calls[0][0].messages.map(message => message.mes)).toEqual(['message 11', 'message 12']);
         extractEvents.mockClear();
 
         // A restore puts the messages back where the summary was: nothing is read again.
@@ -297,20 +298,20 @@ describe('beside a summarizer that registered a message source', () => {
 
     it('keeps auto-sync reading when the story gets shorter, as a summary whose originals are gone reads as itself', async () => {
         const chatUUID = newChatUUID();
-        state.chat = story(0, 9);
+        state.chat = story(0, 10);
         await vectorize(storyMessages(), chatUUID);
-        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS)).toBe(10);
+        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS)).toBe(11);
         extractEvents.mockClear();
 
-        // A fork's Flatten deleted the summary's originals, and message 10 is sent: 7 messages, fewer than the marker's 10.
+        // A fork's Flatten deleted the summary's originals, and message 11 is sent: 8 messages, fewer than the marker's 11.
         const flattened = { name: 'Summary', is_user: false, mes: 'Summary of messages 0 to 4.', extra: { ILS_Data: { Ref: 'ils-ref-flattened' } } };
-        state.chat = [flattened, ...story(5, 10)];
+        state.chat = [flattened, ...story(5, 11)];
         await autoSync(storyMessages(), chatUUID);
-        expect(getAutoSyncMarker(collectionKeyOf(chatUUID))).toBe(6);
+        expect(getAutoSyncMarker(collectionKeyOf(chatUUID))).toBe(7);
 
         state.chat = [flattened, ...story(5, 13)];
         await autoSync(storyMessages(), chatUUID);
-        expect(windowsSent()).toEqual([6]);
-        expect(extractEvents.mock.calls[0][0].messages.map(message => message.mes)).toEqual(['message 10', 'message 11']);
+        expect(windowsSent()).toEqual([7]);
+        expect(extractEvents.mock.calls[0][0].messages.map(message => message.mes)).toEqual(['message 11', 'message 12']);
     });
 });

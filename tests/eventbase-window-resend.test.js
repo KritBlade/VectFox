@@ -91,8 +91,9 @@ const { EventBaseFatalError, EventBaseExtractionError } = await import('../src/f
 const SETTINGS = { eventbase_window_size: 2, eventbase_window_overlap: 0, eventbase_min_importance_store: 1, eventbase_autosync_window_turns: 1 };
 const WINDOW_SIZE = 2;
 
+/** A chat that opens with the character's greeting: windows of 2 are its greeting, then messages 1 and 2, 3 and 4... */
 const buildChat = (count) => Array.from({ length: count }, (_, i) => ({
-    name: i % 2 === 0 ? 'User' : 'Bot', is_user: i % 2 === 0, mes: `message ${i}`,
+    name: i % 2 === 0 ? 'Bot' : 'User', is_user: i % 2 === 1, mes: `message ${i}`,
 }));
 
 const extractionError = () => new EventBaseExtractionError('EventBase: model reply could not be used');
@@ -146,23 +147,23 @@ describe('window re-send', () => {
     describe('in the same run', () => {
         it('sends a failed window again and stores its events', async () => {
             const chatUUID = newChatUUID();
-            state.failureFor = (start, sendNumber) => (start === 2 && sendNumber === 1 ? extractionError() : null);
+            state.failureFor = (start, sendNumber) => (start === 1 && sendNumber === 1 ? extractionError() : null);
 
-            const result = await manualRun(buildChat(8), chatUUID);
+            const result = await manualRun(buildChat(7), chatUUID);
 
-            expect(sendsOf(2)).toBe(2);
+            expect(sendsOf(1)).toBe(2);
             expect(result.windowsFailed).toBe(0);
             expect(result.eventsExtracted).toBe(4);
-            expect(state.points.map(p => p.source_window_start).sort()).toEqual([0, 2, 4, 6]);
+            expect(state.points.map(p => p.source_window_start).sort()).toEqual([0, 1, 3, 5]);
             expect(unfinishedCount(chatUUID)).toBe(0);
         });
 
         // Red means a run stopped, and a toast asks the player to act. A window that gets
         // through on a later send does neither, so it stays in the console.
         it('raises no toast for a window that gets through on a later send', async () => {
-            state.failureFor = (start, sendNumber) => (start === 2 && sendNumber === 1 ? extractionError() : null);
+            state.failureFor = (start, sendNumber) => (start === 1 && sendNumber === 1 ? extractionError() : null);
 
-            await manualRun(buildChat(8), newChatUUID());
+            await manualRun(buildChat(7), newChatUUID());
 
             expect(globalThis.toastr.error).not.toHaveBeenCalled();
             expect(globalThis.toastr.warning).not.toHaveBeenCalled();
@@ -170,9 +171,9 @@ describe('window re-send', () => {
 
         it('raises no toast for a window that times out and then gets through', async () => {
             const timeout = Object.assign(new Error('signal timed out'), { name: 'TimeoutError' });
-            state.failureFor = (start, sendNumber) => (start === 2 && sendNumber === 1 ? timeout : null);
+            state.failureFor = (start, sendNumber) => (start === 1 && sendNumber === 1 ? timeout : null);
 
-            await manualRun(buildChat(8), newChatUUID());
+            await manualRun(buildChat(7), newChatUUID());
 
             expect(globalThis.toastr.error).not.toHaveBeenCalled();
             expect(globalThis.toastr.warning).not.toHaveBeenCalled();
@@ -185,7 +186,7 @@ describe('window re-send', () => {
             insertEvents.mockRejectedValueOnce(sizeError);
             const callsBefore = insertEvents.mock.calls.length;
 
-            await expect(manualRun(buildChat(8), newChatUUID())).rejects.toMatchObject({ code: 'invalid_model_config', message: sizeError.message });
+            await expect(manualRun(buildChat(7), newChatUUID())).rejects.toMatchObject({ code: 'invalid_model_config', message: sizeError.message });
 
             expect(insertEvents.mock.calls.length - callsBefore).toBe(1);
         });
@@ -194,7 +195,7 @@ describe('window re-send', () => {
             const { insertEvents } = await import('../src/features/eventbase/eventbase-store.js');
             insertEvents.mockRejectedValueOnce(new Error('Unexpected end of JSON input'));
 
-            const result = await manualRun(buildChat(8), newChatUUID());
+            const result = await manualRun(buildChat(7), newChatUUID());
 
             expect(result.eventsExtracted).toBe(4);
             expect(globalThis.toastr.warning).not.toHaveBeenCalled();
@@ -202,9 +203,9 @@ describe('window re-send', () => {
         });
 
         it('hands the reason to whoever reports the run', async () => {
-            state.failureFor = (start) => (start === 2 ? extractionError() : null);
+            state.failureFor = (start) => (start === 1 ? extractionError() : null);
 
-            const result = await manualRun(buildChat(8), newChatUUID());
+            const result = await manualRun(buildChat(7), newChatUUID());
 
             expect(result.windowsFailed).toBe(1);
             expect(result.firstFailureDetail).toContain('could not be used');
@@ -212,9 +213,9 @@ describe('window re-send', () => {
         });
 
         it('hands a rejection\'s causes to whoever reports the run when the window keeps failing', async () => {
-            state.failureFor = (start) => (start === 2 ? rejection() : null);
+            state.failureFor = (start) => (start === 1 ? rejection() : null);
 
-            const result = await manualRun(buildChat(8), newChatUUID());
+            const result = await manualRun(buildChat(7), newChatUUID());
 
             expect(result.windowsFailed).toBe(1);
             expect(result.rejectionCauses).toBe('Common causes: a parameter.');
@@ -222,9 +223,9 @@ describe('window re-send', () => {
 
         // A provider rejected one window once and took it on the next send: nothing is left to report.
         it('forgets a rejection the window got past on a later send', async () => {
-            state.failureFor = (start, sendNumber) => (start === 2 && sendNumber === 1 ? rejection() : null);
+            state.failureFor = (start, sendNumber) => (start === 1 && sendNumber === 1 ? rejection() : null);
 
-            const result = await manualRun(buildChat(8), newChatUUID());
+            const result = await manualRun(buildChat(7), newChatUUID());
 
             expect(result.windowsFailed).toBe(0);
             expect(result.rejectionCauses).toBeNull();
@@ -234,30 +235,30 @@ describe('window re-send', () => {
         it('sends a timed-out window again', async () => {
             const chatUUID = newChatUUID();
             const timeout = Object.assign(new Error('signal timed out'), { name: 'TimeoutError' });
-            state.failureFor = (start, sendNumber) => (start === 4 && sendNumber === 1 ? timeout : null);
+            state.failureFor = (start, sendNumber) => (start === 3 && sendNumber === 1 ? timeout : null);
 
-            const result = await manualRun(buildChat(8), chatUUID);
+            const result = await manualRun(buildChat(7), chatUUID);
 
-            expect(sendsOf(4)).toBe(2);
+            expect(sendsOf(3)).toBe(2);
             expect(result.windowsTimedOut).toBe(0);
             expect(result.eventsExtracted).toBe(4);
         });
 
         it('sends only the window that failed', async () => {
-            state.failureFor = (start, sendNumber) => (start === 2 && sendNumber === 1 ? extractionError() : null);
+            state.failureFor = (start, sendNumber) => (start === 1 && sendNumber === 1 ? extractionError() : null);
 
-            await manualRun(buildChat(8), newChatUUID());
+            await manualRun(buildChat(7), newChatUUID());
 
-            expect(state.sends.slice().sort()).toEqual([0, 2, 2, 4, 6]);
+            expect(state.sends.slice().sort()).toEqual([0, 1, 1, 3, 5]);
         });
 
         it('gives up after the last pass, waiting longer before each one, and reports the window', async () => {
             const chatUUID = newChatUUID();
-            state.failureFor = (start) => (start === 2 ? extractionError() : null);
+            state.failureFor = (start) => (start === 1 ? extractionError() : null);
 
-            const result = await manualRun(buildChat(8), chatUUID);
+            const result = await manualRun(buildChat(7), chatUUID);
 
-            expect(sendsOf(2)).toBe(3);
+            expect(sendsOf(1)).toBe(3);
             expect(requestedDelays).toEqual([5000, 10000]);
             expect(result.windowsFailed).toBe(1);
             expect(result.eventsExtracted).toBe(3);
@@ -267,7 +268,7 @@ describe('window re-send', () => {
         it('does not repeat a run where nothing came back and more than 8 windows failed', async () => {
             state.failureFor = () => extractionError();
 
-            const result = await manualRun(buildChat(20), newChatUUID());
+            const result = await manualRun(buildChat(19), newChatUUID());
 
             expect(state.sends.length).toBe(10);
             expect(requestedDelays).toEqual([]);
@@ -278,7 +279,7 @@ describe('window re-send', () => {
             const chatUUID = newChatUUID();
             state.failureFor = (start, sendNumber) => (sendNumber === 1 ? extractionError() : null);
 
-            const result = await manualRun(buildChat(8), chatUUID);
+            const result = await manualRun(buildChat(7), chatUUID);
 
             expect(state.sends.length).toBe(8);
             expect(result.windowsFailed).toBe(0);
@@ -288,15 +289,15 @@ describe('window re-send', () => {
         it('stops waiting when the user presses Stop, and keeps the window on record', async () => {
             const chatUUID = newChatUUID();
             const controller = new AbortController();
-            state.failureFor = (start) => (start === 2 ? extractionError() : null);
+            state.failureFor = (start) => (start === 1 ? extractionError() : null);
             vi.mocked(globalThis.setTimeout).mockImplementation(() => {
                 controller.abort();
                 return 0;
             });
 
-            await manualRun(buildChat(8), chatUUID, { abortSignal: controller.signal });
+            await manualRun(buildChat(7), chatUUID, { abortSignal: controller.signal });
 
-            expect(sendsOf(2)).toBe(1);
+            expect(sendsOf(1)).toBe(1);
             expect(unfinishedCount(chatUUID)).toBe(1);
         });
     });
@@ -304,25 +305,25 @@ describe('window re-send', () => {
     describe('on a later run', () => {
         it('sends a window left unfinished even though the last window is done', async () => {
             const chatUUID = newChatUUID();
-            const chat = buildChat(8);
-            state.failureFor = (start) => (start === 2 ? extractionError() : null);
+            const chat = buildChat(7);
+            state.failureFor = (start) => (start === 1 ? extractionError() : null);
             await manualRun(chat, chatUUID);
 
             state.sends.length = 0;
             state.failureFor = () => null;
             const result = await manualRun(chat, chatUUID);
 
-            expect(state.sends).toEqual([2]);
+            expect(state.sends).toEqual([1]);
             expect(result.windowsFailed).toBe(0);
             expect(result.eventsExtracted).toBe(1);
-            expect(state.points.map(p => p.source_window_start).sort()).toEqual([0, 2, 4, 6]);
+            expect(state.points.map(p => p.source_window_start).sort()).toEqual([0, 1, 3, 5]);
             expect(unfinishedCount(chatUUID)).toBe(0);
         });
 
         it('does nothing once the window has succeeded', async () => {
             const chatUUID = newChatUUID();
-            const chat = buildChat(8);
-            state.failureFor = (start) => (start === 2 ? extractionError() : null);
+            const chat = buildChat(7);
+            state.failureFor = (start) => (start === 1 ? extractionError() : null);
             await manualRun(chat, chatUUID);
             state.failureFor = () => null;
             await manualRun(chat, chatUUID);
@@ -336,28 +337,28 @@ describe('window re-send', () => {
         it('does not let the stored tip skip a failed first window', async () => {
             const chatUUID = newChatUUID();
             state.failureFor = (start) => (start === 0 ? extractionError() : null);
-            await manualRun(buildChat(8), chatUUID);
+            await manualRun(buildChat(7), chatUUID);
 
             state.sends.length = 0;
             state.failureFor = () => null;
-            const result = await manualRun(buildChat(10), chatUUID);
+            const result = await manualRun(buildChat(9), chatUUID);
 
-            expect(state.sends.slice().sort()).toEqual([0, 8]);
+            expect(state.sends.slice().sort()).toEqual([0, 7]);
             expect(result.eventsExtracted).toBe(2);
             expect(unfinishedCount(chatUUID)).toBe(0);
         });
 
         it('sends a window already on record once per run', async () => {
             const chatUUID = newChatUUID();
-            const chat = buildChat(8);
-            state.failureFor = (start) => (start === 2 ? extractionError() : null);
+            const chat = buildChat(7);
+            state.failureFor = (start) => (start === 1 ? extractionError() : null);
             await manualRun(chat, chatUUID);
 
             state.sends.length = 0;
             requestedDelays.length = 0;
             const result = await manualRun(chat, chatUUID);
 
-            expect(state.sends).toEqual([2]);
+            expect(state.sends).toEqual([1]);
             expect(requestedDelays).toEqual([]);
             expect(result.windowsFailed).toBe(1);
             expect(unfinishedCount(chatUUID)).toBe(1);
@@ -365,25 +366,25 @@ describe('window re-send', () => {
 
         it('sends a window that hit a fatal error, once the run is started again', async () => {
             const chatUUID = newChatUUID();
-            const chat = buildChat(8);
-            state.failureFor = (start) => (start === 2 ? new EventBaseFatalError('EventBase: invalid model') : null);
+            const chat = buildChat(7);
+            state.failureFor = (start) => (start === 1 ? new EventBaseFatalError('EventBase: invalid model') : null);
 
             await expect(manualRun(chat, chatUUID)).rejects.toThrow('invalid model');
-            expect(sendsOf(2)).toBe(1);
+            expect(sendsOf(1)).toBe(1);
             expect(unfinishedCount(chatUUID)).toBe(1);
 
             state.sends.length = 0;
             state.failureFor = () => null;
             await manualRun(chat, chatUUID);
 
-            expect(state.sends).toEqual([2]);
+            expect(state.sends).toEqual([1]);
             expect(unfinishedCount(chatUUID)).toBe(0);
         });
 
         it('forgets a window whose message has since changed, and sends the changed window', async () => {
             const chatUUID = newChatUUID();
-            const chat = buildChat(8);
-            state.failureFor = (start) => (start === 2 ? extractionError() : null);
+            const chat = buildChat(7);
+            state.failureFor = (start) => (start === 1 ? extractionError() : null);
             await manualRun(chat, chatUUID);
 
             state.sends.length = 0;
@@ -391,13 +392,13 @@ describe('window re-send', () => {
             const editedChat = chat.map((message, i) => (i === 2 ? { ...message, mes: 'edited message' } : message));
             await manualRun(editedChat, chatUUID);
 
-            expect(state.sends).toEqual([2]);
+            expect(state.sends).toEqual([1]);
             expect(unfinishedCount(chatUUID)).toBe(0);
         });
 
         it('ends on a chat read whole before it opens the progress panel', async () => {
             const chatUUID = newChatUUID();
-            const chat = buildChat(8);
+            const chat = buildChat(7);
             await manualRun(chat, chatUUID);
             state.sends.length = 0;
             state.showProgress.mockClear();
@@ -413,9 +414,9 @@ describe('window re-send', () => {
     // A run before the record kept failed windows (VectFox 3.6.17 and earlier) went on past a failed window and noted
     // nothing, so the window is unread behind windows read, with nothing on record.
     describe('a failed window with nothing on record', () => {
-        /** The chat as such a run left it: window 2 unread, the windows after it read, the unfinished record empty. */
+        /** The chat as such a run left it: window 1 unread, the windows after it read, the unfinished record empty. */
         const leaveUnrecordedGap = async (chat, chatUUID) => {
-            state.failureFor = (start) => (start === 2 ? extractionError() : null);
+            state.failureFor = (start) => (start === 1 ? extractionError() : null);
             await manualRun(chat, chatUUID);
             writeEventBaseProgress(collectionKeyOf(chatUUID), { unfinishedWindows: undefined });
             state.sends.length = 0;
@@ -424,34 +425,34 @@ describe('window re-send', () => {
 
         it('is read by a manual run, though the last window is done', async () => {
             const chatUUID = newChatUUID();
-            const chat = buildChat(8);
+            const chat = buildChat(7);
             await leaveUnrecordedGap(chat, chatUUID);
 
             const result = await manualRun(chat, chatUUID);
 
-            expect(state.sends).toEqual([2]);
+            expect(state.sends).toEqual([1]);
             expect(result.eventsExtracted).toBe(1);
-            expect(state.points.map(p => p.source_window_start).sort()).toEqual([0, 2, 4, 6]);
+            expect(state.points.map(p => p.source_window_start).sort()).toEqual([0, 1, 3, 5]);
         });
 
-        // Messages 3 and 4, counted from 1, are window 2's.
+        // Messages 2 and 3, counted from 1, are window 1's.
         it('is read by a run over a stretch that holds it', async () => {
             const chatUUID = newChatUUID();
-            const chat = buildChat(8);
+            const chat = buildChat(7);
             await leaveUnrecordedGap(chat, chatUUID);
 
-            await manualRun(chat, chatUUID, { startFromMessage: 3, endAtMessage: 4 });
+            await manualRun(chat, chatUUID, { startFromMessage: 2, endAtMessage: 3 });
 
-            expect(state.sends).toEqual([2]);
+            expect(state.sends).toEqual([1]);
         });
 
         it('is left by a run over a stretch that does not hold it', async () => {
             const chatUUID = newChatUUID();
-            const chat = buildChat(8);
+            const chat = buildChat(7);
             await leaveUnrecordedGap(chat, chatUUID);
             state.showProgress.mockClear();
 
-            const result = await manualRun(chat, chatUUID, { startFromMessage: 5, endAtMessage: 8 });
+            const result = await manualRun(chat, chatUUID, { startFromMessage: 4, endAtMessage: 7 });
 
             expect(state.sends).toEqual([]);
             expect(result.windowsProcessed).toBe(0);
@@ -462,36 +463,36 @@ describe('window re-send', () => {
     describe('auto-sync', () => {
         it('keeps its quick exit until a new turn commits, then sends the window', async () => {
             const chatUUID = newChatUUID();
-            state.failureFor = (start) => (start === 2 ? extractionError() : null);
-            await autoSyncRun(buildChat(10), chatUUID);
-            expect(sendsOf(2)).toBe(3);
+            state.failureFor = (start) => (start === 1 ? extractionError() : null);
+            await autoSyncRun(buildChat(9), chatUUID);
+            expect(sendsOf(1)).toBe(3);
 
             state.sends.length = 0;
             state.failureFor = () => null;
-            await autoSyncRun(buildChat(10), chatUUID);
+            await autoSyncRun(buildChat(9), chatUUID);
             expect(state.sends).toEqual([]);
 
-            await autoSyncRun(buildChat(12), chatUUID);
-            expect(state.sends.slice().sort()).toEqual([2, 8]);
+            await autoSyncRun(buildChat(11), chatUUID);
+            expect(state.sends.slice().sort()).toEqual([1, 7]);
             expect(unfinishedCount(chatUUID)).toBe(0);
         });
 
         it('leaves a window before its start marker to a manual run', async () => {
             const chatUUID = newChatUUID();
-            const chat = buildChat(8);
-            state.failureFor = (start) => (start === 2 ? extractionError() : null);
+            const chat = buildChat(7);
+            state.failureFor = (start) => (start === 1 ? extractionError() : null);
             await manualRun(chat, chatUUID);
-            writeEventBaseProgress(collectionKeyOf(chatUUID), { autoSyncStartMarker: 8 });
+            writeEventBaseProgress(collectionKeyOf(chatUUID), { autoSyncStartMarker: 7 });
 
             state.sends.length = 0;
             state.failureFor = () => null;
-            await autoSyncRun(buildChat(12), chatUUID);
-            expect(state.sends).toEqual([8]);
+            await autoSyncRun(buildChat(11), chatUUID);
+            expect(state.sends).toEqual([7]);
             expect(unfinishedCount(chatUUID)).toBe(1);
 
             state.sends.length = 0;
-            await manualRun(buildChat(12), chatUUID);
-            expect(state.sends.slice().sort()).toEqual([10, 2].sort());
+            await manualRun(buildChat(11), chatUUID);
+            expect(state.sends.slice().sort()).toEqual([1, 9]);
             expect(unfinishedCount(chatUUID)).toBe(0);
         });
     });
@@ -499,8 +500,8 @@ describe('window re-send', () => {
     describe('the record', () => {
         it('reads as not fully vectorized while a window is unfinished', async () => {
             const chatUUID = newChatUUID();
-            const chat = buildChat(8);
-            state.failureFor = (start) => (start === 2 ? extractionError() : null);
+            const chat = buildChat(7);
+            state.failureFor = (start) => (start === 1 ? extractionError() : null);
             await manualRun(chat, chatUUID);
             expect(isChatFullyVectorized(chat, SETTINGS, collectionKeyOf(chatUUID), WINDOW_SIZE, 0)).toBe(false);
 
@@ -511,17 +512,29 @@ describe('window re-send', () => {
 
         it('applies only to the window size it was recorded under', async () => {
             const chatUUID = newChatUUID();
-            state.failureFor = (start) => (start === 2 ? extractionError() : null);
-            await manualRun(buildChat(8), chatUUID);
+            state.failureFor = (start) => (start === 1 ? extractionError() : null);
+            await manualRun(buildChat(7), chatUUID);
 
             expect(getUnfinishedWindowFingerprints(collectionKeyOf(chatUUID), 2).size).toBe(1);
             expect(getUnfinishedWindowFingerprints(collectionKeyOf(chatUUID), 4).size).toBe(0);
         });
 
+        it('shows a failed greeting at every window size, as every run reads it, and drops it once read', async () => {
+            const chatUUID = newChatUUID();
+            state.failureFor = (start) => (start === 0 ? extractionError() : null);
+            await manualRun(buildChat(7), chatUUID);
+            expect(getUnfinishedWindowFingerprints(collectionKeyOf(chatUUID), 2).size).toBe(1);
+            expect(getUnfinishedWindowFingerprints(collectionKeyOf(chatUUID), 4).size).toBe(1);
+
+            state.failureFor = () => null;
+            await manualRun(buildChat(7), chatUUID);
+            expect(getUnfinishedWindowFingerprints(collectionKeyOf(chatUUID), 4).size).toBe(0);
+        });
+
         it('is dropped with the other extraction caches', async () => {
             const chatUUID = newChatUUID();
-            state.failureFor = (start) => (start === 2 ? extractionError() : null);
-            await manualRun(buildChat(8), chatUUID);
+            state.failureFor = (start) => (start === 1 ? extractionError() : null);
+            await manualRun(buildChat(7), chatUUID);
 
             clearExtractionCaches(collectionKeyOf(chatUUID));
 

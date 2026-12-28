@@ -25,8 +25,8 @@ import { extractEvents, extractionCallQueue, extractionConnectionLabel } from '.
 import { vectorDatabaseOf } from './eventbase-search.js';
 import { readStoryLanguage } from './story-language.js';
 import { hashSourceMessage, sourceMessageHashes } from './eventbase-message-hash.js';
-import { chatWindowsOf, windowsInStretch } from './eventbase-window-grid-core.js';
-import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncFirstWindowStart, loadEventWindows, hasReadWindows } from './eventbase-store.js';
+import { FIRST_TURN_START, chatWindowsOf, windowsInStretch } from './eventbase-window-grid-core.js';
+import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncReadStart, autoSyncTurnWindowsStart, loadEventWindows, hasReadWindows } from './eventbase-store.js';
 import { retrieveEventsForTurn } from './agentic-retrieval.js';
 import { collectionInUse, noCollectionInUseText, resolveEventBaseRunTarget, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
 import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from './eventbase-injection.js';
@@ -69,16 +69,16 @@ export function getAutoSyncWindowSize(settings) {
 
 /**
  * Settle/commit lag boundary: the number of messages eligible for auto-sync
- * extraction. The last `lag` messages — the active, still-swipeable turn — are
- * held back until a newer message supersedes them, so re-rolls/swipes on the
- * latest turn never produce throwaway embeddings (only the final, superseded
- * turn is extracted).
+ * extraction. The newest messages are held back until a newer one supersedes
+ * them, so re-rolls/swipes on the latest turn never produce throwaway
+ * embeddings (only the final, superseded turn is extracted).
  *
  * Returns a *count* (an exclusive upper index) so callers can
  * `messages.slice(0, getCommitBoundary(messages, settings))`.
  *
- * Lag is one whole auto-sync window (one turn) so windows tile evenly and the
- * held-back region is exactly the active turn — never a stray incomplete tail.
+ * While a reply is the newest message, it can still be swiped, and one whole
+ * auto-sync window is held back. Once the user's next message is in, it settles
+ * the turn before it, so that message alone is held back.
  * Returns `messages.length` (no lag) when the feature is off. This is the SINGLE
  * source of truth shared by the window-builder, the quick-exit, and the auto-sync
  * status so "fully synced" means "all committed windows done", not "the active
@@ -89,10 +89,11 @@ export function getAutoSyncWindowSize(settings) {
  * @returns {number} count of messages eligible for extraction
  */
 export function getCommitBoundary(messages, settings) {
-    const total = Array.isArray(messages) ? messages.length : 0;
-    if (settings?.eventbase_autosync_settle_lag === false) return total; // feature off → no lag
-    const lag = getAutoSyncWindowSize(settings);
-    return Math.max(0, total - lag);
+    const story = Array.isArray(messages) ? messages : [];
+    if (settings?.eventbase_autosync_settle_lag === false) return story.length; // feature off → no lag
+    const isUserMessageNewest = Boolean(story[story.length - 1]?.is_user);
+    const lag = isUserMessageNewest ? 1 : getAutoSyncWindowSize(settings);
+    return Math.max(0, story.length - lag);
 }
 
 // ---------------------------------------------------------------------------
@@ -188,17 +189,17 @@ const INSERT_STEP = Object.freeze({
  * @returns {string}
  */
 function messagesNamed(start, end) {
-    return `messages ${start + 1} to ${end + 1}`;
+    return start === end ? `message ${start + 1}` : `messages ${start + 1} to ${end + 1}`;
 }
 
 /**
  * Run EventBase over a chat: cut its messages into windows, send each window not extracted yet to
  * the LLM, and store the events it finds.
  *
- * Windows are numbered from the chat's first message: window k holds messages k * step to
- * k * step + size - 1, where step is size - overlap. A run from a later message keeps that
- * numbering and starts at the window that holds the message, so an event's window is the same in
- * every run, and a window read again replaces its events.
+ * The chat's first message, its greeting, is a window of its own, and the turn windows are counted from the
+ * message after it: window k holds messages 1 + k * step to k * step + size, where step is size - overlap
+ * (chatWindowsOf). A run from a later message keeps that numbering and starts at the window that holds the
+ * message, so an event's window is the same in every run, and a window read again replaces its events.
  *
  * The size is windowSizeOverride: Vectorize Content passes the collection's (getCollectionWindowSize in
  * eventbase-store.js), and auto-sync its own, with its overlap (windowOverlapOverride, from
@@ -340,14 +341,14 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // with a summary, has the marker moved back to its unread end before the quick-exit below can end the run, so
     // auto-sync reads its new messages again.
     if (isAutoSync) capAutoSyncMarker(registryKey, messages, { windowSize, step, hashFn: sourceMessageHashes });
-    // Auto-sync's windows start at its start marker and every step after it, so one starts exactly at the marker
-    // whatever window size stamped it; every other run's start at the chat's first message.
-    const firstWindowStart = isAutoSync ? autoSyncFirstWindowStart(registryKey, step) : 0;
+    // Auto-sync's turn windows start at the turn its start marker falls in and every step after it, whatever window
+    // size stamped the marker; every other run's start at the message after the greeting.
+    const turnWindowsStart = isAutoSync ? autoSyncTurnWindowsStart(registryKey, step) : FIRST_TURN_START;
 
     // A window holds a full windowSize of messages: the messages after the last full window wait until they fill one,
     // so a partial tail is not read, and its events stored, again on every auto-sync fire.
-    // Settle/commit lag: on auto-sync, hold back the active (still-swipeable) last
-    // turn — only extract messages up to the commit boundary. Manual Vectorize
+    // Settle/commit lag: on auto-sync, hold back the messages no newer one has
+    // settled — only extract messages up to the commit boundary. Manual Vectorize
     // Content / backfill (isAutoSync=false) covers the whole chat. The boundary is
     // the SINGLE source of truth for "what is eligible", reused by the auto-sync status
     // (see getChatAutoSyncStatus) so "fully synced" tracks committed windows, not
@@ -359,17 +360,18 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // others, and ends when that one is read. A window behind it still unread (one that failed, or holds a message
     // edited since) waits for the run the next committed turn starts, or for a manual run when it lies before
     // auto-sync's start marker.
-    if (isAutoSync && isLastWindowExtracted(committedMessages, windowSize, step, registryKey, sourceMessageHashes, firstWindowStart)) {
+    if (isAutoSync && isLastWindowExtracted(committedMessages, windowSize, step, registryKey, sourceMessageHashes, turnWindowsStart)) {
         log.verbose(`[EventBase] Quick-exit: last committed window already extracted, nothing new`);
         return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
     }
 
     const unfinishedFingerprints = getUnfinishedWindowFingerprints(registryKey, windowSize);
     const shouldSendUnfinishedWindows = !isAutoSync && unfinishedFingerprints.size > 0;
-    let windows = chatWindowsOf({ messageCount: messages.length, windowSize, step, firstWindowStart, boundary: commitBoundary })
+    let windows = chatWindowsOf({ messageCount: messages.length, windowSize, step, turnWindowsStart, boundary: commitBoundary })
         .map(({ start, end }) => ({ start, end, msgs: messages.slice(start, end + 1) }));
     // The messages after the last full window wait for the next one; the run's verdict names them.
-    const messagesWaitingForWindow = Math.max(0, commitBoundary - (windows.length > 0 ? windows[windows.length - 1].end + 1 : firstWindowStart));
+    const lastWindowEnd = windows.length > 0 ? windows[windows.length - 1].end : -1;
+    const messagesWaitingForWindow = Math.max(0, commitBoundary - Math.max(turnWindowsStart, lastWindowEnd + 1));
 
     if (shouldSendUnfinishedWindows) {
         const chatFingerprints = new Set(windows.flatMap(win => windowFingerprintsOf(win.msgs.map(sourceMessageHashes))));
@@ -391,10 +393,11 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
         return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
     }
 
-    // AutoSync start-marker gate. The marker is the first message auto-sync
-    // reads: its windows were built to start at the marker and every step after
-    // it (firstWindowStart), and this keeps the ones from the marker on. The
-    // window record skips a window only once every message in it was read
+    // AutoSync start-marker gate. Auto-sync reads the turns from its marker on:
+    // its turn windows were built to start at the turn the marker falls in and
+    // every step after it (turnWindowsStart), and this keeps the ones from that
+    // turn on, the greeting's too when auto-sync was turned on with nothing after
+    // it. The window record skips a window only once every message in it was read
     // (isWindowAlreadyExtracted), so without the marker a window of auto-sync's
     // size holding messages read before it was turned on, at another size,
     // would read them again.
@@ -411,16 +414,14 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // safety story. Doc/technical/auto-sync.md, "Where auto-sync starts", explains the
     // contract. Any change here — guard, operator (>= vs >), or filter shape
     // — must be reviewed against those tests and the doc. The boundary `>=`
-    // is load-bearing: a window starts exactly AT the marker, so `>` would
-    // skip it (extraction gap).
+    // is load-bearing: a window starts exactly AT the turn auto-sync reads from,
+    // so `>` would skip it (extraction gap).
     if (isAutoSync) {
-        const marker = getAutoSyncMarker(registryKey);
-        if (typeof marker === 'number') {
-            const before = windows.length;
-            windows = windows.filter(w => w.start >= marker);
-            if (before !== windows.length) {
-                log.verbose(`[EventBase] AutoSync marker filter: ${before} → ${windows.length} windows (marker=${marker})`);
-            }
+        const readStart = autoSyncReadStart(registryKey);
+        const before = windows.length;
+        windows = windows.filter(w => w.start >= readStart);
+        if (before !== windows.length) {
+            log.verbose(`[EventBase] AutoSync marker filter: ${before} → ${windows.length} windows (marker=${getAutoSyncMarker(registryKey)}, reading from message ${readStart})`);
         }
     }
 
@@ -900,8 +901,8 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     function _updateProgressAfterFinalize(extractResult) {
         const advancedWindowIdx = resendPassesDone > 0 ? windows.length : extractResult.batchLastIdx + 1;
         if (totalLegacyChunks > 0) {
-            // Counted from the chat's first message, as the planned chunks are.
-            const coveredMessages = Math.min(messages.length, (windows[0]?.start ?? 0) + (advancedWindowIdx * step) + windowOverlap);
+            // Counted from the chat's first message, as the planned chunks are: up to the last window finished.
+            const coveredMessages = (windows[Math.min(advancedWindowIdx, windows.length) - 1]?.end ?? -1) + 1;
             const processedLegacyChunks = _estimateProcessedLegacyChunks({
                 coveredMessages,
                 totalMessages: messages.length,
@@ -1530,18 +1531,18 @@ function _estimateProcessedLegacyChunks({ coveredMessages, totalMessages, totalC
  * extracted into the collection and no window is on its unfinished record. Uses the same
  * hash + window parameters as the main ingestion loop so the result is authoritative.
  *
- * Returns false when the messages hold no complete window (nothing extractable yet).
+ * Returns false when there are no messages (nothing extractable yet).
  *
  * @param {object[]} messages  - Filtered chat messages (non-empty)
  * @param {object}   settings  - VectFox settings
  * @param {string}   registryKey - The registry key ("backend:id") of the chat's collection
  * @param {number}   [windowSizeOverride]
  * @param {number}   [windowOverlapOverride]
- * @param {number}   [firstWindowStart] - The message the first window starts at: auto-sync's from its start marker
- *   (autoSyncFirstWindowStart), as its runs build them
+ * @param {number}   [turnWindowsStart] - The message the first turn window starts at: auto-sync's from its start
+ *   marker (autoSyncTurnWindowsStart), as its runs build them
  * @returns {boolean}
  */
-export function isChatFullyVectorized(messages, settings, registryKey, windowSizeOverride = undefined, windowOverlapOverride = undefined, firstWindowStart = 0) {
+export function isChatFullyVectorized(messages, settings, registryKey, windowSizeOverride = undefined, windowOverlapOverride = undefined, turnWindowsStart = undefined) {
     const windowSize = windowSizeOverride != null
         ? Math.max(2, windowSizeOverride)
         : Math.max(2, settings.eventbase_window_size || 6);
@@ -1550,7 +1551,7 @@ export function isChatFullyVectorized(messages, settings, registryKey, windowSiz
         : Math.max(0, Math.min(windowSize - 1, settings.eventbase_window_overlap ?? 0));
     const step = windowSize - windowOverlap;
     return getUnfinishedWindowFingerprints(registryKey, windowSize).size === 0
-        && isLastWindowExtracted(messages, windowSize, step, registryKey, sourceMessageHashes, firstWindowStart);
+        && isLastWindowExtracted(messages, windowSize, step, registryKey, sourceMessageHashes, turnWindowsStart);
 }
 
 /**
@@ -1636,7 +1637,7 @@ export async function getChatAutoSyncStatus(settings, { shouldProbeBackend = tru
     // probing is off nothing is listed, so the windows an earlier listing of this page load kept count, and no others.
     if (shouldProbeBackend) await loadEventWindows(match.registryKey, settings);
     const fullyVectorized = isChatFullyVectorized(committedMessages, settings, match.registryKey, autoSyncWindowSize, 0,
-        autoSyncFirstWindowStart(match.registryKey, autoSyncWindowSize));
+        autoSyncTurnWindowsStart(match.registryKey, autoSyncWindowSize));
 
     // Cache-first read; one-time probe on cold cache populates from Qdrant, and a
     // far-behind tip gets one check per page load. After first session-warmup, the

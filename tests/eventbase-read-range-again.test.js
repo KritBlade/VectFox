@@ -143,9 +143,9 @@ const run = (messages, chatUUID, options = {}) => runEventBaseIngestion({
     collectionIdOverride: collectionIdOf(chatUUID), ...options,
 });
 
-/** Read messages 4 to 7 again (counted from 1), as Vectorize Content does with Read windows already read again on. */
+/** Read messages 3 to 6 again (counted from 1), as Vectorize Content does with Read windows already read again on. */
 const readAgain = (messages, chatUUID, options = {}) => run(messages, chatUUID, {
-    startFromMessage: 4, endAtMessage: 7, isReadingAgain: true, shouldCompleteProgress: false, ...options,
+    startFromMessage: 3, endAtMessage: 6, isReadingAgain: true, shouldCompleteProgress: false, ...options,
 });
 
 const eventIdsOfWindow = windowStart => state.points
@@ -183,93 +183,93 @@ describe('a stretch read again', () => {
 
     it('reads every window from the one holding its first message to the one holding its last, though the record holds them, and replaces their events', async () => {
         const chatUUID = newChatUUID();
-        const chat = buildChat(12);
+        const chat = buildChat(11);
         await run(chat, chatUUID);
-        const untouched = [0, 8, 10].map(start => eventIdsOfWindow(start));
-        const earlier = [2, 4, 6].map(start => eventIdsOfWindow(start));
+        const untouched = [0, 7, 9].map(start => eventIdsOfWindow(start));
+        const earlier = [1, 3, 5].map(start => eventIdsOfWindow(start));
         extractEvents.mockClear();
 
         const result = await readAgain(chat, chatUUID);
 
-        // Message 4 sits in window 2 (messages 3 and 4 counted from 1), message 7 in window 6.
-        expect(windowsSent()).toEqual([2, 4, 6]);
+        // Message 3 sits in window 1 (messages 2 and 3 counted from 1), message 6 in window 5.
+        expect(windowsSent()).toEqual([1, 3, 5]);
         expect(result.windowsProcessed).toBe(3);
-        expect([0, 8, 10].map(start => eventIdsOfWindow(start))).toEqual(untouched);
-        for (const [position, start] of [2, 4, 6].entries()) {
+        expect([0, 7, 9].map(start => eventIdsOfWindow(start))).toEqual(untouched);
+        for (const [position, start] of [1, 3, 5].entries()) {
             expect(eventIdsOfWindow(start)).toHaveLength(1);
             expect(earlier[position]).not.toContain(eventIdsOfWindow(start)[0]);
         }
-        expect(versionsByWindow()).toEqual({ 0: 1, 2: 1, 4: 1, 6: 1, 8: 1, 10: 1 });
-        expect(result.insertedEventIds.sort()).toEqual([2, 4, 6].flatMap(start => eventIdsOfWindow(start)).sort());
+        expect(versionsByWindow()).toEqual({ 0: 1, 1: 1, 3: 1, 5: 1, 7: 1, 9: 1 });
+        expect(result.insertedEventIds.sort()).toEqual([1, 3, 5].flatMap(start => eventIdsOfWindow(start)).sort());
     });
 
     it('removes the events of a window whose new read finds none, drops the links to them, and moves the links to a replaced event to its replacement', async () => {
         const chatUUID = newChatUUID();
-        const chat = buildChat(12);
+        const chat = buildChat(11);
         await run(chat, chatUUID);
-        const [emptiedId] = eventIdsOfWindow(2);
-        const [replacedId] = eventIdsOfWindow(4);
-        const linker = eventOfWindow(8);
+        const [emptiedId] = eventIdsOfWindow(1);
+        const [replacedId] = eventIdsOfWindow(3);
+        const linker = eventOfWindow(7);
         linker.story_links = [
             { event_id: emptiedId, type: 'continues', thread: 'The harbor' },
             { event_id: replacedId, type: 'causes', thread: 'The harbor' },
         ];
 
-        state.eventCountFor = start => (start === 2 ? 0 : 1);
+        state.eventCountFor = start => (start === 1 ? 0 : 1);
         const result = await readAgain(chat, chatUUID);
 
-        expect(eventIdsOfWindow(2)).toEqual([]);
-        const [replacementId] = eventIdsOfWindow(4);
+        expect(eventIdsOfWindow(1)).toEqual([]);
+        const [replacementId] = eventIdsOfWindow(3);
         expect(linker.story_links).toEqual([{ event_id: replacementId, type: 'causes', thread: 'The harbor' }]);
         expect(result.eventIdsWithMovedLinks).toEqual([linker.event_id]);
     });
 
     it('removes the events of every window when no new read finds one', async () => {
         const chatUUID = newChatUUID();
-        const chat = buildChat(12);
+        const chat = buildChat(11);
         await run(chat, chatUUID);
-        const untouched = [0, 8, 10].map(start => eventIdsOfWindow(start));
+        const untouched = [0, 7, 9].map(start => eventIdsOfWindow(start));
 
         state.eventCountFor = () => 0;
         const result = await readAgain(chat, chatUUID);
 
         expect(result.eventsExtracted).toBe(0);
-        expect([2, 4, 6].map(start => eventIdsOfWindow(start))).toEqual([[], [], []]);
-        expect([0, 8, 10].map(start => eventIdsOfWindow(start))).toEqual(untouched);
+        expect([1, 3, 5].map(start => eventIdsOfWindow(start))).toEqual([[], [], []]);
+        expect([0, 7, 9].map(start => eventIdsOfWindow(start))).toEqual(untouched);
     });
 
     it('keeps the events of a window whose read fails, so nothing is stored twice', async () => {
         const chatUUID = newChatUUID();
-        const chat = buildChat(12);
+        const chat = buildChat(11);
         await run(chat, chatUUID);
-        const keptIds = eventIdsOfWindow(4);
+        const keptIds = eventIdsOfWindow(3);
         // On the unfinished record already, so the run sends it once and waits for no second pass.
-        markWindowUnfinished(chat.slice(4, 6).map(hashSourceMessage), collectionKeyOf(chatUUID));
-        state.failingWindowStart = 4;
+        markWindowUnfinished(chat.slice(3, 5).map(hashSourceMessage), collectionKeyOf(chatUUID));
+        state.failingWindowStart = 3;
 
         const result = await readAgain(chat, chatUUID);
 
         expect(result.windowsFailed).toBe(1);
-        expect(eventIdsOfWindow(4)).toEqual(keptIds);
-        expect(versionsByWindow()).toEqual({ 0: 1, 2: 1, 4: 1, 6: 1, 8: 1, 10: 1 });
+        expect(eventIdsOfWindow(3)).toEqual(keptIds);
+        expect(versionsByWindow()).toEqual({ 0: 1, 1: 1, 3: 1, 5: 1, 7: 1, 9: 1 });
     });
 
     it('keeps the window stored before a stop in one version, and moves the links off the event it replaced', async () => {
         const chatUUID = newChatUUID();
-        const chat = buildChat(12);
+        const chat = buildChat(11);
         await run(chat, chatUUID);
-        const [replacedId] = eventIdsOfWindow(2);
-        const linker = eventOfWindow(8);
+        const [replacedId] = eventIdsOfWindow(1);
+        const linker = eventOfWindow(7);
         linker.story_links = [{ event_id: replacedId, type: 'continues', thread: '' }];
         const stop = new AbortController();
-        // Stop comes as window 4 is sent, while window 2's events are being stored.
-        state.onExtract = start => { if (start === 4) stop.abort(); };
+        // Stop comes as window 3 is sent, while window 1's events are being stored.
+        state.onExtract = start => { if (start === 3) stop.abort(); };
 
         const result = await readAgain(chat, chatUUID, { abortSignal: stop.signal, parallelWindows: 1 });
 
-        const [replacementId] = eventIdsOfWindow(2);
+        const [replacementId] = eventIdsOfWindow(1);
         expect(replacementId).not.toBe(replacedId);
-        expect(versionsByWindow()).toEqual({ 0: 1, 2: 1, 4: 1, 6: 1, 8: 1, 10: 1 });
+        expect(versionsByWindow()).toEqual({ 0: 1, 1: 1, 3: 1, 5: 1, 7: 1, 9: 1 });
         expect(linker.story_links).toEqual([{ event_id: replacementId, type: 'continues', thread: '' }]);
         expect(result.insertedEventIds).toEqual([replacementId]);
         expect(result.eventIdsWithMovedLinks).toEqual([linker.event_id]);
@@ -279,41 +279,41 @@ describe('a stretch read again', () => {
 
     it('moves the links off the window it replaced when a later window\'s insert fails, which keeps its events', async () => {
         const chatUUID = newChatUUID();
-        const chat = buildChat(12);
+        const chat = buildChat(11);
         await run(chat, chatUUID);
-        const [replacedId] = eventIdsOfWindow(2);
-        const keptIds = eventIdsOfWindow(4);
-        const linker = eventOfWindow(8);
+        const [replacedId] = eventIdsOfWindow(1);
+        const keptIds = eventIdsOfWindow(3);
+        const linker = eventOfWindow(7);
         linker.story_links = [{ event_id: replacedId, type: 'continues', thread: '' }];
-        state.failingInsertWindowStart = 4;
+        state.failingInsertWindowStart = 3;
 
         const runsBefore = runsEnded.length;
         await expect(readAgain(chat, chatUUID, { parallelWindows: 1 })).rejects.toThrow('Hedge fatal');
 
         // The failed run's end is heard too, once, with the event it stored before the failure.
         expect(runsEnded.slice(runsBefore)).toEqual([{ collectionId: collectionIdOf(chatUUID), eventsAdded: 1, windowsProcessed: expect.any(Number) }]);
-        const [replacementId] = eventIdsOfWindow(2);
+        const [replacementId] = eventIdsOfWindow(1);
         expect(replacementId).not.toBe(replacedId);
-        expect(eventIdsOfWindow(4)).toEqual(keptIds);
-        expect(versionsByWindow()).toEqual({ 0: 1, 2: 1, 4: 1, 6: 1, 8: 1, 10: 1 });
+        expect(eventIdsOfWindow(3)).toEqual(keptIds);
+        expect(versionsByWindow()).toEqual({ 0: 1, 1: 1, 3: 1, 5: 1, 7: 1, 9: 1 });
         expect(linker.story_links).toEqual([{ event_id: replacementId, type: 'continues', thread: '' }]);
     });
 
     it('leaves the tip and the auto-sync marker where they were', async () => {
         const chatUUID = newChatUUID();
-        const chat = buildChat(12);
+        const chat = buildChat(11);
         await run(chat, chatUUID);
-        writeEventBaseProgress(collectionKeyOf(chatUUID), { autoSyncStartMarker: 10 });
+        writeEventBaseProgress(collectionKeyOf(chatUUID), { autoSyncStartMarker: 9 });
 
         await readAgain(chat, chatUUID);
 
-        expect(getVectorizationTip(collectionKeyOf(chatUUID))).toBe(12);
-        expect(getAutoSyncMarker(collectionKeyOf(chatUUID))).toBe(10);
+        expect(getVectorizationTip(collectionKeyOf(chatUUID))).toBe(11);
+        expect(getAutoSyncMarker(collectionKeyOf(chatUUID))).toBe(9);
     });
 
     it('leaves its StoryArc links and its verdict to the caller', async () => {
         const chatUUID = newChatUUID();
-        const chat = buildChat(12);
+        const chat = buildChat(11);
         await run(chat, chatUUID);
         vi.clearAllMocks();
 
@@ -336,13 +336,13 @@ describe('a run with an End message', () => {
 
     it('ends at the window that holds it, and reads the windows after it on its next run', async () => {
         const chatUUID = newChatUUID();
-        const chat = buildChat(12);
+        const chat = buildChat(11);
 
-        await run(chat, chatUUID, { endAtMessage: 5 });
-        expect(windowsSent()).toEqual([0, 2, 4]);
+        await run(chat, chatUUID, { endAtMessage: 4 });
+        expect(windowsSent()).toEqual([0, 1, 3]);
 
         extractEvents.mockClear();
         await run(chat, chatUUID);
-        expect(windowsSent()).toEqual([6, 8, 10]);
+        expect(windowsSent()).toEqual([5, 7, 9]);
     });
 });

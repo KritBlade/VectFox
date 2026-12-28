@@ -105,10 +105,13 @@ export function readAgainStepTitles(willLink) {
 export function readAgainConfirmLines(plan, { messageLabel = formatCount } = {}) {
     const { extraction } = plan;
     const promptCost = extraction.costUsd === null ? 'price unknown' : `about $${extraction.costUsd.toFixed(2)} for the prompts`;
+    const stretch = plan.firstMessage === plan.lastMessage
+        ? messageLabel(plan.firstMessage)
+        : `${messageLabel(plan.firstMessage)} to ${messageLabel(plan.lastMessage)}`;
     const promptTokens = extraction.inputTokens === null ? '' : `, about ${tokenCountText(extraction.inputTokens)} prompt tokens`;
     const lines = [
         { text: 'Read again into:', name: plan.collectionName },
-        { text: 'Messages, snapped to whole windows:', name: `${messageLabel(plan.firstMessage)} to ${messageLabel(plan.lastMessage)}` },
+        { text: 'Messages, snapped to whole windows:', name: stretch },
         { text: 'EventBase model:', name: extraction.model },
         { text: 'Extraction:', name: `${counted(plan.windowCount, 'window')}, one call each: ${promptCost}${promptTokens}` },
         { text: 'Events these windows hold now, each replaced:', name: counted(plan.heldCount, 'event') },
