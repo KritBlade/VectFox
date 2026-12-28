@@ -2,10 +2,12 @@
  * The warning when SillyTavern leaves VectFox's blocks out of a prompt (src/features/eventbase/memory-cut-warning.js and
  * its core): a block counts as sent when its start, middle or end is in the prompt; an empty block never warns; the
  * warning gives the Context Size to set, the prompt SillyTavern counted plus the blocks left out plus Response length,
- * with 10,000 tokens of headroom rounded up to 10,000, or says the context had room; a Chat Completion prompt is
- * counted by the prompt manager's count and a Text Completion prompt by its text; only the data a generation sends is
- * checked, never the prompt-ready events another extension's generateRaw call sends too, and a dry run never warns.
+ * with 10,000 tokens of headroom rounded up to 10,000, and the setting that shrinks each block left out, Block size for a
+ * StoryArc block, or says the context had room; every setting it names is a label of the page it names; a Chat Completion
+ * prompt is counted by the prompt manager's count and a Text Completion prompt by its text; only the data a generation
+ * sends is checked, never the prompt-ready events another extension's generateRaw call sends too, and a dry run never warns.
  */
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const host = vi.hoisted(() => ({
@@ -44,6 +46,7 @@ vi.mock('../src/sillytavern/tokenizers.js', () => ({
 const { log } = await import('../src/sillytavern/log.js');
 const { blocksLeftOut, describeBlocksLeftOut, promptTextOf } = await import('../src/features/eventbase/memory-cut-warning-core.js');
 const { setMemoryCutWarning } = await import('../src/features/eventbase/memory-cut-warning.js');
+const { formatEventsForInjectionDetailed, formatStoryArcForInjection } = await import('../src/features/eventbase/eventbase-injection.js');
 
 const MEMORY = `<VectFoxMemory>\n${'Sora lent Critblade her umbrella at the station. '.repeat(20)}\n</VectFoxMemory>`;
 const RECAP = `<VectFoxSummarizer>\n${'The class voted on the festival stall after lunch. '.repeat(20)}\n</VectFoxSummarizer>`;
@@ -57,6 +60,10 @@ const setBlocks = ({ memory = MEMORY, recap = RECAP } = {}) => {
     host.prompts['3_vectfox_summarizer'] = { value: recap, position: 1, depth: 2, role: 0, scan: false };
 };
 const toastText = () => globalThis.toastr.warning.mock.calls.at(-1)?.[0];
+
+const LOWER_EVENTS_PER_REPLY = 'lower Events per reply (Advanced view) on the ChatHistory page';
+const LOWER_BLOCK_SIZE = 'lower Block size or turn off StoryArc mode on the StoryArc page';
+const LOWER_MAX_SIZE = 'lower Max size (Advanced view) on the AutoSync page';
 
 setMemoryCutWarning();
 
@@ -111,20 +118,20 @@ describe('promptTextOf', () => {
 describe('describeBlocksLeftOut', () => {
     it('gives the Context Size to set: what this turn needed, 10,000 tokens more, rounded up to 10,000', () => {
         // 77,139 + 10,145 + 65,535 = 152,819 needed; 162,819 with the headroom.
-        expect(describeBlocksLeftOut({ contextTokens: 150000, responseTokens: 65535, promptTokens: 77139, leftOutTokens: 10145 }))
-            .toBe('Context Size 150,000 tokens is not enough for VectFox\'s memory. Set Context Size to 170,000 tokens, then regenerate.');
-        expect(describeBlocksLeftOut({ contextTokens: 8192, responseTokens: 512, promptTokens: 7000, leftOutTokens: 2000 }))
-            .toContain('Set Context Size to 20,000 tokens');
+        expect(describeBlocksLeftOut({ contextTokens: 150000, responseTokens: 65535, promptTokens: 77139, leftOutTokens: 10145 }, ['lower A']))
+            .toBe('Context Size 150,000 tokens is not enough for VectFox\'s memory. Set Context Size to 170,000 tokens, or if your model can\'t take that, lower A. Then regenerate.');
+        expect(describeBlocksLeftOut({ contextTokens: 8192, responseTokens: 512, promptTokens: 7000, leftOutTokens: 2000 }, ['lower A', 'lower B']))
+            .toBe('Context Size 8,192 tokens is not enough for VectFox\'s memory. Set Context Size to 20,000 tokens, or if your model can\'t take that, lower A, and lower B. Then regenerate.');
     });
 
-    it('says the context had room when this turn needed no more than Context Size', () => {
-        expect(describeBlocksLeftOut({ contextTokens: 150000, responseTokens: 65535, promptTokens: 40000, leftOutTokens: 10000 }))
+    it('says the context had room, with nothing to lower, when this turn needed no more than Context Size', () => {
+        expect(describeBlocksLeftOut({ contextTokens: 150000, responseTokens: 65535, promptTokens: 40000, leftOutTokens: 10000 }, ['lower A']))
             .toBe('VectFox\'s memory was left out of this prompt, though Context Size 150,000 tokens had room for it. Another extension or a regex may have taken it out.');
     });
 
     it('asks to raise Context Size when the prompt\'s count is unknown', () => {
-        expect(describeBlocksLeftOut({ contextTokens: 150000, responseTokens: 65535, promptTokens: NaN, leftOutTokens: 10145 }))
-            .toBe('Context Size 150,000 tokens is not enough for VectFox\'s memory. Raise Context Size, then regenerate.');
+        expect(describeBlocksLeftOut({ contextTokens: 150000, responseTokens: 65535, promptTokens: NaN, leftOutTokens: 10145 }, ['lower A']))
+            .toBe('Context Size 150,000 tokens is not enough for VectFox\'s memory. Raise Context Size, or if your model can\'t take that, lower A. Then regenerate.');
     });
 });
 
@@ -142,8 +149,46 @@ describe('the warning on a generation', () => {
         // The prompt filled the room, so what is needed is the blocks' characters above 150,000, plus 10,000.
         const blocksLength = `${MEMORY.trim()}\n${RECAP.trim()}`.length;
         const toSet = Math.ceil((150000 + blocksLength + 10000) / 10000) * 10000;
-        expect(toastText()).toBe(`Context Size 150,000 tokens is not enough for VectFox's memory. Set Context Size to ${toSet.toLocaleString('en')} tokens, then regenerate.`);
+        expect(toastText()).toBe(`Context Size 150,000 tokens is not enough for VectFox's memory. Set Context Size to ${toSet.toLocaleString('en')} tokens, or if your model can't take that, ${LOWER_EVENTS_PER_REPLY}, and ${LOWER_MAX_SIZE}. Then regenerate.`);
         expect(log.warn.mock.calls[0][0]).toContain('left the memory block and the Summarizer Injection block out of this prompt');
+    });
+
+    it('names only the setting of the block left out', async () => {
+        host.promptManager = { tokenUsage: 150000 - 65535 };
+        await sendChat([{ role: 'system', content: RECAP }, { role: 'user', content: 'hi' }]);
+        expect(toastText()).toContain(LOWER_EVENTS_PER_REPLY);
+        expect(toastText()).not.toContain('Max size');
+        await sendChat([{ role: 'system', content: MEMORY }, { role: 'user', content: 'hi' }]);
+        expect(toastText()).toContain(LOWER_MAX_SIZE);
+        expect(toastText()).not.toContain('Events per reply');
+    });
+
+    it('names Block size for a StoryArc block of any shape, inside the user\'s own context prompt and tag, and Events per reply for a plain one of any format', async () => {
+        host.promptManager = { tokenUsage: 150000 - 65535 };
+        const events = [{ text: '[promise] Kai agreed to walk Yuki to the harbor before dawn.', characters: ['Kai', 'Yuki'], source_window_end: 12 }];
+        const leaveOut = async (blockText) => {
+            setBlocks({ memory: `<memories>\nWhat happened before.\n\n${blockText}\n</memories>`, recap: '' });
+            await sendChat([{ role: 'user', content: 'hi' }]);
+            return toastText();
+        };
+        for (const shape of ['scene', 'first_time', 'last_time', 'chain', 'why', 'bigger_plot', 'current']) {
+            const text = await leaveOut(formatStoryArcForInjection(events, shape).text);
+            expect(text, shape).toContain(LOWER_BLOCK_SIZE);
+            expect(text, shape).not.toContain('Events per reply');
+        }
+        for (const format of ['densetext', 'jsonarray', 'summaryonly']) {
+            const text = await leaveOut(formatEventsForInjectionDetailed(events, { eventbase_injection_format: format }).text);
+            expect(text, format).toContain(LOWER_EVENTS_PER_REPLY);
+            expect(text, format).not.toContain('Block size');
+        }
+    });
+
+    it('names settings by the labels their pages show', () => {
+        const markupOf = path => readFileSync(new URL(`../src/features/${path}`, import.meta.url), 'utf8');
+        expect(markupOf('settings-panel/chathistory-page-markup.js')).toContain('text: \'Events per reply\'');
+        expect(markupOf('settings-panel/autosync-page-markup.js')).toContain('text: \'Max size (chars)\'');
+        expect(markupOf('eventbase/story-arc-page-markup.js')).toContain('text: \'Block size\'');
+        expect(markupOf('eventbase/story-arc-page-markup.js')).toContain('Enable StoryArc mode');
     });
 
     it('warns on each generation that leaves the blocks out', async () => {
@@ -176,7 +221,7 @@ describe('the warning on a generation', () => {
         await send({ prompt: 'x'.repeat(7680) });
         // 7,680 + the memory block's characters + 512, plus 10,000, rounded up.
         const toSet = Math.ceil((7680 + MEMORY.trim().length + 512 + 10000) / 10000) * 10000;
-        expect(toastText()).toBe(`Context Size 8,192 tokens is not enough for VectFox's memory. Set Context Size to ${toSet.toLocaleString('en')} tokens, then regenerate.`);
+        expect(toastText()).toBe(`Context Size 8,192 tokens is not enough for VectFox's memory. Set Context Size to ${toSet.toLocaleString('en')} tokens, or if your model can't take that, ${LOWER_EVENTS_PER_REPLY}. Then regenerate.`);
     });
 
     it('reads NovelAI\'s prompt, which it sends as input', async () => {
