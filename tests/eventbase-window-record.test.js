@@ -4,7 +4,7 @@
  * carries its message hashes. Loading a collection's events trims its record of the windows they show, and only those;
  * a listing that fails, stops short or gives hashes only proves nothing; forgetting a collection's windows drops what
  * was loaded, a load under way included; removed events' windows stay read; the messages read in no window are
- * counted from both.
+ * told by both.
  *
  * Runs the real store and the real records, with only the host and the backend faked.
  */
@@ -44,13 +44,13 @@ import {
     capAutoSyncMarker,
     clearCachesForDeletedOrImportedCollection,
     clearWindowCache,
-    countUnreadMessages,
     hasReadWindows,
     isWindowAlreadyExtracted,
     keepWindowsOfRemovedEvents,
     loadEventWindows,
     markWindowExtracted,
     readEventBaseProgress,
+    unreadMessagePositions,
     windowsReadOf,
     writeEventBaseProgress,
 } from '../src/features/eventbase/eventbase-store.js';
@@ -92,16 +92,16 @@ describe('a window the events show', () => {
         expect(windowsReadOf(registryKey)).toEqual(['11,12']);
     });
 
-    it('counts the messages read in no window, from the record and, once loaded, from the events', async () => {
+    it('leaves unread the messages read in no window, by the record and, once loaded, by the events', async () => {
         const { registryKey } = freshCollection();
         markWindowExtracted([11, 12], registryKey);
         listingHolds([eventPoint(1, [13, 14])]);
 
-        expect(countUnreadMessages([11, 12, 13, 14, 15], registryKey)).toBe(3);
+        expect(unreadMessagePositions([11, 12, 13, 14, 15], registryKey)).toEqual([2, 3, 4]);
         await loadEventWindows(registryKey, SETTINGS);
 
-        expect(countUnreadMessages([11, 12, 13, 14, 15], registryKey)).toBe(1);
-        expect(countUnreadMessages(['15', 16], registryKey)).toBe(2);
+        expect(unreadMessagePositions([11, 12, 13, 14, 15], registryKey)).toEqual([4]);
+        expect(unreadMessagePositions(['15', 16], registryKey)).toEqual([0, 1]);
     });
 
     it('counts its messages as read for a window of another size', async () => {

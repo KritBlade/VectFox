@@ -5,9 +5,9 @@
  * What content-vectorizer.js wires and content-vectorizer-markup.js draws, kept
  * free of the page: the messages a run starts from and ends at, by their numbers
  * in story order or by the IDs SillyTavern gives them; how a run ends, and how a
- * read without the dialog answers; the question Sync chat and /vf-vectorize ask
- * before a read, and Sync chat's up-to-date answer; and how an uploaded chat file
- * becomes messages.
+ * read without the dialog answers; the questions Sync chat and /vf-vectorize ask
+ * before a read, which unread messages Sync chat calls new and which older, and
+ * its up-to-date answer; and how an uploaded chat file becomes messages.
  * ============================================================================
  */
 
@@ -67,18 +67,76 @@ export function messageIdOfStoryNumber(places, storyNumber) {
  * InternalProject/Vectfox/plans/slash-commands.md): what EventBase has not read, the windows that failed before, which
  * it reads again, and what reading them takes, its button named for the read.
  *
- * @param {{unreadLine: object, failedWindowCount: number, readName: string}} read - unreadLine: the count's line, or
- *   why there is no count; readName: Sync or Vectorize
+ * @param {{unreadLines: object[], failedWindowCount: number, readName: string}} read - unreadLines: the count's line,
+ *   and what else there is to say of the messages; readName: Sync or Vectorize
  * @returns {{lines: object[], okButton: string}} confirmPopup's lines and button
  */
-export function readQuestionOf({ unreadLine, failedWindowCount, readName }) {
+export function readQuestionOf({ unreadLines, failedWindowCount, readName }) {
     return {
         lines: [
-            unreadLine,
+            ...unreadLines,
             ...(failedWindowCount > 0 ? [{ text: 'Windows that failed before, read again:', name: String(failedWindowCount) }] : []),
             { text: `${readName} reads them on the EventBase model, with a progress bar you can stop.` },
         ],
         okButton: readName,
+    };
+}
+
+/** What older messages EventBase has not read are, as Sync chat's question says it. */
+const OLDER_MESSAGES_NOTE = Object.freeze({ text: 'Older ones are messages you skipped or edited, or whose read failed or was lost.' });
+
+/**
+ * The unread messages Sync chat calls new and those it calls older: new from where EventBase's reading of the chat
+ * stands, or from where auto-sync reads when that is further, as Keep up from here puts it. The latest turn, which has
+ * not settled, is new even once read, as a swipe after a read leaves it unread again. Both places count messages, so a
+ * new message with the words of one read long ago moves neither. One past the chat's end, stamped on a longer chat, says
+ * nothing of this one, and with neither every message is new.
+ *
+ * @param {number[]} unreadPositions - The unread messages' places in story order, from 0, in order
+ * @param {{messageCount: number, commitBoundary: number, tip: number|null|undefined, autoSyncStart: number}} chat -
+ *   commitBoundary: how many of the chat's messages have settled (getCommitBoundary); tip: one past the last message
+ *   any window read holds; autoSyncStart: the first message auto-sync reads (autoSyncReadStart)
+ * @returns {{older: number[], newer: number[]}}
+ */
+export function splitUnreadMessages(unreadPositions, { messageCount, commitBoundary, tip, autoSyncStart }) {
+    const isInChat = place => typeof place === 'number' && place <= messageCount;
+    const settledTip = isInChat(tip) ? Math.min(tip, commitBoundary) : 0;
+    const newMessagesStart = Math.max(settledTip, isInChat(autoSyncStart) ? autoSyncStart : 0);
+    return {
+        older: unreadPositions.filter(position => position < newMessagesStart),
+        newer: unreadPositions.filter(position => position >= newMessagesStart),
+    };
+}
+
+/**
+ * Sync chat's question for a chat with one kind of unread messages: new ones, or older ones, whose button opens on
+ * Cancel, as they are ones the user may have skipped on purpose.
+ *
+ * @param {{unreadCount: number, isOlder: boolean, failedWindowCount: number}} unread
+ * @returns {{lines: object[], okButton: string, isCostly: boolean}} confirmPopup's lines and options
+ */
+export function syncQuestionOf({ unreadCount, isOlder, failedWindowCount }) {
+    const countLine = { icon: 'fa-rotate', text: isOlder ? 'Older messages EventBase has not read:' : 'Messages EventBase has not read:', name: String(unreadCount) };
+    return { ...readQuestionOf({ unreadLines: isOlder ? [countLine, OLDER_MESSAGES_NOTE] : [countLine], failedWindowCount, readName: 'Sync' }), isCostly: isOlder };
+}
+
+/**
+ * Sync chat's question for a chat with both kinds of unread messages: how many of each, and which to read, the new ones
+ * alone first.
+ *
+ * @param {{newerCount: number, olderCount: number, failedWindowCount: number}} unread
+ * @returns {{lines: object[], choices: {text: string, value: 'newer'|'everything'}[]}} choicePopup's lines and choices
+ */
+export function syncChoiceQuestionOf({ newerCount, olderCount, failedWindowCount }) {
+    return {
+        lines: [
+            { icon: 'fa-rotate', text: 'New messages EventBase has not read:', name: String(newerCount) },
+            { text: 'Older messages it has not read:', name: String(olderCount) },
+            OLDER_MESSAGES_NOTE,
+            ...(failedWindowCount > 0 ? [{ text: 'Windows that failed before, which Everything reads again:', name: String(failedWindowCount) }] : []),
+            { text: 'New messages only leaves the older ones unread. Everything reads both. Either pays for each window it reads on the EventBase model, with a progress bar you can stop.' },
+        ],
+        choices: [{ text: 'New messages only', value: 'newer' }, { text: 'Everything', value: 'everything' }],
     };
 }
 
@@ -139,20 +197,17 @@ export function readOutcomeOf(ending) {
 }
 
 /**
- * Sync chat's answer for a chat that is up to date, as the AutoSync page calls it: how far EventBase has read, and why
- * the newest messages wait, when some do.
+ * Sync chat's answer for a chat that is up to date: how many of its messages EventBase has read, and why the newest wait,
+ * when some do.
  *
- * @param {{readCount: number|null, messageCount: number}} counts - readCount, the messages EventBase has read, null
- *   when it is not known
+ * @param {{readCount: number, messageCount: number}} counts - readCount: the chat's messages EventBase has read
  * @returns {object[]} noticePopup lines
  */
 export function syncUpToDateLines({ readCount, messageCount }) {
-    const isCounted = typeof readCount === 'number';
-    const shownReadCount = isCounted ? Math.min(readCount, messageCount) : 0;
     return [
         { icon: 'fa-circle-check', text: 'This chat is up to date.' },
-        ...(isCounted ? [{ parts: [{ text: 'EventBase has read ' }, { name: String(shownReadCount) }, { text: ' of its ' }, { name: String(messageCount) }, { text: ' messages.' }] }] : []),
-        ...(isCounted && shownReadCount < messageCount
+        { parts: [{ text: 'EventBase has read ' }, { name: String(readCount) }, { text: ' of its ' }, { name: String(messageCount) }, { text: ' messages.' }] },
+        ...(readCount < messageCount
             ? [{ text: 'The rest wait until the chat goes on. EventBase reads a window only once it is full, and the latest turn only once it settles.' }]
             : []),
     ];

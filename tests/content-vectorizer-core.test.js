@@ -2,7 +2,8 @@
  * Vectorize Content's rules (src/features/eventbase/content-vectorizer-core.js): the message a chat run starts from,
  * the stretch for messages named by their IDs and the ID naming a message of story order; how an uploaded chat file
  * becomes messages and whose chat it is; what the dialog does once an EventBase run ends, and how a read without the
- * dialog answers; the question before a read, and Sync chat's answer for a chat that is up to date.
+ * dialog answers; the questions before a read, which unread messages Sync chat calls new, and its answer for a chat that
+ * is up to date.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -11,15 +12,18 @@ import {
     READ_OUTCOME,
     chatCharacterName,
     eventBaseRunEnding,
-    syncUpToDateLines,
     extractCharNameFromArchiveFilename,
     fileExtension,
     messageIdOfStoryNumber,
     parseChatFile,
     readOutcomeOf,
     readQuestionOf,
+    splitUnreadMessages,
     startFromMessageOf,
     stretchOfMessageIds,
+    syncChoiceQuestionOf,
+    syncQuestionOf,
+    syncUpToDateLines,
 } from '../src/features/eventbase/content-vectorizer-core.js';
 
 describe('the message a run starts from', () => {
@@ -135,7 +139,7 @@ describe('how a read without the dialog answers', () => {
 describe('the question before a read', () => {
     it('asks with the count, the windows that failed before, and what reading them takes, its button named for the read', () => {
         const unreadLine = { icon: 'fa-rotate', text: 'Messages EventBase has not read:', name: '10' };
-        expect(readQuestionOf({ unreadLine, failedWindowCount: 2, readName: 'Sync' })).toEqual({
+        expect(readQuestionOf({ unreadLines: [unreadLine], failedWindowCount: 2, readName: 'Sync' })).toEqual({
             lines: [
                 unreadLine,
                 { text: 'Windows that failed before, read again:', name: '2' },
@@ -146,10 +150,55 @@ describe('the question before a read', () => {
     });
 
     it('leaves out the failed windows when none failed', () => {
-        expect(readQuestionOf({ unreadLine: { text: 'Messages EventBase has not read:', name: '3' }, failedWindowCount: 0, readName: 'Vectorize' }).lines).toEqual([
+        expect(readQuestionOf({ unreadLines: [{ text: 'Messages EventBase has not read:', name: '3' }], failedWindowCount: 0, readName: 'Vectorize' }).lines).toEqual([
             { text: 'Messages EventBase has not read:', name: '3' },
             { text: 'Vectorize reads them on the EventBase model, with a progress bar you can stop.' },
         ]);
+    });
+
+    it('says what older messages are and opens on Cancel when Sync chat asks for them alone', () => {
+        const older = syncQuestionOf({ unreadCount: 84, isOlder: true, failedWindowCount: 0 });
+        expect(older.lines.slice(0, 2)).toEqual([
+            { icon: 'fa-rotate', text: 'Older messages EventBase has not read:', name: '84' },
+            { text: 'Older ones are messages you skipped or edited, or whose read failed or was lost.' },
+        ]);
+        expect(older.isCostly).toBe(true);
+        expect(syncQuestionOf({ unreadCount: 10, isOlder: false, failedWindowCount: 0 })).toMatchObject({ okButton: 'Sync', isCostly: false });
+    });
+
+    it('counts both kinds when both are unread, the new ones alone the first choice, and says Everything reads the failed windows', () => {
+        const { lines, choices } = syncChoiceQuestionOf({ newerCount: 10, olderCount: 800, failedWindowCount: 3 });
+        expect(lines.filter(line => line.name)).toEqual([
+            { icon: 'fa-rotate', text: 'New messages EventBase has not read:', name: '10' },
+            { text: 'Older messages it has not read:', name: '800' },
+            { text: 'Windows that failed before, which Everything reads again:', name: '3' },
+        ]);
+        expect(choices).toEqual([{ text: 'New messages only', value: 'newer' }, { text: 'Everything', value: 'everything' }]);
+        expect(syncChoiceQuestionOf({ newerCount: 10, olderCount: 800, failedWindowCount: 0 }).lines.filter(line => line.name)).toHaveLength(2);
+    });
+});
+
+describe('which unread messages Sync chat calls new', () => {
+    const chat = { messageCount: 100, commitBoundary: 98, tip: 90, autoSyncStart: 0 };
+    const unreadPositions = [20, 21, 90, 91, 98, 99];
+
+    it('takes those from the tip on, the older ones being before it', () => {
+        expect(splitUnreadMessages(unreadPositions, chat)).toEqual({ older: [20, 21], newer: [90, 91, 98, 99] });
+    });
+
+    it("takes those from auto-sync's start on when it is further, as Keep up from here puts it, the chat's end included", () => {
+        expect(splitUnreadMessages(unreadPositions, { ...chat, tip: 20, autoSyncStart: 91 })).toEqual({ older: [20, 21, 90], newer: [91, 98, 99] });
+        expect(splitUnreadMessages(unreadPositions, { ...chat, tip: 20, autoSyncStart: 100 })).toEqual({ older: unreadPositions, newer: [] });
+        expect(splitUnreadMessages(unreadPositions, { ...chat, autoSyncStart: 21 }).older).toEqual([20, 21]);
+    });
+
+    it('takes the latest turn as new though the tip is past it, as it has not settled', () => {
+        expect(splitUnreadMessages([20, 99], { ...chat, tip: 100 })).toEqual({ older: [20], newer: [99] });
+    });
+
+    it("takes every message as new with no tip, or with one and a start past the chat's end", () => {
+        expect(splitUnreadMessages(unreadPositions, { ...chat, tip: undefined })).toEqual({ older: [], newer: unreadPositions });
+        expect(splitUnreadMessages(unreadPositions, { ...chat, tip: 140, autoSyncStart: 131 })).toEqual({ older: [], newer: unreadPositions });
     });
 });
 
@@ -162,14 +211,7 @@ describe('Sync chat\'s answer for a chat that is up to date', () => {
         ]);
     });
 
-    it('says nothing waits when every message is read, and never more read than the chat holds', () => {
+    it('says nothing waits when every message is read', () => {
         expect(syncUpToDateLines({ readCount: 40, messageCount: 40 })).toHaveLength(2);
-        const lines = syncUpToDateLines({ readCount: 15, messageCount: 13 });
-        expect(lines).toHaveLength(2);
-        expect(lines[1].parts[1]).toEqual({ name: '13' });
-    });
-
-    it('gives no count when how far EventBase has read is not known', () => {
-        expect(syncUpToDateLines({ readCount: null, messageCount: 13 })).toEqual([{ icon: 'fa-circle-check', text: 'This chat is up to date.' }]);
     });
 });

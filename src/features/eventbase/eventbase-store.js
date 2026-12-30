@@ -795,9 +795,10 @@ export function setCollectionWindowSize(registryKey, windowSize) {
 // helper, don't fork it at a call site.
 
 /**
- * Workflow helper. Decide whether `runEventBaseIngestion` should perform its
- * Qdrant-side tip-derived fast-forward. Pure function — caller passes the
- * current state, gets a yes/no.
+ * Decide whether `runEventBaseIngestion` performs its Qdrant-side tip-derived
+ * fast-forward, and so whether Sync chat and /vf-vectorize count the messages
+ * before the tip as read, as the run they ask about does. Pure function — caller
+ * passes the current state, gets a yes/no.
  *
  * The fallback fires ONLY when ALL of:
  *   - Caller did NOT explicitly opt out (skipTipFallback === false)
@@ -810,8 +811,8 @@ export function setCollectionWindowSize(registryKey, windowSize) {
  * is alive, so a window it lacks is unread: a summary or an edit changed the first
  * window, or the window failed, and each window is checked against the record instead.
  *
- * Only the workflow asks it; the dialogs that request a fresh extraction opt out
- * through skipTipFallback (prepareForFreshExtraction).
+ * The dialogs that request a fresh extraction opt out through skipTipFallback
+ * (prepareForFreshExtraction).
  *
  * @param {{ skipTipFallback: boolean, hasCollection: boolean, hasWindowRecord: boolean }} state
  * @returns {boolean}
@@ -1090,17 +1091,17 @@ export function isWindowAlreadyExtracted(messageHashes, registryKey) {
 }
 
 /**
- * How many of these messages, by their hashes, a collection has read in no window of any size: none on its record, and
+ * Which of these messages, by their hashes, a collection has read in no window of any size: none on its record, and
  * none its events show once loaded (loadEventWindows), under any of a message's hashes. A run reads each window that
- * holds one (isWindowAlreadyExtracted), so /vf-vectorize counts by it what a stretch's run would read.
+ * holds one (isWindowAlreadyExtracted), so Sync chat and /vf-vectorize count by it what their run would read.
  *
  * @param {Array<number|string|string[]>} messageHashes - Each message's hashes (sourceMessageHashes), or its one hash
  * @param {string} registryKey - The collection's registry key ("backend:id")
- * @returns {number}
+ * @returns {number[]} The unread ones' places in the list given, from 0, in order
  */
-export function countUnreadMessages(messageHashes, registryKey) {
+export function unreadMessagePositions(messageHashes, registryKey) {
     const isMessageRead = messageReadCheckOf(registryKey);
-    return messageHashes.filter(hashes => !isMessageKnown(hashes, isMessageRead)).length;
+    return messageHashes.flatMap((hashes, position) => (isMessageKnown(hashes, isMessageRead) ? [] : [position]));
 }
 
 /**

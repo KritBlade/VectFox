@@ -157,6 +157,22 @@ export function notifyUnfinishedWindows(result, nextStep = 'Resume in Vectorize 
 export const EVENT_WINDOWS_UNREAD = 'event_windows_unread';
 
 /**
+ * Load the windows a collection's events show, which count as read with the record's (§3.3 of
+ * InternalProject/Vectfox/plans/executed/eventbase-window-record.md), before a run reads by them or a question counts by
+ * them. A record trimmed to them says nothing without them: the windows it left to the events would read as unread, and
+ * their events be stored twice. So a load that fails then throws, and the run or the question stops there.
+ * @param {string} registryKey - The collection's registry key ("backend:id")
+ * @param {object} settings - VectFox settings
+ * @throws {Error} EVENT_WINDOWS_UNREAD
+ */
+export async function loadEventWindowsBeforeRead(registryKey, settings) {
+    const eventWindows = await loadEventWindows(registryKey, settings);
+    if (eventWindows.isRead || !readEventBaseProgress(registryKey).isTrimmed) return;
+    // The user reads the collection by its name; the database's own words go to the console (`problem`).
+    throw Object.assign(new Error(`EventBase read nothing: it could not read the events of "${collectionNameOf(registryKey)}", which say which windows it has read. Try again once the database answers.`), { code: EVENT_WINDOWS_UNREAD, problem: eventWindows.problem });
+}
+
+/**
  * Say that a collection the chat was read into holds no event any more, so its reading record starts over: the chat
  * counts as unread, which costs calls to read again and leaves its old messages in every prompt. Only the console says
  * it of a record of a few windows, as those may have found no event.
@@ -328,14 +344,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     const storyLanguage = readStoryLanguage(messages, settings);
     log.verbose(`[EventBase] Story language: ${storyLanguage.isCjkStory ? 'CJK' : 'not CJK'}; the "${storyLanguage.promptMode}" extraction prompt (CJK tokenizer mode "${settings.cjk_tokenizer_mode || 'intl'}")`);
 
-    // The windows the collection's events show, which count as read with the record's (§3.3 of
-    // InternalProject/Vectfox/plans/executed/eventbase-window-record.md). A record trimmed to them cannot be read without them:
-    // the windows it left to the events would read as unread, and their events be stored twice. So the run stops.
-    const eventWindows = await loadEventWindows(registryKey, settings);
-    if (!eventWindows.isRead && readEventBaseProgress(registryKey).isTrimmed) {
-        // The user reads the collection by its name; the database's own words go to the console (`problem`).
-        throw Object.assign(new Error(`EventBase read nothing: it could not read the events of "${collectionNameOf(registryKey)}", which say which windows it has read. Try again once the database answers.`), { code: EVENT_WINDOWS_UNREAD, problem: eventWindows.problem });
-    }
+    await loadEventWindowsBeforeRead(registryKey, settings);
 
     // An empty collection whose record holds windows, or left them to the events, had its events deleted outside
     // VectFox, so its record starts fresh, unless the collection is known empty (isKnownEmpty): then its windows found

@@ -109,8 +109,8 @@ export function registerSlashCommands() {
     registerVectFoxCommand({
         name: 'vf-sync',
         helpString: 'Reads what EventBase has not read of the open chat, as the Action page\'s Sync chat does: it asks '
-            + 'first, with the count, then reads on the EventBase model under the progress panel, whose Stop ends the '
-            + 'run. A chat up to date says so, and one with nothing stored opens Vectorize Content. It answers once the '
+            + 'first, with the count, older messages apart from the new ones when both are unread, then reads on the '
+            + 'EventBase model under the progress panel, whose Stop ends the run. A chat up to date says so, and one with nothing stored opens Vectorize Content. It answers once the '
             + `run ends, in one word: ${READ_OUTCOME_WORDS}.`,
         returns: `how the read went: ${READ_OUTCOME_WORDS}`,
         callback: () => syncOpenChat(),

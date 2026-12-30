@@ -43,9 +43,12 @@ import {
     parseChatFile,
     readOutcomeOf,
     readQuestionOf,
+    splitUnreadMessages,
     startFromMessageOf,
     stretchOfMessageIds,
     stretchWords,
+    syncChoiceQuestionOf,
+    syncQuestionOf,
     syncUpToDateLines,
 } from './content-vectorizer-core.js';
 import { CHAT_TYPE_ID, contentVectorizerMarkup, cvId, cvPageId, loadedSourceMarkup } from './content-vectorizer-markup.js';
@@ -58,14 +61,16 @@ import {
     startNewChatCollection,
 } from './eventbase-chat-collections.js';
 import {
-    countUnreadMessages, emptyEventBaseCollection, getCollectionWindowSize, getUnfinishedWindowFingerprints,
+    autoSyncReadStart, emptyEventBaseCollection, getCollectionWindowSize, getUnfinishedWindowFingerprints,
     getVectorizationTip, hasReadWindows, loadEventWindows, prepareForFreshExtraction, setCollectionWindowSize,
+    shouldUseTipFallback, unreadMessagePositions,
 } from './eventbase-store.js';
 import { readHiddenEntityNames } from './story-arc-entities.js';
 import { stretchWindowsOf } from './eventbase-window-grid-core.js';
 import { windowFingerprintsOf } from './eventbase-window-record-core.js';
 import {
-    EVENT_WINDOWS_UNREAD, countUnfinishedWindows, getChatAutoSyncStatus, notifyUnfinishedWindows, runEventBaseIngestion,
+    EVENT_WINDOWS_UNREAD, countUnfinishedWindows, getChatAutoSyncStatus, loadEventWindowsBeforeRead, notifyUnfinishedWindows,
+    runEventBaseIngestion,
 } from './eventbase-workflow.js';
 
 /** How many windows EventBase reads at once when the dialog does not say. */
@@ -708,9 +713,8 @@ async function runEventBaseBackfill({ source, startFromMessage, endAtMessage = n
         }
         // A record left to its collection's events, which could not be read: nothing was read, and the user tries again.
         if (error?.code === EVENT_WINDOWS_UNREAD) {
-            log.warn(`[EventBase] Run stopped before reading, the listing having met: ${error.problem}`, error);
             progressTracker.complete(false, error.message);
-            toastr.warning(error.message, 'VectFox', { timeOut: 10000 });
+            sayEventWindowsUnread(error);
             return null;
         }
         if (error?.code === 'insert_verification_failed') {
@@ -838,8 +842,9 @@ async function outcomeOfReadWithoutDialog(ending) {
 /**
  * The Action page's Sync chat, and /vf-sync: once the user confirms, read what EventBase has not read of the open chat
  * into its collection in use, at the collection's window size, as Resume does with the dialog's defaults, without the
- * dialog, after the checks openChatStatusToRead makes. A chat with nothing to read says so in a dialog: up to date as
- * the AutoSync page has it, or read further than the chat now goes. So does a run that finds nothing new.
+ * dialog, after the checks openChatStatusToRead makes. It counts what its run would read (unreadOfOpenChat), so the
+ * question names every message the user pays for, and the run reads only the stretch agreed to (askWhatToSync). A chat
+ * with nothing to read says so in a dialog, and so does a run that finds nothing new.
  *
  * @returns {Promise<string>} How it went (READ_OUTCOME), once the run ends
  */
@@ -847,48 +852,119 @@ export async function syncOpenChat() {
     const settings = extension_settings.vectfox;
     const ready = await openChatStatusToRead(settings);
     if (!ready.status) return ready.outcome;
-    const { status } = ready;
-    // A tip past the chat's end was read on a longer chat (messages deleted, or a summary replacing some), so it counts
-    // nothing here: Sync asks to read what the window record does not hold.
-    const isTipPastChatEnd = status.state === 'vectorization-ahead';
-    const messageCount = status.chatMessageCount ?? 0;
-    const readCount = status.vectorizationTip ?? getVectorizationTip(status.registryKey) ?? null;
-    const unreadMessages = Math.max(0, messageCount - (readCount ?? 0));
-    const unfinishedWindows = status.unfinishedWindowCount ?? 0;
-    // Up to date is the AutoSync page's verdict: the last full window read and none failed. Messages past it wait for
-    // the chat to go on, and a run now would read nothing.
-    if (!isTipPastChatEnd && (status.state === 'fully-vectorized' || (unreadMessages === 0 && unfinishedWindows === 0))) {
-        await noticePopup(syncUpToDateLines({ readCount, messageCount }));
+    const messages = storyMessages();
+    const unread = await unreadOfOpenChat({ status: ready.status, messages, settings });
+    if (!unread) return READ_OUTCOME.failed;
+    if (!unread.older.length && !unread.newer.length) {
+        await noticePopup(syncUpToDateLines({ readCount: unread.readCount, messageCount: messages.length }));
         return READ_OUTCOME.upToDate;
     }
     if (!hasLlmConfig()) return READ_OUTCOME.noModel;
-    const question = readQuestionOf({
-        unreadLine: isTipPastChatEnd
-            ? { icon: 'fa-rotate', text: 'This chat is shorter than what EventBase read, so the messages it has not read cannot be counted.' }
-            : { icon: 'fa-rotate', text: 'Messages EventBase has not read:', name: String(unreadMessages) },
-        failedWindowCount: unfinishedWindows,
-        readName: 'Sync',
-    });
-    if (!(await confirmPopup(question.lines, { okButton: question.okButton }))) return READ_OUTCOME.cancelled;
-    const windowSize = windowSizeKeptBy(status.registryKey ?? registryKeyOfRun({ type: 'current' }, settings));
-    return outcomeOfReadWithoutDialog(await runEventBaseBackfill({ source: null, startFromMessage: 1, parallelWindows: DEFAULT_PARALLEL_WINDOWS, resetCaches: false, windowSize }));
+    const stretch = await askWhatToSync(unread);
+    if (!stretch) return READ_OUTCOME.cancelled;
+    return outcomeOfReadWithoutDialog(await catchUp({ source: { type: 'current' }, ...stretch, parallelWindows: DEFAULT_PARALLEL_WINDOWS }));
 }
 
 /**
- * What a stretch of the open chat holds that EventBase has not read into a collection, counted as its run reads: the
- * messages of the stretch's whole windows read in no window of any size, and those windows that failed before. Its
- * events' windows are loaded first (loadEventWindows), as a run's are.
- * @param {{registryKey: string, windows: {start: number, end: number}[], windowSize: number, messages: object[],
- *   settings: object}} stretch - messages: the chat in story order, which the windows count in
- * @returns {Promise<{unreadMessageCount: number, failedWindowCount: number}>}
+ * Sync chat's question: the new messages, the older ones, or, with both unread, which to read.
+ * @param {{older: number[], newer: number[], failedWindowCount: number}} unread - unreadOfOpenChat's
+ * @returns {Promise<{startFromMessage: number, endAtMessage: number|null}|null>} The stretch to read, from the first
+ *   message agreed to; to the last older one when only those are read, else to the chat's end; null on Cancel
  */
-async function unreadOfStretch({ registryKey, windows, windowSize, messages, settings }) {
-    await loadEventWindows(registryKey, settings);
-    const hashesOf = ({ start, end }) => messages.slice(start, end + 1).map(sourceMessageHashes);
+async function askWhatToSync({ older, newer, failedWindowCount }) {
+    if (older.length && newer.length) {
+        const { lines, choices } = syncChoiceQuestionOf({ newerCount: newer.length, olderCount: older.length, failedWindowCount });
+        const choice = await choicePopup(lines, { choices });
+        if (!choice) return null;
+        return { startFromMessage: (choice === 'newer' ? newer : older)[0] + 1, endAtMessage: null };
+    }
+    const isOlder = older.length > 0;
+    const unread = isOlder ? older : newer;
+    const { lines, ...options } = syncQuestionOf({ unreadCount: unread.length, isOlder, failedWindowCount });
+    if (!(await confirmPopup(lines, options))) return null;
+    return { startFromMessage: unread[0] + 1, endAtMessage: isOlder ? unread.at(-1) + 1 : null };
+}
+
+/**
+ * What EventBase has not read of the open chat, for Sync chat: the unread messages its whole windows hold, new and
+ * older (splitUnreadMessages), those windows that failed before, and how many of the chat's messages are read. On a
+ * chat up to date as the AutoSync page has it, its last full window read and none failed, the new ones wait for the chat
+ * to go on, so none are given.
+ * @param {{status: object, messages: object[], settings: object}} chat - status: getChatAutoSyncStatus's; messages: the
+ *   chat in story order
+ * @returns {Promise<{older: number[], newer: number[], failedWindowCount: number, readCount: number}|null>} The unread
+ *   messages by their places in story order, from 0; null when they cannot be told, having said why
+ */
+async function unreadOfOpenChat({ status, messages, settings }) {
+    const { registryKey } = status;
+    const windowSize = windowSizeReadBy(registryKey);
+    const unreadPositions = await unreadPositionsOf({ registryKey, windowSize, messages, settings });
+    if (!unreadPositions) return null;
+    const messageCount = messages.length;
+    const windows = stretchWindowsOf({ messageCount, windowSize, overlap: settings.eventbase_window_overlap });
+    const { older, newer } = splitUnreadMessages(positionsInWindows(unreadPositions, windows), {
+        messageCount,
+        commitBoundary: status.commitBoundary,
+        tip: status.vectorizationTip,
+        autoSyncStart: autoSyncReadStart(registryKey),
+    });
+    const isNewestWaiting = status.state === 'fully-vectorized';
+    const windowsToRead = isNewestWaiting ? windows.filter(window => window.start <= older.at(-1)) : windows;
+    return {
+        older,
+        newer: isNewestWaiting ? [] : newer,
+        failedWindowCount: failedWindowCountOf({ registryKey, windows: windowsToRead, windowSize, messages }),
+        readCount: messageCount - unreadPositions.length,
+    };
+}
+
+/**
+ * The open chat's messages EventBase has not read into a collection, as a run that reads what is missing finds them:
+ * read in no window of any size, by the collection's record or its events, which are loaded first. A collection with
+ * neither, as one imported without its pointer, counts as read up to its tip, as the run takes it
+ * (shouldUseTipFallback). Events that cannot be read leave the count unknown: a toast says so.
+ * @param {{registryKey: string, windowSize: number, messages: object[], settings: object}} chat - messages: the chat in
+ *   story order
+ * @returns {Promise<number[]|null>} Their places in story order, from 0, in order
+ */
+async function unreadPositionsOf({ registryKey, windowSize, messages, settings }) {
+    try {
+        await loadEventWindowsBeforeRead(registryKey, settings);
+    } catch (error) {
+        if (error?.code !== EVENT_WINDOWS_UNREAD) throw error;
+        sayEventWindowsUnread(error);
+        return null;
+    }
+    const unreadPositions = unreadMessagePositions(messages.map(sourceMessageHashes), registryKey);
+    const hasWindowRecord = hasReadWindows(registryKey) || getUnfinishedWindowFingerprints(registryKey, windowSize).size > 0;
+    const tip = getVectorizationTip(registryKey);
+    const isReadUpToTip = typeof tip === 'number' && tip <= messages.length
+        && shouldUseTipFallback({ skipTipFallback: false, hasCollection: true, hasWindowRecord });
+    return isReadUpToTip ? unreadPositions.filter(position => position >= tip) : unreadPositions;
+}
+
+/**
+ * The messages, by their places in story order, that these windows hold: those from the first window's start to the
+ * last one's end, as a stretch's windows leave no message between them out (stretchWindowsOf).
+ */
+function positionsInWindows(positions, windows) {
+    if (!windows.length) return [];
+    const [{ start }] = windows;
+    const { end } = windows.at(-1);
+    return positions.filter(position => start <= position && position <= end);
+}
+
+/** How many of these windows of the chat failed before, by the collection's unfinished record of their size. */
+function failedWindowCountOf({ registryKey, windows, windowSize, messages }) {
     const unfinished = getUnfinishedWindowFingerprints(registryKey, windowSize);
-    const failedWindowCount = windows.filter(window => windowFingerprintsOf(hashesOf(window)).some(fingerprint => unfinished.has(fingerprint))).length;
-    const storyPositions = new Set(windows.flatMap(({ start, end }) => Array.from({ length: end - start + 1 }, (_, offset) => start + offset)));
-    return { unreadMessageCount: countUnreadMessages([...storyPositions].map(position => sourceMessageHashes(messages[position])), registryKey), failedWindowCount };
+    return windows.filter(({ start, end }) => windowFingerprintsOf(messages.slice(start, end + 1).map(sourceMessageHashes))
+        .some(fingerprint => unfinished.has(fingerprint))).length;
+}
+
+/** Say that a collection's events, which say what EventBase has read, could not be read, so nothing was. */
+function sayEventWindowsUnread(error) {
+    log.warn(`[EventBase] Stopped before reading, the listing having met: ${error.problem}`, error);
+    toastr.warning(error.message, 'VectFox', { timeOut: 10000 });
 }
 
 /**
@@ -926,7 +1002,10 @@ export async function vectorizeOpenChatStretch({ startMessageId, endMessageId, i
         if (!hasLlmConfig()) return READ_OUTCOME.noModel;
         return readStretchAgain(run, { messageLabel: storyNumber => `#${messageIdOfStoryNumber(places, storyNumber)}` });
     }
-    const { unreadMessageCount, failedWindowCount } = await unreadOfStretch({ registryKey, windows, windowSize, messages, settings });
+    const unreadPositions = await unreadPositionsOf({ registryKey, windowSize, messages, settings });
+    if (!unreadPositions) return READ_OUTCOME.failed;
+    const unreadMessageCount = positionsInWindows(unreadPositions, windows).length;
+    const failedWindowCount = failedWindowCountOf({ registryKey, windows, windowSize, messages });
     if (unreadMessageCount === 0 && failedWindowCount === 0) {
         await noticePopup([
             { icon: 'fa-circle-check', text: `EventBase has read every message of the windows that hold ${named}.` },
@@ -936,7 +1015,7 @@ export async function vectorizeOpenChatStretch({ startMessageId, endMessageId, i
     }
     if (!hasLlmConfig()) return READ_OUTCOME.noModel;
     const question = readQuestionOf({
-        unreadLine: { icon: 'fa-rotate', text: `Messages EventBase has not read, in the windows that hold ${named}:`, name: String(unreadMessageCount) },
+        unreadLines: [{ icon: 'fa-rotate', text: `Messages EventBase has not read, in the windows that hold ${named}:`, name: String(unreadMessageCount) }],
         failedWindowCount,
         readName: 'Vectorize',
     });

@@ -11,6 +11,7 @@ These are my notes on how EventBase keeps track of what it has read in a chat, f
 - [Where the windows start](#where-the-windows-start)
 - [Where auto-sync starts](#where-auto-sync-starts)
 - [Turning auto-sync on far behind](#turning-auto-sync-on-far-behind)
+- [What Sync chat reads](#what-sync-chat-reads)
 - [Waiting for the latest turn to settle](#waiting-for-the-latest-turn-to-settle)
 - [The 3 layers together](#the-3-layers-together)
 - [The count on the page](#the-count-on-the-page)
@@ -113,7 +114,7 @@ What the record makes safe:
 - **A message's hash** is of its name and its words (`hashSourceMessage`). Every HTML comment and every tag, with its attributes, is set aside, and runs of white space count as 1. So when another extension rewrites markup in an old reply, like a picture or a background you re-roll, the message stays read. The words between tags, like a `<maintext>`'s story, still count. Earlier versions hashed the whole text, markup and all, and their records and events still hold those hashes. So every check takes a message as read under either one (`sourceMessageHashes`), and looks a window up under both fingerprints (`windowFingerprintsOf`). What VectFox writes from now on is the new hash.
 - **A fingerprint** is the window's message hashes, sorted and joined by commas, like `"123,456,789"` (`windowFingerprint(hashes)`), 1 hash per message. A fingerprint from window size 2 never equals one from size 4, but `isWindowAlreadyExtracted` also reads each message's hash out of the fingerprints, so a window whose messages were all read in windows of other sizes counts as read. A window holding messages read and unread doesn't, which is why [the start marker](#where-auto-sync-starts) is a second layer.
 - **Failed windows:** `getUnfinishedWindowFingerprints(registryKey, windowSize)` reads the windows of 1 size, counting the hashes in each fingerprint, and the greeting's, the 1 window of a single message, at every size.
-- **Forgetting it:** `clearWindowCache(registryKey)` drops the collection's window list, its trim mark, its unfinished record and the windows its events showed, a load under way included, so its next run reads every window its events don't show. The far-behind tip check calls it. `clearExtractionCaches` clears them together with the tip, as a chat's first read, Start over and a chat file's Vectorize do before reading. Don't call it on a window size change, which would read the whole chat again. Stamp the marker instead (`stampAutoSyncMarker`).
+- **Forgetting it:** `clearWindowCache(registryKey)` drops the collection's window list, its trim mark, its unfinished record and the windows its events showed, a load under way included, so its next run reads every window its events don't show. `clearExtractionCaches` clears them together with the tip, as a chat's first read, Start over and a chat file's Vectorize do before reading. Don't call it on a window size change, which would read the whole chat again. Stamp the marker instead (`stampAutoSyncMarker`).
 - **Why not `chat_metadata`:** SillyTavern saves `chat_metadata` only when it saves the chat, like when a message is generated. Stop a run halfway and reload, and every fingerprint of that run would be lost. `extension_settings` is saved by `saveSettingsDebounced` moments after each mark, whatever happens to the chat.
 - `windowFingerprint` lives in [eventbase-window-record-core.js](../../src/features/eventbase/eventbase-window-record-core.js), with the windows events show, whether a listing holds their payload, and what a record keeps once trimmed. `eventbase-store.js` exports it again. These functions run inside the run's loop. Don't call them from other code, and never write your own version, which breaks the record.
 
@@ -128,7 +129,7 @@ A window that fails is only missing from the record, while the windows after it 
 
 1. **The same run.** A window that fails or times out goes on the record, and the run carries on. A provider's refusal, a reply that can't be parsed, a reply the provider cut short, at the token limit or for another reason like a content filter, and a reply with no valid event all count as failing. When every window is through, the run sends the failed ones again, up to 2 more passes, after 5 s and 10 s. It stops early when a pass got nothing through and more than 8 windows failed, as that points at the provider, not at those windows.
 2. **Still failing.** The window stays on the record. The progress panel and a sticky toast report it, and the auto-sync status on the AutoSync page names it.
-3. **Later runs.** A manual run (Resume, Catch up, `/vf-vectorize`) checks every window of its stretch, so it reaches them. Sync chat and `/vf-sync` start a run only when the AutoSync page's status isn't up to date, so they leave a failed window that status doesn't show. Auto-sync keeps its quick exit and sends them when the next turn commits, but only those at or after its start marker. Neither uses the tip fallback while the record has such windows. A window already on the record when a run begins gets 1 send in that run, so one that always fails doesn't cost 3 calls every time.
+3. **Later runs.** A manual run (Resume, Catch up, `/vf-vectorize`) checks every window of its stretch, so it reaches them. Sync chat and `/vf-sync` count them, and read them once you agree ([What Sync chat reads](#what-sync-chat-reads)). Auto-sync keeps its quick exit and sends them when the next turn commits, but only those at or after its start marker. Neither uses the tip fallback while the record has such windows. A window already on the record when a run begins gets 1 send in that run, so one that always fails doesn't cost 3 calls every time.
 4. **Off the record.** A success takes a window off, and so does reading every message in it, in other windows of any size. A manual run also drops windows the chat no longer has, because a message in them was edited or deleted, and `clearExtractionCaches` drops the whole record.
 
 A fatal error, a bad key or a bad model, stops the run with no resend, but its window still goes on the record.
@@ -241,6 +242,31 @@ The switch's handler ([settings-panel.js](../../src/features/settings-panel/sett
 3. Below 5, it turns on without asking, and the small gap is read on the next trigger.
 
 The catch-up reads at the collection's window size (`getCollectionWindowSize`), while auto-sync reads at `getAutoSyncWindowSize`. That's safe, because the marker and the tip go by message numbers: the catch-up moves the tip, the marker is stamped there, and auto-sync reads only windows from it on, at its own size. No fingerprint collides and nothing is read twice. TEST 016's phase 5 checks the `floor` choice.
+
+</details>
+
+## What Sync chat reads
+
+A manual run reads every old gap on purpose, like the messages Keep up from here skipped. So Sync chat counts what its run would read before it asks, and tells the new messages from the older ones. You never say yes to 10 messages and pay for 800.
+
+<details>
+<summary>Technical detail</summary>
+
+`syncOpenChat` ([content-vectorizer.js](../../src/features/eventbase/content-vectorizer.js)) counts through `unreadOfOpenChat`, and `/vf-vectorize` counts its stretch through the same `unreadPositionsOf`:
+
+1. `loadEventWindowsBeforeRead` loads the windows the events show, the way a run does. If they can't be read and the record was trimmed to them, a toast says so and nothing is asked, since the count would call the whole chat unread.
+2. `unreadMessagePositions` gives the messages no read window holds, of any size. For a collection with no window known at all, like one imported without its pointer, the messages before the tip count as read, as the run takes them (`shouldUseTipFallback`).
+3. Only messages in a whole window count, as the run reads no others.
+4. `splitUnreadMessages` calls a message new from the tip on, or from the start marker on when that's further. Both go by message numbers, so a new "Continue." with the words of an old one moves neither. The turn that hasn't settled is always new, even when a manual run read it and you swiped it since. A tip or a marker past the chat's end says nothing, so with neither, everything counts as new.
+
+| Unread | What it asks | What Sync reads |
+| --- | --- | --- |
+| New only | The count, **Sync** or Cancel | From the first new message to the end |
+| New and older | Both counts, **New messages only**, **Everything** or Cancel | From the first new one, or from the first older one, to the end |
+| Older only | The count, **Sync** or Cancel, opening on Cancel | From the first older one to the last older one |
+| None | Nothing. It says the chat is up to date | Nothing |
+
+On a chat the AutoSync page calls up to date, the newest messages wait for the chat to go on, so only the older ones are asked about.
 
 </details>
 
@@ -388,7 +414,7 @@ It gives 1 of:
 - **Which collection.** It asks `collectionInUse(settings, { chatUUID, chatId })`, the route every reader and writer asks. With none in use, the state is `none-locked`, with the chat's own collections and the route's words for why (`noneInUseText`), for a chat that has some on this backend, else `no-collection`. It walks no UUIDs of its own. A chat whose ONLY EventBase collection is a foreign one locked in reports `no-collection`, and turning the switch on then offers a fork when the chat is a branch or a checkpoint, and Vectorize Content otherwise ([Branches and checkpoints](#branches-and-checkpoints)).
 - **Up to date** is `isChatFullyVectorized(messages, settings, registryKey)`: the last possible window for the message count is read, on the collection's `extractedWindows` or among the windows its events show, and no window of that size is in its `unfinishedWindows`. The status loads the events first (`loadEventWindows`, once a page load, never while VectFox is off), and the check itself is a Set lookup.
 - **`vectorizationTip`** is [the tip](#the-count-on-the-page). The status prefers it to `markerValue` for its count, since the marker never moves.
-- **`vectorization-ahead`** is a tip past the chat's message count: the events were read on a longer chat. Messages were deleted after vectorizing, a summarizer with no message source replaced some with a summary, or the user locked a collection read from a longer copy of the chat. The tip then counts nothing in this chat, so nothing trusts it. The run's fast-forward checks each window against the window record instead of taking every window below the tip as read, and Sync chat asks to read what the record doesn't hold, with no count. Ghosting never goes by the tip: on every turn it takes out each older message the window record or the windows the events show hold, by the message's hash, and leaves any other where it is (`applyGhosting` in [summarizer-injection.js](../../src/features/eventbase/summarizer-injection.js)), so a Regenerate or a deleted reply changes nothing for the messages still there. Auto-sync carries on with the chat's new messages, as its run first moves a marker past the chat's end back to the chat's unread end (`capAutoSyncMarker`), so the turn it held back is read with them. The page says what happened, so a collection locked by mistake still shows. A summary that leaves the tip inside the chat, or one the chat grows back over before the next auto-sync run, isn't caught here. A summarizer that registers a message source never shortens the chat for EventBase, as each of its summaries reads as the messages it stands for (`chat.registerMessageSource`, Message sources in [public-api.md](../developers/public-api.md)).
+- **`vectorization-ahead`** is a tip past the chat's message count: the events were read on a longer chat. Messages were deleted after vectorizing, a summarizer with no message source replaced some with a summary, or the user locked a collection read from a longer copy of the chat. The tip then counts nothing in this chat, so nothing trusts it. The run's fast-forward checks each window against the window record instead of taking every window below the tip as read, and Sync chat counts what the record doesn't hold as one number, with no older messages told apart. Ghosting never goes by the tip: on every turn it takes out each older message the window record or the windows the events show hold, by the message's hash, and leaves any other where it is (`applyGhosting` in [summarizer-injection.js](../../src/features/eventbase/summarizer-injection.js)), so a Regenerate or a deleted reply changes nothing for the messages still there. Auto-sync carries on with the chat's new messages, as its run first moves a marker past the chat's end back to the chat's unread end (`capAutoSyncMarker`), so the turn it held back is read with them. The page says what happened, so a collection locked by mistake still shows. A summary that leaves the tip inside the chat, or one the chat grows back over before the next auto-sync run, isn't caught here. A summarizer that registers a message source never shortens the chat for EventBase, as each of its summaries reads as the messages it stands for (`chat.registerMessageSource`, Message sources in [public-api.md](../developers/public-api.md)).
 
 </details>
 
