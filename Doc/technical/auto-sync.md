@@ -297,7 +297,7 @@ The tip is `max(source_window_end) + 1` for the collection. `setVectorizationTip
 
 A saved tip can also be older than its collection. SillyTavern saves the whole settings file from whichever tab saves last, so a tab left open, or a backup put back, brings back an old one. So when `getChatAutoSyncStatus` has a known tip at least `FAR_BEHIND_WINDOW_COUNT` windows behind the sync boundary, it reads it against the backend, once per collection per page load. That's the same line at which turning auto-sync on asks before catching up.
 
-- A higher reach raises the tip and drops the window record, which would otherwise make Resume start where the record ends.
+- A higher reach raises the tip and keeps the window record. A window read once stays read however old the record is, and for a window with no event the record is the only thing that says so. Without it, Ghosting would leave those messages in every prompt, and auto-sync would pay to read them again from its start marker on.
 - The check only ever raises. Windows with no events leave nothing in the backend, so it can prove a tip too low, never too high.
 - It keeps the tip when the events at the collection's end are older than events below the tip, because that's a Vectorize stopped partway, and Resume has to carry on from there.
 
@@ -347,6 +347,7 @@ More on the reply step:
 - Then it returns early on a quiet prompt (`isQuietPrompt` in [src/shared/last-generation-core.js](../../src/shared/last-generation-core.js): a quiet generation that isn't quiet-to-loud, whose caller builds its own prompt, D4 of the public API plan), when the master switch is off (`isVectFoxEnabled`), when no chat is open, or when the chat is shorter than `min_chat_length`. A quiet-to-loud generation, shown as a reply, and an impersonation both run the step.
 - With **Search memory on each reply** off (`should_search_eventbase_on_reply === false`), the reply has no search text, so it searches nothing and sends no memory block. Summarizer Injection and ghosting still run.
 - With Ghosting on, it starts `runAutoSyncBeforeReply` before the search and waits for it after, at most the Retrieval timeout, as auto-sync's run ends there and tells its own end. Then it lists the windows the events show (`loadMessagesReadForGhosting`, once a page load) and takes which messages EventBase has read (`messagesReadForGhosting`), before Summarizer Injection builds the recap. Ghosting goes by what it took, so a window auto-sync finishes while the recap is built stays in that prompt, as its events may not be in the recap.
+- When 10 or more unread messages older than the ones kept word for word stay in the prompt, `warnOfUnreadMessagesKept` ([ghosting-unread-warning.js](../../src/features/eventbase/ghosting-unread-warning.js)) says so in a yellow toast, once per collection per page load, and names their message IDs in the console. It says it again if the count drops below 10 and climbs back.
 - SillyTavern passes the interceptor only the type, so `followGenerations` ([src/shared/last-generation.js](../../src/shared/last-generation.js)) keeps what `GENERATION_AFTER_COMMANDS` said of the last generation, for this step and LoreBase's pick.
 - The Query Tester runs the search outside this step, through `previewEventBaseRetrieval` with its `testMessage`, so it skips the master switch and debugging still works. It has a reply search's time limit.
 
@@ -524,6 +525,7 @@ These DOM events are VectFox's own signals between its pages. What other extensi
 | `src/features/eventbase/eventbase-workflow.js` | `runEventBaseIngestion`, which calls `isLastWindowExtracted` first, `isWindowAlreadyExtracted` for each window, `markWindowExtracted` once a window is read, after its events are stored when it found any, and for each window below the tip in its fast-forward, and `markWindowUnfinished` for each that fails. `getCommitBoundary`, `getChatAutoSyncStatus` and `isChatFullyVectorized`, and it sends `vectfox:eventbase-synced` |
 | `src/features/eventbase/eventbase-chat-sync.js` | `runAutoSync`, `runAutoSyncBeforeReply` and `synchronizeChat` |
 | `src/features/eventbase/eventbase-reply.js` | `runEventBaseReplyStep` |
+| `src/features/eventbase/ghosting-unread-warning.js` | `warnOfUnreadMessagesKept`, the toast for old messages Ghosting left in the prompt unread |
 | `src/features/eventbase/eventbase-fork.js`, `eventbase-fork-core.js` | The branch fork |
 | `src/features/settings-panel/settings-panel.js` | `refreshAutoSyncCheckbox`, the auto-sync switch's handler, and the event listeners |
 | `src/features/settings-panel/autosync-page-markup.js` | The status's words (`autoSyncStatusMarkup`) |

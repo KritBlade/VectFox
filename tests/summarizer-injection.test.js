@@ -17,7 +17,8 @@
  * size above 1 moves its boundary only in whole batches, so the prompt's opening
  * stays the same between moves. It lists the windows the collection's events show
  * only while ghosting is on, and goes by which messages were read when the reply
- * step took it, before the recap, so a window read while the recap is built stays.
+ * step took it, before the recap, so a window read while the recap is built stays. Many old messages left unread in the
+ * prompt get one yellow toast, and a few, a summary or a paused ghosting none.
  *
  * summarizer-injection.js's imports are mocked (same pattern as backend-manager.test.js),
  * except feature-gate.js and constants.js, which stay real.
@@ -447,6 +448,73 @@ describe('applyGhosting and the collection in use', () => {
         expect(messagesReadForGhosting(GHOSTING, { ...IN_USE, collection: { ...IN_USE.collection, isPaused: true } })).toBeNull();
         expect(messagesReadForGhosting(GHOSTING, { collection: null, reason: 'none-in-use', collections: [], lockedElsewhere: [] })).toBeNull();
         expect(messageReadCheckAsItStands).not.toHaveBeenCalled();
+    });
+});
+
+describe('the warning of old messages ghosting left unread in the prompt', () => {
+    const GHOSTING = { eventbase_ghost_enabled: true, summarizer_injection_enabled: true, eventbase_ghost_keep_recent: 1 };
+    const chatOf = count => Array.from({ length: count }, (_, index) => ({ mes: `line ${index}`, is_user: index % 2 === 1 }));
+    let warning;
+    let collectionCount = 0;
+    /** A collection of its own, as each is told of once. */
+    const freshCollection = () => ({ ...IN_USE, collection: { ...IN_USE.collection, registryKey: `unread-${++collectionCount}` } });
+    /** Ghosts the chat's prompt with every message read but those from `start` to `end`. */
+    const ghostWithUnread = (chat, start, end, inUse) => {
+        getContext.mockReturnValue({ chat });
+        readMessagesAre(chat.filter((_, index) => index < start || index > end));
+        return applyGhosting(promptOf(chat), GHOSTING, inUse);
+    };
+
+    beforeEach(() => {
+        warning = vi.fn();
+        globalThis.window = {};
+        globalThis.toastr = { warning };
+        messageReadCheckOf.mockReset();
+    });
+    afterEach(() => {
+        delete globalThis.toastr;
+        getWorldInfoSettings.mockReturnValue({});
+    });
+
+    it('says how many stay and how long they are, and names them in the console', () => {
+        const warn = vi.spyOn(log, 'warn');
+        const inUse = freshCollection();
+        expect(ghostWithUnread(chatOf(40), 10, 19, inUse).takenOutCount).toBe(29);
+        expect(warning).toHaveBeenCalledTimes(1);
+        expect(warning.mock.calls[0][0]).toContain('10 old messages (70 characters)');
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('Message IDs: 10-19'));
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(inUse.collection.registryKey));
+        warn.mockRestore();
+    });
+
+    it('says it when nothing at all is read, as after the whole record was lost', () => {
+        expect(ghostWithUnread(chatOf(40), 0, 39, freshCollection()).takenOutCount).toBe(0);
+        expect(warning.mock.calls[0][0]).toContain('39 old messages');
+    });
+
+    it('says it once, and again once the messages were read and others are lost', () => {
+        const inUse = freshCollection();
+        ghostWithUnread(chatOf(40), 10, 19, inUse);
+        ghostWithUnread(chatOf(42), 10, 19, inUse);
+        expect(warning).toHaveBeenCalledTimes(1);
+        ghostWithUnread(chatOf(44), 43, 43, inUse);
+        expect(warning).toHaveBeenCalledTimes(1);
+        ghostWithUnread(chatOf(46), 10, 25, inUse);
+        expect(warning).toHaveBeenCalledTimes(2);
+    });
+
+    it('says nothing of a few unread messages, as edited ones, nor of the messages kept word for word', () => {
+        ghostWithUnread(chatOf(40), 10, 18, freshCollection());
+        getContext.mockReturnValue({ chat: chatOf(40) });
+        readMessagesAre(chatOf(40).slice(0, 25));
+        applyGhosting(promptOf(chatOf(40)), { ...GHOSTING, eventbase_ghost_keep_recent: 15 }, freshCollection());
+        expect(warning).not.toHaveBeenCalled();
+    });
+
+    it('says nothing while World Info could scan the whole chat, as ghosting waits then', () => {
+        getWorldInfoSettings.mockReturnValue({ world_info_min_activations: 1, world_info_min_activations_depth_max: 0 });
+        ghostWithUnread(chatOf(40), 10, 29, freshCollection());
+        expect(warning).not.toHaveBeenCalled();
     });
 });
 

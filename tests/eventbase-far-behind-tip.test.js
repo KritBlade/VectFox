@@ -4,7 +4,8 @@
  * SillyTavern saves the whole settings file from whichever tab saves last, so a tab left open or a
  * restored backup can put back a tip from long before the collection's events. A known tip is
  * otherwise never re-read, so the panel shows the old number, ticking Auto-sync offers to re-extract
- * a backlog that does not exist, and ghosting takes out only the messages below it.
+ * a backlog that does not exist. The check raises the tip and keeps the window record, which alone says that a window
+ * with no event was read.
  *
  * Runs the real ensureVectorizationTip and the real pointer, kept in each collection's record, with only the backend
  * and the host faked.
@@ -110,14 +111,14 @@ describe('countWindowsBehind', () => {
 });
 
 describe('a tip far behind the chat', () => {
-    it('is raised to what the collection holds, and the window record goes with it', async () => {
+    it('is raised to what the collection holds, and the window record stays, as no event shows a window that held none', async () => {
         backendHolding(eventsOfOneRun(2619));
         const registryKey = collectionWithSavedTip(224);
 
         const tip = await ensureVectorizationTip(registryKey, SETTINGS, SYNC_PROGRESS);
 
         expect(tip).toBe(2620);
-        expect(pointerOf(registryKey)).toEqual({ tip: 2620, savedTip: 2620, isWindowRemembered: false });
+        expect(pointerOf(registryKey)).toEqual({ tip: 2620, savedTip: 2620, isWindowRemembered: true });
         expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('224'));
     });
 

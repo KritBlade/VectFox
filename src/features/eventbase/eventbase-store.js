@@ -329,9 +329,9 @@ function _isReExtractionUnfinished(positions, tip) {
  * back a tip from long before the collection's events, and a known tip is otherwise never re-read.
  *
  * Only ever raises: windows that produced no events leave nothing in the backend, so it can prove a
- * tip too low but never too high. The window record goes too, because it describes the same old
- * state and a non-empty one makes Resume start where it ends instead of at the tip
- * (shouldUseTipFallback).
+ * tip too low but never too high. The window record stays: a window read once stays read however old
+ * the record, and it alone says so of a window with no event, which ghosting would otherwise keep in
+ * every prompt and auto-sync pay to read again.
  *
  * @param {string} registryKey - The collection's registry key ("backend:id")
  * @param {object} settings
@@ -355,9 +355,8 @@ async function _checkFarBehindTip(registryKey, settings, knownTip) {
         log.verbose(`[EventBase VectorizationTip] tip ${knownTip} is an unfinished re-extraction in ${collectionId}, keeping it`);
         return knownTip;
     }
-    clearWindowCache(registryKey);
     setVectorizationTip(registryKey, collectionTip);
-    log.warn(`[EventBase VectorizationTip] saved tip ${knownTip} was behind ${collectionId}, which reaches ${collectionTip}: raised it and dropped the window record`);
+    log.warn(`[EventBase VectorizationTip] saved tip ${knownTip} was behind ${collectionId}, which reaches ${collectionTip}: raised it. An older SillyTavern tab, or a backup put back, saved over newer settings`);
     return collectionTip;
 }
 
