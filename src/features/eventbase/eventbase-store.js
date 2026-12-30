@@ -15,6 +15,7 @@ import { storyMessages } from '../../shared/chat-messages.js';
 import { buildRegistryKey, getRegistryBackend, COLLECTION_PREFIXES, parseCollectionId, parseRegistryKey } from '../../shared/collection-ids.js';
 import {
     registerCollection,
+    collectionNameOf,
     getCollectionRegistry,
     getCollectionMeta,
     setCollectionMeta,
@@ -331,7 +332,8 @@ function _isReExtractionUnfinished(positions, tip) {
  * Only ever raises: windows that produced no events leave nothing in the backend, so it can prove a
  * tip too low but never too high. The window record stays: a window read once stays read however old
  * the record, and it alone says so of a window with no event, which ghosting would otherwise keep in
- * every prompt and auto-sync pay to read again.
+ * every prompt and auto-sync pay to read again. A yellow toast says that the saved position went back,
+ * as only old settings put back do that, and the rest of the settings went back with it.
  *
  * @param {string} registryKey - The collection's registry key ("backend:id")
  * @param {object} settings
@@ -357,6 +359,12 @@ async function _checkFarBehindTip(registryKey, settings, knownTip) {
     }
     setVectorizationTip(registryKey, collectionTip);
     log.warn(`[EventBase VectorizationTip] saved tip ${knownTip} was behind ${collectionId}, which reaches ${collectionTip}: raised it. An older SillyTavern tab, or a backup put back, saved over newer settings`);
+    globalThis.toastr?.warning(
+        `VectFox's saved position in "${collectionNameOf(registryKey)}" went back to message ${knownTip}, while its events reach message ${collectionTip}. VectFox corrected it. `
+        + 'Old settings were saved over the new ones, most likely by a SillyTavern tab left open on this or another device, so other settings may have gone back too. Close or reload your other tabs.',
+        'VectFox: saved settings went back',
+        { timeOut: 30000, extendedTimeOut: 10000 },
+    );
     return collectionTip;
 }
 

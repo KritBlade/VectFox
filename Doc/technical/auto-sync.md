@@ -73,6 +73,8 @@ The record is the pointer's `extractedWindows`, read through [eventbase-store.js
 
 Each run, the auto-sync status, a chat file's Vectorize and a fork load the collection's events first, once a page load (`loadEventWindows`). That trims off the record each window the events show, by fingerprint, and marks the record `isTrimmed`. A load that fails, stops short of the listing's total, or gets hashes only, proves nothing and trims nothing. A run on a record marked trimmed then stops before reading (`EVENT_WINDOWS_UNREAD`): a manual run says so in a toast, and auto-sync logs it and tries again on the next turn.
 
+A collection that holds no event though its record holds windows, and isn't `isKnownEmpty`, lost its events, so a run starts its record over. A yellow toast says so (`tellOfEmptiedCollection` in [eventbase-workflow.js](../../src/features/eventbase/eventbase-workflow.js)) when the record was trimmed or holds `FAR_BEHIND_WINDOW_COUNT` (5) windows or more. Below that, only the console does, as those few may have found no event.
+
 </details>
 
 <details>
@@ -298,6 +300,7 @@ The tip is `max(source_window_end) + 1` for the collection. `setVectorizationTip
 A saved tip can also be older than its collection. SillyTavern saves the whole settings file from whichever tab saves last, so a tab left open, or a backup put back, brings back an old one. So when `getChatAutoSyncStatus` has a known tip at least `FAR_BEHIND_WINDOW_COUNT` windows behind the sync boundary, it reads it against the backend, once per collection per page load. That's the same line at which turning auto-sync on asks before catching up.
 
 - A higher reach raises the tip and keeps the window record. A window read once stays read however old the record is, and for a window with no event the record is the only thing that says so. Without it, Ghosting would leave those messages in every prompt, and auto-sync would pay to read them again from its start marker on.
+- A yellow toast says the saved position went back, and to close or reload the other tabs. Only old settings put back can do that, since a tip never goes down on its own, and the rest of the settings went back with it. A branch can't: it has no collection until it's vectorized, and a tip past a shorter chat's end is `vectorization-ahead`, not behind.
 - The check only ever raises. Windows with no events leave nothing in the backend, so it can prove a tip too low, never too high.
 - It keeps the tip when the events at the collection's end are older than events below the tip, because that's a Vectorize stopped partway, and Resume has to carry on from there.
 

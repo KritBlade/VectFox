@@ -26,7 +26,7 @@ import { vectorDatabaseOf } from './eventbase-search.js';
 import { readStoryLanguage } from './story-language.js';
 import { hashSourceMessage, sourceMessageHashes } from './eventbase-message-hash.js';
 import { FIRST_TURN_START, chatWindowsOf, windowsInStretch } from './eventbase-window-grid-core.js';
-import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, writeEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncReadStart, autoSyncTurnWindowsStart, loadEventWindows, hasReadWindows } from './eventbase-store.js';
+import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, writeEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncReadStart, autoSyncTurnWindowsStart, loadEventWindows, hasReadWindows, FAR_BEHIND_WINDOW_COUNT } from './eventbase-store.js';
 import { retrieveEventsForTurn } from './agentic-retrieval.js';
 import { collectionInUse, noCollectionInUseText, resolveEventBaseRunTarget, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
 import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from './eventbase-injection.js';
@@ -155,6 +155,26 @@ export function notifyUnfinishedWindows(result, nextStep = 'Resume in Vectorize 
  * message names the collection for the user; its `problem` says what the listing met, for the console.
  */
 export const EVENT_WINDOWS_UNREAD = 'event_windows_unread';
+
+/**
+ * Say that a collection the chat was read into holds no event any more, so its reading record starts over: the chat
+ * counts as unread, which costs calls to read again and leaves its old messages in every prompt. Only the console says
+ * it of a record of a few windows, as those may have found no event.
+ * @param {string} registryKey - The collection's registry key ("backend:id")
+ * @param {{extractedWindows?: string[], isTrimmed?: boolean}} record - Its pointer before it starts over
+ */
+function tellOfEmptiedCollection(registryKey, record) {
+    const windowCount = record.extractedWindows?.length ?? 0;
+    log.warn(`[EventBase] ${registryKey} holds no event, but its record holds ${windowCount} window(s)${record.isTrimmed ? ' and left others to its events' : ''}: the record starts over`);
+    if (!record.isTrimmed && windowCount < FAR_BEHIND_WINDOW_COUNT) return;
+    globalThis.toastr?.warning(
+        `"${collectionNameOf(registryKey)}" holds no events any more, though EventBase had read this chat into it: they were deleted, or the database lost them. `
+        + 'VectFox now counts the chat as unread, so Ghosting leaves its old messages in every prompt, and each reply costs more. '
+        + 'Resume in Vectorize Content reads the chat again, with calls to your EventBase model.',
+        'VectFox: the collection is empty',
+        { timeOut: 30000, extendedTimeOut: 10000 },
+    );
+}
 
 /** What to change when auto-sync before a reply ran out of time on its extraction calls, or on another run's. */
 export const SLOW_EXTRACTION_ADVICE = 'Pick a faster EventBase model, or raise Retrieval timeout (Advanced view), on the Core page.';
@@ -326,7 +346,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
             const existingHashes = await getSavedHashes(collectionId, settings);
             if (!existingHashes?.length) {
                 if ((record.extractedWindows?.length ?? 0) > 0 || record.isTrimmed) {
-                    log.verbose('[EventBase] Collection is empty but cache has entries — resetting extraction caches');
+                    tellOfEmptiedCollection(registryKey, record);
                     // Both the window record and the tip: a tip left behind makes the tip-based
                     // fast-forward skip every window, as ensureVectorizationTip reads the
                     // backend only when no tip is known.

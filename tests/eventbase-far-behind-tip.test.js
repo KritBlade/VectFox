@@ -5,7 +5,7 @@
  * restored backup can put back a tip from long before the collection's events. A known tip is
  * otherwise never re-read, so the panel shows the old number, ticking Auto-sync offers to re-extract
  * a backlog that does not exist. The check raises the tip and keeps the window record, which alone says that a window
- * with no event was read.
+ * with no event was read, and one yellow toast says that the saved settings went back.
  *
  * Runs the real ensureVectorizationTip and the real pointer, kept in each collection's record, with only the backend
  * and the host faked.
@@ -95,6 +95,7 @@ function pointerOf(registryKey) {
 
 beforeEach(() => {
     vi.clearAllMocks();
+    globalThis.toastr = { warning: vi.fn() };
     extension_settings.vectfox = {};
 });
 
@@ -120,6 +121,8 @@ describe('a tip far behind the chat', () => {
         expect(tip).toBe(2620);
         expect(pointerOf(registryKey)).toEqual({ tip: 2620, savedTip: 2620, isWindowRemembered: true });
         expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('224'));
+        expect(globalThis.toastr.warning).toHaveBeenCalledTimes(1);
+        expect(globalThis.toastr.warning.mock.calls[0][0]).toMatch(/went back to message 224, while its events reach message 2620/);
     });
 
     it('is checked from exactly the far-behind line, at this Auto-sync window size', async () => {
@@ -154,6 +157,7 @@ describe('a tip far behind the chat', () => {
         expect(await ensureVectorizationTip(registryKey, SETTINGS, SYNC_PROGRESS)).toBe(224);
         expect(pointerOf(registryKey)).toEqual({ tip: 224, savedTip: 224, isWindowRemembered: true });
         expect(log.warn).not.toHaveBeenCalled();
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
     });
 
     it('is never lowered, because windows with no events leave nothing in the collection', async () => {

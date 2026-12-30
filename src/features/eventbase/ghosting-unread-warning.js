@@ -45,7 +45,7 @@ export function warnOfUnreadMessagesKept(registryKey, messages) {
     log.warn(`[Ghost] ${messages.length} old message(s), ${characterCount} characters, stay in the prompt: neither the window record nor the events of ${registryKey} show that EventBase read them. Message IDs: ${stretchesOf(messages.map(message => message.messageId))}`);
     globalThis.toastr?.warning(
         `Ghosting left ${messages.length} old messages (${characterCount} characters) in this prompt, as VectFox has no record that EventBase read them. `
-        + 'Resume in Vectorize Content reads them, with calls to your EventBase model. '
+        + 'Each reply costs more until they are read. Resume in Vectorize Content reads them, with calls to your EventBase model. '
         + 'If EventBase had read them before, a SillyTavern tab left open may have saved its old settings over the new ones: close or reload your other tabs first.',
         'VectFox: old messages still in the prompt',
         { timeOut: 20000, extendedTimeOut: 10000 },
