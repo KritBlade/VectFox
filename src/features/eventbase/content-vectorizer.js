@@ -9,9 +9,10 @@
  * InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md), or,
  * with Read windows already read again on, reads the stretch from Start to End
  * again (eventbase-read-again.js). A run goes on with the dialog closed, and the
- * progress panel shows it. Sync chat, the auto-sync switch's catch-up and
- * /vf-vectorize's read of a stretch named by message IDs run here too, without the
- * dialog, the stretch read through the dialog's own Catch up and Read again.
+ * progress panel shows it. Sync chat, the auto-sync switch's question with its
+ * catch-up, and /vf-vectorize's read of a stretch named by message IDs run here
+ * too, without the dialog, the stretch read through the dialog's own Catch up and
+ * Read again.
  * ============================================================================
  */
 
@@ -34,12 +35,14 @@ import { bindGeneBehaviours, syncSliders } from '../../shared/gui-dna/gene-behav
 import {
     CHAT_FILE_FORMATS,
     READ_OUTCOME,
+    catchUpQuestionOf,
     chatCharacterName,
     endAtMessageOf,
     eventBaseRunEnding,
     extractCharNameFromArchiveFilename,
     fileExtension,
     messageIdOfStoryNumber,
+    newMessagesStartOf,
     parseChatFile,
     readOutcomeOf,
     readQuestionOf,
@@ -61,16 +64,16 @@ import {
     startNewChatCollection,
 } from './eventbase-chat-collections.js';
 import {
-    autoSyncReadStart, emptyEventBaseCollection, getCollectionWindowSize, getUnfinishedWindowFingerprints,
-    getVectorizationTip, hasReadWindows, loadEventWindows, prepareForFreshExtraction, setCollectionWindowSize,
-    shouldUseTipFallback, unreadMessagePositions,
+    FAR_BEHIND_WINDOW_COUNT, autoSyncReadStart, countWindowsBehind, emptyEventBaseCollection, getCollectionWindowSize,
+    getUnfinishedWindowFingerprints, getVectorizationTip, hasReadWindows, loadEventWindows, prepareForFreshExtraction,
+    setCollectionWindowSize, shouldUseTipFallback, unreadMessagePositions,
 } from './eventbase-store.js';
 import { readHiddenEntityNames } from './story-arc-entities.js';
-import { stretchWindowsOf } from './eventbase-window-grid-core.js';
+import { countWindowsHolding, stretchWindowsOf } from './eventbase-window-grid-core.js';
 import { windowFingerprintsOf } from './eventbase-window-record-core.js';
 import {
-    EVENT_WINDOWS_UNREAD, countUnfinishedWindows, getChatAutoSyncStatus, loadEventWindowsBeforeRead, notifyUnfinishedWindows,
-    runEventBaseIngestion,
+    EVENT_WINDOWS_UNREAD, countUnfinishedWindows, getAutoSyncWindowSize, getChatAutoSyncStatus, loadEventWindowsBeforeRead,
+    notifyUnfinishedWindows, runEventBaseIngestion,
 } from './eventbase-workflow.js';
 
 /** How many windows EventBase reads at once when the dialog does not say. */
@@ -777,19 +780,65 @@ async function runOpenChat(signal, { startFromMessage, endAtMessage, parallelWin
 }
 
 /**
- * Run the open chat's catch-up without the dialog, as Resume does: the auto-sync switch calls it when a chat it turns
- * on has messages EventBase has not read. Resolves when the run ends; the progress panel shows it.
+ * Where auto-sync starts reading, for the switch about to turn it on: at the chat's new messages, which it reads on its
+ * own once the next one comes, each window a paid call. So a chat far behind, by FAR_BEHIND_WINDOW_COUNT of auto-sync's
+ * windows past the tip or more, asks first whether to read them now or skip them. Older messages left unread before the
+ * tip never raise the question, as auto-sync skips them. It counts what its answers read (unreadBeforeAutoSync), and
+ * the one chosen reads from its first unread message to the chat's end, one window at a time, without the dialog, the
+ * progress panel showing it. While another run goes on none starts, and a toast says so.
  *
- * @returns {Promise<{ran: boolean, reason?: string}>}
+ * In a chat shorter than what was read, as after messages are deleted, the tip cannot tell the new messages, so
+ * auto-sync starts at the ones that have not settled and skips those before them.
+ *
+ * @param {object} status - getChatAutoSyncStatus's, with the chat's collection in use
+ * @returns {Promise<{floor: 'chatLength'|number}|null>} The start, as stampAutoSyncMarker takes it: the new messages',
+ *   or the chat's end with Keep up from here. Null leaves auto-sync off: on Cancel, and when what EventBase has read
+ *   could not be told, which a toast has said
  */
-export async function backfillCurrentChatWithProgress() {
+export async function catchUpBeforeAutoSync(status) {
+    const settings = extension_settings.vectfox;
+    const { chatMessageCount: messageCount, commitBoundary, vectorizationTip: tip } = status;
+    const atNewMessages = { floor: tip > messageCount ? commitBoundary : newMessagesStartOf({ messageCount, commitBoundary, tip }) };
+    if (countWindowsBehind(commitBoundary, tip ?? 0, getAutoSyncWindowSize(settings)) < FAR_BEHIND_WINDOW_COUNT) return atNewMessages;
+    const unread = await unreadBeforeAutoSync({ status, messages: storyMessages(), settings });
+    if (!unread) return null;
+    const { older, newer, newerCallCount, everyCallCount } = unread;
+    // Each message past the tip has the words of one read before, so auto-sync reads none of them either.
+    if (!newer.length) return atNewMessages;
+    const { lines, choices } = catchUpQuestionOf({ newerCount: newer.length, newerCallCount, olderCount: older.length, everyCallCount });
+    const choice = await choicePopup(lines, { choices });
+    if (!choice) return null;
+    if (choice === 'keep-up') return { floor: 'chatLength' };
     if (activeRun) {
         toastr.info('A vectorization is already running', 'VectFox');
-        return { ran: false, reason: 'busy' };
+        return atNewMessages;
     }
-    const windowSize = windowSizeKeptBy(registryKeyOfRun({ type: 'current' }, extension_settings.vectfox || {}));
-    await runEventBaseBackfill({ source: null, startFromMessage: 1, parallelWindows: 1, resetCaches: false, windowSize });
-    return { ran: true };
+    const startFromMessage = (choice === 'newer' ? newer : older)[0] + 1;
+    await catchUp({ source: { type: 'current' }, startFromMessage, endAtMessage: null, parallelWindows: 1 });
+    return atNewMessages;
+}
+
+/**
+ * What EventBase has not read of the open chat, for the auto-sync switch's question: every new message, as auto-sync
+ * reads those its catch-up finds no whole window for; the older ones the catch-up's windows hold; and about how many
+ * extraction calls the new ones take, and both, each counting the catch-up's windows and the ones left to auto-sync.
+ * @param {{status: object, messages: object[], settings: object}} chat - As unreadOfOpenChat takes it
+ * @returns {Promise<{older: number[], newer: number[], newerCallCount: number, everyCallCount: number}|null>} The unread
+ *   messages by their places in story order, from 0; null when they cannot be told, having said why
+ */
+async function unreadBeforeAutoSync({ status, messages, settings }) {
+    const unread = await unreadOfOpenChat({ status, messages, settings });
+    if (!unread) return null;
+    const { newer, windows } = unread;
+    const older = positionsInWindows(unread.older, windows);
+    const catchUpEnd = Math.max(status.vectorizationTip ?? 0, windows.at(-1).end + 1);
+    const autoSyncCallCount = countWindowsBehind(status.commitBoundary, catchUpEnd, getAutoSyncWindowSize(settings));
+    return {
+        older,
+        newer,
+        newerCallCount: countWindowsHolding(windows, newer) + autoSyncCallCount,
+        everyCallCount: countWindowsHolding(windows, [...older, ...newer]) + autoSyncCallCount,
+    };
 }
 
 /**
@@ -842,7 +891,7 @@ async function outcomeOfReadWithoutDialog(ending) {
 /**
  * The Action page's Sync chat, and /vf-sync: once the user confirms, read what EventBase has not read of the open chat
  * into its collection in use, at the collection's window size, as Resume does with the dialog's defaults, without the
- * dialog, after the checks openChatStatusToRead makes. It counts what its run would read (unreadOfOpenChat), so the
+ * dialog, after the checks openChatStatusToRead makes. It counts what its run would read (unreadToSync), so the
  * question names every message the user pays for, and the run reads only the stretch agreed to (askWhatToSync). A chat
  * with nothing to read says so in a dialog, and so does a run that finds nothing new.
  *
@@ -853,7 +902,7 @@ export async function syncOpenChat() {
     const ready = await openChatStatusToRead(settings);
     if (!ready.status) return ready.outcome;
     const messages = storyMessages();
-    const unread = await unreadOfOpenChat({ status: ready.status, messages, settings });
+    const unread = await unreadToSync({ status: ready.status, messages, settings });
     if (!unread) return READ_OUTCOME.failed;
     if (!unread.older.length && !unread.newer.length) {
         await noticePopup(syncUpToDateLines({ readCount: unread.readCount, messageCount: messages.length }));
@@ -867,7 +916,7 @@ export async function syncOpenChat() {
 
 /**
  * Sync chat's question: the new messages, the older ones, or, with both unread, which to read.
- * @param {{older: number[], newer: number[], failedWindowCount: number}} unread - unreadOfOpenChat's
+ * @param {{older: number[], newer: number[], failedWindowCount: number}} unread - unreadToSync's
  * @returns {Promise<{startFromMessage: number, endAtMessage: number|null}|null>} The stretch to read, from the first
  *   message agreed to; to the last older one when only those are read, else to the chat's end; null on Cancel
  */
@@ -886,35 +935,50 @@ async function askWhatToSync({ older, newer, failedWindowCount }) {
 }
 
 /**
- * What EventBase has not read of the open chat, for Sync chat: the unread messages its whole windows hold, new and
- * older (splitUnreadMessages), those windows that failed before, and how many of the chat's messages are read. On a
- * chat up to date as the AutoSync page has it, its last full window read and none failed, the new ones wait for the chat
- * to go on, so none are given.
- * @param {{status: object, messages: object[], settings: object}} chat - status: getChatAutoSyncStatus's; messages: the
- *   chat in story order
- * @returns {Promise<{older: number[], newer: number[], failedWindowCount: number, readCount: number}|null>} The unread
- *   messages by their places in story order, from 0; null when they cannot be told, having said why
+ * What EventBase has not read of the open chat: its unread messages, new and older (splitUnreadMessages), how many are
+ * read, and the whole windows a catch-up of the whole chat goes by, at the collection's window size.
+ * @param {{status: object, messages: object[], settings: object, autoSyncStart?: number}} chat - status:
+ *   getChatAutoSyncStatus's; messages: the chat in story order; autoSyncStart: as newMessagesStartOf takes it
+ * @returns {Promise<{older: number[], newer: number[], readCount: number, windowSize: number,
+ *   windows: {start: number, end: number}[]}|null>} The unread messages by their places in story order, from 0; null
+ *   when they cannot be told, having said why
  */
-async function unreadOfOpenChat({ status, messages, settings }) {
-    const { registryKey } = status;
+async function unreadOfOpenChat({ status, messages, settings, autoSyncStart }) {
+    const { registryKey, commitBoundary, vectorizationTip: tip } = status;
     const windowSize = windowSizeReadBy(registryKey);
     const unreadPositions = await unreadPositionsOf({ registryKey, windowSize, messages, settings });
     if (!unreadPositions) return null;
     const messageCount = messages.length;
-    const windows = stretchWindowsOf({ messageCount, windowSize, overlap: settings.eventbase_window_overlap });
-    const { older, newer } = splitUnreadMessages(positionsInWindows(unreadPositions, windows), {
-        messageCount,
-        commitBoundary: status.commitBoundary,
-        tip: status.vectorizationTip,
-        autoSyncStart: autoSyncReadStart(registryKey),
-    });
+    return {
+        ...splitUnreadMessages(unreadPositions, { messageCount, commitBoundary, tip, autoSyncStart }),
+        readCount: messageCount - unreadPositions.length,
+        windowSize,
+        windows: stretchWindowsOf({ messageCount, windowSize, overlap: settings.eventbase_window_overlap }),
+    };
+}
+
+/**
+ * What EventBase has not read of the open chat, for Sync chat: the unread messages its whole windows hold, as its run
+ * reads no others, those windows that failed before, and how many of the chat's messages are read. On a chat up to date
+ * as the AutoSync page has it, its last full window read and none failed, the new ones wait for the chat to go on, so
+ * none are given.
+ * @param {{status: object, messages: object[], settings: object}} chat - As unreadOfOpenChat takes it
+ * @returns {Promise<{older: number[], newer: number[], failedWindowCount: number, readCount: number}|null>} The unread
+ *   messages by their places in story order, from 0; null when they cannot be told, having said why
+ */
+async function unreadToSync({ status, messages, settings }) {
+    const { registryKey } = status;
+    const unread = await unreadOfOpenChat({ status, messages, settings, autoSyncStart: autoSyncReadStart(registryKey) });
+    if (!unread) return null;
+    const { readCount, windowSize, windows } = unread;
+    const older = positionsInWindows(unread.older, windows);
     const isNewestWaiting = status.state === 'fully-vectorized';
     const windowsToRead = isNewestWaiting ? windows.filter(window => window.start <= older.at(-1)) : windows;
     return {
         older,
-        newer: isNewestWaiting ? [] : newer,
+        newer: isNewestWaiting ? [] : positionsInWindows(unread.newer, windows),
         failedWindowCount: failedWindowCountOf({ registryKey, windows: windowsToRead, windowSize, messages }),
-        readCount: messageCount - unreadPositions.length,
+        readCount,
     };
 }
 

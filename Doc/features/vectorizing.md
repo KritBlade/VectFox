@@ -62,7 +62,13 @@ Once a chat is vectorized, it has to keep up with the new messages. 2 ways:
 - **Auto-sync this chat**, on the **AutoSync** page, reads each new turn as you play. **Turns** sets how many turns go into 1 read, and a turn is your message and its reply.
 - **Sync chat**, on the **Action** page, reads what EventBase hasn't read yet, after you confirm the count. That's for when auto-sync is off.
 
-If older messages are unread too, like the ones you skipped with **Keep up from here**, Sync chat counts them apart from the new ones and lets you pick. **New messages only** leaves the older ones alone. **Everything** reads both, and you pay for each window.
+Turn auto-sync on in a chat that's 5 reads or more behind, and it asks first. Each read is a call you pay for, and you don't want 50 of them going out with your next message. So it shows how many new messages are unread, and about how many calls they take:
+
+- **Catch up now** reads them right away, with a progress bar you can stop.
+- **Keep up from here** skips them, and auto-sync reads only what comes next.
+- **Cancel** leaves auto-sync off.
+
+Auto-sync leaves older messages alone, like the ones you skipped with **Keep up from here**. You can still read them later. When some are unread, that question and Sync chat's both count them apart from the new ones and let you pick. **New messages only** leaves the older ones unread. **Everything** reads both, and you pay for each window.
 
 Auto-sync waits for the latest turn to settle before it reads it, which is when you send your next message. So a swipe or a regenerate doesn't leave the old reply's events behind.
 

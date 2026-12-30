@@ -179,6 +179,8 @@ The window record skips a window, of any size, once every message in it was read
 
 The start marker catches that. It's where auto-sync was turned on, and auto-sync's windows start at the turn that message is in. So whatever window size stamped the marker, auto-sync never skips a message after it, and reads again at most the 1 before it.
 
+The marker also keeps auto-sync away from an old gap. Messages left unread before it, like the ones Keep up from here skipped, stay unread until you read them yourself, with Catch up or Sync chat.
+
 Like starting a fresh page in your notebook where you turned auto-sync on. Everything before that page is already written up, by whatever means.
 
 <details>
@@ -188,7 +190,7 @@ They're in [eventbase-store.js](../../src/features/eventbase/eventbase-store.js)
 
 | Function | What it does |
 | --- | --- |
-| `stampAutoSyncMarker(registryKey, settings, options?)` | Called when the user turns auto-sync on, with the chat's collection in use, and again when the auto-sync window size changes, as turning Summarizer Injection on does. When the collection has events, the marker is `max(source_window_end) + 1`. When it's empty, it's the chat's length. `{ floor: 'chatLength' }` puts it at the chat's length whatever the coverage, which is the "Keep up from here" choice. The chat's length counts its messages with text in story order, as a run does |
+| `stampAutoSyncMarker(registryKey, settings, { floor })` | Puts the marker in place, with the chat's collection in use. With events stored, that's `max(source_window_end) + 1`, or `floor`, a message's place, when that's further. With none stored, or when they can't be listed, it's the chat's length whatever the floor, so auto-sync never reads a long chat nobody vectorized. `floor: 'chatLength'` puts it at the chat's length whatever the events. The chat's length counts its messages with text in story order, as a run does. 2 things call it: the switch as it turns auto-sync on, with the floor [`catchUpBeforeAutoSync` gives](#turning-auto-sync-on-far-behind), and a change of the auto-sync window size, as turning Summarizer Injection on does, with no floor |
 | `getAutoSyncMarker(registryKey)` | The marker as stamped. `undefined` when none is: chats from before auto-sync |
 | `autoSyncReadStart(registryKey)` | The first message auto-sync reads, by which `runEventBaseIngestion` filters the window list. The marker, or the message before it when the marker is even, as that's a reply and its turn starts with your message. 0, the greeting, with no marker, and when auto-sync was turned on with only the greeting there |
 | `autoSyncTurnWindowsStart(registryKey, step)` | Where auto-sync's windows after the greeting's start counting: the place of that first turn among windows of the step, from 1 to `step`. The run's window list and quick exit, and the AutoSync page's status (`isChatFullyVectorized`), count from it, so 1 window starts at that turn |
@@ -228,20 +230,37 @@ What it makes safe:
 
 ## Turning auto-sync on far behind
 
-Auto-sync catches up the whole gap, from the tip to now, on its next trigger. It doesn't start from now by default. For a big gap, that next trigger would be a surprise burst of LLM calls, so the switch asks first.
+Auto-sync reads every new message left unread, from the tip to now, on its next trigger. It doesn't start from now by default. For a big gap, that next trigger would be a surprise burst of LLM calls, so the switch asks first.
+
+Older messages left unread before the tip never raise the question, as auto-sync skips them on purpose. But once it asks, it counts them too, so you can read them along with the new ones.
 
 <details>
 <summary>Technical detail</summary>
 
-The switch's handler ([settings-panel.js](../../src/features/settings-panel/settings-panel.js), the `#VectFox_autosync_enabled` `input` event) does this:
+The switch's handler ([settings-panel.js](../../src/features/settings-panel/settings-panel.js), the `#VectFox_autosync_enabled` `input` event) hands the chat's status to `catchUpBeforeAutoSync` ([content-vectorizer.js](../../src/features/eventbase/content-vectorizer.js)). That gives the start marker's floor, or `null` to leave auto-sync off:
 
-1. It counts the windows behind: `countWindowsBehind(commitBoundary, getVectorizationTip(status.registryKey), getAutoSyncWindowSize(settings))`, where `commitBoundary` is `status.commitBoundary`, the chat's length less the messages held back to settle. Counting only up to it keeps what's left unread on purpose out of the backlog.
-2. At `FAR_BEHIND_WINDOW_COUNT` (5) windows or more, `choicePopup` asks **Catch up now**, **Keep up from here** or **Cancel**. Cancel and Escape leave auto-sync off.
-   - **Catch up now** runs `backfillCurrentChatWithProgress()` ([content-vectorizer.js](../../src/features/eventbase/content-vectorizer.js)), the Resume path with the progress panel, and the marker then lands at the tip it just moved.
-   - **Keep up from here** stamps `stampAutoSyncMarker(status.registryKey, settings, { floor: 'chatLength' })` and skips the backlog.
-3. Below 5, it turns on without asking, and the small gap is read on the next trigger.
+1. It counts the windows behind: `countWindowsBehind(commitBoundary, vectorizationTip, getAutoSyncWindowSize(settings))`, where `commitBoundary` is the chat's length less the messages held back to settle. Counting only up to it keeps what's left unread on purpose out of the backlog. Below `FAR_BEHIND_WINDOW_COUNT` (5), auto-sync turns on without asking, and reads the small gap on its next trigger.
+2. At 5 or more, `unreadBeforeAutoSync` counts what each answer reads, by the same rules as [Sync chat](#what-sync-chat-reads). The calls are the collection's whole windows that hold at least 1 of those messages, plus auto-sync's own windows for the new messages after the last whole one. With a window overlap the run may make fewer, never more, as 1 window can read a message the next one holds too.
+3. `choicePopup` asks (`catchUpQuestionOf`), and the catch-up reads what was picked, 1 window at a time, with the progress panel and no dialog.
 
-The catch-up reads at the collection's window size (`getCollectionWindowSize`), while auto-sync reads at `getAutoSyncWindowSize`. That's safe, because the marker and the tip go by message numbers: the catch-up moves the tip, the marker is stamped there, and auto-sync reads only windows from it on, at its own size. No fingerprint collides and nothing is read twice. TEST 016's phase 5 checks the `floor` choice.
+| Unread | What it asks | Choices |
+| --- | --- | --- |
+| New only | The new messages and their calls | **Catch up now** reads from the first new message to the end, **Keep up from here** skips them |
+| New and older | Both counts, the calls for the new ones, and the calls for both | **New messages only** reads from the first new one to the end, **Everything** from the first older one, **Keep up from here** skips both |
+
+Where the marker goes, and when auto-sync stays off:
+
+- **After a catch-up, and with no question at all,** the floor is where the new messages start (`newMessagesStartOf`). A window read with no event in it leaves no `source_window_end`, so without the floor a chat gone quiet since Keep up from here would put the marker back before the gap, and auto-sync would read all of it.
+- **In a chat shorter than what was read,** like after you delete messages, the tip can't tell which ones are new. The floor is the commit boundary then, so auto-sync still leaves the gap alone.
+- **Keep up from here** gives `{ floor: 'chatLength' }`.
+- **A catch-up that's stopped or fails** still turns auto-sync on, which reads the rest on its next trigger.
+- **Cancel and Escape** leave auto-sync off. So do 2 failures, each with a toast: the collection's events can't be read, so the count can't be made, and the question itself fails.
+
+The catch-up reads at the collection's window size (`getCollectionWindowSize`), while auto-sync reads at `getAutoSyncWindowSize`. That's safe, because the marker and the tip go by message numbers, and the window record keeps auto-sync from reading a window, of any size, whose messages were all read.
+
+A catch-up can take minutes, and you may open another chat meanwhile. The collection is put in use in the chat the switch was turned on in, not in the one open at the end.
+
+`tests/autosync-switch-catch-up.test.js` drives the switch, the catch-up and the auto-sync after it together. TEST 016's phase 5 checks the `'chatLength'` floor.
 
 </details>
 
@@ -252,12 +271,12 @@ A manual run reads every old gap on purpose, like the messages Keep up from here
 <details>
 <summary>Technical detail</summary>
 
-`syncOpenChat` ([content-vectorizer.js](../../src/features/eventbase/content-vectorizer.js)) counts through `unreadOfOpenChat`, and `/vf-vectorize` counts its stretch through the same `unreadPositionsOf`:
+`syncOpenChat` ([content-vectorizer.js](../../src/features/eventbase/content-vectorizer.js)) counts through `unreadToSync`. The auto-sync switch's question counts through the same `unreadOfOpenChat` under it, and `/vf-vectorize` counts its stretch through the same `unreadPositionsOf`:
 
 1. `loadEventWindowsBeforeRead` loads the windows the events show, the way a run does. If they can't be read and the record was trimmed to them, a toast says so and nothing is asked, since the count would call the whole chat unread.
 2. `unreadMessagePositions` gives the messages no read window holds, of any size. For a collection with no window known at all, like one imported without its pointer, the messages before the tip count as read, as the run takes them (`shouldUseTipFallback`).
 3. Only messages in a whole window count, as the run reads no others.
-4. `splitUnreadMessages` calls a message new from the tip on, or from the start marker on when that's further. Both go by message numbers, so a new "Continue." with the words of an old one moves neither. The turn that hasn't settled is always new, even when a manual run read it and you swiped it since. A tip or a marker past the chat's end says nothing, so with neither, everything counts as new.
+4. `splitUnreadMessages` calls a message new from `newMessagesStartOf` on: the tip, or the start marker when that's further. The auto-sync switch goes by the tip alone, as it's about to place the marker. Both go by message numbers, so a new "Continue." with the words of an old one moves neither. The turn that hasn't settled is always new, even when a manual run read it and you swiped it since. A tip or a marker past the chat's end says nothing, so with neither, everything counts as new.
 
 | Unread | What it asks | What Sync reads |
 | --- | --- | --- |
@@ -310,7 +329,7 @@ getCommitBoundary(messages, settings)
 The tests:
 
 - TEST 014 in `tests/Eventbase-test.spec.js`, the window record.
-- TEST 015 in the same file, the marker as pure functions: a fresh collection gives `undefined`, a stamp reads back through the getter, the `>= readStart` filter drops the windows before the marker's turn and keeps those from it on, a marker on a reply reads from the message before it, and `clearAutoSyncMarker` removes it cleanly. `tests/eventbase-autosync-marker.test.js` covers the windows built from the marker, the greeting, and a collection VectFox 4.1.34 or earlier read.
+- TEST 015 in the same file, the marker as pure functions: a fresh collection gives `undefined`, a stamp reads back through the getter, the `>= readStart` filter drops the windows before the marker's turn and keeps those from it on, a marker on a reply reads from the message before it, and `clearAutoSyncMarker` removes it cleanly. `tests/eventbase-autosync-marker.test.js` covers the windows built from the marker, its floor, the greeting, and a collection VectFox 4.1.34 or earlier read. `tests/autosync-switch-catch-up.test.js` covers the switch that stamps it, and what auto-sync reads from then on.
 - `tests/eventbase-settle-lag.test.js`, the boundary's math, which runs in CI, and TEST 023 in the spec: a swipe on the open turn is never read, and the kept turn is read once a newer message comes.
 - `tests/eventbase-progress.test.js` for the pointer itself, `tests/eventbase-window-resend.test.js` for failed windows, `tests/eventbase-window-replacement.test.js` for windows read again, and `tests/eventbase-start-from-message.test.js` for a run from a later message.
 
@@ -455,7 +474,7 @@ The counts line reads `Chat: N messages · vectorized: M messages` when the chat
 
 ## The switch
 
-Turning **Auto-sync this chat** on finds the collection first, asking which one when none is in use, and catches up the gap. Turning it off turns off auto-sync and nothing else. The collection's lock stays, because the lock is what the search reads, and turning off auto-sync must not make the chat forget its memory.
+Turning **Auto-sync this chat** on finds the collection first, asking which one when none is in use, and asks about the gap when the chat is [far behind](#turning-auto-sync-on-far-behind). Turning it off turns off auto-sync and nothing else. The collection's lock stays, because the lock is what the search reads, and turning off auto-sync must not make the chat forget its memory.
 
 <details>
 <summary>Technical detail</summary>
@@ -466,7 +485,7 @@ Turning **Auto-sync this chat** on finds the collection first, asking which one 
 | On, `none-locked` | `askWhichChatCollection`: the one chosen is put in use and the status read again, going on as below. Cancel leaves auto-sync off |
 | On, `no-collection`, a branch or checkpoint with a fork source | A popup: **Fork from parent** runs `forkEventBaseFromSource`, reads the status again and goes on as partial or up to date. **Vectorize from scratch** opens Vectorize Content (`openContentVectorizer()`). Closing it leaves the switch off |
 | On, `no-collection`, otherwise | An info toast, and Vectorize Content opens (`openContentVectorizer()`). Auto-sync turns on when that run ends |
-| On, partial, up to date or `vectorization-ahead` | `useChatCollection(registryKey)`, `setCollectionAutoSync(registryKey, true)` and the marker's stamp. A chat far behind first asks whether to catch up now or keep up from here, and closing that popup leaves auto-sync off |
+| On, partial, up to date or `vectorization-ahead` | `catchUpBeforeAutoSync(status)`, which asks in a chat [far behind](#turning-auto-sync-on-far-behind) and can leave auto-sync off. Then `useChatCollection(registryKey, { chatId })`, `setCollectionAutoSync(registryKey, true)` and the marker's stamp |
 | Off | `setCollectionAutoSync(registryKey, false)` and `clearAutoSyncMarker(registryKey)`, and nothing else. It does NOT remove the chat lock. The lock is a separate thing, what the search reads and what the user chose in the Database Browser, and unlocking is the Database Browser's job |
 
 - Every path that leaves auto-sync off also turns Summarizer Injection off, as its newest events would go stale.
@@ -553,6 +572,7 @@ These DOM events are VectFox's own signals between its pages. What other extensi
 | `src/features/eventbase/eventbase-window-record-core.js` | `windowFingerprint`, the windows events show, whether a listing holds their payload, and what a record keeps once trimmed |
 | `src/features/eventbase/eventbase-workflow.js` | `runEventBaseIngestion`, which calls `isLastWindowExtracted` first, `isWindowAlreadyExtracted` for each window, `markWindowExtracted` once a window is read, after its events are stored when it found any, and for each window below the tip in its fast-forward, and `markWindowUnfinished` for each that fails. `getCommitBoundary`, `getChatAutoSyncStatus` and `isChatFullyVectorized`, and it sends `vectfox:eventbase-synced` |
 | `src/features/eventbase/eventbase-chat-sync.js` | `runAutoSync`, `runAutoSyncBeforeReply` and `synchronizeChat` |
+| `src/features/eventbase/content-vectorizer.js`, `content-vectorizer-core.js` | Vectorize Content's runs, Sync chat (`syncOpenChat`), the auto-sync switch's question with its catch-up (`catchUpBeforeAutoSync`), and the count of unread messages both go by |
 | `src/features/eventbase/eventbase-reply.js` | `runEventBaseReplyStep` |
 | `src/features/eventbase/ghosting-unread-warning.js` | `warnOfUnreadMessagesKept`, the toast for old messages Ghosting left in the prompt unread |
 | `src/features/eventbase/eventbase-fork.js`, `eventbase-fork-core.js` | The branch fork |

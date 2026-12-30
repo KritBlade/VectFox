@@ -5,9 +5,10 @@
  * What content-vectorizer.js wires and content-vectorizer-markup.js draws, kept
  * free of the page: the messages a run starts from and ends at, by their numbers
  * in story order or by the IDs SillyTavern gives them; how a run ends, and how a
- * read without the dialog answers; the questions Sync chat and /vf-vectorize ask
- * before a read, which unread messages Sync chat calls new and which older, and
- * its up-to-date answer; and how an uploaded chat file becomes messages.
+ * read without the dialog answers; the questions Sync chat, /vf-vectorize and the
+ * auto-sync switch ask before a read, which unread messages are new and which
+ * older, and Sync chat's up-to-date answer; and how an uploaded chat file becomes
+ * messages.
  * ============================================================================
  */
 
@@ -82,26 +83,38 @@ export function readQuestionOf({ unreadLines, failedWindowCount, readName }) {
     };
 }
 
-/** What older messages EventBase has not read are, as Sync chat's question says it. */
+/** What older messages EventBase has not read are, as Sync chat's question and the auto-sync switch's say it. */
 const OLDER_MESSAGES_NOTE = Object.freeze({ text: 'Older ones are messages you skipped or edited, or whose read failed or was lost.' });
 
 /**
- * The unread messages Sync chat calls new and those it calls older: new from where EventBase's reading of the chat
- * stands, or from where auto-sync reads when that is further, as Keep up from here puts it. The latest turn, which has
+ * Where a chat's new messages start, for Sync chat and the auto-sync switch: where EventBase's reading of the chat
+ * stands, or where auto-sync reads from when that is further, as Keep up from here puts it. The latest turn, which has
  * not settled, is new even once read, as a swipe after a read leaves it unread again. Both places count messages, so a
  * new message with the words of one read long ago moves neither. One past the chat's end, stamped on a longer chat, says
  * nothing of this one, and with neither every message is new.
  *
- * @param {number[]} unreadPositions - The unread messages' places in story order, from 0, in order
- * @param {{messageCount: number, commitBoundary: number, tip: number|null|undefined, autoSyncStart: number}} chat -
+ * @param {{messageCount: number, commitBoundary: number, tip: number|null|undefined, autoSyncStart?: number}} chat -
  *   commitBoundary: how many of the chat's messages have settled (getCommitBoundary); tip: one past the last message
- *   any window read holds; autoSyncStart: the first message auto-sync reads (autoSyncReadStart)
- * @returns {{older: number[], newer: number[]}}
+ *   any window read holds; autoSyncStart: the first message auto-sync reads (autoSyncReadStart), none for the auto-sync
+ *   switch, which is about to place it
+ * @returns {number} The first new message's place in story order, from 0
  */
-export function splitUnreadMessages(unreadPositions, { messageCount, commitBoundary, tip, autoSyncStart }) {
+export function newMessagesStartOf({ messageCount, commitBoundary, tip, autoSyncStart = 0 }) {
     const isInChat = place => typeof place === 'number' && place <= messageCount;
     const settledTip = isInChat(tip) ? Math.min(tip, commitBoundary) : 0;
-    const newMessagesStart = Math.max(settledTip, isInChat(autoSyncStart) ? autoSyncStart : 0);
+    return Math.max(settledTip, isInChat(autoSyncStart) ? autoSyncStart : 0);
+}
+
+/**
+ * The unread messages that are new and those that are older, left unread before the new ones start.
+ *
+ * @param {number[]} unreadPositions - The unread messages' places in story order, from 0, in order
+ * @param {{messageCount: number, commitBoundary: number, tip: number|null|undefined, autoSyncStart?: number}} chat - As
+ *   newMessagesStartOf takes it
+ * @returns {{older: number[], newer: number[]}}
+ */
+export function splitUnreadMessages(unreadPositions, chat) {
+    const newMessagesStart = newMessagesStartOf(chat);
     return {
         older: unreadPositions.filter(position => position < newMessagesStart),
         newer: unreadPositions.filter(position => position >= newMessagesStart),
@@ -137,6 +150,40 @@ export function syncChoiceQuestionOf({ newerCount, olderCount, failedWindowCount
             { text: 'New messages only leaves the older ones unread. Everything reads both. Either pays for each window it reads on the EventBase model, with a progress bar you can stop.' },
         ],
         choices: [{ text: 'New messages only', value: 'newer' }, { text: 'Everything', value: 'everything' }],
+    };
+}
+
+/**
+ * The auto-sync switch's question for a chat far behind: how many new messages EventBase has not read and the extraction
+ * calls they take, the same for the older ones when some are unread, and what to do with them before auto-sync starts.
+ *
+ * @param {{newerCount: number, newerCallCount: number, olderCount: number, everyCallCount: number}} unread -
+ *   everyCallCount: the calls for the new messages and the older ones together
+ * @returns {{lines: object[], choices: {text: string, value: 'newer'|'everything'|'keep-up'}[]}} choicePopup's lines and
+ *   choices
+ */
+export function catchUpQuestionOf({ newerCount, newerCallCount, olderCount, everyCallCount }) {
+    const keepUpChoice = { text: 'Keep up from here', value: 'keep-up' };
+    if (olderCount === 0) {
+        return {
+            lines: [
+                { icon: 'fa-clock-rotate-left', text: 'Messages not vectorized yet:', name: String(newerCount) },
+                { text: 'Extraction calls, about:', name: String(newerCallCount) },
+                { text: 'Catch up now reads them with a progress bar you can stop. Keep up from here skips them. Cancel leaves auto-sync off.' },
+            ],
+            choices: [{ text: 'Catch up now', value: 'newer' }, keepUpChoice],
+        };
+    }
+    return {
+        lines: [
+            { icon: 'fa-clock-rotate-left', text: 'New messages not vectorized yet:', name: String(newerCount) },
+            { text: 'Extraction calls for them, about:', name: String(newerCallCount) },
+            { text: 'Older messages not vectorized yet:', name: String(olderCount) },
+            { text: 'Extraction calls for both, about:', name: String(everyCallCount) },
+            OLDER_MESSAGES_NOTE,
+            { text: 'New messages only leaves the older ones unread, as auto-sync skips them. Everything reads both. Either shows a progress bar you can stop. Keep up from here skips both. Cancel leaves auto-sync off.' },
+        ],
+        choices: [{ text: 'New messages only', value: 'newer' }, { text: 'Everything', value: 'everything' }, keepUpChoice],
     };
 }
 

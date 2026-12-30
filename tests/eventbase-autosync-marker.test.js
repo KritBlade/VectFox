@@ -2,9 +2,10 @@
  * Auto-sync reads whole turns from its start marker on. Whatever window size stamped the marker, as
  * max(source_window_end) + 1 or the chat's length at Keep up from here leave it, a window starts at the turn it falls
  * in, so auto-sync skips no message after it and reads again at most the one before it. The quick-exit and the AutoSync
- * page's status count windows the same way, and the stamp counts the chat as a run does. The greeting is a window of
- * its own, read whenever auto-sync was on from the start. A collection read with its windows counted from the greeting
- * goes on with whole turns, nothing of it read again but the message where the two meet.
+ * page's status count windows the same way. The stamp counts the chat as a run does, and goes no earlier than the place
+ * it is given, unless no event is stored: then to the chat's end. The greeting is a window of its own, read whenever
+ * auto-sync was on from the start. A collection read with its windows counted from the greeting goes on with whole
+ * turns, nothing of it read again but the message where the two meet.
  *
  * Drives the real runEventBaseIngestion and stampAutoSyncMarker with the real window record, tip and marker; only ST,
  * the LLM extractor and the vector backend are stubbed. The stub backend keeps its points in `state.points`.
@@ -320,5 +321,24 @@ describe('the auto-sync start marker\'s stamp', () => {
         // An empty collection starts from the chat's end the same way.
         expect(await stampAutoSyncMarker(registryKey, SETTINGS)).toBe(7);
         expect(getAutoSyncMarker(registryKey)).toBe(7);
+    });
+
+    it('goes to the place given when it is past the last event, and stays after that event when it is not', async () => {
+        const chatUUID = newChatUUID();
+        const registryKey = collectionKeyOf(chatUUID);
+        // The last event covers messages 3 and 4, and the chat goes on to message 20.
+        await vectorize(story(0, 4), chatUUID);
+        state.chat = story(0, 20);
+
+        expect(await stampAutoSyncMarker(registryKey, SETTINGS, { floor: 11 })).toBe(11);
+        expect(getAutoSyncMarker(registryKey)).toBe(11);
+        expect(await stampAutoSyncMarker(registryKey, SETTINGS, { floor: 3 })).toBe(5);
+    });
+
+    it("goes to the chat's end with no event stored, wherever the place given is, so auto-sync reads nothing before", async () => {
+        const registryKey = collectionKeyOf(newChatUUID());
+        state.chat = story(0, 20);
+
+        expect(await stampAutoSyncMarker(registryKey, SETTINGS, { floor: 11 })).toBe(21);
     });
 });

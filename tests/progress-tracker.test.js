@@ -6,7 +6,7 @@
  * the old panel said "Chunks 12/13 (1 left)"; Stop and close; the verdict stays on the panel; and where show() places
  * it over SillyTavern's popups.
  *
- * The touch layout serves the auto-sync catch-up (backfillCurrentChatWithProgress), which the Playwright e2e cannot
+ * The touch layout serves the auto-sync switch's catch-up (catchUpBeforeAutoSync), which the Playwright e2e cannot
  * reach: it runs a desktop viewport, so `matchMedia('(hover: none) and (pointer: coarse)')` is always false there.
  */
 /* global window, document -- this file runs under the jsdom environment */

@@ -178,6 +178,19 @@ describe('Dead code is removed (cleanup contract)', () => {
         });
     });
 
+    describe('What a chat has left unread — one count, for Sync chat and the auto-sync switch', () => {
+        it("the switch's own catch-up, which read from message 1 whatever its question counted, is gone", () => {
+            const offenders = grepSourcesWithLines(/\bbackfillCurrentChatWithProgress\b/);
+            expect(offenders, offenders.join('\n')).toEqual([]);
+        });
+
+        it('the settings panel counts nothing left unread by itself: it asks catchUpBeforeAutoSync', () => {
+            const panel = readRel('src/features/settings-panel/settings-panel.js');
+            expect(panel).not.toMatch(/\b(?:countWindowsBehind|getVectorizationTip|FAR_BEHIND_WINDOW_COUNT)\b/);
+            expect(panel).toMatch(/\bcatchUpBeforeAutoSync\(status\)/);
+        });
+    });
+
     describe('LoreBase — one route per question (the user, 2026-11-21)', () => {
         it('the near-copies that each answered a LoreBase question by a rule of their own are gone', () => {
             const offenders = grepSourcesWithLines(/\b(?:uidsWithCurrentVectors|deleteAllVectors|recordedLoreBookNames|REMOVAL_OFF_QDRANT)\b/);

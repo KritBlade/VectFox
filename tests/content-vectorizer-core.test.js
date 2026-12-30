@@ -2,19 +2,21 @@
  * Vectorize Content's rules (src/features/eventbase/content-vectorizer-core.js): the message a chat run starts from,
  * the stretch for messages named by their IDs and the ID naming a message of story order; how an uploaded chat file
  * becomes messages and whose chat it is; what the dialog does once an EventBase run ends, and how a read without the
- * dialog answers; the questions before a read, which unread messages Sync chat calls new, and its answer for a chat that
- * is up to date.
+ * dialog answers; the questions before a read, the auto-sync switch's among them, which unread messages are new, and
+ * Sync chat's answer for a chat that is up to date.
  */
 
 import { describe, expect, it } from 'vitest';
 import {
     CHAT_FILE_FORMATS,
     READ_OUTCOME,
+    catchUpQuestionOf,
     chatCharacterName,
     eventBaseRunEnding,
     extractCharNameFromArchiveFilename,
     fileExtension,
     messageIdOfStoryNumber,
+    newMessagesStartOf,
     parseChatFile,
     readOutcomeOf,
     readQuestionOf,
@@ -178,7 +180,35 @@ describe('the question before a read', () => {
     });
 });
 
-describe('which unread messages Sync chat calls new', () => {
+describe("the auto-sync switch's question", () => {
+    it('counts the messages and the calls they take, and offers to read them now or to skip them', () => {
+        expect(catchUpQuestionOf({ newerCount: 30, newerCallCount: 3, olderCount: 0, everyCallCount: 3 })).toEqual({
+            lines: [
+                { icon: 'fa-clock-rotate-left', text: 'Messages not vectorized yet:', name: '30' },
+                { text: 'Extraction calls, about:', name: '3' },
+                { text: 'Catch up now reads them with a progress bar you can stop. Keep up from here skips them. Cancel leaves auto-sync off.' },
+            ],
+            choices: [{ text: 'Catch up now', value: 'newer' }, { text: 'Keep up from here', value: 'keep-up' }],
+        });
+    });
+
+    it('counts older messages left unread beside the new ones, each with its calls, the new ones alone the first choice', () => {
+        const { lines, choices } = catchUpQuestionOf({ newerCount: 20, newerCallCount: 2, olderCount: 400, everyCallCount: 42 });
+        expect(lines.filter(line => line.name)).toEqual([
+            { icon: 'fa-clock-rotate-left', text: 'New messages not vectorized yet:', name: '20' },
+            { text: 'Extraction calls for them, about:', name: '2' },
+            { text: 'Older messages not vectorized yet:', name: '400' },
+            { text: 'Extraction calls for both, about:', name: '42' },
+        ]);
+        expect(lines[4]).toEqual({ text: 'Older ones are messages you skipped or edited, or whose read failed or was lost.' });
+        expect(lines[5].text).toMatch(/^New messages only leaves the older ones unread, as auto-sync skips them\./);
+        expect(choices).toEqual([
+            { text: 'New messages only', value: 'newer' }, { text: 'Everything', value: 'everything' }, { text: 'Keep up from here', value: 'keep-up' },
+        ]);
+    });
+});
+
+describe('which unread messages are new', () => {
     const chat = { messageCount: 100, commitBoundary: 98, tip: 90, autoSyncStart: 0 };
     const unreadPositions = [20, 21, 90, 91, 98, 99];
 
@@ -199,6 +229,13 @@ describe('which unread messages Sync chat calls new', () => {
     it("takes every message as new with no tip, or with one and a start past the chat's end", () => {
         expect(splitUnreadMessages(unreadPositions, { ...chat, tip: undefined })).toEqual({ older: [], newer: unreadPositions });
         expect(splitUnreadMessages(unreadPositions, { ...chat, tip: 140, autoSyncStart: 131 })).toEqual({ older: [], newer: unreadPositions });
+    });
+
+    it('starts them at the same place for the auto-sync switch, which has no start of auto-sync to go by yet', () => {
+        expect(newMessagesStartOf({ messageCount: 100, commitBoundary: 98, tip: 90 })).toBe(90);
+        expect(newMessagesStartOf({ messageCount: 100, commitBoundary: 98, tip: 100 })).toBe(98);
+        expect(newMessagesStartOf({ messageCount: 100, commitBoundary: 98, tip: 140 })).toBe(0);
+        expect(newMessagesStartOf({ messageCount: 100, commitBoundary: 98, tip: undefined })).toBe(0);
     });
 });
 
