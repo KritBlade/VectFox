@@ -1,8 +1,8 @@
 /**
  * A chat shorter than what EventBase read, as after messages are deleted or a summarizer replaces some with a summary:
  * auto-sync moves its start marker back to the chat's unread end and reads the turn it held back with the new
- * messages, and a run checks each window against the window record instead of recording every window below the stale
- * tip as read. Beside a summarizer that registered a message source, a summary or a restore moves no message, so
+ * messages, or to its latest window when that was read, as its reply may be swiped. A run checks each window against
+ * the window record instead of recording every window below the stale tip as read. Beside a summarizer that registered a message source, a summary or a restore moves no message, so
  * nothing is read again, and a story that still gets shorter keeps auto-sync reading.
  *
  * Drives the real runEventBaseIngestion with the real window record, tip and marker, and the real story order of the
@@ -105,7 +105,7 @@ vi.mock('../../../../textgen-settings.js', () => ({}));
 vi.mock('../../../../utils.js', () => ({}));
 
 const { runEventBaseIngestion } = await import('../src/features/eventbase/eventbase-workflow.js');
-const { capAutoSyncMarker, clearWindowCache, getAutoSyncMarker, getVectorizationTip, stampAutoSyncMarker, windowFingerprint, writeEventBaseProgress } = await import('../src/features/eventbase/eventbase-store.js');
+const { moveAutoSyncMarkerBack, clearWindowCache, getAutoSyncMarker, getVectorizationTip, stampAutoSyncMarker, windowFingerprint, writeEventBaseProgress } = await import('../src/features/eventbase/eventbase-store.js');
 const { hashSourceMessage } = await import('../src/features/eventbase/eventbase-message-hash.js');
 const { extractEvents } = await import('../src/features/eventbase/eventbase-extractor.js');
 const { setMessageSource, storyMessages } = await import('../src/shared/chat-messages.js');
@@ -150,7 +150,7 @@ describe('auto-sync on a chat shorter than its start marker', () => {
     it('moves the marker back to the chat\'s unread end and reads the messages that come after it', async () => {
         const chatUUID = newChatUUID();
         await vectorize(story(0, 10), chatUUID);
-        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS)).toBe(11);
+        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS, { floor: 11 })).toBe(11);
         extractEvents.mockClear();
 
         // A summary replaces messages 0 to 4, and message 11 is sent: 8 messages, fewer than the marker's 11. The
@@ -169,7 +169,7 @@ describe('auto-sync on a chat shorter than its start marker', () => {
         const chatUUID = newChatUUID();
         // Windows up to [9-10] read; with 13 messages, auto-sync holds back the latest turn, messages 11 and 12.
         await vectorize(story(0, 10), chatUUID);
-        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS)).toBe(11);
+        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS, { floor: 11 })).toBe(11);
         extractEvents.mockClear();
 
         // A summary replaces messages 0 to 6: 7 messages, fewer than the marker's 11, ending with the turn held back.
@@ -190,22 +190,48 @@ describe('auto-sync on a chat shorter than its start marker', () => {
         // Windows [0-1] to [8-9] read.
         writeEventBaseProgress(registryKey, { extractedWindows: [0, 2, 4, 6, 8].map(start => windowFingerprint(story(start, start + 1).map(hashSourceMessage))) });
         const shorterChat = [SUMMARY, ...story(5, 10)];
-        expect(capAutoSyncMarker(registryKey, shorterChat, autoSyncWindow)).toBeUndefined();
+        expect(moveAutoSyncMarkerBack(registryKey, shorterChat, autoSyncWindow)).toBeUndefined();
         writeEventBaseProgress(registryKey, { autoSyncStartMarker: 4 });
-        expect(capAutoSyncMarker(registryKey, shorterChat, autoSyncWindow)).toBe(4);
+        expect(moveAutoSyncMarkerBack(registryKey, shorterChat, autoSyncWindow)).toBe(4);
         writeEventBaseProgress(registryKey, { autoSyncStartMarker: 7 });
-        expect(capAutoSyncMarker(registryKey, shorterChat, autoSyncWindow)).toBe(7);
+        expect(moveAutoSyncMarkerBack(registryKey, shorterChat, autoSyncWindow)).toBe(7);
         // Past the end: to 6, where message 10 sits, the one after the last message read.
         writeEventBaseProgress(registryKey, { autoSyncStartMarker: 12 });
-        expect(capAutoSyncMarker(registryKey, shorterChat, autoSyncWindow)).toBe(6);
+        expect(moveAutoSyncMarkerBack(registryKey, shorterChat, autoSyncWindow)).toBe(6);
         expect(getAutoSyncMarker(registryKey)).toBe(6);
-        // Its latest messages deleted, every message left was read: to the chat's end, so none is read again.
+        // Its latest messages deleted, every message left was read: to the chat's latest window, which auto-sync skips
+        // until its reply is swiped.
         writeEventBaseProgress(registryKey, { autoSyncStartMarker: 12 });
-        expect(capAutoSyncMarker(registryKey, story(0, 6), autoSyncWindow)).toBe(7);
+        expect(moveAutoSyncMarkerBack(registryKey, story(0, 6), autoSyncWindow)).toBe(5);
+        // It ends on the user's message: to the chat's end, where the marker takes that message in by itself.
+        writeEventBaseProgress(registryKey, { autoSyncStartMarker: 12 });
+        expect(moveAutoSyncMarkerBack(registryKey, story(0, 5), autoSyncWindow)).toBe(6);
+        // Its latest window would reach the chat's first message, which auto-sync leaves: to the chat's end.
+        writeEventBaseProgress(registryKey, { autoSyncStartMarker: 12 });
+        expect(moveAutoSyncMarkerBack(registryKey, story(0, 4), { ...autoSyncWindow, windowSize: 6, step: 6 })).toBe(5);
+        // The first turn alone is left: at its reply, so auto-sync leaves the greeting.
+        writeEventBaseProgress(registryKey, { autoSyncStartMarker: 12 });
+        expect(moveAutoSyncMarkerBack(registryKey, story(0, 2), autoSyncWindow)).toBe(2);
+        // A read reply after a message never read: to the chat's end, as the window would be read again with it.
+        writeEventBaseProgress(registryKey, { autoSyncStartMarker: 12 });
+        expect(moveAutoSyncMarkerBack(registryKey, [...story(0, 4), SUMMARY, ...story(6, 6)], autoSyncWindow)).toBe(7);
         // An end never read, as Keep up from here leaves it: back no further than auto-sync leaves unread while it
         // keeps up, the turn it holds back and a window not yet full.
         writeEventBaseProgress(registryKey, { autoSyncStartMarker: 30 });
-        expect(capAutoSyncMarker(registryKey, story(0, 20), autoSyncWindow)).toBe(18);
+        expect(moveAutoSyncMarkerBack(registryKey, story(0, 20), autoSyncWindow)).toBe(18);
+    });
+
+    it('takes a chat cut back to its marker for shorter only when messages past its end were read, and leaves its end when never read', () => {
+        const registryKey = collectionKeyOf(newChatUUID());
+        const autoSyncWindow = { windowSize: 2, step: 2, hashFn: hashSourceMessage };
+        writeEventBaseProgress(registryKey, {
+            extractedWindows: [0, 2, 4, 6, 8].map(start => windowFingerprint(story(start, start + 1).map(hashSourceMessage))), autoSyncStartMarker: 9, vectorizationTip: 10,
+        });
+        // Message 9, read after the marker, was deleted: the latest window left, messages 7 and 8, may be swiped.
+        expect(moveAutoSyncMarkerBack(registryKey, story(0, 8), autoSyncWindow)).toBe(7);
+        // Keep up from here skipped the end it stands at.
+        writeEventBaseProgress(registryKey, { autoSyncStartMarker: 9 });
+        expect(moveAutoSyncMarkerBack(registryKey, [...story(0, 7), SUMMARY], autoSyncWindow)).toBe(9);
     });
 });
 
@@ -271,7 +297,7 @@ describe('beside a summarizer that registered a message source', () => {
         const chatUUID = newChatUUID();
         state.chat = story(0, 10);
         await vectorize(storyMessages(), chatUUID);
-        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS)).toBe(11);
+        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS, { floor: 11 })).toBe(11);
         extractEvents.mockClear();
 
         // InlineSummary replaces messages 0 to 4 with one summary holding them: 7 messages in the chat, 11 in the story.
@@ -300,7 +326,7 @@ describe('beside a summarizer that registered a message source', () => {
         const chatUUID = newChatUUID();
         state.chat = story(0, 10);
         await vectorize(storyMessages(), chatUUID);
-        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS)).toBe(11);
+        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS, { floor: 11 })).toBe(11);
         extractEvents.mockClear();
 
         // A fork's Flatten deleted the summary's originals, and message 11 is sent: 8 messages, fewer than the marker's 11.

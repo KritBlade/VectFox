@@ -43,6 +43,7 @@ export {
     clearCachesForDeletedOrImportedCollection,
     ensureEventBaseIndexes,
     loadEventWindows,
+    moveAutoSyncMarkerForward,
     readEventBaseProgress,
     stampAutoSyncMarker,
 } from './eventbase-store.js';

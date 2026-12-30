@@ -41,7 +41,7 @@ import { extension_settings } from '../../../../extensions.js';
 import { hashSourceMessage, isMessageKnown, sourceMessageHashes } from '../src/features/eventbase/eventbase-message-hash.js';
 import { windowFingerprint, windowFingerprintsOf } from '../src/features/eventbase/eventbase-window-record-core.js';
 import {
-    capAutoSyncMarker, isWindowAlreadyExtracted, loadEventWindows, markWindowExtracted, messageReadCheckAsItStands,
+    moveAutoSyncMarkerBack, isWindowAlreadyExtracted, loadEventWindows, markWindowExtracted, messageReadCheckAsItStands,
     messageReadCheckOf, readEventBaseProgress, unreadMessagePositions, writeEventBaseProgress,
 } from '../src/features/eventbase/eventbase-store.js';
 
@@ -172,6 +172,6 @@ describe('a message read before', () => {
             extractedWindows: [windowFingerprint([wholeTextHash(user), wholeTextHash(reply)])], autoSyncStartMarker: 9,
         });
         const unread = { name: 'Wren', mes: 'And the door?' };
-        expect(capAutoSyncMarker(registryKey, [user, reply, unread], { windowSize: 2, step: 2, hashFn: sourceMessageHashes })).toBe(2);
+        expect(moveAutoSyncMarkerBack(registryKey, [user, reply, unread], { windowSize: 2, step: 2, hashFn: sourceMessageHashes })).toBe(2);
     });
 });

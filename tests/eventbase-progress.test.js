@@ -187,7 +187,7 @@ describe("a collection's pointer, in its record", () => {
         const { getBackend } = await import('../src/features/vector-backend/index.js');
         getBackend.mockResolvedValue({ listChunks });
 
-        expect(await stampAutoSyncMarker(registryKey, {})).toBe(10);
+        expect(await stampAutoSyncMarker(registryKey, {}, { floor: 0 })).toBe(10);
         expect(listChunks).toHaveBeenCalledWith(registryKey.slice('qdrant:'.length), {}, expect.anything());
         expect(getAutoSyncMarker(registryKey)).toBe(10);
     });

@@ -41,7 +41,7 @@ vi.mock('../src/features/vector-backend/index.js', () => ({
 
 import { extension_settings } from '../../../../extensions.js';
 import {
-    capAutoSyncMarker,
+    moveAutoSyncMarkerBack,
     clearCachesForDeletedOrImportedCollection,
     clearWindowCache,
     hasReadWindows,
@@ -120,7 +120,7 @@ describe('a window the events show', () => {
         await loadEventWindows(registryKey, SETTINGS);
         writeEventBaseProgress(registryKey, { autoSyncStartMarker: 10 });
 
-        expect(capAutoSyncMarker(registryKey, messages, { windowSize: 2, step: 2, hashFn: message => message.hash })).toBe(4);
+        expect(moveAutoSyncMarkerBack(registryKey, messages, { windowSize: 2, step: 2, hashFn: message => message.hash })).toBe(4);
     });
 
     it('reads the listing once a page load, sharing a load under way', async () => {

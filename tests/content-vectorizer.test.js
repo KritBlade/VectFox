@@ -1146,12 +1146,15 @@ describe("the auto-sync switch's question", () => {
     it('starts auto-sync at the new messages, asking and reading nothing, while fewer than 5 of its windows are new, though older ones are unread', async () => {
         chatRead({ messageCount: 41, read: [...numbersFrom(1, 10), ...numbersFrom(31, 32)], tip: 32 });
         expect(await catchUpBeforeAutoSync(host.syncStatus)).toEqual({ floor: 32 });
-        // The latest turn, read before it settled, counts as new, as a swipe gives it new words.
+        // The latest turn too, read before it settled: a run of auto-sync finds a swipe of it itself.
         chatRead({ messageCount: 41, read: numbersFrom(1, 41), tip: 41, commitBoundary: 39 });
-        expect(await catchUpBeforeAutoSync(host.syncStatus)).toEqual({ floor: 39 });
-        // So is the latest turn of a chat shorter than what was read, whose tip says nothing of it.
+        expect(await catchUpBeforeAutoSync(host.syncStatus)).toEqual({ floor: 41 });
+        // In a chat shorter than what was read, whose tip says nothing of it, the messages that have not settled are new.
         chatRead({ messageCount: 41, read: numbersFrom(1, 41), tip: 60, commitBoundary: 39, state: 'vectorization-ahead' });
         expect(await catchUpBeforeAutoSync(host.syncStatus)).toEqual({ floor: 39 });
+        // With nothing read, every message is.
+        chatRead({ messageCount: 8, read: [], tip: undefined, commitBoundary: 7 });
+        expect(await catchUpBeforeAutoSync(host.syncStatus)).toEqual({ floor: 0 });
         expect(loadEventWindowsBeforeRead).not.toHaveBeenCalled();
         expect(choicePopup).not.toHaveBeenCalled();
         expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();

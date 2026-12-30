@@ -70,7 +70,7 @@ Turn auto-sync on in a chat that's 5 reads or more behind, and it asks first. Ea
 
 Auto-sync leaves older messages alone, like the ones you skipped with **Keep up from here**. You can still read them later. When some are unread, that question and Sync chat's both count them apart from the new ones and let you pick. **New messages only** leaves the older ones unread. **Everything** reads both, and you pay for each window.
 
-Auto-sync waits for the latest turn to settle before it reads it, which is when you send your next message. So a swipe or a regenerate doesn't leave the old reply's events behind.
+Auto-sync waits for the latest turn to settle before it reads it, which is when you send your next message. So a swipe or a regenerate doesn't leave the old reply's events behind. And if you vectorized that turn yourself and swipe it after, auto-sync reads the new version once you go on.
 
 **Toast on extraction** shows a toast each time auto-sync starts a window. **Progress window** shows the progress panel while it runs, which is off by default, so auto-sync stays quiet.
 

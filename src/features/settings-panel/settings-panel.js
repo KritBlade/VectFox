@@ -470,20 +470,23 @@ function bindSettingsEvents(settings, callbacks) {
                     return;
                 }
 
-                // In use in this chat, the chat's other collections unlocked there, and enabled (every non-revert path).
-                useChatCollection(lockKey, { chatId: lockChatId });
-                setCollectionAutoSync(lockKey, true);
-
                 // Stamp the collection's auto-sync start marker, so auto-sync reads
                 // no window starting before it, which may hold messages read before
                 // at another window size, or older ones it skips (stampAutoSyncMarker).
-                // See InternalProject/Vectfox/plans/executed/autosync-independent-window-and-last-n-injection.md §9.
+                // Stamped while auto-sync is still off: the stamp lists the collection,
+                // and a run that a message starts meanwhile would find no marker and
+                // read every older message.
+                // See Doc/technical/auto-sync.md, "Where auto-sync starts".
                 try {
                     const { stampAutoSyncMarker } = await import('../eventbase/index.js');
                     await stampAutoSyncMarker(lockKey, settings, markerPlacement);
                 } catch (err) {
                     log.warn('[VectFox] Failed to stamp auto-sync marker on enable:', err?.message || err);
                 }
+
+                // In use in this chat, the chat's other collections unlocked there, and enabled (every non-revert path).
+                useChatCollection(lockKey, { chatId: lockChatId });
+                setCollectionAutoSync(lockKey, true);
 
                 log.lifecycle(`VectFox: Chat auto-sync ENABLED for ${lockKey} (state=${status.state})`);
             } else {
@@ -1190,19 +1193,20 @@ function bindSettingsEvents(settings, callbacks) {
     // Query depth (how many recent messages to include in search query)
     bindNumberSetting(settings, { id: 'VectFox_query_depth', key: 'query', initial: settings.query || 2, isInteger: true });
 
-    // Auto-sync window (AutoSync page), in turns. A new size re-stamps the auto-sync marker of the
-    // chat's collection, so auto-sync starts from the current tip instead of re-extracting the chat.
+    // Auto-sync window (AutoSync page), in turns. With auto-sync on, a new size moves the start marker of
+    // the chat's collection on to its first unread message, so no window of the new size holds messages
+    // read before, and never back, so the messages Keep up from here skipped stay skipped.
     bindNumberSetting(settings, { id: 'VectFox_eventbase_autosync_window_turns', key: 'eventbase_autosync_window_turns', initial: settings.eventbase_autosync_window_turns ?? 1, isInteger: true });
-    let _stampedWindowTurns = settings.eventbase_autosync_window_turns ?? 1;
+    let _lastWindowTurns = settings.eventbase_autosync_window_turns ?? 1;
     $('#VectFox_eventbase_autosync_window_turns').on('change', async () => {
-        if (settings.eventbase_autosync_window_turns === _stampedWindowTurns) return;
-        _stampedWindowTurns = settings.eventbase_autosync_window_turns;
+        if (settings.eventbase_autosync_window_turns === _lastWindowTurns) return;
+        _lastWindowTurns = settings.eventbase_autosync_window_turns;
         try {
-            const { collectionInUse, stampAutoSyncMarker } = await import('../eventbase/index.js');
+            const { collectionInUse, moveAutoSyncMarkerForward } = await import('../eventbase/index.js');
             const { collection } = collectionInUse(extension_settings.vectfox);
-            if (collection) await stampAutoSyncMarker(collection.registryKey, extension_settings.vectfox);
+            if (collection?.isAutoSyncOn) await moveAutoSyncMarkerForward(collection.registryKey, extension_settings.vectfox);
         } catch (err) {
-            log.warn('[VectFox] Failed to re-stamp marker on auto-sync window change:', err?.message || err);
+            log.warn('[VectFox] Failed to move the auto-sync marker on for a new auto-sync window size:', err?.message || err);
         }
     });
 
@@ -1278,7 +1282,7 @@ function bindSettingsEvents(settings, callbacks) {
 
     // While Summarizer Injection is on, the auto-sync window is held at 1 turn, so each reply
     // is extracted before the next injection. The box's own events set it, which saves it and
-    // re-stamps the marker, so the hold never sets off a re-extraction.
+    // moves the marker on, so the hold never sets off a re-extraction.
     const _applySummarizerLock = () => {
         const enabled = !!settings.summarizer_injection_enabled;
         const $window = $('#VectFox_eventbase_autosync_window_turns');

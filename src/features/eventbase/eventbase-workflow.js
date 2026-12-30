@@ -26,7 +26,7 @@ import { vectorDatabaseOf } from './eventbase-search.js';
 import { readStoryLanguage } from './story-language.js';
 import { hashSourceMessage, sourceMessageHashes } from './eventbase-message-hash.js';
 import { FIRST_TURN_START, chatWindowsOf, windowsInStretch } from './eventbase-window-grid-core.js';
-import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, writeEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncReadStart, autoSyncTurnWindowsStart, loadEventWindows, hasReadWindows, FAR_BEHIND_WINDOW_COUNT } from './eventbase-store.js';
+import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, writeEventBaseProgress, getAutoSyncMarker, moveAutoSyncMarkerBack, autoSyncReadStart, autoSyncTurnWindowsStart, loadEventWindows, hasReadWindows, FAR_BEHIND_WINDOW_COUNT } from './eventbase-store.js';
 import { retrieveEventsForTurn } from './agentic-retrieval.js';
 import { collectionInUse, noCollectionInUseText, resolveEventBaseRunTarget, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
 import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from './eventbase-injection.js';
@@ -344,6 +344,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     const storyLanguage = readStoryLanguage(messages, settings);
     log.verbose(`[EventBase] Story language: ${storyLanguage.isCjkStory ? 'CJK' : 'not CJK'}; the "${storyLanguage.promptMode}" extraction prompt (CJK tokenizer mode "${settings.cjk_tokenizer_mode || 'intl'}")`);
 
+    const markerAtRunStart = isAutoSync ? getAutoSyncMarker(registryKey) : undefined;
     await loadEventWindowsBeforeRead(registryKey, settings);
 
     // An empty collection whose record holds windows, or left them to the events, had its events deleted outside
@@ -368,10 +369,17 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
         }
     }
 
-    // A chat that got shorter than its auto-sync marker, as after messages are deleted or a summarizer replaces some
-    // with a summary, has the marker moved back to its unread end before the quick-exit below can end the run, so
-    // auto-sync reads its new messages again.
-    if (isAutoSync) capAutoSyncMarker(registryKey, messages, { windowSize, step, hashFn: sourceMessageHashes });
+    // Auto-sync turned off while the backend answered above has cleared its marker (clearAutoSyncMarker). Without one,
+    // the run would read every older message auto-sync skips.
+    if (markerAtRunStart !== undefined && getAutoSyncMarker(registryKey) === undefined) {
+        log.verbose('[EventBase] Auto-sync was turned off as this run began, so it reads nothing');
+        return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
+    }
+
+    // Auto-sync's marker moves back before the quick-exit below can end the run, when the chat got shorter than it, as
+    // after messages are deleted or a summarizer replaces some with a summary, and when the last reply read before it
+    // was swiped since. So auto-sync reads the new messages, and that reply.
+    if (isAutoSync) moveAutoSyncMarkerBack(registryKey, messages, { windowSize, step, hashFn: sourceMessageHashes });
     // Auto-sync's turn windows start at the turn its start marker falls in and every step after it, whatever window
     // size stamped the marker; every other run's start at the message after the greeting.
     const turnWindowsStart = isAutoSync ? autoSyncTurnWindowsStart(registryKey, step) : FIRST_TURN_START;

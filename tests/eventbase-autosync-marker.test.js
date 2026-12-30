@@ -3,7 +3,8 @@
  * max(source_window_end) + 1 or the chat's length at Keep up from here leave it, a window starts at the turn it falls
  * in, so auto-sync skips no message after it and reads again at most the one before it. The quick-exit and the AutoSync
  * page's status count windows the same way. The stamp counts the chat as a run does, and goes no earlier than the place
- * it is given, unless no event is stored: then to the chat's end. The greeting is a window of its own, read whenever
+ * it is given. A new Auto-sync window size moves the marker on to the first unread message, and a run moves it back over
+ * the message before it when that one was read and has changed since. The greeting is a window of its own, read whenever
  * auto-sync was on from the start. A collection read with its windows counted from the greeting goes on with whole
  * turns, nothing of it read again but the message where the two meet.
  *
@@ -105,7 +106,7 @@ vi.mock('../../../../textgen-settings.js', () => ({}));
 vi.mock('../../../../utils.js', () => ({}));
 
 const { isChatFullyVectorized, runEventBaseIngestion } = await import('../src/features/eventbase/eventbase-workflow.js');
-const { autoSyncTurnWindowsStart, getAutoSyncMarker, markWindowExtracted, setVectorizationTip, stampAutoSyncMarker } = await import('../src/features/eventbase/eventbase-store.js');
+const { autoSyncTurnWindowsStart, getAutoSyncMarker, markWindowExtracted, moveAutoSyncMarkerBack, moveAutoSyncMarkerForward, setVectorizationTip, stampAutoSyncMarker, writeEventBaseProgress } = await import('../src/features/eventbase/eventbase-store.js');
 const { extractEvents } = await import('../src/features/eventbase/eventbase-extractor.js');
 const { hashSourceMessage } = await import('../src/features/eventbase/eventbase-message-hash.js');
 
@@ -150,7 +151,7 @@ describe('auto-sync from its marker', () => {
         const registryKey = collectionKeyOf(chatUUID);
         // The greeting and the first turn read at a window of 2; auto-sync then reads at 2 turns, a window of 4.
         await vectorize(story(0, 2), chatUUID);
-        expect(await stampAutoSyncMarker(registryKey, SETTINGS)).toBe(3);
+        expect(await stampAutoSyncMarker(registryKey, SETTINGS, { floor: 3 })).toBe(3);
         expect(autoSyncTurnWindowsStart(registryKey, 4)).toBe(3);
         extractEvents.mockClear();
 
@@ -215,7 +216,7 @@ describe('the turn a message of the user settles', () => {
     it('is read whole as soon as that message is in, and not while its reply is the newest', async () => {
         const chatUUID = newChatUUID();
         await vectorize(story(0, 2), chatUUID);
-        await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS);
+        await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS, { floor: 3 });
         extractEvents.mockClear();
 
         // The reply, message 4, is the newest: it can still be swiped.
@@ -238,10 +239,10 @@ describe('the greeting', () => {
         expect(windowsRead()).toEqual([['message 1', 'message 2']]);
     });
 
-    it('is read by auto-sync turned on with only the greeting there, once the user answers it', async () => {
+    it.each([0, 1])('is read by auto-sync turned on with only the greeting there, its marker at %i, once the user answers it', async (marker) => {
         const chatUUID = newChatUUID();
         state.chat = story(0, 0);
-        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS)).toBe(1);
+        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS, { floor: marker })).toBe(marker);
 
         // Alone it can still be swiped for another greeting.
         await autoSync(story(0, 0), chatUUID);
@@ -279,7 +280,7 @@ describe('a collection an earlier version read, its windows counted from the gre
         const chatUUID = newChatUUID();
         const registryKey = collectionKeyOf(chatUUID);
         readByEarlierVersion(story(0, 9), chatUUID);
-        expect(await stampAutoSyncMarker(registryKey, SETTINGS)).toBe(10);
+        expect(await stampAutoSyncMarker(registryKey, SETTINGS, { floor: 10 })).toBe(10);
         extractEvents.mockClear();
 
         await autoSync(story(0, 11), chatUUID);
@@ -318,8 +319,6 @@ describe('the auto-sync start marker\'s stamp', () => {
         state.chat = [...story(0, 4), { name: 'Bot', is_user: false, mes: '' }, ...story(5, 6)];
 
         expect(await stampAutoSyncMarker(registryKey, SETTINGS, { floor: 'chatLength' })).toBe(7);
-        // An empty collection starts from the chat's end the same way.
-        expect(await stampAutoSyncMarker(registryKey, SETTINGS)).toBe(7);
         expect(getAutoSyncMarker(registryKey)).toBe(7);
     });
 
@@ -335,10 +334,88 @@ describe('the auto-sync start marker\'s stamp', () => {
         expect(await stampAutoSyncMarker(registryKey, SETTINGS, { floor: 3 })).toBe(5);
     });
 
-    it("goes to the chat's end with no event stored, wherever the place given is, so auto-sync reads nothing before", async () => {
+    it('goes to the place given with no event stored', async () => {
         const registryKey = collectionKeyOf(newChatUUID());
         state.chat = story(0, 20);
 
-        expect(await stampAutoSyncMarker(registryKey, SETTINGS, { floor: 11 })).toBe(21);
+        expect(await stampAutoSyncMarker(registryKey, SETTINGS, { floor: 11 })).toBe(11);
+        expect(await stampAutoSyncMarker(registryKey, SETTINGS, { floor: 0 })).toBe(0);
+    });
+});
+
+describe('the marker at a new Auto-sync window size', () => {
+    /** The marker once the window got a new size, from this one, in a chat of this many messages. */
+    const markerAfterNewSize = async (registryKey, marker, messageCount) => {
+        writeEventBaseProgress(registryKey, { autoSyncStartMarker: marker });
+        state.chat = story(0, messageCount - 1);
+        await moveAutoSyncMarkerForward(registryKey, SETTINGS);
+        return getAutoSyncMarker(registryKey);
+    };
+
+    it('goes on to the first unread message from it on, never back, and stays with none', async () => {
+        const chatUUID = newChatUUID();
+        const registryKey = collectionKeyOf(chatUUID);
+        await vectorize(story(0, 14), chatUUID);
+        expect(await markerAfterNewSize(registryKey, 5, 21)).toBe(15);
+        expect(await markerAfterNewSize(registryKey, 1, 21)).toBe(15);
+        // Past the messages read, as Keep up from here leaves it, or past the chat's end.
+        expect(await markerAfterNewSize(registryKey, 17, 21)).toBe(17);
+        expect(await markerAfterNewSize(registryKey, 25, 21)).toBe(25);
+        // Every message from it on was read.
+        expect(await markerAfterNewSize(registryKey, 5, 15)).toBe(5);
+        // With no marker, auto-sync reads from the greeting on.
+        expect(await markerAfterNewSize(registryKey, undefined, 21)).toBe(15);
+    });
+
+    it('stays before a message never read, as one whose window failed, with windows read after it', async () => {
+        const registryKey = collectionKeyOf(newChatUUID());
+        for (const start of [3, 5, 9]) markWindowExtracted(story(start, start + 1).map(hashSourceMessage), registryKey);
+        expect(await markerAfterNewSize(registryKey, 3, 13)).toBe(7);
+    });
+
+    it('is even when the reply alone is unread, so the turn is read whole', async () => {
+        const chatUUID = newChatUUID();
+        const registryKey = collectionKeyOf(chatUUID);
+        await vectorize(story(0, 4), chatUUID);
+        // Message 5 has the words of one read before, and its reply is new.
+        markWindowExtracted([hashSourceMessage(story(5, 5)[0])], registryKey);
+        expect(await markerAfterNewSize(registryKey, 3, 9)).toBe(6);
+        expect(autoSyncTurnWindowsStart(registryKey, 2)).toBe(1);
+        expect(autoSyncTurnWindowsStart(registryKey, 4)).toBe(1);
+    });
+});
+
+describe('the last message read before the marker', () => {
+    const autoSyncWindow = { windowSize: 2, step: 2, hashFn: hashSourceMessage };
+    /** Messages 0 to 4 read, message 4 swiped since, and the chat gone on to message 8. */
+    const withSwipedReply = [...story(0, 3), { name: 'Bot', is_user: false, mes: 'message 4, told another way' }, ...story(5, 8)];
+
+    it('is taken in once it changed since it was read, and not again', async () => {
+        const chatUUID = newChatUUID();
+        const registryKey = collectionKeyOf(chatUUID);
+        await vectorize(story(0, 4), chatUUID);
+        await stampAutoSyncMarker(registryKey, SETTINGS, { floor: 5 });
+        expect(moveAutoSyncMarkerBack(registryKey, story(0, 8), autoSyncWindow)).toBe(5);
+        expect(moveAutoSyncMarkerBack(registryKey, withSwipedReply, autoSyncWindow)).toBe(4);
+        expect(moveAutoSyncMarkerBack(registryKey, withSwipedReply, autoSyncWindow)).toBe(4);
+        expect(getAutoSyncMarker(registryKey)).toBe(4);
+    });
+
+    it('is left alone when the marker stands past the messages read, or before the last of them', async () => {
+        const chatUUID = newChatUUID();
+        const registryKey = collectionKeyOf(chatUUID);
+        await vectorize(story(0, 4), chatUUID);
+        for (const marker of [3, 7]) {
+            await stampAutoSyncMarker(registryKey, SETTINGS, { floor: 'chatLength' });
+            writeEventBaseProgress(registryKey, { autoSyncStartMarker: marker });
+            expect(moveAutoSyncMarkerBack(registryKey, withSwipedReply, autoSyncWindow)).toBe(marker);
+        }
+    });
+
+    it('is none for a marker at the chat\'s start', () => {
+        const registryKey = collectionKeyOf(newChatUUID());
+        writeEventBaseProgress(registryKey, { autoSyncStartMarker: 0 });
+        expect(moveAutoSyncMarkerBack(registryKey, story(0, 4), autoSyncWindow)).toBe(0);
+        expect(moveAutoSyncMarkerBack(registryKey, [], autoSyncWindow)).toBe(0);
     });
 });

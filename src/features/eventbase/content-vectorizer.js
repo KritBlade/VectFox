@@ -42,7 +42,6 @@ import {
     extractCharNameFromArchiveFilename,
     fileExtension,
     messageIdOfStoryNumber,
-    newMessagesStartOf,
     parseChatFile,
     readOutcomeOf,
     readQuestionOf,
@@ -780,25 +779,27 @@ async function runOpenChat(signal, { startFromMessage, endAtMessage, parallelWin
 }
 
 /**
- * Where auto-sync starts reading, for the switch about to turn it on: at the chat's new messages, which it reads on its
- * own once the next one comes, each window a paid call. So a chat far behind, by FAR_BEHIND_WINDOW_COUNT of auto-sync's
- * windows past the tip or more, asks first whether to read them now or skip them. Older messages left unread before the
- * tip never raise the question, as auto-sync skips them. It counts what its answers read (unreadBeforeAutoSync), and
- * the one chosen reads from its first unread message to the chat's end, one window at a time, without the dialog, the
- * progress panel showing it. While another run goes on none starts, and a toast says so.
+ * Where auto-sync starts reading, for the switch about to turn it on: at the tip, after the last message read, as
+ * auto-sync reads the new messages on its own once the next one comes, each window a paid call. So a chat far behind,
+ * by FAR_BEHIND_WINDOW_COUNT of auto-sync's windows past the tip or more, asks first whether to read them now or skip
+ * them. Older messages left unread before the tip never raise the question, as auto-sync skips them. It counts what its
+ * answers read (unreadBeforeAutoSync), and the one chosen reads from its first unread message to the chat's end, one
+ * window at a time, without the dialog, the progress panel showing it. While another run goes on none starts, and a
+ * toast says so.
  *
  * In a chat shorter than what was read, as after messages are deleted, the tip cannot tell the new messages, so
- * auto-sync starts at the ones that have not settled and skips those before them.
+ * auto-sync starts at the ones that have not settled and skips those before them. With nothing read, it starts at the
+ * greeting.
  *
  * @param {object} status - getChatAutoSyncStatus's, with the chat's collection in use
- * @returns {Promise<{floor: 'chatLength'|number}|null>} The start, as stampAutoSyncMarker takes it: the new messages',
+ * @returns {Promise<{floor: 'chatLength'|number}|null>} The start, as stampAutoSyncMarker takes it: a message's place,
  *   or the chat's end with Keep up from here. Null leaves auto-sync off: on Cancel, and when what EventBase has read
  *   could not be told, which a toast has said
  */
 export async function catchUpBeforeAutoSync(status) {
     const settings = extension_settings.vectfox;
     const { chatMessageCount: messageCount, commitBoundary, vectorizationTip: tip } = status;
-    const atNewMessages = { floor: tip > messageCount ? commitBoundary : newMessagesStartOf({ messageCount, commitBoundary, tip }) };
+    const atNewMessages = { floor: tip > messageCount ? commitBoundary : tip ?? 0 };
     if (countWindowsBehind(commitBoundary, tip ?? 0, getAutoSyncWindowSize(settings)) < FAR_BEHIND_WINDOW_COUNT) return atNewMessages;
     const unread = await unreadBeforeAutoSync({ status, messages: storyMessages(), settings });
     if (!unread) return null;
