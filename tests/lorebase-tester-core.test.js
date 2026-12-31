@@ -1,9 +1,10 @@
 /**
  * LoreBase's tester, the pure rules (src/features/lorebase/lorebase-tester-core.js, plan §5.10 of InternalProject/
  * Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): a reply's report joins each pick with Luna's reasons,
- * the entry it sends whole as the World Info scan gets it, and whether the lore budget left it out or it is as big as
- * SillyTavern's whole World Info budget; lists the selected entries the pick skipped; keeps a failed pick; counts the picks' tokens; and finds what SillyTavern's keys would send
- * among the entries a scan as SillyTavern alone activated.
+ * the entry it sends whole as the World Info scan gets it, or on Accurate and Fast [Jev] its parts with Jev's chance for
+ * each, and whether the lore budget left it out or it is as big as SillyTavern's whole World Info budget; lists the
+ * selected entries the pick skipped; keeps a failed pick; counts the picks' tokens; and finds what SillyTavern's keys would
+ * send among the entries a scan as SillyTavern alone activated.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -37,20 +38,49 @@ const lore = {
     oversizedPicks: [],
     failure: null,
 };
+// On Accurate and Fast [Jev]: two picks, the first in part, of three entries whose parts Jev read.
+const inPartLore = {
+    ...lore,
+    picks: [
+        { number: 1, bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', yes: 0.64, sentParts: { indexes: [1], count: 2, tokens: 12 } },
+        { number: 2, bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', yes: 0.4 },
+    ],
+    partsRating: {
+        seconds: 0.4,
+        entries: [
+            { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', chances: [0.1, 0.9] },
+            { bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', chances: [0.7] },
+            { bookName: 'Wren Journal', uid: 4, title: 'Fog Season', chances: [0.2] },
+        ],
+    },
+};
 const wordCount = async text => text.split(/\s+/u).filter(Boolean).length;
 
 describe("a reply's report", () => {
     it("joins each pick with Luna's reasons, the entry it sends whole, and whether the lore budget left it out", () => {
         const report = replyReport({ lore, books, seconds: 3.2 });
         const reasons = (number, certain = true) => ({ basis: 'named in the chat', certain, why: `why ${number}`, needs: `needs ${number}`, yes: null });
+        const whole = { partChances: null, sentParts: null, isChangedSincePick: false, isOversized: false, scanOutcome: null };
         expect(report.picks).toEqual([
-            { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', ...reasons(1), wholeText: lighthouse.content, isSent: true, isOversized: false, scanOutcome: null },
+            { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', ...reasons(1), wholeText: lighthouse.content, isSent: true, ...whole },
             {
-                bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', ...reasons(2, false), wholeText: 'The tidewardens read the harbor bells.',
-                isSent: true, isOversized: false, scanOutcome: null,
+                bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', ...reasons(2, false), wholeText: 'The tidewardens read the harbor bells.', isSent: true, ...whole,
             },
-            { bookName: 'Wren Journal', uid: 4, title: 'Fog Season', ...reasons(4), wholeText: fogSeason.content, isSent: false, isOversized: false, scanOutcome: null },
+            { bookName: 'Wren Journal', uid: 4, title: 'Fog Season', ...reasons(4), wholeText: fogSeason.content, isSent: false, ...whole },
         ]);
+        expect(report.partsRead).toBeNull();
+    });
+
+    it("keeps on Accurate and Fast [Jev] the parts Jev read and how long it took, each pick's chances, and the text of the parts it sends", () => {
+        const report = replyReport({ lore: inPartLore, books, seconds: 1.4 });
+        expect(report.partsRead).toEqual({ entryCount: 3, partCount: 4, seconds: 0.4 });
+        const { sentParts, partChances, yes, wholeText } = report.picks[0];
+        expect(sentParts).toEqual({ indexes: [1], count: 2, text: '[Keepers]\nKeeper Orrin tends the lamp each night.' });
+        expect([partChances, yes, wholeText]).toEqual([[0.1, 0.9], 0.64, lighthouse.content]);
+        // Every part of it chosen, so it goes whole.
+        expect([report.picks[1].sentParts, report.picks[1].partChances]).toEqual([null, [0.7]]);
+        // An entry whose parts Jev read and rated too low is one the pick skipped.
+        expect(report.skipped.map(entry => entry.title)).toEqual(['Old Pier', 'Fog Season']);
     });
 
     it("tells a pick as big as SillyTavern's whole World Info budget from one the lore budget left out", () => {
@@ -101,6 +131,11 @@ describe("a reply's tokens", () => {
     it('counts each pick whole: those that went in, those of every pick, and each pick on its own', async () => {
         const report = replyReport({ lore, books, seconds: 3.2 });
         expect(await pickTokens(report, wordCount)).toEqual({ sent: 24, picked: 30, picks: [18, 6, 6] });
+    });
+
+    it('counts of a pick in part its parts alone', async () => {
+        const report = replyReport({ lore: inPartLore, books, seconds: 1.4 });
+        expect(await pickTokens(report, wordCount)).toEqual({ sent: 14, picked: 14, picks: [8, 6] });
     });
 
     it("finds what SillyTavern's keys would send among the selected entries a scan as SillyTavern alone activated, each whole", () => {

@@ -8,16 +8,18 @@
  * through a rename; the pick reads the entries selected in them that are ready, with their keys (D17,
  * lorebase-keys.js) and their vectors from the embedding model set now (§4.4 of InternalProject/Vectfox/plans/
  * executed/lorebook-multi-vector.md, lorebase-vectors.js), and a reply that leaves out selected entries not ready says so, once
- * per chat and again when their number changes. On Fast and Cheap [Jev] Jev rates them, above 100 only a search's 100
- * best (§5, lorebase-jev-core.js); on High Accuracy Luna picks (D18). On both the picks go whole within the lore budget.
+ * per chat and again when their number changes. On a Jev choice Jev rates them, above 100 only a search's 100 best (§5,
+ * lorebase-jev-core.js); on High Accuracy Luna picks (D18). The picks go whole within the lore budget, but on Accurate and
+ * Fast [Jev], where Jev then rates the parts of the best entries, and the parts it rates high enough go within it
+ * (lorebase-jev-parts-core.js).
  * Once the retrieval is done too the picks are held for the World Info scan that follows (lorebase-delivery.js). A turn
  * whose search or pick fails goes on without that lore, with a toast (D14). Each reply's outcome goes to the tester
  * (lorebase-tester.js), with what that scan reads.
  * A pick, a reply's or a try's, runs in a timed run of its own (src/shared/timed-run.js), every request it sends a step
  * whose failure ends the run, under the Retrieval timeout plus the Pick timeout of the WorldInfo page (§3.4 and D6 of
  * InternalProject/Vectfox/plans/executed/reply-search-steps-and-cancel.md): the run's end cancels its requests, and the
- * toast names the step. The pick's model call, Jev's rating or the LoreBase model's pick, has the Pick timeout as its
- * step's own limit on either choice, so a call past it is told as slow, with what to raise.
+ * toast names the step. Each model call of the pick, Jev's rating, its rating of the parts or the LoreBase model's pick,
+ * has the Pick timeout as its step's own limit, so a call past it is told as slow, with what to raise.
  */
 import { eventSource, event_types } from '../../sillytavern/events.js';
 import { log } from '../../sillytavern/log.js';
@@ -28,6 +30,7 @@ import { generationPastCommands } from '../../shared/last-generation-core.js';
 import { notifyInvalidModel, notifySetupIncomplete } from '../../shared/model-config-notifier.js';
 import { renamedChatIds } from '../../shared/renamed-chat.js';
 import { resolveRetrievalTimeoutMs } from '../../shared/retrieval-budget.js';
+import { sentPartsLabel } from '../../shared/sent-parts-label.js';
 import { ON_STEP_FAILURE, STEP_KINDS, describeRunEnd, describeRunSteps, settleWithinRun, startTimedRun } from '../../shared/timed-run.js';
 import { llmConnectionLabel, modelCallQueueOf } from '../llm-provider/index.js';
 import { loadDecidedEntries, renameLoreBookCharacter, renameLoreBookChat } from './lorebase-books.js';
@@ -35,13 +38,14 @@ import { chatBookNames, lockTarget, selectionInUseHere } from './lorebase-chat-b
 import { askOnLoreBase } from './lorebase-connection.js';
 import { askJev } from './lorebase-jev.js';
 import { INPUT_FILTER_REFUSAL, JEV_PICK_CUT, loreForReplyByJev } from './lorebase-jev-core.js';
+import { JEV_PART_CUT } from './lorebase-jev-parts-core.js';
 import { pickLimitOf, tableOfContents } from './lorebase-pick-core.js';
 import { holdLoreForNextScan, initializeLoreBaseDelivery } from './lorebase-delivery.js';
 import { readBookKeys, storedDescriptionsOf } from './lorebase-keys.js';
 import { showLeftOutLoreToast } from './lorebase-left-out-toast.js';
 import {
-    couldNotPickMessage, inputFilterRefusalMessage, isReplyGeneration, loreBaseAccuracyOf, loreBudgetOf, loreForReply, pickTimeoutSecondsOf,
-    pickedEntryOf, unreadyEntriesNotice, wholeEntryTokens,
+    ACCURATE_AND_FAST, couldNotPickMessage, inputFilterRefusalMessage, isJevAccuracy, isReplyGeneration, loreBudgetOf, loreForReply,
+    pickTimeoutSecondsOf, pickedEntryOf, unreadyEntriesNotice, wholeEntryTokens,
 } from './lorebase-reply-core.js';
 import { sceneText } from './lorebase-scene-core.js';
 import { sceneMessagesFromChat } from './lorebase-scene.js';
@@ -114,7 +118,7 @@ export function initializeLoreBase() {
 }
 
 /**
- * The Pick timeout of the WorldInfo page, in ms: how long the pick's model call may take, on either choice.
+ * The Pick timeout of the WorldInfo page, in ms: how long each model call of the pick may take, on every choice.
  * @param {object} settings - VectFox settings
  * @returns {number}
  */
@@ -124,7 +128,7 @@ function pickCallTimeLimitMs(settings) {
 
 /**
  * A pick's time limit (D6 of reply-search-steps-and-cancel.md): the Retrieval timeout, for its reads and its search, and
- * the Pick timeout more, for its model call.
+ * the Pick timeout more, for its model call, or for both of Jev's on Accurate and Fast [Jev].
  * @param {object} settings - VectFox settings
  * @returns {number}
  */
@@ -136,9 +140,9 @@ function pickRunTimeLimitMs(settings) {
 const bookReadStep = label => ({ kind: STEP_KINDS.databaseListing, label, detail: 'Qdrant', onFailure: ON_STEP_FAILURE.endRun });
 
 /**
- * The pick's model call, Jev's rating or the LoreBase model's pick, the one way either choice runs it: a step of the
- * pick's run whose failure ends it, with the Pick timeout as its own limit, which the call's request takes through the
- * step's signal alone (a call past it is told as slow, with the step's advice).
+ * A model call of the pick, one of Jev's ratings or the LoreBase model's pick, the one way every choice runs it: a step
+ * of the pick's run whose failure ends it, with the Pick timeout as its own limit, which the call's request takes through
+ * the step's signal alone (a call past it is told as slow, with the step's advice).
  * @template T
  * @param {import('../../shared/timed-run.js').TimedRun} run
  * @param {object} settings - VectFox settings
@@ -204,19 +208,31 @@ function noticeUnreadyEntries(unreadyBooks) {
 }
 
 /**
- * Jev's call in the console: how many it rated, how many passed the cut and how many of those the lore budget left
- * out, at Verbose; each rating, at Trace.
+ * Jev's calls in the console: how many entries it rated, how many passed the cut and how many of those the lore budget
+ * left out, and on Accurate and Fast [Jev] how many parts of the best ones it then rated and how many passed theirs, at
+ * Verbose; each rating, at Trace.
  */
-function reportJevRatings(lore, isNamingBooks) {
-    const aboveCut = lore.jevRatings.filter(rating => rating.yes > JEV_PICK_CUT).length;
-    const leftOut = aboveCut - lore.picks.length;
-    log.verbose(`LoreBase: Jev rated ${lore.jevRatings.length} entries in ${lore.pickSeconds.toFixed(1)} s, ${aboveCut} above ${JEV_PICK_CUT}`
+function reportJevRatings({ jevRatings, partsRating = null, picks, pickSeconds }, isNamingBooks) {
+    const aboveCut = jevRatings.filter(rating => rating.yes > JEV_PICK_CUT).length;
+    // On Accurate and Fast [Jev] the lore budget fills with parts, which the next line counts.
+    const leftOut = partsRating ? 0 : aboveCut - picks.length;
+    const ratingSeconds = pickSeconds - (partsRating?.seconds ?? 0);
+    log.verbose(`LoreBase: Jev rated ${jevRatings.length} entries in ${ratingSeconds.toFixed(1)} s, ${aboveCut} above ${JEV_PICK_CUT}`
         + (leftOut > 0 ? `; the lore budget left out ${leftOut} of them` : ''));
+    if (partsRating) {
+        const chances = partsRating.entries.flatMap(entry => entry.chances);
+        log.verbose(`LoreBase: Jev then rated ${counted(chances.length, 'part')} of the best ${counted(partsRating.entries.length, 'entry', 'entries')} `
+            + `in ${partsRating.seconds.toFixed(1)} s, ${chances.filter(chance => chance >= JEV_PART_CUT).length} at ${JEV_PART_CUT} or more`);
+    }
     if (!log.enabled('trace')) return;
-    const lines = lore.jevRatings.map(({ bookName, title, yes, searchRank }) => `  ${yes.toFixed(2)} "${title}"`
-        + (isNamingBooks ? ` in "${bookName}"` : '')
+    const bookOf = bookName => (isNamingBooks ? ` in "${bookName}"` : '');
+    const lines = jevRatings.map(({ bookName, title, yes, searchRank }) => `  ${yes.toFixed(2)} "${title}"${bookOf(bookName)}`
         + (Number.isFinite(searchRank) ? `, search rank ${searchRank}` : ''));
     log.trace(`LoreBase: Jev's ratings, best first:\n${lines.join('\n')}`);
+    if (!partsRating) return;
+    const partLines = partsRating.entries.map(({ bookName, title, chances }) => `  "${title}"${bookOf(bookName)}: `
+        + chances.map((chance, index) => `${chance.toFixed(2)} for part ${index + 1}`).join(', '));
+    log.trace(`LoreBase: Jev's ratings of the parts, by entry, best rated first:\n${partLines.join('\n')}`);
 }
 
 // A failed call on a setup that cannot run, for the sticky popup: a model the provider does not know, or an embedding
@@ -244,28 +260,32 @@ function failedPickMessage(failure, turn) {
 const pickFailureOf = failure => ({ detail: failure.message, ...(failure.error ? { error: failure.error } : {}) });
 
 /**
- * The turn's outcome in the console: how many were picked, at Lifecycle; the search, Jev's call and the picks by title,
- * at Verbose; every entry Jev rated, at Trace. A failed pick on a setup that cannot run gets the sticky popup; any other
- * a reply's toast for the lore it left out, while a try's is its answer, which its card shows (tryLoreBasePick).
+ * The turn's outcome in the console: how many were picked, and how many of those go in part, at Lifecycle; the search,
+ * Jev's calls and the picks by title, at Verbose; every entry and part Jev rated, at Trace. A failed pick on a setup that
+ * cannot run gets the sticky popup; any other a reply's toast for the lore it left out, while a try's is its answer,
+ * which its card shows (tryLoreBasePick).
  * @param {import('./lorebase-reply-core.js').ReplyLore} lore
  * @param {object[]} books - The books taking part
  * @param {{seconds: number, isReply: boolean}} turn - How long the pick took, and whether a reply waits on it
  */
 function reportReplyLore(lore, books, { seconds, isReply }) {
-    log.lifecycle(`LoreBase: picked ${lore.picks.length} of ${lore.contentCount} selected entries in ${seconds.toFixed(1)} s`);
+    const inPartCount = lore.sentPicks.filter(pick => pick.sentParts).length;
+    log.lifecycle(`LoreBase: picked ${lore.picks.length} of ${lore.contentCount} selected entries${inPartCount ? `, ${inPartCount} of them in part,` : ''} `
+        + `in ${seconds.toFixed(1)} s`);
     if (Number.isFinite(lore.search?.poolCount)) {
         log.verbose(`LoreBase: the search kept ${lore.search.poolCount} of ${lore.contentCount} entries for Jev in ${lore.search.seconds.toFixed(1)} s`);
     }
     if (lore.jevRatings?.length) reportJevRatings(lore, books.length > 1);
     if (lore.picks.length) {
-        const picks = lore.picks.map(pick => `"${pick.title}"${Number.isFinite(pick.yes) ? ` ${pick.yes.toFixed(2)}` : ''}`);
+        const picks = lore.picks.map(pick => `"${pick.title}"${Number.isFinite(pick.yes) ? ` ${pick.yes.toFixed(2)}` : ''}`
+            + (pick.sentParts ? ` (${sentPartsLabel(pick.sentParts)})` : ''));
         log.verbose(`LoreBase: picks, most needed first: ${picks.join(', ')}`);
     }
     if (lore.unreadItemCount) log.warn(`LoreBase: the pick named ${lore.unreadItemCount} item(s) not in its table of contents, which were skipped`);
     if (lore.sentPicks.length) {
-        const tokens = lore.sentPicks.reduce((total, pick) => total + wholeEntryTokens(pickedEntryOf(books, pick)), 0);
+        const tokens = lore.sentPicks.reduce((total, pick) => total + (pick.sentParts?.tokens ?? wholeEntryTokens(pickedEntryOf(books, pick))), 0);
         const leftOut = lore.picks.length - lore.sentPicks.length - lore.oversizedPicks.length;
-        log.verbose(`LoreBase: sends ${counted(lore.sentPicks.length, 'pick')} whole, about ${tokens} tokens`
+        log.verbose(`LoreBase: sends ${counted(lore.sentPicks.length, 'pick')}${inPartCount ? `, ${inPartCount} of them in part` : ' whole'}, about ${tokens} tokens`
             + (leftOut ? `; the lore budget leaves out ${leftOut} more` : ''));
     }
     if (lore.oversizedPicks.length) {
@@ -279,14 +299,14 @@ function reportReplyLore(lore, books, { seconds, isReply }) {
 }
 
 /**
- * A reply's lore on the dropdown's choice (loreBaseAccuracyOf): Jev's picks on Fast and Cheap [Jev] (D16), above 100
- * entries among the search's best (§5 of lorebook-multi-vector.md), else High Accuracy, Luna's pick of at most the Pick
- * limit (D18); on both within the Lore budget, a pick too big for SillyTavern's World Info budget passed over. null, with
- * the setup notice, when the choice's connection cannot run.
- * The search's requests and the model's call are steps of the pick's run, the call's through callStep on either choice,
- * with the Pick timeout as its own limit. Either model's call waits its turn on its connection first
- * (modelCallQueueOf), Jev's on Jev's profile, with every call on that connection: the wait comes before the step, goes
- * ahead of calls no one waits on, and ends with the run.
+ * A reply's lore on the dropdown's choice: Jev's picks on a Jev choice (D16), above 100 entries among the search's best
+ * (§5 of lorebook-multi-vector.md), on Accurate and Fast [Jev] with a second call, about their parts; else High Accuracy,
+ * Luna's pick of at most the Pick limit (D18); on every choice within the Lore budget, a pick too big for SillyTavern's
+ * World Info budget passed over. null, with the setup notice, when the choice's connection cannot run.
+ * The search's requests and each model call are steps of the pick's run, a model call's through callStep, with the Pick
+ * timeout as its own limit. A model call waits its turn on its connection first (modelCallQueueOf), Jev's on Jev's
+ * profile, with every call on that connection: the wait comes before the step, goes ahead of calls no one waits on, and
+ * ends with the run.
  * @param {object} settings - VectFox settings
  * @param {{books: object[], scene: string, messages: Array<{name: string, text: string}>}} turn - From openChatTurn
  * @param {import('../../shared/timed-run.js').TimedRun} run - The pick's run
@@ -301,14 +321,16 @@ async function askForReplyLore(settings, { books, scene, messages }, run) {
     const budgets = { loreBudget: loreBudgetOf(settings.lorebase_lore_budget_tokens), worldInfoBudget: worldInfoBudget().tokens };
     if (model.isJev) {
         const { connection } = model.jev;
-        const jevCall = { label: "Jev's rating", detail: llmConnectionLabel({ ...connection, model: model.jev.fields.model }), advice: JEV_CALL_ADVICE };
+        const detail = llmConnectionLabel({ ...connection, model: model.jev.fields.model });
+        const askJevAs = label => (state, questions) => modelCallQueueOf(connection).run(
+            () => callStep(run, settings, { label, detail, advice: JEV_CALL_ADVICE }, signal => askJev(model.jev, state, questions, { timeoutMs: null, signal })),
+            { signal: run.signal, isUrgent: true },
+        );
         return loreForReplyByJev({
             scene,
             books,
-            ask: (state, questions) => modelCallQueueOf(connection).run(
-                () => callStep(run, settings, jevCall, signal => askJev(model.jev, state, questions, { timeoutMs: null, signal })),
-                { signal: run.signal, isUrgent: true },
-            ),
+            ask: askJevAs("Jev's rating"),
+            askParts: settings.lorebase_accuracy === ACCURATE_AND_FAST ? askJevAs("Jev's rating of the parts") : null,
             searchPool: contents => searchReplyPool(books, contents, messages, settings, run),
             ...budgets,
         });
@@ -326,7 +348,7 @@ async function askForReplyLore(settings, { books, scene, messages }, run) {
 
 /**
  * The open chat's turn for LoreBase: the books taking part, and the scene the next reply answers with its messages,
- * which Fast and Cheap [Jev]'s search reads, or why it has none; either way the books' counts of selected entries left
+ * which a Jev choice's search reads, or why it has none; either way the books' counts of selected entries left
  * out for not being ready.
  * @param {object} settings - VectFox settings
  * @param {import('../../shared/timed-run.js').TimedRun} run - The pick's run
@@ -353,7 +375,7 @@ async function openChatTurn(settings, run) {
  */
 function tellTurnLore(settings, lore, turn, { type, isReply, seconds }) {
     reportReplyLore(lore, turn.books, { seconds, isReply });
-    recordReplyReport({ lore, books: turn.books, type, accuracy: loreBaseAccuracyOf(settings.lorebase_accuracy), seconds, isReply });
+    recordReplyReport({ lore, books: turn.books, type, isJev: isJevAccuracy(settings.lorebase_accuracy), seconds, isReply });
 }
 
 /**

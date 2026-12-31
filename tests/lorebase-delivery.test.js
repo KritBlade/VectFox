@@ -9,10 +9,11 @@
  * an interceptor held during it. A reply's picks get their turn in its own scan alone, whatever other scans run beside
  * it, after every other listener at the loop's end, and are settled once, before any other listener at the end of the
  * loop that judged them: what the scan did with each is known from then on, and a scan that ended before it judged them
- * is said in the console. A reply whose picks SillyTavern's World Info budget cut says so, once per chat and again when
- * that budget changes. And the books added to the chat through LoreBase's Add to this chat (L1 of InternalProject/
- * Vectfox/plans/entity-lore.md): added to every scan as chat lore before it is armed, only while LoreBase acts, each
- * once, a book SillyTavern lacks or cannot load skipped and said.
+ * is said in the console. A pick in part, on Accurate and Fast [Jev], sends its parts, or its entry whole, said in the
+ * console, when another extension changed the entry since. A reply whose picks SillyTavern's World Info budget cut says so,
+ * once per chat and again when that budget changes. And the books added to the chat through LoreBase's Add to this chat (L1
+ * of InternalProject/Vectfox/plans/entity-lore.md): added to every scan as chat lore before it is armed, only while
+ * LoreBase acts, each once, a book SillyTavern lacks or cannot load skipped and said.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { oneSelectionRecord } from './lorebase-book-record.js';
@@ -77,7 +78,7 @@ const { eventSource } = await import('../src/sillytavern/events.js');
 const { log } = await import('../src/sillytavern/log.js');
 const { loadWorldInfo } = await import('../src/sillytavern/world-info.js');
 const {
-    holdLoreForNextScan, initializeLoreBaseDelivery, loreBasePickOf, pickOutcomeOf, scanLeftToSillyTavern,
+    holdLoreForNextScan, initializeLoreBaseDelivery, loreBasePickOf, pickOutcomeOf, scanLeftToSillyTavern, scannedPickOf,
 } = await import('../src/features/lorebase/lorebase-delivery.js');
 
 // SillyTavern's page global.
@@ -228,6 +229,54 @@ describe('a reply and the scan that follows (§5.7)', () => {
         expect(picksIn(loaded)).toEqual([]);
         // Not locked to this chat, Harbor Atlas is SillyTavern's here; Keeper Notes is locked to the character.
         expect(keysOf(loaded)).toEqual({ ...KEYS_KEPT, 7: [] });
+    });
+});
+
+describe('a pick in part, on Accurate and Fast [Jev]', () => {
+    const cliff = '[Cliff]\nThe lighthouse stands on the north cliff.';
+    const keeper = '[Keeper]\nIts keeper is Orrin.';
+    const keeperPart = { indexes: [1], count: 2, tokens: 8 };
+    const inPartPick = { ...lighthousePick, jevChance: 0.64, sentParts: keeperPart };
+    const inPartLore = () => ({ sentPicks: [inPartPick], oversizedPicks: [] });
+    const scanWith = async content => {
+        const loaded = loadedScan();
+        loaded.globalLore[0].content = content;
+        return scan(loaded);
+    };
+    const block = text => `<VectLorebook>\n<Lighthouse_of_Vell>\n${text}\n</Lighthouse_of_Vell>\n</VectLorebook>`;
+    const changedLines = () => log.verbose.mock.calls.map(([line]) => line).filter(line => line.includes('changed after'));
+
+    it('sends its parts, known with their chance to the reply lore list and the tester', async () => {
+        const lore = inPartLore();
+        holdLoreForNextScan(lore);
+        expect(scannedPickOf(lore, inPartPick)).toBeNull();
+        expect(picksIn(await scanWith(`${cliff}\n${keeper}`)).map(entry => entry.content)).toEqual([block(keeper)]);
+        expect(loreBasePickOf({ world: 'Harbor Atlas', uid: 0 })).toMatchObject({ title: 'Lighthouse of Vell', jevChance: 0.64, sentParts: keeperPart });
+        expect(scannedPickOf(lore, inPartPick).sentParts).toEqual(keeperPart);
+        expect(changedLines()).toEqual([]);
+
+        // The next reply's scan, which sends the same entry whole, changes nothing of what this one's sent.
+        holdLoreForNextScan(lighthouseLore);
+        await scan();
+        expect([scannedPickOf(lore, inPartPick).sentParts, scannedPickOf(lighthouseLore, lighthousePick).sentParts]).toEqual([keeperPart, null]);
+    });
+
+    it('sends the whole entry when another extension changed it so that it cuts into another number of parts, said in the console', async () => {
+        const lore = inPartLore();
+        holdLoreForNextScan(lore);
+        const changed = `${cliff}\n${keeper}\n[Fog]\nThe lamp turns red in fog.`;
+        expect(picksIn(await scanWith(changed)).map(entry => entry.content)).toEqual([block(changed)]);
+        expect(loreBasePickOf({ world: 'Harbor Atlas', uid: 0 }).sentParts).toBeNull();
+        expect(scannedPickOf(lore, inPartPick).sentParts).toBeNull();
+        expect(changedLines()).toEqual(['LoreBase: 1 entry changed after Jev read the parts, so the scan sends the whole entry: "Lighthouse of Vell"']);
+    });
+
+    it('says nothing of a pick that went whole from the start, and gives none the scan did not hold', async () => {
+        const lore = { sentPicks: [lighthousePick, { ...inPartPick, uid: 40 }], oversizedPicks: [] };
+        holdLoreForNextScan(lore);
+        await scan();
+        expect(changedLines()).toEqual([]);
+        expect([scannedPickOf(lore, lighthousePick).sentParts, scannedPickOf(lore, { ...inPartPick, uid: 40 })]).toEqual([null, null]);
     });
 });
 

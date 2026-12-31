@@ -197,7 +197,7 @@ describe('turning LoreBase on and off', () => {
     });
 
     it("stays off, saying why before any question, while the model that picks each reply's entries cannot run", async () => {
-        host.replyProblem = 'Fast and Cheap [Jev] has no profile for Jev. Choose one in the Jev group of the LoreBase model card on the WorldInfo page.';
+        host.replyProblem = 'No profile is chosen for Jev. Choose one in the Jev group of the LoreBase model card on the WorldInfo page.';
         host.pending = { books: [{ bookName: 'Harbor Atlas', keyEntries: [] }], count: 4, readyCount: 357, unreadBooks: 0 };
         host.isWorldInfoSearchOn = true;
 

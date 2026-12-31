@@ -22,7 +22,7 @@ import {
     shownVllmUrl,
 } from '../llm-provider/index.js';
 import { stripReasoningBlocks } from '../text-cleaning/index.js';
-import { FAST_AND_CHEAP, loreBaseAccuracyOf } from './lorebase-reply-core.js';
+import { isJevAccuracy } from './lorebase-reply-core.js';
 import { isLoreBaseBackend, isLoreBaseSwitchedOn } from './lorebase-switch.js';
 
 const LOREBASE = 'LoreBase';
@@ -42,15 +42,15 @@ const isLoreBaseRunning = settings => isVectFoxEnabled(settings) && isLoreBaseSw
 
 /**
  * What it costs, as LoreBase stands now, that one of its models cannot run. The entries selected for LoreBase stay out
- * of replies only while LoreBase runs, and only when the model is the one that picks each reply's entries: Jev on Fast
- * and Cheap [Jev], LoreBase's own model on High Accuracy. Otherwise LoreBase's own model, which writes the keys on both
- * choices, writes none, and Jev costs nothing.
+ * of replies only while LoreBase runs, and only when the model is the one that picks each reply's entries: Jev on a Jev
+ * choice, LoreBase's own model on High Accuracy. Otherwise LoreBase's own model, which writes the keys on every choice,
+ * writes none, and Jev costs nothing.
  * @param {object} settings - VectFox settings
  * @param {{isJev: boolean}} model - Jev, or LoreBase's own model
  * @returns {string} '' when it costs nothing now
  */
 export function connectionConsequence(settings, { isJev }) {
-    const isJevPicking = loreBaseAccuracyOf(settings?.lorebase_accuracy) === FAST_AND_CHEAP;
+    const isJevPicking = isJevAccuracy(settings?.lorebase_accuracy);
     if (isJev === isJevPicking && isLoreBaseRunning(settings)) return OUT_OF_REPLIES;
     return isJev ? '' : NO_KEYS_WRITTEN;
 }

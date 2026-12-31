@@ -2,9 +2,10 @@
  * LoreBase's tester (src/features/lorebase/lorebase-tester.js, plan §5.10 of InternalProject/Vectfox/plans/
  * executed/lorebook-semantic-overhaul-passage-index.md): this session's reports, the newest 20, each listed only in its own
  * chat; at the interceptor's end a report keeps what the World Info scan reads next, as SillyTavern reads it; the
- * reply's end gives the report what that scan did with each pick that went to it, and ties it to its message and the
- * World Info its prompt held; and a report is measured once its reply ended, with what SillyTavern's keys would send
- * waiting for a scan that was due, the card told only of a change.
+ * reply's end gives the report what that scan did with each pick that went to it, and whether it sent whole one that
+ * chose parts, its entry changed since, and ties it to its message and the World Info its prompt held; and a report is
+ * measured once its reply ended, with what SillyTavern's keys would send waiting for a scan that was due, the card told
+ * only of a change.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,6 +16,8 @@ const host = vi.hoisted(() => ({
     itemized: [],
     isScanDue: false,
     outcomeOf: () => null,
+    // What the scan that took a reply's picks sends of one of them; null when no scan took them.
+    scannedPickOf: () => null,
     fields: {
         persona: 'A lamp-keeper\'s apprentice.', description: 'Keeper Orrin keeps the lighthouse.', personality: 'Patient.',
         charDepthPrompt: '', scenario: 'A storm night in Vell.', creatorNotes: '',
@@ -40,6 +43,7 @@ vi.mock('../src/sillytavern/tokenizers.js', () => ({
 vi.mock('../src/sillytavern/world-info.js', () => ({ checkWorldInfo: vi.fn(), world_info_include_names: true }));
 vi.mock('../src/features/lorebase/lorebase-delivery.js', () => ({
     pickOutcomeOf: (lore, pick) => host.outcomeOf(lore, pick),
+    scannedPickOf: (lore, pick) => host.scannedPickOf(lore, pick),
     scanLeftToSillyTavern: vi.fn(async scan => (host.isScanDue ? null : scan())),
 }));
 
@@ -69,7 +73,7 @@ const replyChat = [{ name: 'Keeper Orrin', mes: 'The lamp is lit.' }, { name: 'W
 
 /** A reply as the interceptor and SillyTavern run it: the report, the scan kept, and the reply's end at message 2. */
 function reply({ type = 'normal', isEnded = true, lore = replyLore() } = {}) {
-    tester.recordReplyReport({ lore, books, type, accuracy: 'default', seconds: 5.6 });
+    tester.recordReplyReport({ lore, books, type, isJev: false, seconds: 5.6 });
     tester.keepReplyScan(lore, { chat: replyChat, maxContext: 8000, type });
     if (isEnded) {
         host.context.chat = [{ mes: 'a' }, { mes: 'b' }, { mes: 'c', swipe_id: 1 }];
@@ -83,6 +87,7 @@ beforeEach(() => {
     host.chatId = `chat-${Math.random()}`;
     host.isScanDue = false;
     host.outcomeOf = () => null;
+    host.scannedPickOf = () => null;
     host.itemized.splice(0, host.itemized.length);
     checkWorldInfo.mockResolvedValue({
         worldInfoBefore: 'Keeper Orrin keeps the lamp.', worldInfoAfter: ' The old pier fell.',
@@ -126,7 +131,7 @@ describe("this session's reports", () => {
 
     it('makes no report, with a warning, of lore it cannot read, and never throws into the reply', () => {
         const before = tester.loreBaseReports().length;
-        expect(() => tester.recordReplyReport({ lore: { ...replyLore(), sentPicks: null }, books, type: 'normal', accuracy: 'default', seconds: 1 })).not.toThrow();
+        expect(() => tester.recordReplyReport({ lore: { ...replyLore(), sentPicks: null }, books, type: 'normal', isJev: false, seconds: 1 })).not.toThrow();
         expect(tester.loreBaseReports()).toHaveLength(before);
         expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('could not make'), expect.any(TypeError));
     });
@@ -141,13 +146,54 @@ describe("this session's reports", () => {
         expect(report.picks.map(pick => [pick.isSent, pick.scanOutcome])).toEqual([[true, 'outcome of 0'], [false, null]]);
     });
 
+    describe('of a pick in part, on Accurate and Fast [Jev]', () => {
+        const harborBells = { uid: 3, comment: 'Harbor Bells', content: '[North]\nThe north bell rings at dusk each day.\n[South]\nThe south bell is cracked.' };
+        const bellBooks = [{ bookName: 'Harbor Atlas', entries: [harborBells] }];
+        const southPart = { indexes: [1], count: 2, tokens: 9 };
+        const bellPick = { bookName: 'Harbor Atlas', uid: 3, title: 'Harbor Bells', sentParts: southPart };
+        const lore = () => ({
+            ...replyLore(), contentCount: 1, picks: [{ ...bellPick, number: 1, yes: 0.8 }], sentPicks: [{ ...bellPick, hasFrame: false, jevChance: 0.8 }],
+            partsRating: { seconds: 0.3, entries: [{ bookName: 'Harbor Atlas', uid: 3, title: 'Harbor Bells', chances: [0.1, 0.9] }] },
+        });
+        /** The report of a reply with that pick, once it ended, its scan having sent what it did of the pick. */
+        const endedReport = scannedPick => {
+            const bellLore = lore();
+            host.scannedPickOf = (loreOfScan, pick) => (loreOfScan === bellLore && pick.uid === 3 ? scannedPick : null);
+            tester.recordReplyReport({ lore: bellLore, books: bellBooks, type: 'normal', isJev: true, seconds: 1.2 });
+            tester.keepReplyScan(bellLore, { chat: replyChat, maxContext: 8000, type: 'normal' });
+            const [report] = tester.loreBaseReports();
+            expect(report.picks[0]).toMatchObject({ sentParts: { indexes: [1], count: 2 }, isChangedSincePick: false });
+            host.handlers.generation_ended(3);
+            return report;
+        };
+
+        it('keeps the parts the scan sent, and counts those alone', async () => {
+            const report = endedReport({ ...bellPick, sentParts: southPart });
+            expect(report).toMatchObject({ isJev: true, partsRead: { entryCount: 1, partCount: 2, seconds: 0.3 } });
+            expect(report.picks[0]).toMatchObject({ sentParts: { indexes: [1], count: 2, text: '[South]\nThe south bell is cracked.' }, isChangedSincePick: false });
+            await tester.measureLoreBaseReport(report);
+            expect(report.tokens).toMatchObject({ sent: 6, picks: [6] });
+        });
+
+        it('says one the scan sent whole, its entry changed since the pick, went whole, and counts it whole', async () => {
+            const report = endedReport({ ...bellPick, sentParts: null });
+            expect(report.picks[0]).toMatchObject({ sentParts: null, isChangedSincePick: true });
+            await tester.measureLoreBaseReport(report);
+            expect(report.tokens).toMatchObject({ sent: 15, picks: [15] });
+        });
+
+        it('keeps the parts it chose when no scan took the reply\'s picks', () => {
+            expect(endedReport(null).picks[0]).toMatchObject({ sentParts: { indexes: [1], count: 2 }, isChangedSincePick: false });
+        });
+    });
+
     it("ties the report to the reply's message and its prompt's World Info", () => {
         const report = reply({ isEnded: false });
         host.itemized.push({ mesId: 1, worldInfoString: 'older' }, { mesId: 2, worldInfoString: 'Keeper Orrin keeps the lamp.' });
         host.context.chat = [{ mes: 'a' }, { mes: 'b' }, { mes: 'c', swipe_id: 1 }];
         changes.mockClear();
         host.handlers.generation_ended(3);
-        expect(report).toMatchObject({ isUnderWay: false, messageIndex: 2, swipeId: 1, promptWorldInfo: 'Keeper Orrin keeps the lamp.' });
+        expect(report).toMatchObject({ isJev: false, isUnderWay: false, messageIndex: 2, swipeId: 1, promptWorldInfo: 'Keeper Orrin keeps the lamp.' });
         expect(changes).toHaveBeenCalledTimes(1);
     });
 
@@ -233,7 +279,7 @@ describe('measuring a report', () => {
     });
 
     it("makes a try's report with no reply to wait for: measured at once, its picks' tokens only, the keys left unmeasured", async () => {
-        tester.recordReplyReport({ lore: replyLore(), books, type: 'try', accuracy: 'default', seconds: 5.6, isReply: false });
+        tester.recordReplyReport({ lore: replyLore(), books, type: 'try', isJev: false, seconds: 5.6, isReply: false });
         const report = tester.loreBaseReports()[0];
         expect([report.type, report.isTry, report.isUnderWay, report.keysState]).toEqual(['try', true, false, 'unavailable']);
 

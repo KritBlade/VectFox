@@ -6,12 +6,14 @@
  * character (D11); sends each call on LoreBase's connection as the trials sent them; goes on without the lore a failed
  * call could not get, with the toast for it (D14); says, once per chat and again when their number changes, which
  * selected entries a reply leaves out for not being ready, with no keys (D17) or no vectors from the embedding model set
- * now (§4.4 of lorebook-multi-vector.md); on Fast and Cheap [Jev] searches above 100 entries and sends Jev's picks
- * within the lore budget (§5), a search failed on the embedding setup raising the sticky popup; on either choice passes
- * over a pick as big as SillyTavern's whole World Info budget; holds a reply's picks for the World Info scan that follows
- * once the retrieval beside them is done, where a generation with no pick sends no selected entry (§5.7, §6.8); hands
- * each reply's outcome to the tester, with what that scan reads (§5.10); and runs Try a pick, which answers why it
- * picked nothing, a failed pick worded for a try, and toasts nothing of its own (§5.10).
+ * now (§4.4 of lorebook-multi-vector.md); on a Jev choice searches above 100 entries and sends Jev's picks within the lore
+ * budget (§5), a search failed on the embedding setup raising the sticky popup; on Accurate and Fast [Jev] asks Jev a
+ * second time, about the best entries' parts, and sends the parts it rates high enough, or none of the entries when either
+ * call fails (InternalProject/Vectfox/plans/lorebase-accurate-and-fast.md); on every choice passes over a pick as big as
+ * SillyTavern's whole World Info budget; holds a reply's picks for the World Info scan that follows once the retrieval
+ * beside them is done, where a generation with no pick sends no selected entry (§5.7, §6.8); hands each reply's outcome to
+ * the tester, with what that scan reads (§5.10); and runs Try a pick, which answers why it picked nothing, a failed pick
+ * worded for a try, and toasts nothing of its own (§5.10).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { oneSelectionRecord } from './lorebase-book-record.js';
@@ -43,9 +45,12 @@ const host = vi.hoisted(() => ({
     vectorsReadBooks: new Set(),
     // A read of the vectors that waits for its signal, and rejects with its reason.
     isVectorsReadHeld: false,
-    // Fast and Cheap [Jev]: Jev's connection, and its answer.
+    // The Jev choices: Jev's connection, its rating of the entries, and on Accurate and Fast [Jev] its rating of the parts.
     jevConnection: null,
     jevAnswer: null,
+    jevPartsAnswer: null,
+    // Whether the console shows Trace.
+    isTracing: false,
 }));
 
 vi.mock('../src/sillytavern/chat.js', () => ({
@@ -86,7 +91,7 @@ vi.mock('../src/sillytavern/world-info.js', () => ({
 }));
 vi.mock('../src/sillytavern/settings.js', () => ({ extension_settings: host.settings, saveSettingsDebounced: vi.fn() }));
 vi.mock('../src/sillytavern/log.js', () => ({
-    log: { lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn(), warn: vi.fn(), error: vi.fn(), domain: vi.fn(), enabled: () => false },
+    log: { lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn(), warn: vi.fn(), error: vi.fn(), domain: vi.fn(), enabled: () => host.isTracing },
 }));
 vi.mock('../src/shared/model-config-notifier.js', () => ({
     isConnectionError: () => false, notifyConnectionError: vi.fn(), notifyUpstreamRejection: vi.fn(),
@@ -136,7 +141,7 @@ vi.mock('../src/features/lorebase/lorebase-vector-size.js', () => ({ followVecto
 vi.mock('../src/features/lorebase/lorebase-jev.js', () => ({
     JEV_PROFILE_SETTING: 'lorebase_jev_connection_profile_id',
     resolveJevConnection: () => host.jevConnection,
-    askJev: vi.fn(async () => host.jevAnswer),
+    askJev: vi.fn(async (jev, state, questions) => ('p1_1' in questions ? host.jevPartsAnswer : host.jevAnswer)),
 }));
 vi.mock('../src/features/lorebase/lorebase-vectors.js', () => ({
     followEditedBooks: vi.fn(),
@@ -243,6 +248,9 @@ beforeEach(() => {
         connection: { provider: 'connection_profile', connectionProfileId: 'p-jev' },
     };
     host.jevAnswer = { yes: { e1: 0.64, e2: 0.2 }, inputTokens: 40, usd: 0.00002 };
+    // Of the lighthouse's two parts, the lamp's.
+    host.jevPartsAnswer = { yes: { p1_1: 0.1, p1_2: 0.9 }, inputTokens: 90, usd: 0.00004 };
+    host.isTracing = false;
     // A fresh generation record for each test: a plain reply.
     afterCommands('normal', {});
 });
@@ -405,10 +413,147 @@ describe('Fast and Cheap [Jev] (D16)', () => {
     });
 
     it('says where to choose Jev\'s profile when none can run, and sends no selected entry', async () => {
-        host.jevConnection = { ok: false, problem: 'Fast and Cheap [Jev] has no profile for Jev. Choose one in the Jev group of the LoreBase model card on the WorldInfo page.' };
+        host.jevConnection = { ok: false, problem: 'No profile is chosen for Jev. Choose one in the Jev group of the LoreBase model card on the WorldInfo page.' };
         expect(await prepareLoreForReply('normal', { ...settings, lorebase_accuracy: 'fast' })).toBeNull();
         expect(askJev).not.toHaveBeenCalled();
         expect(notifySetupIncomplete).toHaveBeenCalledWith('LoreBase', host.jevConnection.problem);
+    });
+});
+
+describe('Accurate and Fast [Jev]', () => {
+    const LAMP_PART = '[Lamp]\nIts lamp burns through every storm.';
+    const lampPart = { indexes: [1], count: 2, tokens: wholeEntryTokens({ ...LIGHTHOUSE, content: LAMP_PART }) };
+    const verboseLines = () => log.verbose.mock.calls.map(([line]) => line);
+    let accurate;
+    beforeEach(() => { accurate = { ...settings, lorebase_accuracy: 'accurate' }; });
+
+    it("asks Jev as Fast and Cheap [Jev] does, then about the parts of the entries it rated above 0.25, and sends the parts it rates 0.3 or more", async () => {
+        const lore = await prepareLoreForReply('normal', accurate);
+
+        expect(postChatCompletion).not.toHaveBeenCalled();
+        expect(askJev).toHaveBeenCalledTimes(2);
+        const [[jev, state, questions], [partsJev, partsState, partsQuestions]] = askJev.mock.calls;
+        expect([jev, partsJev]).toEqual([host.jevConnection, host.jevConnection]);
+        expect(Object.keys(questions)).toEqual(['e1', 'e2']);
+        expect(partsState.startsWith(`${state}\n\nLorebook entry 1, "Lighthouse of Vell", cut into numbered parts:\n\n[1.1] [Cliff]`)).toBe(true);
+        // Rated 0.2, so its parts are not read.
+        expect(partsState).not.toContain('Tidewardens');
+        expect(Object.keys(partsQuestions)).toEqual(['p1_1', 'p1_2']);
+        expect(lore.sentPicks).toEqual([{ bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', hasFrame: false, jevChance: 0.64, sentParts: lampPart }]);
+        expect(recordReplyReport.mock.calls[0][0]).toMatchObject({ lore, type: 'normal', isJev: true, isReply: true });
+    });
+
+    it("asks both after an urgent turn each on Jev's profile, the second only once the first answered", async () => {
+        host.connectionQueueRuns.length = 0;
+        const turnsTakenWhenAsked = [];
+        const answer = askJev.getMockImplementation();
+        for (let call = 0; call < 2; call += 1) {
+            askJev.mockImplementationOnce(async (...request) => {
+                turnsTakenWhenAsked.push(host.connectionQueueRuns.length);
+                return answer(...request);
+            });
+        }
+        await prepareLoreForReply('normal', accurate);
+
+        const turn = { connection: { provider: 'connection_profile', connectionProfileId: 'p-jev' }, signal: expect.any(AbortSignal), isUrgent: true };
+        expect(host.connectionQueueRuns).toEqual([turn, turn]);
+        expect(turnsTakenWhenAsked).toEqual([1, 2]);
+    });
+
+    it('says in the console how many parts Jev rated and how many passed, and which parts go in, in tokens', async () => {
+        host.jevAnswer = { yes: { e1: 0.64, e2: 0.4 } };
+        host.jevPartsAnswer = { yes: { p1_1: 0.1, p1_2: 0.9, p2_1: 0.3, p2_2: 0.5 } };
+        await prepareLoreForReply('normal', accurate);
+
+        expect(log.lifecycle).toHaveBeenCalledWith(expect.stringMatching(/^LoreBase: picked 2 of 2 selected entries, 1 of them in part, in [0-9.]+ s$/u));
+        const seconds = line => line.replace(/[0-9.]+ s\b/gu, 'N s');
+        expect(verboseLines().map(seconds)).toEqual(expect.arrayContaining([
+            'LoreBase: Jev rated 2 entries in N s, 2 above 0.25',
+            'LoreBase: Jev then rated 4 parts of the best 2 entries in N s, 3 at 0.3 or more',
+            'LoreBase: picks, most needed first: "Lighthouse of Vell" 0.64 (part 2 of 2), "Tidewardens" 0.40',
+            `LoreBase: sends 2 picks, 1 of them in part, about ${lampPart.tokens + wholeEntryTokens(TIDEWARDENS)} tokens`,
+        ]));
+        expect(log.trace).not.toHaveBeenCalled();
+    });
+
+    it('does not call an entry left out by the lore budget when Jev rated each of its parts below 0.3', async () => {
+        host.jevAnswer = { yes: { e1: 0.64, e2: 0.4 } };
+        host.jevPartsAnswer = { yes: { p1_1: 0.1, p1_2: 0.9, p2_1: 0.29, p2_2: 0 } };
+        const lore = await prepareLoreForReply('normal', accurate);
+        expect(lore.picks.map(pick => pick.title)).toEqual(['Lighthouse of Vell']);
+        expect(verboseLines().filter(line => line.includes('lore budget'))).toEqual([]);
+    });
+
+    it("lists each part's rating at Trace, beside each entry's", async () => {
+        host.isTracing = true;
+        await prepareLoreForReply('normal', accurate);
+        expect(log.trace.mock.calls.map(([line]) => line)).toEqual([
+            'LoreBase: Jev\'s ratings, best first:\n  0.64 "Lighthouse of Vell"\n  0.20 "Tidewardens"',
+            'LoreBase: Jev\'s ratings of the parts, by entry, best rated first:\n  "Lighthouse of Vell": 0.10 for part 1, 0.90 for part 2',
+        ]);
+    });
+
+    it('asks once, picks nothing and says so when Jev rates no entry above 0.25', async () => {
+        host.jevAnswer = { yes: { e1: 0.25, e2: 0.2 } };
+        const lore = await prepareLoreForReply('normal', accurate);
+        expect(askJev).toHaveBeenCalledTimes(1);
+        expect(lore).toMatchObject({ picks: [], sentPicks: [], failure: null });
+        expect(verboseLines().some(line => /^LoreBase: Jev rated 2 entries in [0-9.]+ s, 0 above 0\.25$/u.test(line))).toBe(true);
+        expect(globalThis.toastr.warning).not.toHaveBeenCalled();
+    });
+
+    it("sends none of the entries when the second call fails, and the reply's toast names it", async () => {
+        askJev.mockResolvedValueOnce(host.jevAnswer).mockRejectedValueOnce(new Error('Jev could not answer through Similharity (HTTP 500): refused'));
+        const lore = await prepareLoreForReply('normal', accurate);
+        const detail = "LoreBase's pick stopped, as Jev's rating of the parts on profile \"p-jev\" (typesafe/jev-1.14) failed: Jev could not answer through "
+            + 'Similharity (HTTP 500): refused. Test connection in the Jev group of the LoreBase model card on the WorldInfo page tests it.';
+        expect(lore).toMatchObject({ picks: [], sentPicks: [], failure: { detail } });
+        expect(globalThis.toastr.warning.mock.calls).toEqual([[
+            'LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. '
+            + `Regenerate the message to try again. Details: ${detail}`,
+            'VectFox — LoreBase left lore out', { timeOut: 30000, extendedTimeOut: 10000 },
+        ]]);
+        expect(recordReplyReport.mock.calls.map(([report]) => report)).toEqual([expect.objectContaining({ lore, isJev: true })]);
+    });
+
+    it('sends none of them when the second answer leaves a part out, naming the part', async () => {
+        host.jevPartsAnswer = { yes: { p1_1: 0.9 } };
+        const lore = await prepareLoreForReply('normal', accurate);
+        expect(lore).toMatchObject({ picks: [], sentPicks: [], failure: { detail: 'Jev gave no rating for part 2 of "Lighthouse of Vell"' } });
+        expect(globalThis.toastr.warning.mock.calls[0][0]).toMatch(/Details: Jev gave no rating for part 2 of "Lighthouse of Vell"$/u);
+    });
+
+    it("tells the second request Google's input filter blocked as it tells the first, with no advice to regenerate", async () => {
+        askJev.mockResolvedValueOnce(host.jevAnswer).mockRejectedValueOnce(Object.assign(new Error('Jev could not answer through Similharity (HTTP 500): blocked'),
+            { kind: INPUT_FILTER_REFUSAL, filterReason: 'prohibited_content' }));
+        expect(await prepareLoreForReply('normal', accurate)).toMatchObject({ picks: [], sentPicks: [] });
+        expect(globalThis.toastr.warning.mock.calls.map(([message]) => message)).toEqual([inputFilterRefusalMessage('prohibited_content', { isReply: true })]);
+    });
+
+    it("reads the parts of entries up to twice the saved Lore budget, and fills that budget with them", async () => {
+        // Two entries of 1,170 tokens, three parts of 390 each: the least budget, 1,000, reads 2,000, so the first alone.
+        const longPart = name => `[${name}]\n${Array(299).fill('tide').join(' ')}`;
+        const longEntry = ['One', 'Two', 'Three'].map(longPart).join('\n');
+        host.books['Harbor Atlas'] = { entries: { 0: { ...LIGHTHOUSE, content: longEntry }, 1: { ...TIDEWARDENS, content: longEntry } } };
+        host.jevAnswer = { yes: { e1: 0.64, e2: 0.4 } };
+        host.jevPartsAnswer = { yes: { p1_1: 0.5, p1_2: 0.4, p1_3: 0.6, p2_1: 0.9, p2_2: 0.1, p2_3: 0.1 } };
+        const tight = await prepareLoreForReply('normal', { ...accurate, lorebase_lore_budget_tokens: 1000 });
+        expect(Object.keys(askJev.mock.calls[1][2])).toEqual(['p1_1', 'p1_2', 'p1_3']);
+        expect(tight.sentPicks.map(pick => [pick.title, pick.sentParts.indexes])).toEqual([['Lighthouse of Vell', [0, 2]]]);
+
+        const roomy = await prepareLoreForReply('normal', { ...accurate, lorebase_lore_budget_tokens: 4000 });
+        expect(Object.keys(askJev.mock.calls[3][2])).toHaveLength(6);
+        expect(roomy.sentPicks.map(pick => [pick.title, pick.sentParts?.indexes ?? 'whole'])).toEqual([['Tidewardens', [0]], ['Lighthouse of Vell', 'whole']]);
+    });
+
+    it('sends the parts to the World Info scan that follows', async () => {
+        await prepareLoreBesideRetrieval('normal', accurate, async () => {});
+        const loaded = {
+            globalLore: [LIGHTHOUSE, TIDEWARDENS].map(entry => ({ ...entry, world: 'Harbor Atlas', key: ['lamp'] })), characterLore: [], chatLore: [], personaLore: [],
+        };
+        await host.handlers.worldinfo_entries_loaded(loaded);
+        expect(loaded.globalLore.map(entry => [entry.uid, entry.key])).toEqual([[1, []], [0, []]]);
+        expect(loaded.globalLore[1].content).toBe(`<VectLorebook>\n<Lighthouse_of_Vell>\n${LAMP_PART}\n</Lighthouse_of_Vell>\n</VectLorebook>`);
     });
 });
 
@@ -421,17 +566,20 @@ describe('Try a pick (§5.10)', () => {
         expect(await tryLoreBasePick(settings)).toEqual({ problem: null });
         expect(postChatCompletion).toHaveBeenCalledTimes(1);
         expect(recordReplyReport).toHaveBeenCalledTimes(1);
-        expect(recordReplyReport.mock.calls[0][0]).toMatchObject({ type: 'try', isReply: false, accuracy: 'high' });
+        expect(recordReplyReport.mock.calls[0][0]).toMatchObject({ type: 'try', isReply: false, isJev: false });
         expect(recordReplyReport.mock.calls[0][0].lore.picks.map(pick => pick.title)).toEqual(['Lighthouse of Vell']);
         // Nothing is kept for a World Info scan: a try sends no reply.
         expect(keepReplyScan).not.toHaveBeenCalled();
     });
 
-    it('asks Jev on Fast and Cheap [Jev], as a reply would', async () => {
-        expect(await tryLoreBasePick({ ...settings, lorebase_accuracy: 'fast' })).toEqual({ problem: null });
-        expect(askJev).toHaveBeenCalledTimes(1);
+    it.each([
+        { choice: 'Fast and Cheap [Jev]', accuracy: 'fast', callCount: 1 },
+        { choice: 'Accurate and Fast [Jev]', accuracy: 'accurate', callCount: 2 },
+    ])('asks Jev on $choice, as a reply would', async ({ accuracy, callCount }) => {
+        expect(await tryLoreBasePick({ ...settings, lorebase_accuracy: accuracy })).toEqual({ problem: null });
+        expect(askJev).toHaveBeenCalledTimes(callCount);
         expect(postChatCompletion).not.toHaveBeenCalled();
-        expect(recordReplyReport.mock.calls[0][0]).toMatchObject({ type: 'try', isReply: false, accuracy: 'fast' });
+        expect(recordReplyReport.mock.calls[0][0]).toMatchObject({ type: 'try', isReply: false, isJev: true });
     });
 
     it('says why it picked nothing: LoreBase off, off Qdrant, no ready selection, or no user message', async () => {
@@ -703,7 +851,7 @@ describe("the calls on LoreBase's connection", () => {
         await prepareLoreForReply('normal', { ...settings, lorebase_accuracy: 'default' });
         expect(postChatCompletion).toHaveBeenCalledTimes(1);
         expect(askJev).not.toHaveBeenCalled();
-        expect(recordReplyReport.mock.calls[0][0].accuracy).toBe('high');
+        expect(recordReplyReport.mock.calls[0][0].isJev).toBe(false);
     });
 
     it('reads the answer, not the reasoning a thinking model writes before it', async () => {
@@ -786,8 +934,8 @@ describe("the pick's run (§3.4 of InternalProject/Vectfox/plans/executed/reply-
 
     const leftOutToast = detail => `LoreBase could not pick the lore for this reply, so none of the entries selected for LoreBase go in. Regenerate the message to try again. Details: ${detail}`;
 
-    // Either choice runs its call through the one step (callStep), so each gets the saved Pick timeout as its own limit,
-    // its request has none of its own, and a call past it is told as slow, with what to raise.
+    // Every choice runs its calls through the one step (callStep), so each gets the saved Pick timeout as its own limit, its
+    // request has none of its own, and a call past it is told as slow, with what to raise.
     it.each([
         {
             choice: 'High Accuracy', saved: { lorebase_accuracy: 'high' },
@@ -801,6 +949,13 @@ describe("the pick's run (§3.4 of InternalProject/Vectfox/plans/executed/reply-
             holdCall: () => askJev.mockImplementationOnce((jev, state, questions, { signal }) => heldUntilAborted(signal)),
             requestOf: () => askJev.mock.calls[0][3],
             call: "Jev's rating on profile \"p-jev\" (typesafe/jev-1.14)",
+            advice: 'Raise Pick timeout on the LoreBase model card of the WorldInfo page.',
+        },
+        {
+            choice: "Accurate and Fast [Jev], its second call", saved: { lorebase_accuracy: 'accurate', lorebase_jev_connection_profile_id: 'p-jev' },
+            holdCall: () => askJev.mockResolvedValueOnce(host.jevAnswer).mockImplementationOnce((jev, state, questions, { signal }) => heldUntilAborted(signal)),
+            requestOf: () => askJev.mock.calls[1][3],
+            call: "Jev's rating of the parts on profile \"p-jev\" (typesafe/jev-1.14)",
             advice: 'Raise Pick timeout on the LoreBase model card of the WorldInfo page.',
         },
     ])('ends the call at the saved Pick timeout on $choice, and tells it as slow, naming the Pick timeout', async ({ saved, holdCall, requestOf, call, advice }) => {
@@ -863,6 +1018,28 @@ describe("the pick's run (§3.4 of InternalProject/Vectfox/plans/executed/reply-
         expect(recordReplyReport).toHaveBeenCalledTimes(1);
         expect(recordReplyReport.mock.calls[0][0]).toMatchObject({ lore, type: 'normal', isReply: true });
         expect(log.error).toHaveBeenCalledWith(expect.stringMatching(/^LoreBase: preparing the lore for this reply failed\. .* Steps: .*reading the lorebooks' keys on Qdrant: 25\.0 s, ok; the LoreBase model's call on profile "p-harbor" \(openai\/gpt-6-luna\): 25\.0 s, cancelled\.$/u));
+    });
+
+    it("ends both of Jev's calls on Accurate and Fast [Jev] at the one run's limit, and the toast names the call still running", async () => {
+        vi.useFakeTimers();
+        // The rating takes 40 s of the run's 65: the Retrieval timeout's 20 and the Pick timeout's 45, once for both calls.
+        askJev.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve(host.jevAnswer), 40000)))
+            .mockImplementationOnce((jev, state, questions, { signal }) => heldUntilAborted(signal));
+        let lore = 'waiting';
+        const preparing = prepareLoreForReply('normal', {
+            ...settings, lorebase_accuracy: 'accurate', retrieval_timeout_ms: 20000, lorebase_pick_timeout_seconds: 45,
+        }).then(value => { lore = value; });
+        await vi.advanceTimersByTimeAsync(64900);
+        expect([lore, askJev.mock.calls.length]).toEqual(['waiting', 2]);
+        await vi.advanceTimersByTimeAsync(100);
+        await preparing;
+
+        const { signal } = askJev.mock.calls[1][3];
+        expect([signal.aborted, signal.reason.name]).toEqual([true, 'RunEndedError']);
+        const detail = "LoreBase's pick stopped at its 65.0 s limit while Jev's rating of the parts on profile \"p-jev\" (typesafe/jev-1.14) was still "
+            + 'running. Raise Pick timeout on the LoreBase model card of the WorldInfo page.';
+        expect(lore).toMatchObject({ picks: [], sentPicks: [], failure: { detail } });
+        expect(globalThis.toastr.warning.mock.calls.map(([message]) => message)).toEqual([leftOutToast(detail)]);
     });
 
     it('ends the run when the keys read fails, cancelling the vector listing beside it, and asks no model', async () => {
@@ -976,19 +1153,19 @@ describe('the tester (§5.10)', () => {
         expect(testerStartUps).toBe(1);
     });
 
-    it("hands it each reply's lore with the books read, the type, the Accuracy and the seconds, then what the scan reads", async () => {
+    it("hands it each reply's lore with the books read, the type, whether Jev picked and the seconds, then what the scan reads", async () => {
         postChatCompletion.mockResolvedValueOnce(pickOf(2));
         await prepareLoreBesideRetrieval('swipe', settings, noRetrieval, { chat: replyChat, maxContext: 8000 });
 
         expect(recordReplyReport).toHaveBeenCalledTimes(1);
-        const [{ lore, books, type, accuracy, seconds }] = recordReplyReport.mock.calls[0];
+        const [{ lore, books, type, isJev, seconds }] = recordReplyReport.mock.calls[0];
         expect(lore.picks.map(pick => pick.title)).toEqual(['Tidewardens']);
         expect(books).toEqual([{
             bookName: 'Harbor Atlas', entries: [LIGHTHOUSE, TIDEWARDENS],
             keysByUid: { 0: ['keys of Lighthouse of Vell'], 1: ['keys of Tidewardens'] },
             descriptionsByUid: { 0: 'description of Lighthouse of Vell', 1: 'description of Tidewardens' },
         }]);
-        expect([type, accuracy]).toEqual(['swipe', 'high']);
+        expect([type, isJev]).toEqual(['swipe', false]);
         expect(seconds).toBeGreaterThanOrEqual(0);
         expect(keepReplyScan).toHaveBeenCalledWith(lore, { chat: replyChat, maxContext: 8000, type: 'swipe' });
     });

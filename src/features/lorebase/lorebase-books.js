@@ -301,7 +301,7 @@ export function deleteLoreSelection(bookName, selectionId) {
 
 /**
  * Set the entries LoreBase decides in a book while a selection is in use: a selected entry goes in only when LoreBase
- * picks it, Jev on Fast and Cheap [Jev] or Luna on High Accuracy (D14, D16). Every entry starts unselected (D3).
+ * picks it, Jev on a Jev choice or Luna on High Accuracy (D14, D16). Every entry starts unselected (D3).
  * @param {string} bookName
  * @param {string} selectionId
  * @param {Iterable<string|number>} entryUids

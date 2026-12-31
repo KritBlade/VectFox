@@ -471,7 +471,7 @@ export function entryTextMarkup(entry) {
 export function keysEditorLines(title) {
     return [
         { icon: 'fa-key', text: 'LoreBase keys:', name: title },
-        { text: "One key per line. The pick reads them beside the entry's title, and on Fast and Cheap [Jev], Jev's question names them." },
+        { text: "One key per line. The pick reads them beside the entry's title, and on either Jev choice, Jev's question names them." },
         { text: "The description says in one line what the entry is and when a reply needs it. High Accuracy's pick reads it after the keys; Jev never sees it." },
         { text: "Regenerate asks LoreBase's model for new keys and a new description and puts them in the boxes; nothing is kept until Save keys." },
     ];
@@ -518,32 +518,35 @@ export function entriesFooterMarkup({ shownCount, matchCount, hasMore }) {
 
 /**
  * The footer line, of the ready entries a reply sends (isEntryReady in lorebase-readiness.js). On High Accuracy: how
- * many titles the pick reads from the book, and what they add to every pick. On Fast and Cheap [Jev] (§7.3 of
+ * many titles the pick reads from the book, and what they add to every pick. On a Jev choice (§7.3 of
  * lorebook-multi-vector.md): how many ready entries Jev is asked about on every reply, every one up to POOL_SEATS, else
- * the search's best POOL_SEATS, counted over the books taking part in the open chat, or that none is ready yet; that the
- * selection shown takes no part there; or the rule alone while the count is not known. With nothing LoreBase decides
- * selected, that it decides none.
+ * the search's best POOL_SEATS, counted over the books taking part in the open chat, and on Accurate and Fast [Jev] that
+ * it then reads the parts of the best ones, up to how many tokens; or that none is ready yet; that the selection shown
+ * takes no part there; or the rule alone while the count is not known. With nothing LoreBase decides selected, that it
+ * decides none.
  * @param {{decidedCount: number, entryCount: number, titleTokens: number}} footer - From selectionFooter
- * @param {{isFastAndCheap?: boolean, takingPart?: {count: number, isSelectionTakingPart: boolean}|null}} [choice] -
- *   isFastAndCheap: LoreBase's Accuracy is Fast and Cheap [Jev]; takingPart: the ready entries in the books taking part
- *   in the open chat, the selection shown's among them, and whether it takes part, or null while not known
+ * @param {{isJevPicking?: boolean, partsReadTokens?: number|null, takingPart?: {count: number,
+ *   isSelectionTakingPart: boolean}|null}} [choice] - isJevPicking: LoreBase's Accuracy is a Jev choice; partsReadTokens:
+ *   on Accurate and Fast [Jev], the most tokens of parts Jev reads a reply, null on the other choices; takingPart: the
+ *   ready entries in the books taking part in the open chat, the selection shown's among them, and whether it takes part,
+ *   or null while not known
  * @returns {string}
  */
-export function summaryText({ decidedCount, entryCount, titleTokens }, { isFastAndCheap = false, takingPart = null } = {}) {
+export function summaryText({ decidedCount, entryCount, titleTokens }, { isJevPicking = false, partsReadTokens = null, takingPart = null } = {}) {
     if (!decidedCount) return 'LoreBase decides no entry in this selection: where it is in use, SillyTavern\'s keys decide them all.';
-    if (!isFastAndCheap) {
+    if (!isJevPicking) {
         return `The pick reads ${counted(entryCount, 'title')}, their keys and their descriptions from this book, about ${formatCount(titleTokens)} tokens on every pick.`;
     }
+    const partsRead = partsReadTokens === null ? '' : ` It then reads the parts of the best ones, up to ${formatCount(partsReadTokens)} tokens.`;
     if (!takingPart) {
         return `Jev is asked about every ready entry of the books a chat locks, up to ${formatCount(POOL_SEATS)} in all, `
-            + `and above that about the ${formatCount(POOL_SEATS)} a search finds best, on every reply.`;
+            + `and above that about the ${formatCount(POOL_SEATS)} a search finds best, on every reply.${partsRead}`;
     }
     if (!takingPart.isSelectionTakingPart) return 'This selection takes no part in this chat, so Jev is never asked about its entries here.';
     if (!takingPart.count) return 'No entry taking part in this chat is ready yet, so Jev is asked about none until their keys and vectors are written.';
     const entries = `${counted(takingPart.count, 'ready entry', 'ready entries')} taking part in this chat`;
-    return takingPart.count > POOL_SEATS
-        ? `Jev is asked about the ${formatCount(POOL_SEATS)} a search finds best of the ${entries}, on every reply.`
-        : `Jev is asked about every one of the ${entries}, on every reply.`;
+    const asked = takingPart.count > POOL_SEATS ? `the ${formatCount(POOL_SEATS)} a search finds best of the ${entries}` : `every one of the ${entries}`;
+    return `Jev is asked about ${asked}, on every reply.${partsRead}`;
 }
 
 /**

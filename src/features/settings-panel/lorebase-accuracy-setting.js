@@ -4,7 +4,7 @@
  * ============================================================================
  * Wires the WorldInfo page's Accuracy dropdown and the two numbers it sets (D18 of InternalProject/Vectfox/plans/
  * executed/lorebook-semantic-overhaul-passage-index.md): the Pick limit, which High Accuracy reads, and the Lore budget,
- * which both choices read. Choosing one in the dropdown sets the Pick limit and Lore budget it starts from
+ * which every choice reads. Choosing one in the dropdown sets the Pick limit and Lore budget it starts from
  * (accuracyPresetOf), each through its own box, so its slider follows and the box's own handler saves it; the user may
  * move either after, and choosing again sets them again. A value the dropdown no longer offers shows as the choice it
  * runs, High Accuracy (loreBaseAccuracyOf). connection-rows.js shows the rows each choice uses.

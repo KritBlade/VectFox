@@ -8,7 +8,7 @@
  * Disabled, which clears the profile, the rows a profile supplies hidden while one is chosen, the
  * profile Agent Mode takes from the EventBase model, and each card's
  * Test connection; and what LoreBase's Accuracy leaves each model to do, with Jev's
- * profile group shown on Fast and Cheap [Jev] only. The Profile dropdowns repaint when a profile is made, saved or
+ * profile group shown on its Jev choices only. The Profile dropdowns repaint when a profile is made, saved or
  * deleted in SillyTavern, and embedding's readout once the Similharity probe settles.
  * ============================================================================
  */
@@ -24,9 +24,7 @@ import { setShown } from '../../shared/gui-dna/gene-behaviours.js';
 import { embeddingProfileKind, resolveEmbeddingProfile } from '../embedding/index.js';
 import { testAgentModeConnection, testEventBaseConnection, testStoryArcConnection } from '../eventbase/index.js';
 import { describeChatConnectionProfile, resolveInheritedConnection } from '../llm-provider/index.js';
-import {
-    FAST_AND_CHEAP, JEV_PROFILE_SETTING, loreBaseAccuracyOf, resolveJevConnection, testJevConnection, testLoreBaseConnection,
-} from '../lorebase/index.js';
+import { JEV_PROFILE_SETTING, isJevAccuracy, resolveJevConnection, testJevConnection, testLoreBaseConnection } from '../lorebase/index.js';
 import { getBackend } from '../vector-backend/index.js';
 import { CHAT_CONSUMER_CONNECTIONS, chatProfileReadoutLines, embeddingProfileReadoutLines, ownProviderOf, profileSelectOptions } from './connection-rows-core.js';
 
@@ -173,22 +171,22 @@ function refreshEmbedding(choice, settings, isManagerAvailable) {
 
 /**
  * Show what LoreBase's Accuracy leaves each model to do: on High Accuracy its own model's Keys and picks, with the Pick
- * limit; on Fast and Cheap [Jev] (plan D16) its own model's Keys and Jev's group, offering Disabled, which clears Jev's
- * profile, then the OpenRouter and Custom profiles, with what keeps the chosen one from running. The Pick limit shows on
- * High Accuracy only, Jev's group on Fast and Cheap [Jev] only.
+ * limit; on a Jev choice (plan D16) its own model's Keys and Jev's group, offering Disabled, which clears Jev's profile,
+ * then the OpenRouter and Custom profiles, with what keeps the chosen one from running. The Pick limit shows on High
+ * Accuracy only, Jev's group on the Jev choices only.
  * @param {object} settings
  * @param {boolean} isManagerAvailable
  * @param {string} accuracy - The dropdown's choice: the saved one, or the one just picked, which another listener saves
  */
 function refreshAccuracyRows(settings, isManagerAvailable, accuracy) {
     const ids = connectionProfileRowIds(JEV_PREFIX);
-    const isFastAndCheap = loreBaseAccuracyOf(accuracy) === FAST_AND_CHEAP;
-    setShown(byId('VectFox_lorebase_role_picks'), !isFastAndCheap);
-    setShown(byId('VectFox_lorebase_role_keys'), isFastAndCheap);
-    setShown(byId('VectFox_lorebase_pick_limit_group'), !isFastAndCheap);
-    setShown(byId(JEV_GROUP_ID), isFastAndCheap);
-    setShown(byId(ids.rows), isFastAndCheap);
-    if (!isFastAndCheap) return;
+    const isJevPicking = isJevAccuracy(accuracy);
+    setShown(byId('VectFox_lorebase_role_picks'), !isJevPicking);
+    setShown(byId('VectFox_lorebase_role_keys'), isJevPicking);
+    setShown(byId('VectFox_lorebase_pick_limit_group'), !isJevPicking);
+    setShown(byId(JEV_GROUP_ID), isJevPicking);
+    setShown(byId(ids.rows), isJevPicking);
+    if (!isJevPicking) return;
     const profiles = profilesFor(isManagerAvailable, choice => isJevProfileSource(choice.embeddingProvider));
     paintProfileSelect(byId(ids.select), {
         profiles, selectedId: textOf(settings[JEV_PROFILE_SETTING]), isManagerAvailable, pickableEmptyText: DISABLED_PROFILE_TEXT,

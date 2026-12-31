@@ -1423,7 +1423,7 @@ function bindSettingsEvents(settings, callbacks) {
             saveSettingsDebounced();
         });
 
-    // LoreBase's Pick timeout: how long the pick's model call may take on either choice, read by each reply as it starts.
+    // LoreBase's Pick timeout: how long each model call of the pick may take, on every choice, read by each reply as it starts.
     bindNumberSetting(settings, {
         id: 'VectFox_lorebase_pick_timeout_seconds', key: 'lorebase_pick_timeout_seconds',
         initial: pickTimeoutSecondsOf(settings.lorebase_pick_timeout_seconds), isInteger: true,

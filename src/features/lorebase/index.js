@@ -1,8 +1,10 @@
 // features/lorebase — LoreBase (InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md and
 // lorebook-multi-vector.md): for the lorebook entries the user selects, a model picks the ones the next reply needs. On
-// Fast and Cheap [Jev], the default, Jev rates each entry, above 100 entries only a search's 100 best; on High Accuracy
-// GPT-6 Luna picks. On both the picks go whole within the lore budget, and choosing one sets the Pick limit and Lore
-// budget it starts from. VectFox's generation interceptor asks it for each reply's lore beside its retrieval: the books
+// Fast and Cheap [Jev], the default, Jev rates each entry, above 100 entries only a search's 100 best, and the picks go
+// whole; on Accurate and Fast [Jev] (InternalProject/Vectfox/plans/lorebase-accurate-and-fast.md) Jev then rates the parts
+// of the best ones, and only the parts it rates high enough go; on High Accuracy GPT-6 Luna picks, and the picks go whole.
+// All stay within the lore budget, and choosing one sets the Pick limit and Lore budget it starts from. VectFox's
+// generation interceptor asks it for each reply's lore beside its retrieval: the books
 // taking part, the scene read from the stored chat, the search and the pick as the trials asked them, and a toast for
 // lore a failed call left out. The picks are held for SillyTavern's World Info scan, whose copy of the books LoreBase
 // arms so that a selected entry goes in only when picked, after adding to it the books added to the chat through
@@ -64,7 +66,7 @@ export { deleteOldLorebookCollections } from './lorebase-old-collections.js';
 export { PICK_LIMIT_DEFAULT, pickLimitOf } from './lorebase-pick-core.js';
 export { initializeLoreBase, prepareLoreBesideRetrieval, tryLoreBasePick } from './lorebase-reply.js';
 export {
-    FAST_AND_CHEAP, LORE_BUDGET_DEFAULT, PICK_TIMEOUT_SECONDS_DEFAULT, accuracyPresetOf, isReplyGeneration, loreBaseAccuracyOf, loreBudgetOf,
+    LORE_BUDGET_DEFAULT, PICK_TIMEOUT_SECONDS_DEFAULT, accuracyPresetOf, isJevAccuracy, isReplyGeneration, loreBaseAccuracyOf, loreBudgetOf,
     pickTimeoutSecondsOf,
 } from './lorebase-reply-core.js';
 export { openLoreBaseSelection, selectionScreenBookName } from './lorebase-selection-screen.js';

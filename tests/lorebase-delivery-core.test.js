@@ -1,13 +1,14 @@
 /**
  * LoreBase's delivery through SillyTavern's World Info scan, the pure rules (src/features/lorebase/
  * lorebase-delivery-core.js, plan §5.7 and D14 of InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-
- * index.md): the picks a scan sends, each whole, and how a scan is armed: the keys of every entry LoreBase decides
- * blanked in the scan's copy, never in SillyTavern's cached book, and each pick an entry sent without keys, in a
- * <VectLorebook> block of its own. Then the picks through a scan, run as SillyTavern runs it (world-info-scan.js): they
- * wait until none of SillyTavern's own entries is left to judge, recursion's included, get a loop of their own, most
- * needed first, and are settled at its end. So a full World Info budget cuts the least needed picks, never an entry of
- * SillyTavern's own, and never the most needed pick the filters let past; each pick stands where its own Order puts it;
- * what the scan did with each is known; and what a reply says of those cut.
+ * index.md): the picks a scan sends, each whole or, on Accurate and Fast [Jev], the parts it chose, unless its entry has
+ * changed since; and how a scan is armed: the keys of every entry LoreBase decides blanked in the scan's copy, never in
+ * SillyTavern's cached book, and each pick an entry sent without keys, in a <VectLorebook> block of its own. Then the picks
+ * through a scan, run as SillyTavern runs it (world-info-scan.js): they wait until none of SillyTavern's own entries is
+ * left to judge, recursion's included, get a loop of their own, most needed first, and are settled at its end. So a full
+ * World Info budget cuts the least needed picks, never an entry of SillyTavern's own, and never the most needed pick the
+ * filters let past; each pick stands where its own Order puts it; what the scan did with each is known; and what a reply
+ * says of those cut.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -67,11 +68,13 @@ describe('scanDeliveries', () => {
     it('keys each pick by its scan key, most needed first, with its title and whether its entry has wrapper tags', () => {
         const deliveries = scanDeliveries([sentPick(2), sentPick(0, { hasFrame: true })]);
         expect([...deliveries.keys()]).toEqual(['Harbor Atlas.2', 'Harbor Atlas.0']);
-        expect(deliveries.get('Harbor Atlas.0')).toEqual({ title: 'entry 0', hasFrame: true, jevChance: null });
+        expect(deliveries.get('Harbor Atlas.0')).toEqual({ title: 'entry 0', hasFrame: true, jevChance: null, sentParts: null });
     });
 
-    it("keeps Jev's chance of yes on a pick of Fast and Cheap [Jev], for the reply lore list", () => {
-        expect(scanDeliveries([sentPick(5, { jevChance: 0.7 })]).get('Harbor Atlas.5').jevChance).toBe(0.7);
+    it("keeps Jev's chance of yes on a pick of a Jev choice, for the reply lore list, and the parts it chose", () => {
+        const sentParts = { indexes: [1], count: 3, tokens: 40 };
+        const deliveries = scanDeliveries([sentPick(5, { jevChance: 0.7 }), sentPick(6, { jevChance: 0.4, sentParts })]);
+        expect([...deliveries.values()].map(delivery => [delivery.jevChance, delivery.sentParts])).toEqual([[0.7, null], [0.4, sentParts]]);
     });
 
     it('sends nothing when nothing was picked', () => {
@@ -125,8 +128,48 @@ describe('armScan', () => {
             position: 4, order: expect.any(Number), depth: 2, group: '', probability: 80, useProbability: false,
         });
         expect([...picks]).toEqual([['Harbor Atlas.0', {
-            bookName: 'Harbor Atlas', uid: 0, title: 'Lantern Room', jevChance: null, order: 300, scanOrder: entry.order,
+            bookName: 'Harbor Atlas', uid: 0, title: 'Lantern Room', jevChance: null, sentParts: null, order: 300, scanOrder: entry.order,
         }]]);
+    });
+
+    describe('with a pick in part, on Accurate and Fast [Jev]', () => {
+        const lanternRoom = '[Lamp]\nThe lamp burns all night.\n[Glass]\nIts glass is cut in Vell.\n[Stairs]\nThe stairs creak.';
+        const lampAndStairs = { indexes: [0, 2], count: 3, tokens: 20 };
+        /** The block sent of the Lantern Room, its entry's text as the scan loaded it, and the pick. */
+        const sentWith = (content, sentParts = lampAndStairs, hasFrame = false) => {
+            const loaded = loadedScan();
+            loaded.globalLore[0].content = content;
+            const { picks } = armed([['Harbor Atlas.0', { title: 'Lantern Room', hasFrame, sentParts }]], loaded);
+            return { block: loaded.globalLore.at(-1).content, pick: picks.get('Harbor Atlas.0') };
+        };
+        const blockOf = (tag, text) => `<VectLorebook>\n<${tag}>\n${text}\n</${tag}>\n</VectLorebook>`;
+        const chosenText = '[Lamp]\nThe lamp burns all night.\n\n[Stairs]\nThe stairs creak.';
+
+        it('sends the parts it chose, in their order, inside the tag named by its title, and keeps which they are', () => {
+            const { block, pick } = sentWith(lanternRoom);
+            expect(block).toBe(blockOf('Lantern_Room', chosenText));
+            expect(pick.sentParts).toEqual(lampAndStairs);
+        });
+
+        it("sends them inside the entry's own wrapper tags when it has them, with no tag of LoreBase's around those", () => {
+            expect(sentWith(`<lantern_room>\n${lanternRoom}\n</lantern_room>`, lampAndStairs, true).block).toBe(blockOf('lantern_room', chosenText));
+        });
+
+        it('sends none of the decorator lines that open the entry, whose parts are counted without them', () => {
+            const { block, pick } = sentWith(`@@if lamp_lit\n${lanternRoom}`);
+            expect([block, pick.sentParts]).toEqual([blockOf('Lantern_Room', chosenText), lampAndStairs]);
+        });
+
+        it('sends the entry whole, told as whole, once it no longer cuts into as many parts as Jev read', () => {
+            const withBell = `${lanternRoom}\n[Bell]\nThe bell rings in fog.`;
+            const { block, pick } = sentWith(withBell);
+            expect([block, pick.sentParts]).toEqual([blockOf('Lantern_Room', withBell), null]);
+            expect(sentWith('The room is gone.')).toEqual({ block: blockOf('Lantern_Room', 'The room is gone.'), pick: expect.objectContaining({ sentParts: null }) });
+        });
+
+        it('sends the parts of the entry as it is now while it still cuts into as many, as when a template filled in a name', () => {
+            expect(sentWith(lanternRoom.replace('The stairs', "Orrin's stairs")).block).toBe(blockOf('Lantern_Room', chosenText.replace('The stairs', "Orrin's stairs")));
+        });
     });
 
     it('keeps a pick waiting for its turn, neither keyed nor constant, and makes it constant at once for a scan of one loop', () => {

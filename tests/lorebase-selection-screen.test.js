@@ -713,7 +713,7 @@ describe('showing an entry', () => {
         });
     });
 
-    it('says what the pick sees of an entry with no title or keys, and what a long or templated one means, true on both choices', async () => {
+    it('says what the pick sees of an entry with no title or keys, and what a long or templated one means, true on every choice', async () => {
         host.books['Harbor Atlas'].entries[5] = { uid: 5, comment: '', key: [], content: `<% if (tide) { %>${'The harbor tide rises at dusk. '.repeat(400)}<% } %>`, disable: true };
         await openScreen();
         expect($id('vectfox_lorebase_entries_notice').textContent.trim())
@@ -971,19 +971,43 @@ describe('vectors on each row, the readiness filter, and the footer on Fast and 
         expect($id('vectfox_lorebase_summary').textContent).toMatch(/^This selection takes no part in this chat, so Jev is never asked about its entries here\./);
     });
 
+    it("says on Accurate and Fast [Jev] that Jev then reads the best ones' parts, up to twice the Lore budget set now", async () => {
+        const partsRead = tokens => `Jev is asked about every one of the 2 ready entries taking part in this chat, on every reply. It then reads the parts of the best ones, up to ${tokens} tokens.`;
+        host.settings.vectfox.lorebase_accuracy = 'accurate';
+        selectHarbor(['0', '1'], { lockedToChatIds: ['chat-harbor'] });
+        host.keyStates.set('Harbor Atlas/0', { status: 'ready', keys: ['lighthouse'] });
+        host.keyStates.set('Harbor Atlas/1', { status: 'ready', keys: ['tidewardens'] });
+        await openScreen({ bookName: 'Harbor Atlas' });
+        await vi.waitFor(() => expect($id('vectfox_lorebase_summary').textContent.startsWith(partsRead('8,000'))).toBe(true));
+        host.settings.vectfox.lorebase_lore_budget_tokens = 6000;
+        host.keyListeners.forEach(listener => listener('Harbor Atlas'));
+        expect($id('vectfox_lorebase_summary').textContent.startsWith(partsRead('12,000'))).toBe(true);
+    });
+
     it("words the footer's rule: the search's best 100 above 100, none ready, the rule alone while the count is not known, and the pick's titles on High Accuracy", () => {
         const footer = { decidedCount: 52, entryCount: 40, titleTokens: 600 };
-        expect(summaryText(footer, { isFastAndCheap: true, takingPart: { count: 313, isSelectionTakingPart: true } }))
+        expect(summaryText(footer, { isJevPicking: true, takingPart: { count: 313, isSelectionTakingPart: true } }))
             .toBe('Jev is asked about the 100 a search finds best of the 313 ready entries taking part in this chat, on every reply.');
-        expect(summaryText(footer, { isFastAndCheap: true, takingPart: { count: 100, isSelectionTakingPart: true } }))
+        expect(summaryText(footer, { isJevPicking: true, takingPart: { count: 100, isSelectionTakingPart: true } }))
             .toBe('Jev is asked about every one of the 100 ready entries taking part in this chat, on every reply.');
-        expect(summaryText(footer, { isFastAndCheap: true, takingPart: { count: 0, isSelectionTakingPart: true } }))
+        expect(summaryText(footer, { isJevPicking: true, takingPart: { count: 0, isSelectionTakingPart: true } }))
             .toBe('No entry taking part in this chat is ready yet, so Jev is asked about none until their keys and vectors are written.');
-        expect(summaryText(footer, { isFastAndCheap: true, takingPart: null }))
+        expect(summaryText(footer, { isJevPicking: true, takingPart: null }))
             .toBe('Jev is asked about every ready entry of the books a chat locks, up to 100 in all, and above that about the 100 a search finds best, on every reply.');
-        expect(summaryText(footer, { isFastAndCheap: false, takingPart: { count: 313, isSelectionTakingPart: true } }))
+        expect(summaryText(footer, { isJevPicking: false, takingPart: { count: 313, isSelectionTakingPart: true } }))
             .toBe('The pick reads 40 titles, their keys and their descriptions from this book, about 600 tokens on every pick.');
-        expect(summaryText({ decidedCount: 0, entryCount: 0, titleTokens: 0 }, { isFastAndCheap: true }))
+        expect(summaryText({ decidedCount: 0, entryCount: 0, titleTokens: 0 }, { isJevPicking: true }))
             .toBe("LoreBase decides no entry in this selection: where it is in use, SillyTavern's keys decide them all.");
+    });
+
+    it("adds the parts Jev reads on Accurate and Fast [Jev] to each rule that has Jev asked, and to none that does not", () => {
+        const footer = { decidedCount: 52, entryCount: 40, titleTokens: 600 };
+        const onAccurateAndFast = takingPart => summaryText(footer, { isJevPicking: true, partsReadTokens: 8000, takingPart });
+        const parts = 'on every reply. It then reads the parts of the best ones, up to 8,000 tokens.';
+        const asking = [{ count: 313, isSelectionTakingPart: true }, { count: 100, isSelectionTakingPart: true }, null];
+        for (const takingPart of asking) expect(onAccurateAndFast(takingPart).endsWith(parts)).toBe(true);
+        for (const takingPart of [{ count: 0, isSelectionTakingPart: true }, { count: 5, isSelectionTakingPart: false }]) {
+            expect(onAccurateAndFast(takingPart)).not.toContain('parts');
+        }
     });
 });

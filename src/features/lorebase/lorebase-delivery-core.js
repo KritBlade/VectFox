@@ -1,18 +1,19 @@
 /**
  * LoreBase's delivery through SillyTavern's World Info scan, the pure rules (plan §5.7 and D14 of InternalProject/
- * Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): the picks a scan sends, each whole, and how a scan is
- * armed with them. In the scan's copy of the books, every entry LoreBase decides loses its keys, so SillyTavern's keyword
- * step skips it, and each pick becomes an entry SillyTavern sends without keys, its text in a <VectLorebook> block of its
- * own, so the prompt shows what LoreBase sent. The scan takes or leaves each pick by its entry's own filters, delay and
- * Ignore budget. It judges every entry of SillyTavern's own first, those recursion wakes too, then the picks, in a loop
- * of their own (givePicksTheirTurn), most needed first, so a full World Info budget cuts the least needed picks. At the end
- * of that loop the picks are settled (settlePicksScan): the most needed one goes in even when the budget cut it, each
- * stands where its entry's own Order puts it, and what the scan did with each is kept (pickOutcomeIn), with what a reply
- * says of those cut (cutPicksMessage). The book file is never changed. And which books added to the chat through LoreBase
- * a scan still lacks, with their entries as SillyTavern's chat lore holds them (L1 of InternalProject/Vectfox/plans/
- * entity-lore.md). Pure: no SillyTavern, no network.
+ * Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): the picks a scan sends, each whole or, on Accurate and
+ * Fast [Jev], the parts it chose, and how a scan is armed with them. In the scan's copy of the books, every entry LoreBase
+ * decides loses its keys, so SillyTavern's keyword step skips it, and each pick becomes an entry SillyTavern sends without
+ * keys, its text in a <VectLorebook> block of its own, so the prompt shows what LoreBase sent. The scan takes or leaves
+ * each pick by its entry's own filters, delay and Ignore budget. It judges every entry of SillyTavern's own first, those
+ * recursion wakes too, then the picks, in a loop of their own (givePicksTheirTurn), most needed first, so a full World
+ * Info budget cuts the least needed picks. At the end of that loop the picks are settled (settlePicksScan): the most
+ * needed one goes in even when the budget cut it, each stands where its entry's own Order puts it, and what the scan did
+ * with each is kept (pickOutcomeIn), with what a reply says of those cut (cutPicksMessage). The book file is never
+ * changed. And which books added to the chat through LoreBase a scan still lacks, with their entries as SillyTavern's
+ * chat lore holds them (L1 of InternalProject/Vectfox/plans/entity-lore.md). Pure: no SillyTavern, no network.
  */
 import { withoutDecoratorLines } from './lorebase-decorators-core.js';
+import { textOfSentParts } from './lorebase-jev-parts-core.js';
 import { isDecidedEntry } from './lorebase-reply-core.js';
 
 // The tag each of LoreBase's picks goes inside, in the prompt.
@@ -62,14 +63,25 @@ export function scanKey(bookName, uid) {
 }
 
 /**
- * The picks a scan sends, keyed by scanKey, most needed first (§5.6, D18): each the whole entry, as the scan loads it,
- * with its title and whether it has wrapper tags, for its block, and Jev's chance of yes, for the reply lore list.
- * @param {Array<{bookName: string, uid: number, title: string, hasFrame: boolean, jevChance?: number}>} sentPicks -
- *   From loreForReply, or loreForReplyByJev, whose picks alone carry Jev's chance
- * @returns {Map<string, {title: string, hasFrame: boolean, jevChance: number|null}>}
+ * What a scan sends of one pick (scanDeliveries).
+ * @typedef {object} PickDelivery
+ * @property {string} title
+ * @property {boolean} hasFrame - Whether its entry has wrapper tags of its own, for its block
+ * @property {number|null} [jevChance] - Jev's chance of yes, for the reply lore list; none on High Accuracy
+ * @property {import('./lorebase-jev-parts-core.js').SentParts|null} [sentParts] - The parts it chose, none on one that
+ *   goes whole
+ */
+
+/**
+ * The picks a scan sends, keyed by scanKey, most needed first (§5.6, D18).
+ * @param {Array<{bookName: string, uid: number} & PickDelivery>} sentPicks - From loreForReply, or loreForReplyByJev,
+ *   whose picks alone carry Jev's chance and, on Accurate and Fast [Jev], their parts
+ * @returns {Map<string, PickDelivery>}
  */
 export function scanDeliveries(sentPicks) {
-    return new Map(sentPicks.map(({ bookName, uid, title, hasFrame, jevChance = null }) => [scanKey(bookName, uid), { title, hasFrame, jevChance }]));
+    return new Map(sentPicks.map(({ bookName, uid, title, hasFrame, jevChance = null, sentParts = null }) => [
+        scanKey(bookName, uid), { title, hasFrame, jevChance, sentParts },
+    ]));
 }
 
 /**
@@ -88,15 +100,27 @@ function pickTagName(title, uid) {
 }
 
 /**
- * A pick's text in the prompt: the entry whole inside the LOREBOOK_TAG, in a tag named by its title, or in its own
- * wrapper tags when it has them.
+ * What a pick sends of its entry as the scan loaded it: the parts it chose, or the entry whole, which also goes when it
+ * no longer cuts into as many parts as the pick read (textOfSentParts).
  * @param {{content?: string, uid: number|string}} entry
- * @param {{title: string, hasFrame: boolean}} delivery
+ * @param {PickDelivery} delivery
+ * @returns {{text: string, hasFrame: boolean, sentParts: import('./lorebase-jev-parts-core.js').SentParts|null}}
+ *   sentParts: those in the text, null for the entry whole
+ */
+function sentTextOf(entry, { hasFrame, sentParts }) {
+    const parts = sentParts ? textOfSentParts(entry, sentParts) : null;
+    return parts ? { ...parts, sentParts } : { text: withoutDecoratorLines(entry.content), hasFrame, sentParts: null };
+}
+
+/**
+ * A pick's block in the prompt: its text inside the LOREBOOK_TAG, in a tag named by its title, or in its own wrapper tags
+ * when it has them.
+ * @param {{text: string, hasFrame: boolean}} sent - From sentTextOf
+ * @param {{title: string, uid: number|string}} pick
  * @returns {string}
  */
-function pickBlock(entry, { title, hasFrame }) {
-    const text = withoutDecoratorLines(entry.content);
-    const tag = pickTagName(title, entry.uid);
+function pickBlock({ text, hasFrame }, { title, uid }) {
+    const tag = pickTagName(title, uid);
     return [`<${LOREBOOK_TAG}>`, hasFrame ? text : `<${tag}>\n${text}\n</${tag}>`, `</${LOREBOOK_TAG}>`].join('\n');
 }
 
@@ -106,7 +130,9 @@ function pickBlock(entry, { title, hasFrame }) {
  * @property {string} bookName
  * @property {number|string} uid
  * @property {string} title
- * @property {number|null} jevChance - Jev's chance of yes, on a pick of Fast and Cheap [Jev]
+ * @property {number|null} jevChance - Jev's chance of yes, on a pick of a Jev choice
+ * @property {import('./lorebase-jev-parts-core.js').SentParts|null} sentParts - The parts it sends, null for the entry
+ *   whole
  * @property {number} order - Its entry's own Order, which decides its place in the prompt
  * @property {number} scanOrder - The Order the scan judges it by, until it is settled
  */
@@ -116,18 +142,18 @@ function pickBlock(entry, { title, hasFrame }) {
  * sends without keys. Keys are blanked by giving the entry a new empty list, as the scan's entries share their key lists
  * with SillyTavern's cached book. Its Delay until recursion is cleared too: with it, the scan keeps an entry for a
  * recursion to wake, while LoreBase alone wakes these entries. A pick is its entry as the scan loaded it, its position,
- * depth, role, filters, delay and Ignore budget kept, with its text in its block (pickBlock); with no inclusion group or
- * chance, so it goes in whole (§5.7), and never Non-recursable, as a recursion's loop may be the one that judges it; and
- * at the end of the list the scan reads last, most needed first, by an Order below every other's until it is settled
- * (settlePicksScan). With no key it waits, skipped by the scan's loops, until its turn makes it constant, which is how
- * SillyTavern sends an entry with no key: givePicksTheirTurn, or here when the scan's first loop is its only one. A
- * delivery whose entry the scan does not hold, or no longer decides, is not sent.
+ * depth, role, filters, delay and Ignore budget kept, with its text in its block (sentTextOf, pickBlock); with no
+ * inclusion group or chance, so neither keeps it out (§5.7), and never Non-recursable, as a recursion's loop may be the
+ * one that judges it; and at the end of the list the scan reads last, most needed first, by an Order below every other's
+ * until it is settled (settlePicksScan). With no key it waits, skipped by the scan's loops, until its turn makes it
+ * constant, which is how SillyTavern sends an entry with no key: givePicksTheirTurn, or here when the scan's first loop is
+ * its only one. A delivery whose entry the scan does not hold, or no longer decides, is not sent.
  * @param {{[list: string]: object[]}} loaded - WORLDINFO_ENTRIES_LOADED's data; its lists and entries are changed in place
  * @param {object} lore
  * @param {(bookName: string) => Set<string>|null} lore.takingPartUidsOf - A book's selected uids where it takes part in
  *   this scan (D11), or null where LoreBase decides none of its entries
- * @param {Map<string, {title: string, hasFrame: boolean, jevChance?: number|null}>|null} lore.deliveries - From
- *   scanDeliveries, for this scan's reply, or null for a scan that is not one
+ * @param {Map<string, PickDelivery>|null} lore.deliveries - From scanDeliveries, for this scan's reply, or null for a
+ *   scan that is not one
  * @param {string} lore.listReadLast - The list the scan reads last, from loreListReadLast in sillytavern/world-info.js
  * @param {number} lore.loopLimit - The most loops of the scan that can judge the picks, Infinity for no limit
  * @returns {Map<string, ScanPick>} The picks this scan holds, most needed first, by scan key
@@ -149,12 +175,14 @@ export function armScan(loaded, { takingPartUidsOf, deliveries, listReadLast, lo
         if (!pickedEntries.has(key)) continue;
         const { entry, entriesOfList } = pickedEntries.get(key);
         const scanOrder = FIRST_PICK_SCAN_ORDER - picks.size;
-        picks.set(key, {
-            bookName: entry.world, uid: entry.uid, title: delivery.title, jevChance: delivery.jevChance ?? null,
+        const sent = sentTextOf(entry, delivery);
+        const pick = {
+            bookName: entry.world, uid: entry.uid, title: delivery.title, jevChance: delivery.jevChance ?? null, sentParts: sent.sentParts,
             order: entry.order ?? DEFAULT_ORDER, scanOrder,
-        });
+        };
+        picks.set(key, pick);
         Object.assign(entry, {
-            content: pickBlock(entry, delivery), constant: loopLimit === 1, group: '', useProbability: false, excludeRecursion: false, order: scanOrder,
+            content: pickBlock(sent, pick), constant: loopLimit === 1, group: '', useProbability: false, excludeRecursion: false, order: scanOrder,
         });
         entriesOfList.splice(entriesOfList.indexOf(entry), 1);
         loaded[listReadLast].push(entry);

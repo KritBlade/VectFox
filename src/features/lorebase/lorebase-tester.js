@@ -3,12 +3,12 @@
  * LoreBase did on each reply of this session, for the WorldInfo page's tester card. A reply's report is made once its
  * pick is done; at the end of the generation interceptor it keeps what SillyTavern's World Info scan reads
  * next (the chat, the context size and the card's fields); and once the reply ends the report takes what that scan did
- * with each pick that went to it (pickOutcomeOf in lorebase-delivery.js), and is tied to the message the reply went
- * to, with the World Info its prompt held as SillyTavern's prompt itemization holds it. Its token counts are measured
- * when the card shows it, with the tokenizer SillyTavern's itemization counts with, and what SillyTavern's keys would
- * send by scanning that chat again, dry, as SillyTavern alone (lorebase-delivery.js). A Try a pick makes a report too,
- * with no reply: measured at once, it has no World Info scan, so what SillyTavern's keys would send is not measured.
- * Reports live in page memory only, the newest 20; a reload clears them.
+ * with each pick that went to it (pickOutcomeOf and scannedPickOf in lorebase-delivery.js), and is tied to the message
+ * the reply went to, with the World Info its prompt held as SillyTavern's prompt itemization holds it. Its token counts
+ * are measured when the card shows it, with the tokenizer SillyTavern's itemization counts with, and what SillyTavern's
+ * keys would send by scanning that chat again, dry, as SillyTavern alone (lorebase-delivery.js). A Try a pick makes a
+ * report too, with no reply: measured at once, it has no World Info scan, so what SillyTavern's keys would send is not
+ * measured. Reports live in page memory only, the newest 20; a reload clears them.
  */
 import { getCharacterCardFields, getCurrentChatId } from '../../sillytavern/chat.js';
 import { eventSource, event_types } from '../../sillytavern/events.js';
@@ -17,14 +17,14 @@ import { log } from '../../sillytavern/log.js';
 import { getTokenCountAsync } from '../../sillytavern/tokenizers.js';
 import { checkWorldInfo, world_info_include_names } from '../../sillytavern/world-info.js';
 import { chatMessages } from '../../shared/chat-messages.js';
-import { pickOutcomeOf, scanLeftToSillyTavern } from './lorebase-delivery.js';
+import { pickOutcomeOf, scanLeftToSillyTavern, scannedPickOf } from './lorebase-delivery.js';
 import { pickTokens, replyReport, selectedTextsSentByKeys } from './lorebase-tester-core.js';
 
 const KEPT_REPORTS = 20;
 
 /**
  * @typedef {import('./lorebase-tester-core.js').ReplyReportBody & {
- *   id: number, chatId: string|null, type: string, accuracy: string, madeAt: number,
+ *   id: number, chatId: string|null, type: string, isJev: boolean, madeAt: number,
  *   scan: {chatForWorldInfo: string[], maxContext: number, globalScanData: object}|null,
  *   isTry: boolean, isUnderWay: boolean, messageIndex: number|null, swipeId: number|null, promptWorldInfo: string|null,
  *   isMeasuring: boolean, measureFailure: string|null,
@@ -32,9 +32,9 @@ const KEPT_REPORTS = 20;
  *   keysState: 'unmeasured'|'waiting'|'measured'|'unavailable',
  *   keys: {entries: number, tokens: number, worldInfo: number}|null,
  * }} ReplyReport
- * `isTry`: made by Try a pick, with no reply. `keysState`: what SillyTavern's keys would send is not measured yet;
- * waits for a generation's scan that was due; is measured into `keys`; or cannot be, as the reply's scan was not kept
- * or there was no reply.
+ * `isJev`: Jev picked, on either of its choices, else LoreBase's own model. `isTry`: made by Try a pick, with no reply.
+ * `keysState`: what SillyTavern's keys would send is not measured yet; waits for a generation's scan that was due; is
+ * measured into `keys`; or cannot be, as the reply's scan was not kept or there was no reply.
  */
 
 /** @type {ReplyReport[]} This session's reports, newest first. */
@@ -73,11 +73,11 @@ export function loreBaseReports() {
  * @param {import('./lorebase-reply-core.js').ReplyLore} turn.lore
  * @param {Array<{bookName: string, entries: object[]}>} turn.books - The books taking part
  * @param {string} turn.type - The generation's type, or 'try'
- * @param {string} turn.accuracy - The choice the turn ran on, from loreBaseAccuracyOf: 'fast' or 'high'
+ * @param {boolean} turn.isJev - Whether Jev picked, from isJevAccuracy, else LoreBase's own model
  * @param {number} turn.seconds - LoreBase's whole time on the reply
  * @param {boolean} [turn.isReply] - false for a try, which sends no reply
  */
-export function recordReplyReport({ lore, books, type, accuracy, seconds, isReply = true }) {
+export function recordReplyReport({ lore, books, type, isJev, seconds, isReply = true }) {
     let body;
     try {
         body = replyReport({ lore, books, seconds });
@@ -86,7 +86,7 @@ export function recordReplyReport({ lore, books, type, accuracy, seconds, isRepl
         return;
     }
     const report = {
-        id: nextReportId++, chatId: getCurrentChatId() ?? null, type, accuracy, madeAt: Date.now(), ...body,
+        id: nextReportId++, chatId: getCurrentChatId() ?? null, type, isJev, madeAt: Date.now(), ...body,
         scan: null, isTry: !isReply, isUnderWay: isReply, messageIndex: null, swipeId: null, promptWorldInfo: null,
         isMeasuring: false, measureFailure: null, tokens: null, keysState: isReply ? 'unmeasured' : 'unavailable', keys: null,
     };
@@ -95,10 +95,15 @@ export function recordReplyReport({ lore, books, type, accuracy, seconds, isRepl
     reportsChanged();
 }
 
-/** Note on a reply's report what its World Info scan did with each pick that went to it. */
+/**
+ * Note on a reply's report what its World Info scan did with each pick that went to it, and which it sent whole though
+ * they chose parts, their entry changed since.
+ */
 function noteScanOutcomes({ report, lore }) {
     for (const pick of report.picks) {
-        if (pick.isSent) pick.scanOutcome = pickOutcomeOf(lore, pick);
+        if (!pick.isSent) continue;
+        pick.scanOutcome = pickOutcomeOf(lore, pick);
+        if (pick.sentParts && scannedPickOf(lore, pick)?.sentParts === null) Object.assign(pick, { sentParts: null, isChangedSincePick: true });
     }
 }
 

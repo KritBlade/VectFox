@@ -1,8 +1,8 @@
 /**
  * The WorldInfo page's LoreBase model card, the two lines it draws from settings of every page (§7.2 of
  * InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md): the setup notice, naming the first thing LoreBase lacks
- * (loreBaseSetupProblem: Qdrant, VectFox's embedding model, LoreBase's model, then Jev's profile on Fast and Cheap
- * [Jev]), hidden while nothing is missing; and the Vectors line, naming VectFox's embedding model, whose button shows
+ * (loreBaseSetupProblem: Qdrant, VectFox's embedding model, LoreBase's model, then Jev's profile on a Jev
+ * choice), hidden while nothing is missing; and the Vectors line, naming VectFox's embedding model, whose button shows
  * the Core page that sets it. Both are drawn as the page opens, and again as a control on the card changes, as
  * LoreBase's switch is saved, which the notice's last sentence follows, and as SillyTavern's connection profiles
  * change. The card's own controls are wired by settings-panel.js and connection-rows.js.

@@ -63,6 +63,7 @@ const NO_KEYS = 'Until then no keys are written for the entries selected for Lor
 // LoreBase running, VectFox and LoreBase on, on Qdrant, on each Accuracy choice.
 const RUNNING_HIGH = { enabled: true, lorebase_enabled: true, vector_backend: 'qdrant', lorebase_accuracy: 'high' };
 const RUNNING_FAST = { ...RUNNING_HIGH, lorebase_accuracy: 'fast' };
+const RUNNING_ACCURATE = { ...RUNNING_HIGH, lorebase_accuracy: 'accurate' };
 
 beforeEach(() => {
     checkConnectionProfileMock.mockReset();
@@ -107,9 +108,11 @@ describe("LoreBase's connection", () => {
             `LoreBase: its connection profile was deleted in SillyTavern. Choose another on the WorldInfo page. ${CONSEQUENCE}`);
     });
 
-    it('says no keys are written on Fast and Cheap [Jev], where Jev picks, and while LoreBase is off says neither that it is on nor that entries stay out', () => {
-        expect(describeLoreBaseConnectionProblem('missing_model', undefined, RUNNING_FAST)).toBe(
-            `LoreBase is on, but it has no model. Set Model under LoreBase model on the WorldInfo page. ${NO_KEYS}`);
+    it('says no keys are written on a Jev choice, where Jev picks, and while LoreBase is off says neither that it is on nor that entries stay out', () => {
+        for (const runningOnJev of [RUNNING_FAST, RUNNING_ACCURATE]) {
+            expect(describeLoreBaseConnectionProblem('missing_model', undefined, runningOnJev)).toBe(
+                `LoreBase is on, but it has no model. Set Model under LoreBase model on the WorldInfo page. ${NO_KEYS}`);
+        }
         const off = { ...RUNNING_HIGH, lorebase_enabled: false };
         expect(describeLoreBaseConnectionProblem('missing_model', undefined, off)).toBe(
             `LoreBase: it has no model. Set Model under LoreBase model on the WorldInfo page. ${NO_KEYS}`);
@@ -138,11 +141,13 @@ describe('what a LoreBase model that cannot run costs', () => {
     it('keeps the selected entries out of replies while LoreBase runs, for the model that picks them on the choice', () => {
         expect(connectionConsequence(RUNNING_HIGH, loreBaseModel)).toBe(CONSEQUENCE);
         expect(connectionConsequence(RUNNING_FAST, jev)).toBe(CONSEQUENCE);
+        expect(connectionConsequence(RUNNING_ACCURATE, jev)).toBe(CONSEQUENCE);
         expect(connectionConsequence({ ...RUNNING_HIGH, lorebase_accuracy: 'default' }, loreBaseModel)).toBe(CONSEQUENCE);
     });
 
     it("writes no keys for LoreBase's own model otherwise, and costs nothing for Jev otherwise", () => {
         expect(connectionConsequence(RUNNING_FAST, loreBaseModel)).toBe(NO_KEYS);
+        expect(connectionConsequence(RUNNING_ACCURATE, loreBaseModel)).toBe(NO_KEYS);
         expect(connectionConsequence(RUNNING_HIGH, jev)).toBe('');
     });
 

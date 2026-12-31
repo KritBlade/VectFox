@@ -44,9 +44,9 @@ describe("LoreBase's model card lines", () => {
     });
 
     it('names the first thing missing, drawn again as a control on the card changes or is typed in, and as the profiles change', () => {
-        host.problem = 'Fast and Cheap [Jev] has no profile for Jev.';
+        host.problem = 'No profile is chosen for Jev.';
         document.getElementById('VectFox_lorebase_accuracy').dispatchEvent(new Event('change', { bubbles: true }));
-        expect(shownNotice()).toBe('Fast and Cheap [Jev] has no profile for Jev.');
+        expect(shownNotice()).toBe('No profile is chosen for Jev.');
         host.problem = 'LoreBase: it has no model.';
         document.getElementById('VectFox_lorebase_model').dispatchEvent(new Event('input', { bubbles: true }));
         expect(shownNotice()).toBe('LoreBase: it has no model.');
@@ -58,12 +58,12 @@ describe("LoreBase's model card lines", () => {
     });
 
     it("draws the notice again as LoreBase's switch is saved, as its last sentence follows the switch", () => {
-        host.problem = 'Fast and Cheap [Jev] has no profile for Jev. Until then the entries selected for LoreBase stay out of replies.';
+        host.problem = 'No profile is chosen for Jev. Until then the entries selected for LoreBase stay out of replies.';
         host.switchListener(true);
-        expect(shownNotice()).toBe('Fast and Cheap [Jev] has no profile for Jev. Until then the entries selected for LoreBase stay out of replies.');
-        host.problem = 'Fast and Cheap [Jev] has no profile for Jev.';
+        expect(shownNotice()).toBe('No profile is chosen for Jev. Until then the entries selected for LoreBase stay out of replies.');
+        host.problem = 'No profile is chosen for Jev.';
         host.switchListener(false);
-        expect(shownNotice()).toBe('Fast and Cheap [Jev] has no profile for Jev.');
+        expect(shownNotice()).toBe('No profile is chosen for Jev.');
     });
 
     it('draws again as the page opens, from the settings as they are then', () => {

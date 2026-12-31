@@ -19,7 +19,7 @@
  * reply whose other picks it cut says so, as a toast once per chat and again when the budget changes (tellCutPicks), and
  * the tester says what kept each of its picks out of the prompt (pickOutcomeOf). Each armed scan keeps its picks until
  * the next, so the reply lore list (the wand menu's Last reply's lore) tells them from SillyTavern's own entries among
- * those the scan activated, with Jev's chance of yes on each pick of Fast and Cheap [Jev].
+ * those the scan activated, with Jev's chance of yes on each pick of a Jev choice, and the parts sent of one in part.
  *
  * The tester (§5.10) scans as SillyTavern alone, dry, to learn what SillyTavern's keys would send: that scan is left
  * alone, and what is held stays held. It runs only while no generation's scan is due, from an interceptor run to the
@@ -185,6 +185,18 @@ function tellUnjudgedPicks() {
         + 'Another extension may have ended that scan, or this SillyTavern may no longer give a scan the loop VectFox asks for.');
 }
 
+/**
+ * Say in the console which picks a scan sends whole though they chose parts of their entry, as it has changed since Jev
+ * read them.
+ * @param {Map<string, import('./lorebase-delivery-core.js').ScanPick>} picks - From armScan
+ * @param {Map<string, import('./lorebase-delivery-core.js').PickDelivery>} deliveries - What it was given to send
+ */
+function tellPicksSentWhole(picks, deliveries) {
+    const changed = [...picks].filter(([key, pick]) => deliveries.get(key).sentParts && !pick.sentParts).map(([, pick]) => `"${pick.title}"`);
+    if (!changed.length) return;
+    log.verbose(`LoreBase: ${counted(changed.length, 'entry', 'entries')} changed after Jev read the parts, so the scan sends the whole entry: ${changed.join(', ')}`);
+}
+
 /** Arm the scan that fired WORLDINFO_ENTRIES_LOADED, taking the picks held for it. */
 function armLoadedScan(loaded) {
     // The tester's scan as SillyTavern alone, with no interceptor run since it began: left as SillyTavern loaded it.
@@ -216,6 +228,7 @@ function armLoadedScan(loaded) {
         log.verbose(`LoreBase: ${deliveries.size - picks.size} of ${deliveries.size} picks are not in this scan's books, so they are not sent`);
     }
     if (picks.size) log.verbose(`LoreBase: this scan judges ${counted(picks.size, 'pick')} after SillyTavern's own entries`);
+    tellPicksSentWhole(picks, deliveries);
 }
 
 /**
@@ -254,6 +267,17 @@ function startPicksTurn(scanDone) {
     givePicksTheirTurn(picksScan, scanDone, scan_state);
     // Another extension took every pick out before their turn, so no loop follows to settle them at.
     if (!picksScan.picks.size) settleScannedPicks(scanDone);
+}
+
+/**
+ * One of a reply's picks as the scan that took them sends it.
+ * @param {object} lore - The reply's lore, as holdLoreForNextScan had it
+ * @param {{bookName: string, uid: number|string}} pick - One of its picks that go in
+ * @returns {import('./lorebase-delivery-core.js').ScanPick|null} Null when no scan took the reply's picks, or the one
+ *   that did no longer held this one
+ */
+export function scannedPickOf(lore, { bookName, uid }) {
+    return picksScanOfLore.get(lore)?.picks.get(scanKey(bookName, uid)) ?? null;
 }
 
 /**

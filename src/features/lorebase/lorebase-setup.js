@@ -3,13 +3,13 @@
  * §5.9 of InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md): the one place each check lives, so
  * the WorldInfo page's model card, the Generate buttons, turning LoreBase on, closing the selection screen, Regenerate
  * keys, the entry editor and every run say the same. Keys need Qdrant and LoreBase's own model; vectors need Qdrant and
- * VectFox's embedding model; each reply's pick needs Jev's profile on Fast and Cheap [Jev], or LoreBase's own model on
- * High Accuracy. The model card names the first thing missing, in the order a new user sets them up.
+ * VectFox's embedding model; each reply's pick needs Jev's profile on a Jev choice, or LoreBase's own model on High
+ * Accuracy. The model card names the first thing missing, in the order a new user sets them up.
  */
 import { embeddingSetupProblem } from '../embedding/index.js';
 import { describeLoreBaseConnectionProblem, resolveLoreBaseLlmConfig } from './lorebase-connection.js';
 import { resolveJevConnection } from './lorebase-jev.js';
-import { FAST_AND_CHEAP, loreBaseAccuracyOf } from './lorebase-reply-core.js';
+import { isJevAccuracy } from './lorebase-reply-core.js';
 import { KEYS, VECTORS } from './lorebase-storage-core.js';
 import { isLoreBaseBackend } from './lorebase-switch.js';
 
@@ -63,15 +63,15 @@ export function writingProblem(settings, kinds) {
 }
 
 /**
- * The model that picks each reply's entries: Jev, through its profile, on Fast and Cheap [Jev], where LoreBase's own
- * model only writes the keys; LoreBase's own model on High Accuracy. What the reply asks, and the problem the model card
- * and turning LoreBase on name.
+ * The model that picks each reply's entries: Jev, through its profile, on a Jev choice, where LoreBase's own model only
+ * writes the keys; LoreBase's own model on High Accuracy. What the reply asks, and the problem the model card and turning
+ * LoreBase on name.
  * @param {object} settings - VectFox settings
  * @returns {{isJev: true, jev: object, problem: string}|{isJev: false, connection: object, problem: string}} problem:
  *   why it cannot run, '' when it can
  */
 export function replyModel(settings) {
-    if (loreBaseAccuracyOf(settings.lorebase_accuracy) === FAST_AND_CHEAP) {
+    if (isJevAccuracy(settings.lorebase_accuracy)) {
         const jev = resolveJevConnection(settings);
         return { isJev: true, jev, problem: jev.ok ? '' : jev.problem };
     }
@@ -90,7 +90,7 @@ export function replyModelProblem(settings) {
 
 /**
  * The first thing LoreBase's setup lacks, for the WorldInfo page's model card: Qdrant, VectFox's embedding model,
- * LoreBase's own model, then the model that picks each reply's entries, Jev's profile on Fast and Cheap [Jev].
+ * LoreBase's own model, then the model that picks each reply's entries, Jev's profile on a Jev choice.
  * @param {object} settings - VectFox settings
  * @returns {string} '' when nothing is missing
  */
