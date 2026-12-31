@@ -717,7 +717,7 @@ describe('showing an entry', () => {
         host.books['Harbor Atlas'].entries[5] = { uid: 5, comment: '', key: [], content: `<% if (tide) { %>${'The harbor tide rises at dusk. '.repeat(400)}<% } %>`, disable: true };
         await openScreen();
         expect($id('vectfox_lorebase_entries_notice').textContent.trim())
-            .toBe('The pick sees an entry with no title only as "entry" and its UID, with its keys and its description. Give it a title in World Info.');
+            .toBe('An entry here has no title. High Accuracy reads its first words instead, and Jev only "entry" and its UID, each with its keys. Give it a title in World Info.');
         actionButton('show-entry', '[data-lorebase-uid="5"]').click();
         await vi.waitFor(() => expect(host.noticePopup).toHaveBeenCalledTimes(1));
         const lines = host.noticePopup.mock.calls[0][0];
@@ -726,7 +726,7 @@ describe('showing an entry', () => {
             { icon: 'fa-code', text: 'Template code: it holds template code, such as <% %> blocks.' },
             { icon: 'fa-key', text: 'No keys: LoreBase needs none, as it reads the title and the keys its own model writes.' },
             { icon: 'fa-ruler-horizontal', text: 'Long: a pick goes in whole, so an entry this size takes a big share of the lore budget.' },
-            { icon: 'fa-heading', text: 'No title: the pick sees it only as "entry" and its UID, with its keys and its description. Give it a title in World Info.' },
+            { icon: 'fa-heading', text: 'No title: High Accuracy reads its first words instead, and Jev only "entry" and its UID, each with its keys. Give it a title in World Info.' },
         ]));
         expect(JSON.stringify(lines)).not.toContain('Luna');
     });

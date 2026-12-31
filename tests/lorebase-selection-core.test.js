@@ -248,4 +248,9 @@ describe('what the screen keeps and shows about the selection', () => {
         expect(selectionFooter(BOOK, record)).toEqual({ decidedCount: 2, entryCount: 0, titleTokens: 0 });
         expect(selectionFooter(BOOK, { selectedEntries: [] }, { isReady })).toEqual({ decidedCount: 0, entryCount: 0, titleTokens: 0 });
     });
+
+    it('counts an entry with no title by the opening words its line holds', () => {
+        const book = { entries: { 0: { uid: 0, comment: '', content: 'The lighthouse of Vell burns whale oil.' } } };
+        expect(selectionFooter(book, { selectedEntries: ['0'] }, { isReady: () => true }).titleTokens).toBe(estimatedTokens('1. The lighthouse of Vell burns whale oil.'));
+    });
 });

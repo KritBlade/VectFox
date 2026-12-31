@@ -5,7 +5,7 @@
  * all-capitals lines inside, a Chinese card's <tag> wrapper and 【】 headings, and Mushoku's short entries.
  */
 import { describe, expect, it } from 'vitest';
-import { entryCategory, entryPassages, entryTitle, estimatedTokens, splitEntry } from '../src/features/lorebase/lorebase-splitter.js';
+import { entryCategory, entryPassages, entryTitle, estimatedTokens, openingWords, splitEntry } from '../src/features/lorebase/lorebase-splitter.js';
 
 const words = (count, word = 'lantern') => Array.from({ length: count }, () => word).join(' ');
 
@@ -36,6 +36,36 @@ describe('titles and categories', () => {
         expect(entryCategory({ comment: '[DAL Spirits] Miku Izayoi' })).toBe('[DAL Spirits]');
         expect(entryTitle({ comment: '角色:惠惠' })).toBe('惠惠');
         expect(entryTitle({ uid: 12 })).toBe('entry 12');
+    });
+});
+
+describe('the words an entry opens with', () => {
+    const opening = content => openingWords({ content });
+
+    it('are its first line, cut between words at 60 characters', () => {
+        expect(opening('  Name: Keeper Orrin\r\nAge: 61')).toBe('Name: Keeper Orrin');
+        expect(opening('The lighthouse of Vell stands at the mouth of the harbor and burns whale oil.')).toBe('The lighthouse of Vell stands at the mouth of the harbor');
+        expect(opening(`${'x'.repeat(59)}y`)).toBe(`${'x'.repeat(59)}y`);
+    });
+
+    it('keep the text of a script that writes no spaces, and never half of a character', () => {
+        const lamp = '灯塔守望者每晚点亮灯火'.repeat(8);
+        expect(opening(`姓名: ${lamp}`)).toBe(`姓名: ${lamp.slice(0, 56)}`);
+        expect(opening('🏮'.repeat(10) + '灯'.repeat(80))).toBe('🏮'.repeat(10) + '灯'.repeat(50));
+        expect(opening(`${'灯'.repeat(59)}🏮🏮`)).toBe(`${'灯'.repeat(59)}🏮`);
+    });
+
+    it('pass over a line that says nothing of the entry: a decorator, a lone tag, a code fence, a rule, a number', () => {
+        expect(opening('@@if wren_is_here\n<keeper>\n```yaml\n---\n131\n\nOrrin trims the lamp.\n```\n</keeper>')).toBe('Orrin trims the lamp.');
+    });
+
+    it('drop a list number, which the pick could answer in place of its line number, and keep any other number', () => {
+        expect(['1. No lamp, no landing.', '2) Ring the bell.', '3、先敲钟', '4.Ring twice.'].map(opening)).toEqual(['No lamp, no landing.', 'Ring the bell.', '先敲钟', 'Ring twice.']);
+        expect(['3.5 fathoms at low tide', '1920s lamp room'].map(opening)).toEqual(['3.5 fathoms at low tide', '1920s lamp room']);
+    });
+
+    it('are empty when no line says anything', () => {
+        expect([undefined, '', ' \n ', '---\n***\n42'].map(opening)).toEqual(['', '', '', '']);
     });
 });
 

@@ -3,13 +3,14 @@
  * asks GPT-6 Luna the route trials' prompt word for word but for its question: which entries the scene is about or rests
  * on, over all its messages, and the characters in it. Each table line ends in its entry's description as T48's
  * withDescriptions arm wrote it (InternalProject/Vectfox/plans/lorebase-vector-test.md), and the answer is read as the
- * trials read it. The fixture holds made-up inputs and the prompts route_trials.py and segment_trials.py themselves
+ * trials read it. An entry with no title is listed by its opening words, never by its UID, which Luna answers in place
+ * of the line's number. The fixture holds made-up inputs and the prompts route_trials.py and segment_trials.py themselves
  * render from them; InternalProject/Vectfox/tools/lorebase-benchmark/export_trial_prompts.py writes it.
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-    PICK_LIMIT_DEFAULT, PICK_LIMIT_MAX, PICK_LIMIT_MIN, contentsLine, pickLimitOf, pickMessages, readPicks, tableOfContents,
+    PICK_LIMIT_DEFAULT, PICK_LIMIT_MAX, PICK_LIMIT_MIN, contentsLine, contentsTitle, pickLimitOf, pickMessages, readPicks, tableOfContents,
 } from '../src/features/lorebase/lorebase-pick-core.js';
 import { sceneText } from '../src/features/lorebase/lorebase-scene-core.js';
 
@@ -81,17 +82,31 @@ describe('the table of contents', () => {
             },
             { bookName: 'Hill Lore', entries: [{ uid: 0, comment: 'Places: Windmill Hill' }] },
         ])).toEqual([
-            { number: 1, bookName: 'Harbor Lore', uid: 4, title: 'Keeper Orrin', keys: ['Orrin', 'lighthouse'], description: 'The lighthouse keeper; use when he speaks.' },
-            { number: 2, bookName: 'Harbor Lore', uid: 9, title: 'Ferry Tolls', keys: [], description: '' },
-            { number: 3, bookName: 'Hill Lore', uid: 0, title: 'Windmill Hill', keys: [], description: '' },
+            { number: 1, bookName: 'Harbor Lore', uid: 4, title: 'Keeper Orrin', contentsTitle: 'Keeper Orrin', keys: ['Orrin', 'lighthouse'], description: 'The lighthouse keeper; use when he speaks.' },
+            { number: 2, bookName: 'Harbor Lore', uid: 9, title: 'Ferry Tolls', contentsTitle: 'Ferry Tolls', keys: [], description: '' },
+            { number: 3, bookName: 'Hill Lore', uid: 0, title: 'Windmill Hill', contentsTitle: 'Windmill Hill', keys: [], description: '' },
         ]);
     });
 
     it('writes a line as its title, its keys in brackets when it has any, then its description after a dash when it has one', () => {
-        expect(contentsLine({ title: 'Keeper Orrin', keys: ['Orrin', 'lighthouse'], description: 'The keeper.' })).toBe('Keeper Orrin (Orrin, lighthouse) — The keeper.');
-        expect(contentsLine({ title: 'Keeper Orrin', keys: [], description: 'The keeper.' })).toBe('Keeper Orrin — The keeper.');
-        expect(contentsLine({ title: 'Keeper Orrin', keys: ['Orrin'] })).toBe('Keeper Orrin (Orrin)');
-        expect(contentsLine({ title: 'Keeper Orrin' })).toBe('Keeper Orrin');
+        expect(contentsLine({ contentsTitle: 'Keeper Orrin', keys: ['Orrin', 'lighthouse'], description: 'The keeper.' })).toBe('Keeper Orrin (Orrin, lighthouse) — The keeper.');
+        expect(contentsLine({ contentsTitle: 'Keeper Orrin', keys: [], description: 'The keeper.' })).toBe('Keeper Orrin — The keeper.');
+        expect(contentsLine({ contentsTitle: 'Keeper Orrin', keys: ['Orrin'] })).toBe('Keeper Orrin (Orrin)');
+        expect(contentsLine({ contentsTitle: 'Keeper Orrin' })).toBe('Keeper Orrin');
+    });
+
+    it('calls an entry by its title, one with none by its opening words, and never by its UID', () => {
+        expect(contentsTitle({ uid: 4, comment: '[Harbor] Keeper Orrin', content: 'Orrin trims the lamp.' })).toBe('Keeper Orrin');
+        expect(contentsTitle({ uid: 131, comment: '  ', content: 'Orrin trims the lamp.' })).toBe('Orrin trims the lamp.');
+        expect(contentsTitle({ uid: 131, content: '---' })).toBe('Untitled');
+    });
+
+    it('lists untitled entries with no number but the line\'s own, so an answer names the entry it means, still "entry <uid>" elsewhere', () => {
+        const untitled = [[131, 'Orrin trims the lamp.'], [2, 'The ferry takes a copper.'], [1, '---']].map(([uid, content]) => ({ uid, comment: '', content }));
+        const contents = tableOfContents([{ bookName: 'Harbor Lore', entries: untitled, keysByUid: { 131: ['Orrin'] }, descriptionsByUid: { 2: 'What the ferry costs.' } }]);
+        const [system] = pickMessages('Wren: Who keeps the lamp?', contents, PICK_LIMIT_DEFAULT);
+        expect(system.content.split('\n').slice(-3)).toEqual(['1. Orrin trims the lamp. (Orrin)', '2. The ferry takes a copper. — What the ferry costs.', '3. Untitled']);
+        expect(readPicks([{ number: 1 }, { number: 2 }], contents, PICK_LIMIT_DEFAULT).picks.map(pick => [pick.uid, pick.title])).toEqual([[131, 'entry 131'], [2, 'entry 2']]);
     });
 });
 
@@ -103,7 +118,7 @@ describe('reading the pick', () => {
         const { picks, unreadItemCount } = readPicks(items, contents, PICK_LIMIT_DEFAULT);
         expect(picks.map(pick => pick.number)).toEqual([9, 3, 1, 2, 4, 5]);
         expect(picks[0]).toEqual({
-            number: 9, bookName: 'Harbor Lore', uid: 8, title: 'Entry 8', keys: [], description: '', basis: 'named in the chat', why: 'The user asks.', needs: 'who', certain: true,
+            number: 9, bookName: 'Harbor Lore', uid: 8, title: 'Entry 8', contentsTitle: 'Entry 8', keys: [], description: '', basis: 'named in the chat', why: 'The user asks.', needs: 'who', certain: true,
         });
         expect(picks[1].certain).toBe(false);
         expect(unreadItemCount).toBe(0);
@@ -111,7 +126,7 @@ describe('reading the pick', () => {
 
     it('counts the items that name no entry of the table, which the trials skipped', () => {
         const { picks, unreadItemCount } = readPicks([{ number: 0 }, { number: 10 }, { number: '2' }, { number: 2.5 }, { why: 'no number' }, null, { number: 2 }], contents, PICK_LIMIT_DEFAULT);
-        expect(picks).toEqual([{ number: 2, bookName: 'Harbor Lore', uid: 1, title: 'Entry 1', keys: [], description: '', basis: '', why: '', needs: '', certain: null }]);
+        expect(picks).toEqual([{ number: 2, bookName: 'Harbor Lore', uid: 1, title: 'Entry 1', contentsTitle: 'Entry 1', keys: [], description: '', basis: '', why: '', needs: '', certain: null }]);
         expect(unreadItemCount).toBe(6);
     });
 

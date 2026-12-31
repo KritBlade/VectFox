@@ -98,7 +98,7 @@ const BADGE_NOTES = {
     [BADGES.machineKey]: 'Code keys: every key reads as a code, not a word.',
     [BADGES.keyless]: 'No keys: LoreBase needs none, as it reads the title and the keys its own model writes.',
     [BADGES.long]: 'Long: a pick goes in whole, so an entry this size takes a big share of the lore budget.',
-    [BADGES.noTitle]: 'No title: the pick sees it only as "entry" and its UID, with its keys and its description. Give it a title in World Info.',
+    [BADGES.noTitle]: 'No title: High Accuracy reads its first words instead, and Jev only "entry" and its UID, each with its keys. Give it a title in World Info.',
 };
 const UNDECIDABLE_NOTES = {
     constant: 'Constant: SillyTavern sends it on every reply, so LoreBase cannot decide it.',
@@ -500,7 +500,7 @@ export function noMatchingEntriesMarkup() {
 
 /** The note shown while the list holds an entry with no title. */
 export function noTitleNoticeMarkup() {
-    return notice({ status: 'info', text: 'The pick sees an entry with no title only as "entry" and its UID, with its keys and its description. Give it a title in World Info.' });
+    return notice({ status: 'info', text: 'An entry here has no title. High Accuracy reads its first words instead, and Jev only "entry" and its UID, each with its keys. Give it a title in World Info.' });
 }
 
 /**

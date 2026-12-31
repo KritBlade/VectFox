@@ -31,6 +31,13 @@ const TRIPLE_RULE = /^-{3,}$/;
 const TRIPLE_NAME = /^\[[^\]\n]{1,60}\]$/u;
 const WRAPPER_OPEN = /^<([^\s<>/]{1,40})>$/u;
 const WRAPPER_CLOSE = /^<\/([^\s<>/]{1,40})>$/u;
+// Lines that say nothing of what an entry holds: a SillyTavern decorator and a code fence.
+const DECORATOR_OR_FENCE = /^(?:@@|```)/u;
+const LETTER = /\p{L}/u;
+const LIST_NUMBER = /^\d+(?:[.)](?!\d)|[、．])\s*/u;
+const OPENING_WORDS_CHARACTERS = 60;
+// The word a cut may have broken; a longer run without a space is a script that writes none between its words.
+const LAST_WORD = /\s+\S{0,20}$/u;
 const CATEGORY_PREFIX = /^\s*(\[[^\]]*\]|【[^】]*】|[^:：\s[]{1,12}[:：])\s*/u;
 
 // The section name of an entry's text before its first heading.
@@ -79,6 +86,20 @@ export function estimatedTokens(text) {
 export function entryTitle(entry) {
     const comment = entry.comment || '';
     return comment.replace(CATEGORY_PREFIX, '').trim() || comment.trim() || `entry ${entry.uid}`;
+}
+
+/**
+ * The words an entry's text opens with, at most 60 characters of its first line that says something, cut between words,
+ * without a list number. A decorator, a lone <tag>, a code fence and a line with no letter say nothing.
+ * @param {{content?: string}} entry
+ * @returns {string} '' when no line says anything
+ */
+export function openingWords(entry) {
+    const line = String(entry.content ?? '').split('\n').map(text => text.trim().replace(LIST_NUMBER, ''))
+        .find(text => LETTER.test(text) && !DECORATOR_OR_FENCE.test(text) && !WRAPPER_OPEN.test(text)) ?? '';
+    const characters = Array.from(line);
+    if (characters.length <= OPENING_WORDS_CHARACTERS) return line;
+    return characters.slice(0, OPENING_WORDS_CHARACTERS).join('').replace(LAST_WORD, '');
 }
 
 /**
