@@ -6,7 +6,7 @@
  * the ticks the bulk bar acts on; what the bar and a category's toggle select; the entries new since the book was last
  * opened; and the footer's count and title tokens. Pure: no SillyTavern, no DOM.
  */
-import { contentsLine } from './lorebase-pick-core.js';
+import { contentsLine, contentsTitle } from './lorebase-pick-core.js';
 import { decidedEntries, undecidableReasonOf } from './lorebase-reply-core.js';
 import { selectedUidsOf } from './lorebase-selections-core.js';
 import { entryCategory, entryTitle, estimatedTokens } from './lorebase-splitter.js';
@@ -362,8 +362,8 @@ export function seenEntriesOf(book) {
 
 /**
  * The footer: how many entries LoreBase decides in the selection; of them, how many a reply sends now, the ready ones,
- * which the pick reads from this book while the selection is in use; and about how many tokens their lines, each a
- * title, its keys and its description, add to the table of contents of every pick.
+ * which the pick reads from this book while the selection is in use; and about how many tokens their lines, each what
+ * the table calls the entry, its keys and its description, add to the table of contents of every pick.
  * @param {{entries?: object}|null} book
  * @param {{selectedEntries: string[]}|null} selection
  * @param {{keysOf?: (uid: string) => string[], descriptionOf?: (uid: string) => string, isReady?: (entry: object) => boolean}} [readers] -
@@ -376,7 +376,7 @@ export function selectionFooter(book, selection, { keysOf = () => [], descriptio
     const entries = decided.filter(isReady);
     const titleTokens = entries.reduce((total, entry, index) => {
         const uid = String(entry.uid);
-        return total + estimatedTokens(`${index + 1}. ${contentsLine({ title: entryTitle(entry), keys: keysOf(uid), description: descriptionOf(uid) })}`);
+        return total + estimatedTokens(`${index + 1}. ${contentsLine({ contentsTitle: contentsTitle(entry), keys: keysOf(uid), description: descriptionOf(uid) })}`);
     }, 0);
     return { decidedCount: decided.length, entryCount: entries.length, titleTokens };
 }

@@ -12,7 +12,7 @@
  * it. Pure: no SillyTavern, no network.
  */
 import { chatHead } from './lorebase-scene-core.js';
-import { entryTitle } from './lorebase-splitter.js';
+import { entryTitle, openingWords } from './lorebase-splitter.js';
 
 /** The Pick limit on the WorldInfo page, the most entries the pick names a reply: by default the trials' 6, and its bounds. */
 export const PICK_LIMIT_DEFAULT = 6;
@@ -50,12 +50,24 @@ const pickInstructions = pickLimit => [
 ].join('\n');
 
 /**
+ * What a line of the table of contents calls an entry: its title, or the words its text opens with when it has none.
+ * Never entryTitle's "entry <uid>": beside the line's own number, Luna answers with the UID.
+ * @param {{uid: number, comment?: string, content?: string}} entry
+ * @returns {string}
+ */
+export function contentsTitle(entry) {
+    return (entry.comment ?? '').trim() ? entryTitle(entry) : openingWords(entry) || 'Untitled';
+}
+
+/**
  * The table of contents the pick reads: every selected entry of the books taking part this turn, numbered across
- * books in book order, each with its keys and its description, empty when it has none.
- * @param {Array<{bookName: string, entries: Array<{uid: number, comment?: string}>, keysByUid?: Record<string, string[]>,
+ * books in book order, each with what its line calls it, its keys and its description, empty when it has none. Its
+ * `title` is what Jev's questions, the console and the page call it.
+ * @param {Array<{bookName: string, entries: Array<{uid: number, comment?: string, content?: string}>, keysByUid?: Record<string, string[]>,
  *   descriptionsByUid?: Record<string, string>}>} books - In book order, each with its selected entries in the book's own
  *   order, and their keys and descriptions by uid
- * @returns {Array<{number: number, bookName: string, uid: number, title: string, keys: string[], description: string}>}
+ * @returns {Array<{number: number, bookName: string, uid: number, title: string, contentsTitle: string, keys: string[],
+ *   description: string}>}
  */
 export function tableOfContents(books) {
     const contents = [];
@@ -63,7 +75,8 @@ export function tableOfContents(books) {
         for (const entry of entries) {
             const uid = String(entry.uid);
             contents.push({
-                number: contents.length + 1, bookName, uid: entry.uid, title: entryTitle(entry), keys: keysByUid[uid] ?? [], description: descriptionsByUid[uid] ?? '',
+                number: contents.length + 1, bookName, uid: entry.uid, title: entryTitle(entry), contentsTitle: contentsTitle(entry),
+                keys: keysByUid[uid] ?? [], description: descriptionsByUid[uid] ?? '',
             });
         }
     }
@@ -71,12 +84,12 @@ export function tableOfContents(books) {
 }
 
 /**
- * One line of the table of contents: its title, then its keys in brackets, as T20's luna_keys arm wrote it, then its
- * description after a dash, as T48's withDescriptions arm wrote it.
- * @param {{title: string, keys?: string[], description?: string}} item
+ * One line of the table of contents: what it calls the entry, then its keys in brackets, as T20's luna_keys arm wrote
+ * it, then its description after a dash, as T48's withDescriptions arm wrote it.
+ * @param {{contentsTitle: string, keys?: string[], description?: string}} item
  * @returns {string}
  */
-export function contentsLine({ title, keys = [], description = '' }) {
+export function contentsLine({ contentsTitle: title, keys = [], description = '' }) {
     const line = keys.length ? `${title} (${keys.join(', ')})` : title;
     return description ? `${line} — ${description}` : line;
 }
@@ -89,7 +102,7 @@ export function contentsLine({ title, keys = [], description = '' }) {
  * from the cache (T28, T30, plan §3 of InternalProject/Vectfox/plans/executed/lorebook-multi-vector.md); the limit sits
  * in the user message, so a changed limit leaves the cache whole.
  * @param {string} scene - From sceneText
- * @param {Array<{number: number, title: string, keys?: string[], description?: string}>} contents - From tableOfContents
+ * @param {Array<{number: number, contentsTitle: string, keys?: string[], description?: string}>} contents - From tableOfContents
  * @param {number} pickLimit - From pickLimitOf
  * @returns {Array<{role: string, content: string}>}
  */

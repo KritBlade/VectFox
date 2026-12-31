@@ -349,7 +349,7 @@ Some pills say why an entry can't be turned on. The rest are there to help you c
 | Code keys | Every key looks like a code, such as `#0765792`, not a word. |
 | No keys | Fine for LoreBase. It reads the title, and the keys and description its own model writes, not SillyTavern's keys. Turned on, LoreBase can even send an entry no key ever fired. |
 | Long | 1,000 tokens or more. Every pick goes in whole, so it takes a big bite of the lore budget. |
-| No title | The pick sees it only as "entry" and its UID, with its keys and its description, so it has less to go on. Give it a title in World Info first. |
+| No title | High Accuracy reads the first words of its text instead, up to 60 characters. Jev sees only "entry" and its UID. Both still read its keys, but a title tells them more, so give it one in World Info first. |
 
 If an entry was on before SillyTavern kept it, or before it went empty, you can still turn it off.
 
