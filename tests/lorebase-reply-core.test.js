@@ -194,6 +194,21 @@ describe("a reply's pick and what it sends (D18)", () => {
         expect(tight.sentPicks.map(pick => pick.title)).toEqual(['Lighthouse of Vell']);
     });
 
+    it('holds entries in any alphabet to the lore budget and to SillyTavern\'s', async () => {
+        const inRussian = { uid: 5, comment: 'Маяк Велл', content: 'Смотритель Оррин зажигает лампу каждую ночь.\n'.repeat(20) };
+        const inThai = { uid: 6, comment: 'ประภาคารเวลล์', content: 'ผู้ดูแลออร์รินจุดตะเกียงทุกคืน\n'.repeat(20) };
+        const ask = vi.fn(async () => [pickItem(1), pickItem(2)]);
+        const books = [{ bookName: 'Harbor Atlas', entries: [inRussian, inThai] }];
+        const titles = async budgets => {
+            const lore = await loreForReply({ scene, books, ask, pickLimit: 6, ...budgets });
+            return [lore.sentPicks, lore.oversizedPicks].map(picks => picks.map(pick => pick.title));
+        };
+
+        expect(await titles({ loreBudget: 1000 })).toEqual([['Маяк Велл', 'ประภาคารเวลล์'], []]);
+        expect(await titles({ loreBudget: 400 })).toEqual([['Маяк Велл'], []]);
+        expect(await titles({ loreBudget: 1000, worldInfoBudget: 250 })).toEqual([[], ['Маяк Велл', 'ประภาคารเวลล์']]);
+    });
+
     it("passes over a pick as big as SillyTavern's whole World Info budget, which takes none of the lore budget, but not one on Ignore budget", async () => {
         const ask = vi.fn(async () => [pickItem(1), pickItem(3), pickItem(2)]);
         const [first, second, third] = [lighthouse, fogSeason, tidewardens].map(wholeEntryTokens);

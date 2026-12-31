@@ -45,6 +45,7 @@ describe("T20's keys prompt, word for word, then T48's description line", () => 
 
     it('asks a long entry for one key every 150 tokens, and a short one for 6', () => {
         expect(fixture.keys.entries.find(item => item.uid === 9).count).toBe(8);
+        expect(keyCount({ content: 'маяк '.repeat(1000) })).toBe(11); // 4,000 letters, 1,600 tokens
         expect(keyCount({ content: 'A short entry.' })).toBe(6);
         expect(keyCount({})).toBe(6);
     });
