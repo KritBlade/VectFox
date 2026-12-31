@@ -177,6 +177,13 @@ describe("a branch chat's fork source", () => {
         await expect(findEventBaseForkSource(SETTINGS)).resolves.toMatchObject({ source: { matchedEventCount: 2, olderUnreadCount: 2, newerUnreadCount: 0 } });
     });
 
+    it('goes on past a message deleted here, whose own event stays behind', async () => {
+        host.lockedToParent = new Set([keyOf(OTHER)]);
+        host.events[OTHER].push(eventOf(5, 6));
+        host.messages.splice(3, 1);
+        await expect(findEventBaseForkSource(SETTINGS)).resolves.toMatchObject({ source: { eventCount: 4, matchedEventCount: 3, olderUnreadCount: 1, newerUnreadCount: 0 } });
+    });
+
     it('is one locked here when none is in use in the parent chat', async () => {
         host.lockedToParent = new Set();
         host.lockedHere = [keyOf(OTHER)];

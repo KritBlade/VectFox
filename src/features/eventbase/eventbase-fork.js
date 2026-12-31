@@ -117,8 +117,8 @@ export async function findEventBaseForkSource(settings) {
             continue;
         }
         const match = matchCollectionToChat({ events, recordWindows: recordWindowsOf(registryKey) }, messages);
-        const matchedEventCount = match.matchedEvents.length;
-        log.verbose(`[EventBase][fork] ${collectionId}: ${matchedEventCount} of ${events.length} event(s) match this chat's ${messages.length} messages${match.isSameStory ? '' : ', none holding a message of the user\'s'}`);
+        const matchedEventCount = match.placeByEvent.size;
+        log.verbose(`[EventBase][fork] ${collectionId}: ${matchedEventCount} of ${events.length} event(s) match this chat's ${messages.length} messages, ${match.movedEventCount} at another place${match.isSameStory ? '' : ', none holding a message of the user\'s'}`);
         if (!match.isSameStory || matchedEventCount <= (best?.matchedEventCount ?? 0)) continue;
         best = {
             ...candidate,
@@ -161,7 +161,8 @@ export async function findEventBaseForkSource(settings) {
  * Copy the source's events that are this chat's too into a collection of this chat's own: its first, or its next while
  * it has some already. Then put that collection in use here, the source unlocked here, and set its pointer from what
  * was copied: the windows read, the tip after the last message an event holds, and the source collection's window size,
- * so auto-sync goes on from there. The source keeps its events and its other locks.
+ * so auto-sync goes on from there. An event whose messages stand at another place here takes that place's numbers. The
+ * source keeps its events and its other locks.
  *
  * Which events are copied is worked out again from the events as they are read with their vectors. Shows the progress
  * panel and can be stopped from it. On failure or stop during the copy, the partly written collection is deleted.
@@ -196,12 +197,12 @@ export async function forkEventBaseFromSource(settings, source) {
     try {
         progressTracker.updateProgress(1, 'Reading the events...');
         const sourceChunks = await fetchPortableChunks(source.collectionId, settings);
-        const { matchedEvents, windows, tip } = matchCollectionToChat({
+        const { placeByEvent, movedEventCount, windows, tip } = matchCollectionToChat({
             events: sourceChunks.map(chunk => chunk.metadata),
             recordWindows: recordWindowsOf(source.registryKey),
         }, messages);
-        const matched = new Set(matchedEvents);
-        const copiedChunks = sourceChunks.filter(chunk => matched.has(chunk.metadata)).map(chunk => toChunkOfChat(chunk, chatUUID));
+        const copiedChunks = sourceChunks.filter(chunk => placeByEvent.has(chunk.metadata))
+            .map(chunk => toChunkOfChat(chunk, { chatUUID, place: placeByEvent.get(chunk.metadata) }));
         if (copiedChunks.length === 0) {
             throw new Error(`"${source.name}" has no events that match this chat any more`);
         }
@@ -245,7 +246,7 @@ export async function forkEventBaseFromSource(settings, source) {
         const sourceWindowSize = getCollectionWindowSize(source.registryKey);
         if (typeof sourceWindowSize === 'number') setCollectionWindowSize(target.registryKey, sourceWindowSize);
 
-        log.lifecycle(`[EventBase][fork] copied ${copiedChunks.length} of ${sourceChunks.length} event(s) from ${source.collectionId} into ${target.collectionId}; tip=${tip} of ${messages.length} messages`);
+        log.lifecycle(`[EventBase][fork] copied ${copiedChunks.length} of ${sourceChunks.length} event(s) from ${source.collectionId} into ${target.collectionId}, ${movedEventCount} renumbered to this chat's messages; tip=${tip} of ${messages.length} messages`);
         progressTracker.complete(true, `Copied ${copiedChunks.length} events into this chat's own collection`);
         return { collectionId: target.collectionId, registryKey: target.registryKey, eventCount: copiedChunks.length, tip };
     } catch (error) {

@@ -540,7 +540,7 @@ Another chat's collection can hold the very messages you have here: a branch's p
 
 So turning auto-sync on compares its events with this chat, and offers to copy the ones that match into a collection of this chat's own. The vectors come along, so it makes no model call and no embedding. Then auto-sync goes on from there. Like photocopying the pages of a friend's notebook that tell your story too, then writing on in your own.
 
-Each event is compared on its own. It remembers which messages it was made from, and it's copied only when the same messages stand at the same places here. So 1 message you edited leaves out only the events made from it.
+Each event is compared on its own. It remembers which messages it was made from, and it's copied when those messages stand together here, in the same order. So 1 message you edited or deleted leaves out only the events made from it. The later ones still come along, and their message numbers are set to this chat's.
 
 <details>
 <summary>Technical detail</summary>
@@ -556,13 +556,14 @@ Each one's events are listed once, without their vectors, and the one with the m
 
 **What matches** (`matchCollectionToChat`), the 1 rule for both:
 
-- **An event** matches when every message of its window, `source_window_start` to `source_window_end`, is by its hash (`source_message_hashes`) the message at the same place in this chat. A window the split of a branch falls in doesn't, and neither does one with a message edited since.
+- **An event** matches when the messages of its window stand in this chat one after the other, in the same order, by their hashes (`source_message_hashes`), at whatever place. A window the split of a branch falls in doesn't, and neither does one with a message edited, deleted or added inside it since.
+- **Its place here** (`placesOfEvents`) is where those messages stand. When the story repeats them, or the window is 1 message, like the greeting, that alone doesn't tell. Then it goes where the nearest window with a certain place before it moved to, else the nearest after it, else to its own number. If its messages stand at none of those, it's left out.
 - **The same story** takes 1 event that matches and holds a message of the user's. Every chat with a character starts with the same greeting, so the greeting alone says nothing.
-- **A message deleted in the middle** moves every later one up a place, so no later event matches, and none is copied.
+- **After a message deleted or added in the middle**, every later window stands at another place. Its copy takes that place's numbers (`toChunkOfChat`): `source_window_start` and `source_window_end`, `source_message_ids`, `timeline_sort_key` and the point's `index`. The original keeps its own.
 
-**What a copy counts as read:** the windows of the events copied, and those windows of the source's record that no event shows, as they found nothing, and that this chat holds too. A window whose events exist but don't match counts as unread here, also when its messages stand elsewhere in this chat. Its events weren't copied, so its messages must stay readable. The question says how many messages that leaves unread, before the last event copied and after it. Auto-sync reads the later ones. The earlier ones it skips, and Sync chat reads them.
+**What a copy counts as read:** the windows of the events copied, and those windows of the source's record that no event shows, as they found nothing, and that this chat holds too. A window whose events exist but don't match counts as unread here, whatever the record says. Its events weren't copied, so its messages must stay readable. The question says how many messages that leaves unread, before the last event copied and after it. Auto-sync reads the later ones. The earlier ones it skips, and Sync chat reads them.
 
-**The copy** (`forkEventBaseFromSource`) works out the matching events again from the listing with vectors, and writes them into the chat's first collection, or its next one (`nextChatCollection`) when it has some already. That collection is registered with `scope: 'chat'` and put in use here (`useChatCollection`). The source is unlocked from this chat, as a reply would read each copied event twice, and keeps its events and its other locks. The windows read, the tip, 1 past the last message a copied event holds, the source's window size and its StoryArc names go with the copy. Turning auto-sync on then goes on as for any collection: the far-behind question, `stampAutoSyncMarker`, `setCollectionAutoSync`.
+**The copy** (`forkEventBaseFromSource`) works out the matching events again from the listing with vectors, and writes them into the chat's first collection, or its next one (`nextChatCollection`) when it has some already. That collection is registered with `scope: 'chat'` and put in use here (`useChatCollection`). The source is unlocked from this chat, as a reply would read each copied event twice, and keeps its events and its other locks. The windows read, the tip, 1 past the last message a copied event holds here, the source's window size and its StoryArc names go with the copy. Turning auto-sync on then goes on as for any collection: the far-behind question, `stampAutoSyncMarker`, `setCollectionAutoSync`.
 
 A failure or a stop during the copy deletes the new collection whole, its registry entry too (`deleteCollection`). The copy refuses when vectors are missing, or when the events were embedded with another provider or model.
 

@@ -589,6 +589,30 @@ describe('the switch in a chat that tells the same story as another chat\'s coll
         expect(isSwitchOn()).toBe(true);
     });
 
+    it('copies the events after a message deleted in the middle with this chat\'s numbers, and auto-sync goes on from them', async () => {
+        const grown = () => state.chats[STORY].filter((_message, place) => place !== 6);
+        state.chats[COPY] = grown();
+        lockCollectionToOpenChat(registryKey);
+        const before = structuredClone(state.points[collectionId]);
+        await turnSwitch(true);
+        const { words } = copyQuestion();
+        expect(words).toContain('Events in it that match this chat, message by message: 5 of 6');
+        expect(words).toContain('Older messages no copied event covers: 1');
+        expect(spansIn(copyId)).toEqual([[0, 0], [1, 2], [6, 7], [8, 9], [10, 11]]);
+        const copied = state.points[copyId].at(-1);
+        expect([copied.index, copied.metadata.source_message_ids]).toEqual([11, [10, 11]]);
+        expect(copied.metadata.source_message_hashes).toEqual(state.chats[COPY].slice(10, 12).map(hashSourceMessage));
+        expect(state.points[collectionId]).toEqual(before);
+        expect([isSwitchOn(), getAutoSyncMarker(copyKey()), readEventBaseProgress(copyKey()).vectorizationTip]).toEqual([true, 12, 12]);
+        expect(windowsRead()).toEqual([]);
+
+        growStoryTo(18);
+        state.chats[COPY] = grown();
+        await runAutoSync(state.extensionSettings.vectfox, 'MESSAGE_SENT');
+        // Turns go by odd message numbers, so with one message fewer a turn is a reply and the user's next message.
+        expect(windowsRead()).toEqual([[11, 12], [13, 14]]);
+    });
+
     it('offers no copy of another story with the same greeting', async () => {
         growCopyTo(15, { retoldFrom: 1 });
         lockCollectionToOpenChat(registryKey);

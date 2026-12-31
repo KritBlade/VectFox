@@ -113,7 +113,7 @@ So the switch that turns a collection on is **Active for this chat**, in its set
 
 You can also lock in a collection made from another chat. Replies read it here, but auto-sync never writes to it, because the 2 chats number their messages separately, and new events would land in the wrong place. The **Database Browser** says so on its row: read only, made from another chat.
 
-What if it's really the same story, say a chat you exported and imported again? Turn **Auto-sync this chat** on. VectFox compares every event with this chat, message by message, and offers to copy the ones that match into a collection of this chat's own, with no model calls. If you edited a message since, only the events made from it stay behind. **Sync chat** can read that part again.
+What if it's really the same story, say a chat you exported and imported again? Turn **Auto-sync this chat** on. VectFox compares every event with this chat, message by message, and offers to copy the ones that match into a collection of this chat's own, with no model calls. If you edited or deleted a message since, only the events made from it stay behind. **Sync chat** can read that part again.
 
 The **Database Browser**, on the **Action** page, lists every collection, with what it holds, where it's stored and when it's used. [Tools on the Action page](action-page-tools.md#database-browser) has everything else it does.
 
