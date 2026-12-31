@@ -31,6 +31,9 @@ describe('the lock summary', () => {
             .toEqual({ pill: 'No locks', isActiveHere: false, line: 'Not locked, so it never activates.', unreadLine: null });
         expect(lockSummary({ ...none, isCharacterScope: false, chatLockCount: 1, isLockedToThisChat: true }))
             .toEqual({ pill: '1 lock', isActiveHere: true, line: 'Active here: locked to this chat.', unreadLine: null });
+        expect(lockSummary({ ...none, isCharacterScope: false, chatLockCount: 1, isLockedToThisChat: true, isOtherChats: true }).line)
+            .toBe('Active here: locked to this chat, read only, as it was made from another chat.');
+        expect(lockSummary({ ...none, isCharacterScope: false, chatLockCount: 1, isOtherChats: true }).line).toBe('Not active here. Its locks are for other chats.');
         expect(lockSummary({ ...none, isCharacterScope: false, chatLockCount: 3 }))
             .toMatchObject({ pill: '3 locks', isActiveHere: false, line: 'Not active here. Its locks are for other chats.' });
     });
@@ -101,6 +104,9 @@ describe("the listing's Active here line", () => {
         expect(activeLockLine({ isCharacterScope: false, chatLockCount: 1 })).toBe('Locked to this chat');
         expect(activeLockLine({ isCharacterScope: false, chatLockCount: 3 })).toBe('Locked to this chat, and to 2 other chats');
         expect(activeLockLine({ isCharacterScope: false, chatLockCount: 2 })).toBe('Locked to this chat, and to 1 other chat');
+        expect(activeLockLine({ isCharacterScope: false, chatLockCount: 1, isOtherChats: true })).toBe('Locked to this chat, read only: made from another chat');
+        expect(activeLockLine({ isCharacterScope: false, chatLockCount: 2, isOtherChats: true }))
+            .toBe('Locked to this chat, read only: made from another chat. Also locked to 1 other chat');
         expect(activeLockLine({ isCharacterScope: true, chatLockCount: 4 })).toBe('Locked to this character, so it is active in every chat with them');
     });
 });

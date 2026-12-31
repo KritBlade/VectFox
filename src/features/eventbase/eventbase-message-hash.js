@@ -1,7 +1,7 @@
 /**
  * Hash of one chat message as EventBase records it: in `source_message_hashes` on every stored event, and in the
  * window fingerprints of a collection's record (eventbase-store.js). Window fingerprints, the extractor's stored source
- * hashes, ghosting, the branch-fork shared-prefix match (eventbase-fork-core.js) and a window read again
+ * hashes, ghosting, the match of another chat's events to this chat (eventbase-fork-core.js) and a window read again
  * (eventbase-window-replacement-core.js) all compare these values, so every caller hashes through this module.
  *
  * A message's hash is of its name and its words: every HTML comment and every HTML tag, with its attributes, is set

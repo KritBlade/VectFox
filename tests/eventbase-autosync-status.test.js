@@ -50,6 +50,7 @@ vi.mock('../src/features/eventbase/eventbase-store.js', () => ({
 vi.mock('../src/features/eventbase/eventbase-chat-collections.js', () => ({
     collectionInUse: mocks.collectionInUse,
     noCollectionInUseText: (inUse, consequence) => (inUse.collection ? null : `No collection is in use in this chat, so ${consequence}.`),
+    noneInUseHereText: () => 'No collection is in use in this chat, so EventBase reads and writes nothing here.',
     resolveEventBaseRunTarget: () => mocks.collectionInUse().collection,
     sharedCollectionsLockedHere: () => ({ otherChats: [], archives: [] }),
     useChatCollection: vi.fn(),

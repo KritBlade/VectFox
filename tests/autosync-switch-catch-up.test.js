@@ -9,6 +9,10 @@
  * from here reads nothing, Cancel leaves the switch off, as a question that fails does, and a chat opened while the
  * catch-up runs does not get the collection.
  *
+ * And turned on in a chat with no collection of its own in use, while another chat's collection is locked to it or it
+ * is a branch: the events of the same messages are copied into a collection of its own, put in use there, and auto-sync
+ * goes on after them. The other collection stays as it was, and a stopped or failed copy leaves nothing behind.
+ *
  * Drives the real switch (settings-panel.js, its other pages' cards stubbed), the real run, window record, tip, marker
  * and auto-sync (features/eventbase) and the real registry and locks (features/collections). Only SillyTavern, the LLM
  * extractor and the vector backend are stubbed: the stub backend keeps each collection's points in `state.points`, and
@@ -35,6 +39,8 @@ const state = vi.hoisted(() => ({
     // The question's answer, and what happens on the page as a window is read.
     answer: null,
     onWindowRead: () => {},
+    // What happens as a copy writes a batch of points.
+    onCopyWrite: () => {},
     clock: 1000,
 }));
 
@@ -56,7 +62,7 @@ vi.mock('../src/sillytavern/user.js', () => ({ accountPersonaNames: () => ['Wren
 vi.mock('../src/sillytavern/log.js', () => ({ log: { lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn(), warn: vi.fn(), error: vi.fn(), domain: vi.fn(), enabled: () => false } }));
 vi.mock('../src/sillytavern/popup.js', () => ({
     choicePopup: vi.fn(async () => state.answer), confirmPopup: vi.fn(async () => false), noticePopup: vi.fn(async () => {}),
-    openPanelPopup: vi.fn(async () => {}), closePanelPopup: vi.fn(async () => {}), placeOnTopmostModalLayer: vi.fn(),
+    formPopup: vi.fn(async () => false), openPanelPopup: vi.fn(async () => {}), closePanelPopup: vi.fn(async () => {}), placeOnTopmostModalLayer: vi.fn(),
 }));
 vi.mock('../src/shared/progress-tracker.js', () => ({
     progressTracker: new Proxy({}, { get: (methods, name) => (methods[name] ??= vi.fn()) }),
@@ -70,6 +76,13 @@ vi.mock('../src/features/vector-backend/backend-registry.js', () => ({
             const listed = points.slice(offset, offset + limit);
             return { items: state.isListingHashesOnly ? listed.map(({ hash }) => ({ hash })) : listed, total: points.length };
         },
+        // A copy's write: Qdrant's registers the collection with its first batch.
+        insertVectorItems: async (collectionId, items) => {
+            const { registerCollection: register } = await import('../src/features/collections/index.js');
+            (state.points[collectionId] ??= []).push(...items);
+            register(`qdrant:${collectionId}`);
+            state.onCopyWrite();
+        },
     }),
     isBackendAvailable: async () => true,
     resetBackendHealth: vi.fn(),
@@ -80,6 +93,7 @@ vi.mock('../src/features/vector-backend/vector-api.js', () => ({
         return (state.points[collectionId] ?? []).map(point => point.hash);
     },
     insertVectorItems: async (collectionId, items) => { (state.points[collectionId] ??= []).push(...items); },
+    purgeVectorIndex: async (collectionId) => { delete state.points[collectionId]; return true; },
     deleteVectorItems: async (collectionId, hashes) => { state.points[collectionId] = state.points[collectionId].filter(point => !hashes.includes(point.hash)); },
 }));
 vi.mock('../src/features/eventbase/eventbase-extractor.js', async () => {
@@ -128,12 +142,14 @@ vi.mock('../../../../utils.js', () => ({}));
 vi.mock('../../../../world-info.js', () => ({}));
 
 const { mountSettingsPanel } = await import('../src/features/settings-panel/settings-panel.js');
-const { runAutoSync, useChatCollection } = await import('../src/features/eventbase/index.js');
+const { lockCollectionToOpenChat, runAutoSync, useChatCollection } = await import('../src/features/eventbase/index.js');
 const { runEventBaseIngestion } = await import('../src/features/eventbase/eventbase-workflow.js');
-const { getAutoSyncMarker } = await import('../src/features/eventbase/eventbase-store.js');
+const { getAutoSyncMarker, readEventBaseProgress } = await import('../src/features/eventbase/eventbase-store.js');
+const { windowFingerprint } = await import('../src/features/eventbase/eventbase-window-record-core.js');
+const { hashSourceMessage } = await import('../src/features/eventbase/eventbase-message-hash.js');
 const { extractEvents } = await import('../src/features/eventbase/eventbase-extractor.js');
-const { isCollectionAutoSyncEnabled, isCollectionLockedToChat, registerCollection } = await import('../src/features/collections/index.js');
-const { choicePopup } = await import('../src/sillytavern/popup.js');
+const { getCollectionRegistry, isCollectionAutoSyncEnabled, isCollectionLockedToChat, registerCollection } = await import('../src/features/collections/index.js');
+const { choicePopup, formPopup } = await import('../src/sillytavern/popup.js');
 
 const STORY = 'Harbor Keeper - the story';
 const OTHER_CHAT = 'Harbor Keeper - another story';
@@ -230,7 +246,7 @@ beforeEach(() => {
     };
     Object.assign(state, {
         openChatId: STORY, chats: { [OTHER_CHAT]: [] }, points: {}, isQuietWindow: () => false, isListingHashesOnly: false, onBackendRead: () => {},
-        answer: null, onWindowRead: () => {}, clock: 1000,
+        answer: null, onWindowRead: () => {}, onCopyWrite: () => {}, clock: 1000,
         metadata: { [STORY]: { integrity: storyUUID }, [OTHER_CHAT]: { integrity: '5d1c9f0a-7b1e-4c1d-8a44-2f7a90be6e02' } },
     });
     registerCollection(registryKey);
@@ -456,6 +472,190 @@ describe('a chat opened while the catch-up runs', () => {
 
         state.openChatId = STORY;
         expect(await autoSyncAt(34)).toEqual([[31, 32]]);
+    });
+});
+
+describe('the switch in a chat that tells the same story as another chat\'s collection', () => {
+    const COPY = 'Harbor Keeper - the story, imported';
+    let copyUUID;
+    let copyId;
+    const copyKey = () => `qdrant:${copyId}`;
+    /** The collections of the copy's own that hold points. */
+    const ownCollectionIds = () => Object.keys(state.points).filter(id => id.includes(copyUUID));
+    const spansIn = id => state.points[id].map(({ metadata }) => [metadata.source_window_start, metadata.source_window_end]);
+    /** The question's words, and whether one was asked. */
+    const copyQuestion = () => {
+        const [call] = choicePopup.mock.calls;
+        choicePopup.mockClear();
+        return call && { words: call[0].map(line => [line.text, line.name].filter(part => part !== undefined).join(' ')), choices: call[1].choices.map(choice => choice.text) };
+    };
+    const growCopyTo = (messageCount, story) => {
+        growStoryTo(messageCount, story);
+        state.chats[COPY] = state.chats[STORY];
+    };
+    const autoSyncCopyAt = async (messageCount) => {
+        growCopyTo(messageCount);
+        await runAutoSync(state.extensionSettings.vectfox, 'MESSAGE_SENT');
+        return windowsRead();
+    };
+
+    beforeEach(async () => {
+        copyUUID = `7c1f0e64-2d3b-4b86-9d57-${String(storyNumber).padStart(12, '0')}`;
+        copyId = `vf_eventbase_qdrant_wren_harbor_keeper_${copyUUID}`;
+        // The export's read, with vectors, which the copy takes.
+        vi.stubGlobal('fetch', vi.fn(async (url, request) => {
+            if (!String(url).endsWith('/chunks/list')) return new Response('', { status: 404 });
+            const points = state.points[JSON.parse(request.body).collectionId] ?? [];
+            return Response.json({ success: true, items: points.map(point => ({ ...point, vector: [0.1, 0.2] })) });
+        }));
+        // The story read in turns: the greeting, then messages 1 to 12, those of messages 3 and 4 with nothing found.
+        state.isQuietWindow = start => start === 3;
+        growStoryTo(13);
+        await runEventBaseIngestion({
+            messages: state.chats[STORY], chatUUID: storyUUID, settings: state.extensionSettings.vectfox, isAutoSync: false, parallelWindows: 8,
+            collectionIdOverride: collectionId, windowSizeOverride: 2,
+        });
+        expect(windowsRead()).toHaveLength(7);
+        state.isQuietWindow = () => false;
+        state.metadata[COPY] = { integrity: copyUUID };
+        state.openChatId = COPY;
+        growCopyTo(15);
+        state.answer = 'copy';
+    });
+
+    it('copies the events of a collection locked there by hand, puts the copy in use, and auto-sync reads only what is new', async () => {
+        lockCollectionToOpenChat(registryKey);
+        const before = structuredClone(state.points[collectionId]);
+        await turnSwitch(true);
+
+        const { words, choices } = copyQuestion();
+        expect(words).toContain('Events in it that match this chat, message by message: 6 of 6');
+        expect(words).toContain('New messages after them, still to read: 2');
+        expect(words.join(' ')).not.toContain('Older messages');
+        expect(choices).toEqual(['Copy events', 'Vectorize from scratch']);
+
+        expect(spansIn(copyId)).toEqual([[0, 0], [1, 2], [5, 6], [7, 8], [9, 10], [11, 12]]);
+        expect(state.points[copyId].every(point => point.metadata.chat_uuid === copyUUID && point.vector.length === 2)).toBe(true);
+        expect(state.points[collectionId]).toEqual(before);
+        expect([isCollectionLockedToChat(copyKey(), COPY), isCollectionLockedToChat(registryKey, COPY), isCollectionLockedToChat(registryKey, STORY)]).toEqual([true, false, true]);
+        expect([isSwitchOn(), isCollectionAutoSyncEnabled(copyKey()), isCollectionAutoSyncEnabled(registryKey)]).toEqual([true, true, false]);
+        expect(getAutoSyncMarker(copyKey())).toBe(13);
+        // How far it was read goes with it, messages 3 and 4 too, which gave no event to show it.
+        const { vectorizationTip, extractedWindows, windowSize } = readEventBaseProgress(copyKey());
+        expect([vectorizationTip, windowSize]).toEqual([13, readEventBaseProgress(registryKey).windowSize]);
+        expect(extractedWindows).toContain(windowFingerprint(state.chats[COPY].slice(3, 5).map(hashSourceMessage)));
+        expect(windowsRead()).toEqual([]);
+        expect(await autoSyncCopyAt(18)).toEqual([[13, 14], [15, 16]]);
+        expect(state.points[collectionId]).toEqual(before);
+    });
+
+    it('copies them into a collection beside one it has already, none in use, leaving that one alone', async () => {
+        state.points[copyId] = [{ hash: 5, text: 'an older read', index: 2, metadata: { eventbase: true, source_window_start: 1, source_window_end: 2, source_message_hashes: [1, 2] } }];
+        registerCollection(copyKey());
+        lockCollectionToOpenChat(registryKey);
+        await turnSwitch(true);
+        expect(copyQuestion().choices).toEqual(['Copy events', 'Use another collection']);
+        expect(state.points[copyId]).toHaveLength(1);
+        const [madeId] = ownCollectionIds().filter(id => id !== copyId);
+        expect(madeId.startsWith(`${copyId}_`)).toBe(true);
+        expect(spansIn(madeId)).toHaveLength(6);
+        expect([isCollectionLockedToChat(`qdrant:${madeId}`, COPY), isCollectionLockedToChat(copyKey(), COPY)]).toEqual([true, false]);
+        expect(isSwitchOn()).toBe(true);
+        expect(formPopup).not.toHaveBeenCalled();
+    });
+
+    it('asks which of its own to use when the copy is declined, and stays off when none is chosen', async () => {
+        registerCollection(copyKey());
+        lockCollectionToOpenChat(registryKey);
+        state.answer = 'other';
+        await turnSwitch(true);
+        expect(formPopup).toHaveBeenCalledTimes(1);
+        expect(formPopup.mock.calls[0][0].map(line => line.text).join(' ')).toContain("is locked here, but it was made from another chat. Replies read it, and auto-sync can't write to it.");
+        expect(isSwitchOn()).toBe(false);
+        expect(ownCollectionIds()).toEqual([]);
+        expect(isCollectionLockedToChat(registryKey, COPY)).toBe(true);
+    });
+
+    it('copies a branch\'s events from its parent chat past an edited message, and counts the messages left unread', async () => {
+        state.metadata[COPY].main_chat = STORY;
+        state.chats[COPY] = state.chats[STORY].map((message, place) => (place === 7 ? { ...message, mes: 'told another way' } : message));
+        await turnSwitch(true);
+        const { words } = copyQuestion();
+        expect(words[0]).toBe('This chat is a branch or checkpoint.');
+        expect(words).toContain('Events in it that match this chat, message by message: 5 of 6');
+        expect(words).toContain('Older messages no copied event covers: 2');
+        expect(spansIn(copyId)).toEqual([[0, 0], [1, 2], [5, 6], [9, 10], [11, 12]]);
+        expect(isCollectionLockedToChat(registryKey, STORY)).toBe(true);
+        expect(isSwitchOn()).toBe(true);
+    });
+
+    it('copies the events after a message deleted in the middle with this chat\'s numbers, and auto-sync goes on from them', async () => {
+        const grown = () => state.chats[STORY].filter((_message, place) => place !== 6);
+        state.chats[COPY] = grown();
+        lockCollectionToOpenChat(registryKey);
+        const before = structuredClone(state.points[collectionId]);
+        await turnSwitch(true);
+        const { words } = copyQuestion();
+        expect(words).toContain('Events in it that match this chat, message by message: 5 of 6');
+        expect(words).toContain('Older messages no copied event covers: 1');
+        expect(spansIn(copyId)).toEqual([[0, 0], [1, 2], [6, 7], [8, 9], [10, 11]]);
+        const copied = state.points[copyId].at(-1);
+        expect([copied.index, copied.metadata.source_message_ids]).toEqual([11, [10, 11]]);
+        expect(copied.metadata.source_message_hashes).toEqual(state.chats[COPY].slice(10, 12).map(hashSourceMessage));
+        expect(state.points[collectionId]).toEqual(before);
+        expect([isSwitchOn(), getAutoSyncMarker(copyKey()), readEventBaseProgress(copyKey()).vectorizationTip]).toEqual([true, 12, 12]);
+        expect(windowsRead()).toEqual([]);
+
+        growStoryTo(18);
+        state.chats[COPY] = grown();
+        await runAutoSync(state.extensionSettings.vectfox, 'MESSAGE_SENT');
+        // Turns go by odd message numbers, so with one message fewer a turn is a reply and the user's next message.
+        expect(windowsRead()).toEqual([[11, 12], [13, 14]]);
+    });
+
+    it('offers no copy of another story with the same greeting', async () => {
+        growCopyTo(15, { retoldFrom: 1 });
+        lockCollectionToOpenChat(registryKey);
+        await turnSwitch(true);
+        expect(copyQuestion()).toBeUndefined();
+        expect(ownCollectionIds()).toEqual([]);
+        expect(isSwitchOn()).toBe(false);
+    });
+
+    it('copies nothing on Cancel, and leaves the lock', async () => {
+        lockCollectionToOpenChat(registryKey);
+        state.answer = null;
+        await turnSwitch(true);
+        expect(ownCollectionIds()).toEqual([]);
+        expect(isCollectionLockedToChat(registryKey, COPY)).toBe(true);
+        expect(isSwitchOn()).toBe(false);
+    });
+
+    it('leaves nothing behind when the copy fails, and offers it again', async () => {
+        lockCollectionToOpenChat(registryKey);
+        state.onCopyWrite = () => { throw new Error('Qdrant went away'); };
+        await turnSwitch(true);
+        expect(globalThis.toastr.error).toHaveBeenCalledWith('Qdrant went away', 'Copying events failed');
+        expect(ownCollectionIds()).toEqual([]);
+        expect(getCollectionRegistry()).not.toContain(copyKey());
+        expect([isCollectionLockedToChat(registryKey, COPY), isSwitchOn()]).toEqual([true, false]);
+
+        state.onCopyWrite = () => {};
+        choicePopup.mockClear();
+        await turnSwitch(true);
+        expect(copyQuestion().choices).toEqual(['Copy events', 'Vectorize from scratch']);
+        expect(isSwitchOn()).toBe(true);
+    });
+
+    it('keeps the copy for its chat when another chat is opened meanwhile, which gets no auto-sync', async () => {
+        lockCollectionToOpenChat(registryKey);
+        state.onCopyWrite = () => { state.openChatId = OTHER_CHAT; };
+        await turnSwitch(true);
+        expect(spansIn(copyId)).toHaveLength(6);
+        expect([isCollectionLockedToChat(copyKey(), COPY), isCollectionLockedToChat(copyKey(), OTHER_CHAT)]).toEqual([true, false]);
+        expect(isCollectionAutoSyncEnabled(copyKey())).toBe(false);
+        expect(isSwitchOn()).toBe(false);
+        expect(globalThis.toastr.warning).toHaveBeenCalledWith(expect.stringContaining('You opened another chat'), 'VectFox');
     });
 });
 

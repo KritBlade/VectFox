@@ -29,7 +29,8 @@ import {
     isCollectionActiveHere,
 } from '../collections/index.js';
 import { getContext, getCurrentChatId } from '../../sillytavern/chat.js';
-import { lockCollectionToOpenChat } from '../eventbase/index.js';
+import { isOtherChatsCollection, lockCollectionToOpenChat } from '../eventbase/index.js';
+import { parseRegistryKey } from '../../shared/collection-ids.js';
 import { formPopup, noticePopup } from '../../sillytavern/popup.js';
 import { log } from '../../sillytavern/log.js';
 import {
@@ -127,6 +128,7 @@ function lockAreaView(collectionId) {
             isLockedToThisChat: hasChat && isCollectionLockedToChat(collectionId, chatId),
             isLockedToThisCharacter: hasCharacter && isCollectionLockedToCharacter(collectionId, characterId),
             isGroupChat: hasChat && !hasCharacter,
+            isOtherChats: isOtherChatsCollection(parseRegistryKey(collectionId).collectionId),
         }),
     };
 }

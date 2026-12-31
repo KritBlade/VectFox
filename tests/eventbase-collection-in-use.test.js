@@ -415,6 +415,20 @@ describe('the question asked while none is in use', () => {
         expect(lockedHere()).toEqual([LATER]);
     });
 
+    it("says that another chat's collection locked here is read by replies and never written, by its name", async () => {
+        host.names.set(OTHER_CHAT, 'Harbor Keeper, the first story');
+        host.locks.set(OTHER_CHAT, [CHAT_ID]);
+        host.answer = false;
+        await chatCollections.askWhichChatCollection(SETTINGS);
+        expect(formPopup.mock.calls[0][0].slice(1, 3)).toEqual([
+            { text: 'No collection is in use in this chat, so EventBase writes nothing here.' },
+            { text: '"Harbor Keeper, the first story" is locked here, but it was made from another chat. Replies read it, and auto-sync can\'t write to it.' },
+        ]);
+        host.paused.add(OTHER_CHAT);
+        expect(chatCollections.noneInUseHereText(chatCollections.collectionInUse(SETTINGS))).toBe('No collection is in use in this chat, so EventBase reads and writes nothing here.');
+        expect(chatCollections.otherChatsCollectionsText()).toContain('Replies skip it while paused, and auto-sync can\'t write to it.');
+    });
+
     it('asks while several are locked here, rather than taking the first, and leaves the one chosen alone in use', async () => {
         host.locks.set(FIRST, [CHAT_ID]);
         host.locks.set(LATER, [CHAT_ID]);

@@ -111,6 +111,10 @@ A collection reads in a reply only when every one of these is true:
 
 So the switch that turns a collection on is **Active for this chat**, in its settings in the **Database Browser**. A collection made from a chat file is locked to no chat at first. Switch it on in each chat that should read it.
 
+You can also lock in a collection made from another chat. Replies read it here, but auto-sync never writes to it, because the 2 chats number their messages separately, and new events would land in the wrong place. The **Database Browser** says so on its row: read only, made from another chat.
+
+What if it's really the same story, say a chat you exported and imported again? Turn **Auto-sync this chat** on. VectFox compares every event with this chat, message by message, and offers to copy the ones that match into a collection of this chat's own, with no model calls. If you edited or deleted a message since, only the events made from it stay behind. **Sync chat** can read that part again.
+
 The **Database Browser**, on the **Action** page, lists every collection, with what it holds, where it's stored and when it's used. [Tools on the Action page](action-page-tools.md#database-browser) has everything else it does.
 
 Delete collections only in the Database Browser. The [FAQ](../getting-started/faq.md#how-do-i-delete-a-collection-safely) explains why.
@@ -127,7 +131,7 @@ So a new branch has no memory yet, and auto-sync doesn't run in it until you vec
 - Opening the branch shows a yellow toast, when the parent chat uses auto-sync.
 - The first **Vectorize** or **Resume** asks before it reads the branch as a new story. You pay for each window, as in any chat.
 
-Turning **Auto-sync this chat** on in the branch can save you most of that bill. It offers to copy the parent's events for the messages both chats share, with no model calls, then reads only what's new in the branch.
+Turning **Auto-sync this chat** on in the branch can save you most of that bill. It offers to copy the parent's events for the messages both chats share, the same way, then reads only what's new in the branch.
 
 Don't lock the parent's collection to the branch in the **Database Browser**. Replies there would read the parent's whole story, including what happened after the branch point.
 

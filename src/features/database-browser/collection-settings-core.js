@@ -52,17 +52,18 @@ export function lockSwitchState({ isCharacterScope, hasChat, hasCharacter }) {
 /**
  * A collection's locks in a few words: how many of the kind its scope reads, whether one matches here, and the locks
  * of the other kind it keeps but never reads. A character-scoped collection never matches in a group chat, which has
- * no single character.
+ * no single character. An EventBase collection of another chat is only read here.
  *
  * @param {{isCharacterScope: boolean, chatLockCount: number, characterLockCount: number, isLockedToThisChat: boolean,
- *   isLockedToThisCharacter: boolean, isGroupChat: boolean}} locks
+ *   isLockedToThisCharacter: boolean, isGroupChat: boolean, isOtherChats: boolean}} locks
  * @returns {{pill: string, isActiveHere: boolean, line: string, unreadLine: string|null}}
  */
-export function lockSummary({ isCharacterScope, chatLockCount, characterLockCount, isLockedToThisChat, isLockedToThisCharacter, isGroupChat }) {
+export function lockSummary({ isCharacterScope, chatLockCount, characterLockCount, isLockedToThisChat, isLockedToThisCharacter, isGroupChat, isOtherChats }) {
     const readCount = isCharacterScope ? characterLockCount : chatLockCount;
     const isActiveHere = Boolean(isCharacterScope ? isLockedToThisCharacter : isLockedToThisChat);
     let line;
     if (!readCount) line = 'Not locked, so it never activates.';
+    else if (isActiveHere && isOtherChats) line = 'Active here: locked to this chat, read only, as it was made from another chat.';
     else if (isActiveHere) line = `Active here: locked to this ${kindOf(isCharacterScope)}.`;
     else if (isCharacterScope && isGroupChat) line = 'Not active here: a group chat has no single character.';
     else line = `Not active here. Its locks are for other ${isCharacterScope ? 'characters' : 'chats'}.`;
@@ -113,14 +114,18 @@ export function lockDialogView({ isCharacterScope, chatLocks, characterLocks, ch
 }
 
 /**
- * The listing's line for a collection active here: the lock its scope reads that makes it so, and the other chats a
- * chat-scoped one is locked to.
+ * The listing's line for a collection active here: the lock its scope reads that makes it so, the other chats a
+ * chat-scoped one is locked to, and that another chat's EventBase collection is only read here.
  *
- * @param {{isCharacterScope: boolean, chatLockCount: number}} locks
+ * @param {{isCharacterScope: boolean, chatLockCount: number, isOtherChats: boolean}} locks
  * @returns {string}
  */
-export function activeLockLine({ isCharacterScope, chatLockCount }) {
+export function activeLockLine({ isCharacterScope, chatLockCount, isOtherChats }) {
     if (isCharacterScope) return 'Locked to this character, so it is active in every chat with them';
     const otherChatCount = chatLockCount - 1;
+    if (isOtherChats) {
+        const alsoLocked = otherChatCount > 0 ? `. Also locked to ${counted(otherChatCount, 'other chat')}` : '';
+        return `Locked to this chat, read only: made from another chat${alsoLocked}`;
+    }
     return otherChatCount > 0 ? `Locked to this chat, and to ${counted(otherChatCount, 'other chat')}` : 'Locked to this chat';
 }

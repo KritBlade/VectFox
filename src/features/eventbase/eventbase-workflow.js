@@ -28,7 +28,7 @@ import { hashSourceMessage, sourceMessageHashes } from './eventbase-message-hash
 import { FIRST_TURN_START, chatWindowsOf, windowsInStretch } from './eventbase-window-grid-core.js';
 import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, writeEventBaseProgress, getAutoSyncMarker, moveAutoSyncMarkerBack, autoSyncReadStart, autoSyncTurnWindowsStart, loadEventWindows, hasReadWindows, FAR_BEHIND_WINDOW_COUNT } from './eventbase-store.js';
 import { retrieveEventsForTurn } from './agentic-retrieval.js';
-import { collectionInUse, noCollectionInUseText, resolveEventBaseRunTarget, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
+import { collectionInUse, noCollectionInUseText, noneInUseHereText, resolveEventBaseRunTarget, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
 import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from './eventbase-injection.js';
 import { placePromptBlock } from './prompt-block-placement.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
@@ -1649,8 +1649,7 @@ export async function getChatAutoSyncStatus(settings, { shouldProbeBackend = tru
     const match = inUse.collection;
     if (!match) {
         if (!inUse.collections.length) return { state: 'no-collection' };
-        const noneInUseText = noCollectionInUseText(inUse, 'EventBase reads and writes nothing here', { isWhereToChooseSaid: false });
-        return { state: 'none-locked', collections: inUse.collections, noneInUseText };
+        return { state: 'none-locked', collections: inUse.collections, noneInUseText: noneInUseHereText(inUse) };
     }
 
     const messages = storyMessages();

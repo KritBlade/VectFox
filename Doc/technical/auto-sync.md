@@ -72,7 +72,7 @@ The record is the pointer's `extractedWindows`, read through [eventbase-store.js
 - windows whose events were removed,
 - and the windows read since the events were last loaded (`InternalProject/Vectfox/plans/executed/eventbase-window-record.md`).
 
-Each run, the auto-sync status, a chat file's Vectorize and a fork load the collection's events first, once a page load (`loadEventWindows`). That trims off the record each window the events show, by fingerprint, and marks the record `isTrimmed`. A load that fails, stops short of the listing's total, or gets hashes only, proves nothing and trims nothing. A run on a record marked trimmed then stops before reading (`EVENT_WINDOWS_UNREAD`): a manual run says so in a toast, and auto-sync logs it and tries again on the next turn.
+Each run, the auto-sync status and a chat file's Vectorize load the collection's events first, once a page load (`loadEventWindows`). That trims off the record each window the events show, by fingerprint, and marks the record `isTrimmed`. A load that fails, stops short of the listing's total, or gets hashes only, proves nothing and trims nothing. A run on a record marked trimmed then stops before reading (`EVENT_WINDOWS_UNREAD`): a manual run says so in a toast, and auto-sync logs it and tries again on the next turn.
 
 A collection that holds no event though its record holds windows, and isn't `isKnownEmpty`, lost its events, so a run starts its record over. A yellow toast says so (`tellOfEmptiedCollection` in [eventbase-workflow.js](../../src/features/eventbase/eventbase-workflow.js)) when the record was trimmed or holds `FAR_BEHIND_WINDOW_COUNT` (5) windows or more. Below that, only the console does, as those few may have found no event.
 
@@ -441,7 +441,7 @@ It gives 1 of:
 
 `readMessageCount` is the tip when one is known, else the marker, else `null`.
 
-- **Which collection.** It asks `collectionInUse(settings, { chatUUID, chatId })`, the route every reader and writer asks. With none in use, the state is `none-locked`, with the chat's own collections and the route's words for why (`noneInUseText`), for a chat that has some on this backend, else `no-collection`. It walks no UUIDs of its own. A chat whose ONLY EventBase collection is a foreign one locked in reports `no-collection`, and turning the switch on then offers a fork when the chat is a branch or a checkpoint, and Vectorize Content otherwise ([Branches and checkpoints](#branches-and-checkpoints)).
+- **Which collection.** It asks `collectionInUse(settings, { chatUUID, chatId })`, the route every reader and writer asks. With none in use, the state is `none-locked`, with the chat's own collections and the route's words for why (`noneInUseText`), for a chat that has some on this backend, else `no-collection`. It walks no UUIDs of its own. A chat whose ONLY EventBase collection is a foreign one locked in reports `no-collection`. In both states, turning the switch on offers to copy another chat's events when they match this chat ([Copying another chat's events](#copying-another-chats-events)).
 - **Up to date** is `isChatFullyVectorized(messages, settings, registryKey)`: the last possible window for the message count is read, on the collection's `extractedWindows` or among the windows its events show, and no window of that size is in its `unfinishedWindows`. The status loads the events first (`loadEventWindows`, once a page load, never while VectFox is off), and the check itself is a Set lookup.
 - **`vectorizationTip`** is [the tip](#the-count-on-the-page). The status prefers it to `markerValue` for its count, since the marker doesn't move as auto-sync reads.
 - **`vectorization-ahead`** is a tip past the chat's message count: the events were read on a longer chat. Messages were deleted after vectorizing, a summarizer with no message source replaced some with a summary, or the user locked a collection read from a longer copy of the chat. The tip then counts nothing in this chat, so nothing trusts it. The run's fast-forward checks each window against the window record instead of taking every window below the tip as read, and Sync chat counts what the record doesn't hold as one number, with no older messages told apart. Ghosting never goes by the tip: on every turn it takes out each older message the window record or the windows the events show hold, by the message's hash, and leaves any other where it is (`applyGhosting` in [summarizer-injection.js](../../src/features/eventbase/summarizer-injection.js)), so a Regenerate or a deleted reply changes nothing for the messages still there. Auto-sync carries on with the chat's new messages, as its run first moves the marker back (`moveAutoSyncMarkerBack`, [Where auto-sync starts](#where-auto-sync-starts)), so the turn it held back is read with them. The page says what happened, so a collection locked by mistake still shows. A summary that leaves the tip inside the chat, or one the chat grows back over before the next auto-sync run, isn't caught here. A summarizer that registers a message source never shortens the chat for EventBase, as each of its summaries reads as the messages it stands for (`chat.registerMessageSource`, Message sources in [public-api.md](../developers/public-api.md)).
@@ -472,6 +472,7 @@ While the master switch is off, `refreshAutoSyncCheckbox` passes `shouldProbeBac
 | `no-collection` | | | off | warning | "Not vectorized yet. Turning auto-sync on starts it." |
 | `no-collection`, a branch or a checkpoint | | | off | warning | "This chat is a branch of "*parent*", a new story to VectFox. It isn't vectorized yet, so auto-sync doesn't run here. Turning auto-sync on starts it." ([Branches and checkpoints](#branches-and-checkpoints)) |
 | `none-locked` | | none of the chat's in use | off | warning | The route's words (`noneInUseText`), like "No collection is in use in this chat, so EventBase reads and writes nothing here. Choose one above." |
+| `no-collection` or `none-locked`, another chat's collection locked here | | that one | off | warning | The state's words, with ""*its name*" is locked here, but it was made from another chat. Replies read it, and auto-sync can't write to it." (`otherChatsCollectionsText`), and what turning auto-sync on does |
 | a collection, master switch off | any | any | on if saved and locked | plain | "Paused while VectFox is off." and the counts |
 | a collection | off, or no lock | | off | plain | "Off for this chat." and the counts |
 | `vectorization-ahead` | on | locked | on | warning | "This chat is shorter than what EventBase read.", the counts, what happened, and what auto-sync, ghosting and Sync chat do now |
@@ -485,7 +486,7 @@ The counts line reads `Chat: N messages · vectorized: M messages` when the chat
 
 ## The switch
 
-Turning **Auto-sync this chat** on finds the collection first, asking which one when none is in use, and asks about the gap when the chat is [far behind](#turning-auto-sync-on-far-behind). Turning it off turns off auto-sync and nothing else. The collection's lock stays, because the lock is what the search reads, and turning off auto-sync must not make the chat forget its memory.
+Turning **Auto-sync this chat** on finds the collection first. With none of the chat's own in use, it offers to copy another chat's events when they match this chat, then asks which collection to use. It also asks about the gap when the chat is [far behind](#turning-auto-sync-on-far-behind). Turning it off turns off auto-sync and nothing else. The collection's lock stays, because the lock is what the search reads, and turning off auto-sync must not make the chat forget its memory.
 
 <details>
 <summary>Technical detail</summary>
@@ -493,8 +494,8 @@ Turning **Auto-sync this chat** on finds the collection first, asking which one 
 | Action | What happens |
 | --- | --- |
 | On, no chat | A warning toast, and the switch goes back off |
-| On, `none-locked` | `askWhichChatCollection`: the one chosen is put in use and the status read again, going on as below. Cancel leaves auto-sync off |
-| On, `no-collection`, a branch or checkpoint with a fork source | A popup: **Fork from parent** runs `forkEventBaseFromSource`, reads the status again and goes on as partial or up to date. **Vectorize from scratch** opens Vectorize Content (`openContentVectorizer()`). Closing it leaves the switch off |
+| On, `none-locked` or `no-collection`, with events of another chat to copy | A popup: **Copy events** runs `forkEventBaseFromSource`, reads the status again and goes on as partial or up to date. **Use another collection** (`none-locked`) or **Vectorize from scratch** (`no-collection`) goes on as below. Closing it, or a copy that fails, leaves the switch off. When another chat was opened meanwhile, auto-sync stays off in both, and a toast says so |
+| On, `none-locked`, otherwise | `askWhichChatCollection`: the one chosen is put in use and the status read again, going on as below. Cancel leaves auto-sync off |
 | On, `no-collection`, otherwise | An info toast, and Vectorize Content opens (`openContentVectorizer()`). Auto-sync turns on when that run ends |
 | On, partial, up to date or `vectorization-ahead` | `catchUpBeforeAutoSync(status)`, which asks in a chat [far behind](#turning-auto-sync-on-far-behind) and can leave auto-sync off. Then the marker's stamp, and only after it `useChatCollection(registryKey, { chatId })` and `setCollectionAutoSync(registryKey, true)` |
 | Off | `setCollectionAutoSync(registryKey, false)` and `clearAutoSyncMarker(registryKey)`, and nothing else. It does NOT remove the chat lock. The lock is a separate thing, what the search reads and what the user chose in the Database Browser, and unlocking is the Database Browser's job |
@@ -511,7 +512,7 @@ A branch or a checkpoint is a new chat file, holding a copy of the story up to t
 
 So a new branch has no memory, and auto-sync doesn't run in it, until it's vectorized. VectFox says so in 3 places: the AutoSync card, a yellow toast when the branch opens while its parent uses auto-sync, and a question before the first read.
 
-Turning auto-sync on in the branch offers a fork instead of a full read. The parent's events for the shared messages are copied into the branch's own collection, with their stored vectors, so no LLM call and no embedding. Then auto-sync reads only what comes after the split. Like photocopying a notebook up to the page where the 2 stories split, then writing on in your own.
+Turning auto-sync on in the branch offers to copy the parent's events for the messages both share, instead of a full read ([Copying another chat's events](#copying-another-chats-events)).
 
 <details>
 <summary>Technical detail</summary>
@@ -524,28 +525,55 @@ From SillyTavern 1.19.0 on, each new branch and checkpoint gets its own `chat_me
 - **The toast:** on `CHAT_CHANGED`, with VectFox on, `noticeBranchWithoutCollection` shows a yellow toast when an EventBase collection locked to the parent chat has auto-sync on. Each time the branch opens, until it has a collection.
 - **The first read:** `readFirstCollection` in [content-vectorizer.js](../../src/features/eventbase/content-vectorizer.js) asks first (`isNewStoryReadConfirmed`), naming the parent and the message the read starts from, with **Read as a new story** or Cancel. The question opens on Cancel (`isCostly`), as its yes pays for each window. Vectorize and Resume both go through it, and so do Sync chat, `/vf-sync` and `/vf-vectorize`, which open Vectorize Content for a chat with nothing stored.
 
-A collection the user locks into the branch by hand stays locked. Without reading events, the parent's own collection can't be told from one locked into both chats on purpose.
-
-**The fork, when:** the auto-sync switch is turned on, `getChatAutoSyncStatus` reports `no-collection`, and `branchParentChatId()` names a parent.
-
-**Finding the parent**, by message content, so it works after the parent's chat file is deleted, as deleting a chat doesn't delete its collection:
-
-1. **The windows the collections read:** each EventBase collection's `extractedWindows` and the windows its events show, which are fingerprints of message hashes. The candidates are the current persona's EventBase collections of other chats on the backend in use, and each one's events are loaded once a page load (`loadEventWindows`). One that can't be loaded is ranked by its record alone. Only the candidates locked to the parent chat (`main_chat`), under either key form, can be the source, whether that lock makes them the one in use there or not. The one whose hashes match the longest run of this chat's opening messages wins. A candidate needs at least 1 recorded window made entirely of shared messages, which rules out chats that share only the greeting. When candidates hold this chat's opening messages but none is locked to the parent chat, none is copied: the fork says so in red, and auto-sync stays off.
-2. **A collection of another chat locked here**, when the record has no match, as when the parent was read on another install, imported, or its record cleared. Each such EventBase collection locked to this chat (`sharedCollectionsLockedHere`) is read once and matched by its events' `source_message_hashes`.
-
-**The split** is the length of that matching run. Every event whose `source_window_end` is before it is copied, events whose message was edited in the parent after it was read included, since the parent still uses them. When a parent message near the split was edited and never read again, the run stops early, and auto-sync reads a few extra windows, never the other way round.
-
-**After the copy**, the branch's collection is registered with `scope: 'chat'` and put in use in this chat (`useChatCollection`), the source is unlocked from this chat, the copied windows go into the branch collection's window record, its tip is set 1 past the last copied event's `source_window_end`, which can be below the split, and the parent collection's window size carries over. Turning auto-sync on then goes on as for any collection: the far-behind question, `stampAutoSyncMarker`, `setCollectionAutoSync`. A failure or a stop during the copy deletes the partial collection. The fork refuses when vectors are missing, or when the parent was embedded with another provider or model.
+A collection the user locks into the branch by hand stays locked, until its events are copied. Without reading events, the parent's own collection can't be told from one locked into both chats on purpose.
 
 | Function | File | What it does |
 | --- | --- | --- |
 | `branchParentChatId()` | [eventbase-chat-collections.js](../../src/features/eventbase/eventbase-chat-collections.js) | The chat the open chat was branched from (`main_chat`), or null for a chat that is no branch |
 | `noticeBranchWithoutCollection(settings)` | eventbase-chat-collections.js | The yellow toast on opening a branch with no collection of its own while its parent uses auto-sync |
-| `findEventBaseForkSource(settings)` | [eventbase-fork.js](../../src/features/eventbase/eventbase-fork.js) | `{ source, problem }`: the source locked to the parent chat and the split, or none, with why when collections of another chat hold the branch's messages but none is locked to its parent |
+
+</details>
+
+## Copying another chat's events
+
+Another chat's collection can hold the very messages you have here: a branch's parent, or a chat you exported and imported again. You can lock such a collection to this chat, and replies read it. But auto-sync can't write to it, as the 2 chats' message numbers would mix.
+
+So turning auto-sync on compares its events with this chat, and offers to copy the ones that match into a collection of this chat's own. The vectors come along, so it makes no model call and no embedding. Then auto-sync goes on from there. Like photocopying the pages of a friend's notebook that tell your story too, then writing on in your own.
+
+Each event is compared on its own. It remembers which messages it was made from, and it's copied when those messages stand together here, in the same order. So 1 message you edited or deleted leaves out only the events made from it. The later ones still come along, and their message numbers are set to this chat's.
+
+<details>
+<summary>Technical detail</summary>
+
+**When:** the auto-sync switch is turned on while the chat has no collection of its own in use (`none-in-use`, `no-collection`, or `other-backend`). With several of its own locked, one of those is to be chosen, so nothing is looked for.
+
+**Where from** (`findEventBaseForkSource`), all on the backend in use:
+
+1. **Collections of other chats locked to this chat** (`sharedCollectionsLockedHere`).
+2. **For a branch or a checkpoint with no collection of its own**, the current persona's collections of other chats that are locked to its parent chat (`main_chat`).
+
+Each one's events are listed once, without their vectors, and the one with the most events that match is offered. A collection that can't be read, with none that matches, stops the switch with an error, so nobody pays for a full read of events that are there. When a branch's messages are held only by a collection that is neither in use in the parent chat nor locked here, nothing is copied: a red toast names it, and auto-sync stays off.
+
+**What matches** (`matchCollectionToChat`), the 1 rule for both:
+
+- **An event** matches when the messages of its window stand in this chat one after the other, in the same order, by their hashes (`source_message_hashes`), at whatever place. A window the split of a branch falls in doesn't, and neither does one with a message edited, deleted or added inside it since.
+- **Its place here** (`placesOfEvents`) is where those messages stand. When the story repeats them, or the window is 1 message, like the greeting, that alone doesn't tell. Then it goes where the nearest window with a certain place before it moved to, else the nearest after it, else to its own number. If its messages stand at none of those, it's left out.
+- **The same story** takes 1 event that matches and holds a message of the user's. Every chat with a character starts with the same greeting, so the greeting alone says nothing.
+- **After a message deleted or added in the middle**, every later window stands at another place. Its copy takes that place's numbers (`toChunkOfChat`): `source_window_start` and `source_window_end`, `source_message_ids`, `timeline_sort_key` and the point's `index`. The original keeps its own.
+
+**What a copy counts as read:** the windows of the events copied, and those windows of the source's record that no event shows, as they found nothing, and that this chat holds too. A window whose events exist but don't match counts as unread here, whatever the record says. Its events weren't copied, so its messages must stay readable. The question says how many messages that leaves unread, before the last event copied and after it. Auto-sync reads the later ones. The earlier ones it skips, and Sync chat reads them.
+
+**The copy** (`forkEventBaseFromSource`) works out the matching events again from the listing with vectors, and writes them into the chat's first collection, or its next one (`nextChatCollection`) when it has some already. That collection is registered with `scope: 'chat'` and put in use here (`useChatCollection`). The source is unlocked from this chat, as a reply would read each copied event twice, and keeps its events and its other locks. The windows read, the tip, 1 past the last message a copied event holds here, the source's window size and its StoryArc names go with the copy. Turning auto-sync on then goes on as for any collection: the far-behind question, `stampAutoSyncMarker`, `setCollectionAutoSync`.
+
+A failure or a stop during the copy deletes the new collection whole, its registry entry too (`deleteCollection`). The copy refuses when vectors are missing, or when the events were embedded with another provider or model.
+
+| Function | File | What it does |
+| --- | --- | --- |
+| `findEventBaseForkSource(settings)` | [eventbase-fork.js](../../src/features/eventbase/eventbase-fork.js) | `{ source, problem }`: the collection to copy from, with its counts, or none, with why when another chat's collection holds a branch's messages but may not be copied from |
 | `forkEventBaseFromSource(settings, source)` | eventbase-fork.js | The copy and putting it in use, with the progress panel |
-| `rankForkSourcesFromWindowRecords`, `measureSharedPrefix`, `selectChunksBeforeSplit` and the others | [eventbase-fork-core.js](../../src/features/eventbase/eventbase-fork-core.js) | The pure rules for matching and choosing |
-| `hashSourceMessage(message)`, `sourceMessageHashes(message)` | [eventbase-message-hash.js](../../src/features/eventbase/eventbase-message-hash.js) | The message hash written into `source_message_hashes` and window fingerprints, of the message's words; and with it the hash of its whole text that earlier versions wrote, which the fork's matching and every read check accept |
-| `fetchPortableChunks`, `insertChunksWithVectors` | [collection-export.js](../../src/features/collections/collection-export.js) | The export's read and the import's write, which the fork shares |
+| `matchCollectionToChat`, `hasWindowsOfStory`, `copyEventsQuestionOf` | [eventbase-fork-core.js](../../src/features/eventbase/eventbase-fork-core.js) | The pure rules: which events and windows are this chat's, and the question's words |
+| `hashSourceMessage(message)`, `sourceMessageHashes(message)` | [eventbase-message-hash.js](../../src/features/eventbase/eventbase-message-hash.js) | The message hash written into `source_message_hashes` and window fingerprints, of the message's words; and with it the hash of its whole text that earlier versions wrote, which this matching and every read check accept |
+| `fetchPortableChunks`, `insertChunksWithVectors` | [collection-export.js](../../src/features/collections/collection-export.js) | The export's read and the import's write, which the copy shares |
 
 </details>
 
@@ -586,7 +614,7 @@ These DOM events are VectFox's own signals between its pages. What other extensi
 | `src/features/eventbase/content-vectorizer.js`, `content-vectorizer-core.js` | Vectorize Content's runs, Sync chat (`syncOpenChat`), the auto-sync switch's question with its catch-up (`catchUpBeforeAutoSync`), and the count of unread messages both go by |
 | `src/features/eventbase/eventbase-reply.js` | `runEventBaseReplyStep` |
 | `src/features/eventbase/ghosting-unread-warning.js` | `warnOfUnreadMessagesKept`, the toast for old messages Ghosting left in the prompt unread |
-| `src/features/eventbase/eventbase-fork.js`, `eventbase-fork-core.js` | The branch fork |
+| `src/features/eventbase/eventbase-fork.js`, `eventbase-fork-core.js` | Copying another chat's events, for a branch and for a collection locked in by hand |
 | `src/features/settings-panel/settings-panel.js` | `refreshAutoSyncCheckbox`, the handlers of the auto-sync switch and the **Auto-sync window** box, and the event listeners |
 | `src/features/settings-panel/autosync-page-markup.js` | The status's words (`autoSyncStatusMarkup`) |
 

@@ -36,7 +36,7 @@ const collections = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/features/collections/index.js', () => ({ ...collections }));
-const eventbase = vi.hoisted(() => ({ lockCollectionToOpenChat: vi.fn() }));
+const eventbase = vi.hoisted(() => ({ isOtherChatsCollection: vi.fn(() => false), lockCollectionToOpenChat: vi.fn() }));
 vi.mock('../src/features/eventbase/index.js', () => ({ ...eventbase }));
 vi.mock('../src/sillytavern/chat.js', () => ({
     getContext: () => ({ characterId: 0, characters: [{ name: 'Mira' }] }),

@@ -5,7 +5,8 @@
  * one format and a chunk stored again keeps its fields.
  */
 
-const KEYWORD_SUFFIX = / \[KEYWORDS: [^\]]*\]$/;
+const KEYWORD_SUFFIX_START = ' [KEYWORDS: ';
+const KEYWORD_SUFFIX_END = ']';
 
 /**
  * Each keyword's text, whether it is stored as a word (EventBase) or as an object with a `text` field (older chunks).
@@ -20,13 +21,16 @@ export function keywordTexts(keywords) {
 }
 
 /**
- * A chunk's text without the keyword suffix Qdrant storage appended to it.
+ * A chunk's text without the keyword suffix Qdrant storage appended to it: from the last place one starts to the end of
+ * the text, as a keyword can hold brackets of its own ("[Harbor Seal]").
  *
  * @param {string} text
  * @returns {string}
  */
 export function textWithoutKeywordSuffix(text) {
-    return String(text ?? '').replace(KEYWORD_SUFFIX, '');
+    const stored = String(text ?? '');
+    const suffixStart = stored.lastIndexOf(KEYWORD_SUFFIX_START);
+    return suffixStart >= 0 && stored.endsWith(KEYWORD_SUFFIX_END) ? stored.slice(0, suffixStart) : stored;
 }
 
 /**
@@ -40,7 +44,7 @@ export function textWithoutKeywordSuffix(text) {
 export function textWithKeywordSuffix(text, keywords) {
     const bare = textWithoutKeywordSuffix(text);
     const words = keywordTexts(keywords);
-    return words.length > 0 ? `${bare} [KEYWORDS: ${words.join(' ')}]` : bare;
+    return words.length > 0 ? bare + KEYWORD_SUFFIX_START + words.join(' ') + KEYWORD_SUFFIX_END : bare;
 }
 
 /**

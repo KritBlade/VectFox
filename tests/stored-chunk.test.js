@@ -20,6 +20,21 @@ describe('the keyword suffix Qdrant storage appends', () => {
         expect(textWithKeywordSuffix('The gate stood open. [KEYWORDS: gate]', [])).toBe('The gate stood open.');
     });
 
+    it('appends the keywords once when a keyword holds brackets of its own', () => {
+        const keywords = ['tower', '[Harbor Seal]', 'gate [north] road', '[改造者·雷霆]'];
+        const stored = textWithKeywordSuffix('The gate stood open.\nKEYS: tower, [Harbor Seal]', keywords);
+        expect(stored).toBe('The gate stood open.\nKEYS: tower, [Harbor Seal] [KEYWORDS: tower [Harbor Seal] gate [north] road [改造者·雷霆]]');
+        expect(textWithoutKeywordSuffix(stored)).toBe('The gate stood open.\nKEYS: tower, [Harbor Seal]');
+        expect(textWithKeywordSuffix(stored, keywords)).toBe(stored);
+        expect(textWithKeywordSuffix(stored, ['tide'])).toBe('The gate stood open.\nKEYS: tower, [Harbor Seal] [KEYWORDS: tide]');
+    });
+
+    it('keeps the text\'s own brackets, and a keyword list the story itself quotes', () => {
+        expect(textWithoutKeywordSuffix('The sign reads [Harbor Seal]')).toBe('The sign reads [Harbor Seal]');
+        const quoted = 'The log says [KEYWORDS: gate] twice.';
+        expect(textWithoutKeywordSuffix(textWithKeywordSuffix(quoted, ['[Harbor Seal]']))).toBe(quoted);
+    });
+
     it('strips only a suffix at the end of the text', () => {
         expect(textWithoutKeywordSuffix('The gate stood open. [KEYWORDS: gate harbor]')).toBe('The gate stood open.');
         expect(textWithoutKeywordSuffix('[KEYWORDS: gate] opens the log.')).toBe('[KEYWORDS: gate] opens the log.');
