@@ -224,7 +224,7 @@ describe("a reply's pick and what it sends (D18)", () => {
         const ask = vi.fn(async () => [pickItem(2), pickItem(1), pickItem(3)]);
         const lore = await loreForReply({ scene, books: [harborAtlas, wrenJournal], ask, pickLimit: 1, loreBudget: 6000 });
         expect(ask.mock.calls[0][0]).toEqual(pickMessages(scene, tableOfContents([harborAtlas, wrenJournal]), 1));
-        expect(ask.mock.calls[0][0][1].content).toContain('most needed first, at most 1.');
+        expect(ask.mock.calls[0][0][1].content).toContain('most relevant first, at most 1:');
         expect(lore.picks.map(pick => pick.title)).toEqual(['Tidewardens']);
         expect(lore.sentPicks.map(pick => pick.title)).toEqual(['Tidewardens']);
     });
