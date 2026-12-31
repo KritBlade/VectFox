@@ -41,8 +41,8 @@ import { extension_settings } from '../../../../extensions.js';
 import { hashSourceMessage, isMessageKnown, sourceMessageHashes } from '../src/features/eventbase/eventbase-message-hash.js';
 import { windowFingerprint, windowFingerprintsOf } from '../src/features/eventbase/eventbase-window-record-core.js';
 import {
-    capAutoSyncMarker, countUnreadMessages, isWindowAlreadyExtracted, loadEventWindows, markWindowExtracted, messageReadCheckAsItStands,
-    messageReadCheckOf, readEventBaseProgress, writeEventBaseProgress,
+    moveAutoSyncMarkerBack, isWindowAlreadyExtracted, loadEventWindows, markWindowExtracted, messageReadCheckAsItStands,
+    messageReadCheckOf, readEventBaseProgress, unreadMessagePositions, writeEventBaseProgress,
 } from '../src/features/eventbase/eventbase-store.js';
 
 /** The hash earlier versions of VectFox recorded: djb2 of "name:" and the message's whole text, trimmed. */
@@ -129,7 +129,7 @@ describe('a message read before', () => {
         const registryKey = freshRegistryKey();
         writeEventBaseProgress(registryKey, { extractedWindows: [windowFingerprint([wholeTextHash(user), wholeTextHash(reply)])] });
         expect(isWindowAlreadyExtracted([sourceMessageHashes(user), sourceMessageHashes(reply)], registryKey)).toBe(true);
-        expect(countUnreadMessages([sourceMessageHashes(user), sourceMessageHashes(reply)], registryKey)).toBe(0);
+        expect(unreadMessagePositions([sourceMessageHashes(user), sourceMessageHashes(reply)], registryKey)).toEqual([]);
 
         const shown = freshRegistryKey();
         backend.listChunks.mockResolvedValue({ items: [{ hash: 1, text: 'e', metadata: { eventbase: true, source_message_hashes: [wholeTextHash(user), wholeTextHash(reply)] } }], total: 1, hasMore: false });
@@ -150,7 +150,7 @@ describe('a message read before', () => {
         writeEventBaseProgress(registryKey, { extractedWindows: [windowFingerprint([wholeTextHash(user), wholeTextHash(replyWith())])] });
         const reRolled = replyWith({ picture: 'Harbor_2026-10-14@00h17m30s315ms.png' });
         const reWritten = replyWith({ story: 'Mira put out the lamp.' });
-        expect(countUnreadMessages([sourceMessageHashes(user), sourceMessageHashes(reRolled), sourceMessageHashes(reWritten)], registryKey)).toBe(2);
+        expect(unreadMessagePositions([sourceMessageHashes(user), sourceMessageHashes(reRolled), sourceMessageHashes(reWritten)], registryKey)).toEqual([1, 2]);
     });
 
     it('is not read on a check taken as the record stood before its window was read, and is on one taken live', () => {
@@ -172,6 +172,6 @@ describe('a message read before', () => {
             extractedWindows: [windowFingerprint([wholeTextHash(user), wholeTextHash(reply)])], autoSyncStartMarker: 9,
         });
         const unread = { name: 'Wren', mes: 'And the door?' };
-        expect(capAutoSyncMarker(registryKey, [user, reply, unread], { windowSize: 2, step: 2, hashFn: sourceMessageHashes })).toBe(2);
+        expect(moveAutoSyncMarkerBack(registryKey, [user, reply, unread], { windowSize: 2, step: 2, hashFn: sourceMessageHashes })).toBe(2);
     });
 });

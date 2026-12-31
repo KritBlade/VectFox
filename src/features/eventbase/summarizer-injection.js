@@ -30,6 +30,7 @@ import { vectorDatabaseOf } from './eventbase-search.js';
 import { loadEventWindows, messageReadCheckAsItStands, messageReadCheckOf } from './eventbase-store.js';
 import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS } from '../../shared/timed-run.js';
 import { isMessageKnown, sourceMessageHashes } from './eventbase-message-hash.js';
+import { warnOfUnreadMessagesKept } from './ghosting-unread-warning.js';
 import { placePromptBlock } from './prompt-block-placement.js';
 import { SUMMARIZER_PROMPT_TAG } from '../../shared/constants.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
@@ -255,7 +256,8 @@ function chatIndicesOfPrompt(prompt, chat, isToolCallingOn) {
  * The messages before the boundary are taken out, all but three kinds, which stay where they are: a summary a message
  * source answers for (D6 of InternalProject/Vectfox/plans/executed/vectfox-public-api.md), a message EventBase has not
  * read, as one edited after it was read, and a message that copies none of the chat's, as another extension's
- * interceptor adds. "Keep last N" auto-scales to any chat length.
+ * interceptor adds. "Keep last N" auto-scales to any chat length. Many unread messages older than those kept raw get a
+ * yellow toast, once a page load (warnOfUnreadMessagesKept).
  *
  * Taken out, not flagged: a message taken out of the array leaves no empty turn, which some chat-completion APIs
  * reject, and SillyTavern builds the prompt from whatever the interceptors leave, as Vector Storage takes messages out
@@ -325,6 +327,15 @@ export function applyGhosting(chat, settings, inUse = null, isMessageRead = null
             keptVerbatimCount = chat.length - cutoff;
             messagesUntilNextBatch = cutoff + batchSize - rollingCutoff;
         }
+
+        // Every unread message older than those kept raw stays, before the boundary or past it.
+        const unreadKept = [];
+        for (let index = 0; index < chat.length - keepFloor; index++) {
+            const chatIndex = chatIndices[index];
+            if (chatIndex < 0 || storyOrder.places[chatIndex].isSummary || isInMemory[chatIndex]) continue;
+            unreadKept.push({ messageId: chatIndex, characterCount: String(chat[index].mes ?? '').length });
+        }
+        warnOfUnreadMessagesKept(collection.registryKey, unreadKept);
 
         // Before the boundary every message in memory goes, empty ones and hidden ones with tool calls too; a summary, a
         // message EventBase has not read, and a message that copies none of the chat's stay where they are.

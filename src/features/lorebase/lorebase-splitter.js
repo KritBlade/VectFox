@@ -6,11 +6,11 @@
  * is its frame, kept apart, so the entry goes into LoreBase's block inside its own tags.
  *
  * A port of the benchmark's splitter (InternalProject/Vectfox/tools/lorebase-benchmark/lore_passages.py), which the
- * live tests measured; it cuts the same passages. Its line-and-sentence cutter and packer are shared with the
- * embedding feature's search pieces (shared/text-windows.js). Pure: no SillyTavern, no network.
+ * live tests measured: it cuts the same passages from a text in Latin and CJK script, the only two the benchmark's size
+ * counts. Its line-and-sentence cutter and packer are shared with the embedding feature's search pieces
+ * (shared/text-windows.js). Pure: no SillyTavern, no network.
  */
-import { CJK_CHARACTER, LATIN_WORD, lineAndSentenceParts, packWindows } from '../../shared/text-windows.js';
-
+import { cjkAndLatinTokens, lineAndSentenceParts, matchCount, packWindows } from '../../shared/text-windows.js';
 
 // Section heading kinds, strongest first. Date A Live's '---' / '[NAME]' / '---' triple is matched apart. An entry's
 // strongest kind present makes its sections; weaker kinds only open units inside them, so an all-capitals 'PHASE 3'
@@ -41,6 +41,15 @@ const WHOLE_SECTION_SLACK = 1.5;
 const LONG_LINE_TOKENS = 120;
 export const DEFAULT_WINDOW_TOKENS = 300;
 
+// The characters of the scripts that are neither Latin nor CJK, by Unicode block, vowel signs, digits and punctuation
+// among them, and the tokens each counts, measured on SillyTavern's tokenizers for today's chat models (plan §5.3).
+const CYRILLIC_CHARACTER = /[\u0400-\u052f]/g;
+const TOKENS_PER_CYRILLIC_CHARACTER = 0.4;
+// Greek; Armenian, Hebrew, Arabic, the scripts of India, Thai, Georgian, Ethiopic, Khmer and on; accented Greek. Left out
+// between them: Cyrillic, counted above, and accented Latin, which counts nothing.
+const OTHER_SCRIPT_CHARACTER = /[\u0370-\u03ff\u0530-\u1cff\u1f00-\u1fff]/g;
+const TOKENS_PER_OTHER_SCRIPT_CHARACTER = 0.5;
+
 /** Round half to even, as Python's round does, so sizes match the benchmark's. */
 export function roundHalfEven(value) {
     const floor = Math.floor(value);
@@ -51,14 +60,15 @@ export function roundHalfEven(value) {
 }
 
 /**
- * About 1 token per CJK character and 1.3 per Latin word, so one size serves every language (plan §5.3).
+ * About how many tokens a chat model reads a text as: 1 per CJK character, 1.3 per Latin word, 0.4 per Cyrillic
+ * character and 0.5 per character of any other script. Plan §5.3 says how near that comes in each language.
  * @param {string} text
  * @returns {number}
  */
 export function estimatedTokens(text) {
-    const cjk = (text.match(CJK_CHARACTER) || []).length;
-    const words = (text.match(LATIN_WORD) || []).length;
-    return roundHalfEven(cjk + words * 1.3);
+    return roundHalfEven(cjkAndLatinTokens(text)
+        + matchCount(text, CYRILLIC_CHARACTER) * TOKENS_PER_CYRILLIC_CHARACTER
+        + matchCount(text, OTHER_SCRIPT_CHARACTER) * TOKENS_PER_OTHER_SCRIPT_CHARACTER);
 }
 
 /**

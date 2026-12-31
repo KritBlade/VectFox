@@ -14,6 +14,19 @@ describe('estimated tokens', () => {
         expect(estimatedTokens('魔法使い')).toBe(4);
         expect(estimatedTokens('the keeper trims the lamp')).toBe(6); // 6.5 rounds to the even 6
         expect(estimatedTokens('爆裂 magic')).toBe(3); // 2 + 1.3
+        expect(estimatedTokens('Người gác đèn biển')).toBe(9); // Ng, i, g, c, n, bi, n: an accented letter ends a word and counts nothing
+    });
+
+    it('counts a Cyrillic character as 0.4 and one of any other script as 0.5, vowel signs too, so no alphabet counts as nothing', () => {
+        expect(estimatedTokens('смотритель маяка')).toBe(6); // 15
+        expect(estimatedTokens('ὁ φύλαξ τοῦ φάρου')).toBe(7); // 14, 2 of them from the block of accented Greek
+        expect(estimatedTokens('حارس منارة البحر')).toBe(7); // 14
+        expect(estimatedTokens('שומר המגדלור בלילה')).toBe(8); // 16
+        expect(estimatedTokens('ผู้ดูแลประภาคารริมทะเล')).toBe(11); // 22, 4 of them signs over or under a letter
+        expect(estimatedTokens('दीपक की लौ')).toBe(4); // 8, 3 of them vowel signs
+        expect(estimatedTokens('შუქურის მცველი')).toBe(6); // 13
+        expect(estimatedTokens('የመብራት ቤት ጠባቂ')).toBe(5); // 10
+        expect(estimatedTokens('Vell: маяк 魔法')).toBe(5); // 1.3 + 1.6 + 2
     });
 });
 
@@ -62,6 +75,15 @@ describe('sections', () => {
         for (const passage of passages) {
             expect(passage.text.replace(/^# Lore\n/, '').trim().endsWith('.')).toBe(true);
         }
+    });
+
+    it('cuts a long section in another alphabet into windows too, every line of it kept', () => {
+        const lines = Array.from({ length: 30 }, (_, index) => `Ночь ${index}: смотритель Оррин зажигает лампу на маяке.`);
+        const { passages } = splitEntry(lines.join('\n'), 100);
+
+        expect(passages.length).toBeGreaterThan(3);
+        expect(passages.every(passage => estimatedTokens(passage.text) <= 100)).toBe(true);
+        expect(passages.flatMap(passage => passage.text.split('\n'))).toEqual(lines);
     });
 
     it('joins a unit smaller than a tenth of the window to the passage before it in the same section', () => {

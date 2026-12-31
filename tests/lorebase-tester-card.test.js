@@ -27,10 +27,11 @@ const { bindLoreBaseTester, refreshLoreBaseTester } = await import('../src/featu
 
 const lighthouse = {
     bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', basis: 'named in the chat', certain: true, why: 'Wren asks.',
-    needs: 'the keeper', yes: null, wholeText: 'whole', isSent: true, isOversized: false, scanOutcome: null,
+    needs: 'the keeper', yes: null, partChances: null, wholeText: 'whole', sentParts: null, isChangedSincePick: false, isSent: true, isOversized: false,
+    scanOutcome: null,
 };
 const report = (id, picks = [lighthouse]) => ({
-    id, chatId: 'chat-harbor', type: 'normal', accuracy: 'high', madeAt: Date.UTC(2026, 10, 15, 15, 0, id % 60),
+    id, chatId: 'chat-harbor', type: 'normal', isJev: false, partsRead: null, madeAt: Date.UTC(2026, 10, 15, 15, 0, id % 60),
     contentCount: 2, picks, skipped: [{ bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens' }], unreadItemCount: 0, failure: null,
     seconds: { pick: 2, total: 5 }, isUnderWay: false, messageIndex: id, swipeId: 0,
     isMeasuring: false, measureFailure: null, tokens: null, keysState: 'unmeasured', keys: null,

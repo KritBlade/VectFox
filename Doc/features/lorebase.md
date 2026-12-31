@@ -116,13 +116,15 @@ On High Accuracy, the LoreBase model picks the entries itself, in 1 call per rep
    ```
    12. Lighthouse of Vell (lighthouse, Vell, keeper) — The lighthouse at the mouth of Vell harbor; use when ships come in at night or the keeper is around.
    ```
-   Next to the scene, it picks the entries the next reply needs, and the characters in the scene, most needed first, or none. It picks at most the **Pick limit** on the model card. Choosing High Accuracy sets it to 12 entries, and you can move it from 1 to 12 entries.
+   Next to the scene, it picks the entries the scene is about, and the characters in it, most relevant first, or none. It picks at most the **Pick limit** on the model card. Choosing High Accuracy sets it to 12 entries, and you can move it from 1 to 12 entries.
+
+   I mean the WHOLE scene, all 6 messages, not only your last one. Say Keeper Orrin warned you about the flooded road 2 replies ago, and now you only write "I keep walking". Your message names nothing, but the scene is still about that road, so the road's entry can go in. Something that was only mentioned in passing stays out.
 
    The description is what tells the pick what an entry is for. Keys only list the names in it, so a character's entry that names a rival and a sword can look like an entry about them. The description says it's that character's sheet, needed whenever they're in the scene.
 2. **The cache.** The list sits at the very end of the pick's system prompt, and it's the exact same text every reply, until your selection, a title, the keys or a description change. So after the first reply, a provider that caches reads it from its cache, which costs way less. The Pick limit isn't in that part, so changing it keeps the cache. The **LoreBase tester** shows how much it saves, like `Pick read from the cache: 18,257 of the pick's 23,212 prompt tokens`.
 3. **The lore budget.** The picks go in whole, the most needed first, until the **Lore budget** is full. The first one always goes in, like on Fast and Cheap. But here a pick that doesn't fit is skipped, and the next one gets its turn. Choosing High Accuracy sets it to 6,000 tokens. In my test, it left out 3 of 86 picks over the 14 scenes on one run, and 1 of 72 on the other. It's there for a book with long entries, where 12 picks can run past 6,000 tokens. The **LoreBase tester** marks a pick the budget left out as **Over the Lore budget**.
 
-It's slower than Jev because of how it picks. For every pick, it thinks first, then writes down why the reply needs it and what in it the reply needs. That's what makes it pick well, and you can read every one of those reasons in the **LoreBase tester**. In my test, asking for shorter reasons saved about 1 second, and turning its thinking off saved about 2, but both picked worse.
+It's slower than Jev because of how it picks. For every pick, it thinks first, then writes down what in the scene turns on it, and what in that entry matters here. That's what makes it pick well, and you can read every one of those reasons in the **LoreBase tester**. In my test, asking for shorter reasons saved about 1 second, and turning its thinking off saved about 2, but both picked worse.
 
 High Accuracy never searches, so it never uses the vectors. Every entry still needs them, though, so you can switch between the 2 any time and no entry drops out.
 

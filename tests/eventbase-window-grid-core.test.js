@@ -1,11 +1,11 @@
 /**
  * The windows EventBase reads a chat in (src/features/eventbase/eventbase-window-grid-core.js): the greeting's own, then
  * full windows on the chat's grid, a short tail left for later, a stretch snapped outward to the windows that hold its
- * ends, and the grid a window size and the settings' overlap make.
+ * ends, the grid a window size and the settings' overlap make, and how many windows hold any of the messages given.
  */
 
 import { describe, it, expect } from 'vitest';
-import { chatWindowsOf, lastChatWindowOf, stretchWindowsOf, windowStepOf, windowsInStretch } from '../src/features/eventbase/eventbase-window-grid-core.js';
+import { chatWindowsOf, countWindowsHolding, lastChatWindowOf, stretchWindowsOf, windowStepOf, windowsInStretch } from '../src/features/eventbase/eventbase-window-grid-core.js';
 
 describe('chatWindowsOf', () => {
     it('reads the greeting alone, then full windows after it, leaving a tail shorter than a window', () => {
@@ -91,5 +91,22 @@ describe("a stretch's windows on the settings' grid", () => {
     it("takes the whole windows that hold the stretch's ends, on that grid, and the chat's from its first message", () => {
         expect(stretchWindowsOf({ messageCount: 13, windowSize: 4, overlap: 1, startFromMessage: 6, endAtMessage: 9 })).toEqual([{ start: 4, end: 7 }, { start: 7, end: 10 }]);
         expect(stretchWindowsOf({ messageCount: 13, windowSize: 4 })).toEqual([{ start: 0, end: 0 }, { start: 1, end: 4 }, { start: 5, end: 8 }, { start: 9, end: 12 }]);
+    });
+});
+
+describe('countWindowsHolding', () => {
+    // The greeting's window, then 1 to 4, 5 to 8 and 9 to 12, message 13 in none.
+    const windows = stretchWindowsOf({ messageCount: 14, windowSize: 4 });
+
+    it('counts a window once however many of the messages it holds, and none for a message in no whole window', () => {
+        expect(countWindowsHolding(windows, [1, 2, 4])).toBe(1);
+        expect(countWindowsHolding(windows, [0, 4, 5, 12])).toBe(4);
+        expect(countWindowsHolding(windows, [13])).toBe(0);
+        expect(countWindowsHolding(windows, [])).toBe(0);
+    });
+
+    it('counts each window that holds a message where windows overlap, as each is a call', () => {
+        const overlapping = stretchWindowsOf({ messageCount: 13, windowSize: 4, overlap: 1 });
+        expect(countWindowsHolding(overlapping, [4])).toBe(2);
     });
 });

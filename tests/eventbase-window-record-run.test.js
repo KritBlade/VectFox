@@ -3,7 +3,8 @@
  * eventbase-window-record.md): once trimmed, a run reads no window the events show; it stops before reading when the
  * record was trimmed and the events cannot be read, and goes on with the record alone when it never was; a window whose
  * only event was removed stays read. And a collection with no event in it: a window that found none is read once, while
- * one whose events were deleted outside VectFox is read again.
+ * one whose events were deleted outside VectFox is read again, which a yellow toast says when the record held more than
+ * a few windows.
  *
  * Drives the real runEventBaseIngestion with the real window record and the windows its events show; only ST, the LLM
  * extractor and the vector backend are stubbed. The stub backend keeps its points in `state.points`.
@@ -182,6 +183,23 @@ describe('a run on a collection with no event in it', () => {
         reload(chatUUID);
         expect(await readBy(story(0, 4), chatUUID)).toEqual([0, 1, 3]);
         expect(state.points).toHaveLength(2);
+    });
+
+    it('says once in a toast that the collection lost its events, unless its record held only a few windows', async () => {
+        const [longChat, shortChat] = [newChatUUID(), newChatUUID()];
+        await vectorize(story(0, 10), longChat);
+        state.points = [];
+        reload(longChat);
+        await vectorize(story(0, 10), longChat);
+        expect(globalThis.toastr.warning).toHaveBeenCalledTimes(1);
+        expect(globalThis.toastr.warning.mock.calls[0][0]).toContain('holds no events any more');
+        await vectorize(story(0, 10), longChat);
+        state.points = [];
+        await vectorize(story(0, 4), shortChat);
+        state.points = [];
+        reload(shortChat);
+        await vectorize(story(0, 4), shortChat);
+        expect(globalThis.toastr.warning).toHaveBeenCalledTimes(1);
     });
 
     it('reads the chat again after an insert that failed, as it can still have stored some of its events', async () => {

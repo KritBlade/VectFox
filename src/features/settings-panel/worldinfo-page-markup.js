@@ -22,6 +22,7 @@ import {
     resultList, select, selectOption, stack, statusPill, subTabs,
 } from '../../shared/gui-dna/gui-dna-core.js';
 import { buttonWithId, cardHeader, sliderNumber, switchRow } from '../../shared/gui-dna/panel-page-genes.js';
+import { sentPartsLabel } from '../../shared/sent-parts-label.js';
 import { inUseSwitcherMarkup } from './in-use-switcher-markup.js';
 
 const formatCount = count => Number(count).toLocaleString('en-US');
@@ -64,23 +65,26 @@ function loreBaseBooksCard() {
 
 // LoreBase's model card (plan §5.6, D18, and §2 and §7.2 of lorebook-multi-vector.md). The setup notice comes first,
 // naming the first thing LoreBase lacks, which lorebase-model-card.js fills and hides while nothing is missing. Accuracy
-// comes next, since it decides what each model does: LoreBase's own model writes each entry's keys on every choice (D17)
-// and, on High Accuracy, also picks (D6), at most the Pick limit's entries (1 to 12, PICK_LIMIT_MIN and PICK_LIMIT_MAX
-// in lorebase-pick-core.js); on Fast and Cheap [Jev], the default, Jev picks, on a profile of its own (D16). On both the
-// picks go whole within the Lore budget (§5 and Q4 of lorebook-multi-vector.md: 1,000 to 12,000 tokens,
-// LORE_BUDGET_MIN and LORE_BUDGET_MAX in lorebase-reply-core.js), and choosing one sets the Pick limit and Lore budget
-// it starts from (accuracyPresetOf). connection-rows.js shows the title of the own model's role, the Pick limit, which
-// shows on High Accuracy only, and Jev's group, which shows on Fast and Cheap [Jev] only. Then the Vectors line names
-// VectFox's embedding model, which writes every selected entry's vectors on either choice, with the button to the Core
-// page that sets it; lorebase-model-card.js fills it. Last comes the Pick timeout, in the Standard view and on both
-// choices: how long the pick's model call, Jev's or the LoreBase model's, may take (10 to 300 s,
-// PICK_TIMEOUT_SECONDS_MIN and PICK_TIMEOUT_SECONDS_MAX in lorebase-reply-core.js). The option values are
-// FAST_AND_CHEAP and High Accuracy's in lorebase-reply-core.js.
+// comes next, since it decides what each model does, its (?) opening a paragraph on each choice, with its time and its
+// cost, and one on the numbers it sets (InternalProject/Vectfox/plans/lorebase-accurate-and-fast.md): LoreBase's own
+// model writes each entry's keys on every choice (D17) and, on High Accuracy, also picks (D6), at most the Pick limit's
+// entries (1 to 12, PICK_LIMIT_MIN and PICK_LIMIT_MAX in lorebase-pick-core.js); on Fast and Cheap [Jev], the default, and
+// on Accurate and Fast [Jev], Jev picks, on a profile of its own (D16). On every choice the picks stay within the Lore
+// budget (§5 and Q4 of lorebook-multi-vector.md: 1,000 to 12,000 tokens, LORE_BUDGET_MIN and LORE_BUDGET_MAX in
+// lorebase-reply-core.js), whole but on Accurate and Fast [Jev], which sends parts, and choosing one sets the Pick limit
+// and Lore budget it starts from (accuracyPresetOf). connection-rows.js shows the title of the own model's role, the Pick
+// limit, which shows on High Accuracy only, and Jev's group, which shows on the Jev choices only. Then the Vectors line
+// names VectFox's embedding model, which writes every selected entry's vectors on every choice, with the button to the
+// Core page that sets it; lorebase-model-card.js fills it. Last comes the Pick timeout, in the Standard view and on every
+// choice: how long each model call of the pick, Jev's or the LoreBase model's, may take (10 to 300 s,
+// PICK_TIMEOUT_SECONDS_MIN and PICK_TIMEOUT_SECONDS_MAX in lorebase-reply-core.js). The option values are those
+// loreBaseAccuracyOf in lorebase-reply-core.js runs.
 function loreBaseModelCard() {
     const accuracy = select({
         id: 'VectFox_lorebase_accuracy',
         options: [
             selectOption({ value: 'fast', text: 'Fast and Cheap [Jev]' }),
+            selectOption({ value: 'accurate', text: 'Accurate and Fast [Jev]' }),
             selectOption({ value: 'high', text: 'High Accuracy' }),
         ],
     });
@@ -89,10 +93,13 @@ function loreBaseModelCard() {
         <div class="vfx-card-body vfx-grid">
             <div id="VectFox_lorebase_setup_notice" class="vfx-span" hidden></div>
             ${field([
-                fieldLabel({ text: 'Accuracy', forId: 'VectFox_lorebase_accuracy' }),
+                fieldLabel({ text: 'Accuracy', forId: 'VectFox_lorebase_accuracy', hasHelp: true }),
                 accuracy,
-                hint({ text: 'Fast and Cheap [Jev] is quickest and cheapest. High Accuracy picks more carefully.' }),
-                detail({ text: 'Fast and Cheap [Jev] asks Jev, a decisions model: it answers in under a second for a fraction of the cost, and sends the entries it rates above 0.25 whole, best first, until the next one would pass the Lore budget. Above 100 selected entries, a search of their vectors first finds the 100 Jev is asked about. High Accuracy has LoreBase\'s own model pick the entries, at most the Pick limit, at low reasoning effort, and sends them whole, most needed first, within the Lore budget. Choosing High Accuracy sets the Pick limit to 12 entries and the Lore budget to 6,000 tokens; choosing Fast and Cheap [Jev] sets the Lore budget to 4,000 tokens. You can change both after. On both, LoreBase\'s own model writes each entry\'s keys when it is turned on, since the pick and Jev\'s questions read them.' }),
+                hint({ text: 'Accurate and Fast [Jev] sends more needed lore. High Accuracy runs on your own model.' }),
+                detail({ text: 'Fast and Cheap [Jev], the default. Jev, a decisions model, rates every entry from its title and keys (above 100 entries, the 100 a search finds best), and sends the ones it rates above 0.25 whole, best first, within the Lore budget. About a second and about $0.0006 a reply. Raising the Lore budget to 8,000 tokens sends about as much of the needed lore as Accurate and Fast, but your chat model then reads nearly twice the lore tokens.' }),
+                detail({ text: "Accurate and Fast [Jev]. Fast and Cheap's rating, then one more Jev call reads the parts of the best entries and sends only the parts the reply needs, best first, within the Lore budget. On big books it sent more of the needed lore than Fast and Cheap; on a small book, about as much. About a second and about $0.0014 a reply, a little over twice Fast and Cheap's." }),
+                detail({ text: "High Accuracy. LoreBase's own model picks the entries, with no Jev, so it runs on any model you choose, a local one included. It picks what the scene is about and sends those entries whole, most needed first, within the Lore budget. On a small book that is far fewer entries. About 5 seconds and about $0.0012 a reply on GPT-6 Luna, its list read from the provider's cache." }),
+                detail({ text: "Choosing High Accuracy sets the Pick limit to 12 entries and the Lore budget to 6,000 tokens; choosing a Jev choice sets the Lore budget to 4,000 tokens. You can change both after. Gemini Decision answers Jev's questions for free, but Google refuses explicit scenes, on Accurate and Fast more often, since its second call sends the entries' own text." }),
             ], { isSpan: true })}
             <div id="VectFox_lorebase_role_picks" class="vfx-span">${groupTitle({ icon: 'fa-key', text: 'Keys and picks' })}${hint({ text: 'Writes each entry\'s keys when you turn it on, and picks each reply\'s lore.' })}</div>
             <div id="VectFox_lorebase_role_keys" class="vfx-span" style="display:none;">${groupTitle({ icon: 'fa-key', text: 'Keys' })}${hint({ text: 'Writes each entry\'s keys once, when you turn it on. Replies use Jev.' })}</div>
@@ -114,7 +121,7 @@ function loreBaseModelCard() {
             ${field([
                 fieldLabel({ text: 'Lore budget', forId: 'VectFox_lorebase_lore_budget_tokens' }),
                 sliderNumber({ id: 'VectFox_lorebase_lore_budget_tokens', min: 1000, max: 12000, step: 500, title: 'Tokens' }),
-                hint({ text: "The most tokens a reply's picks send, each whole. More keeps more lore and costs more." }),
+                hint({ text: "The most tokens a reply's picks send. More keeps more lore and costs more." }),
             ])}
             <div id="VectFox_lorebase_jev_group" class="vfx-grid vfx-span" style="display:none;">
                 ${groupTitle({ icon: 'fa-bolt', text: 'Jev' })}
@@ -127,7 +134,7 @@ function loreBaseModelCard() {
                     '<p id="VectFox_lorebase_vectors_model" class="vfx-hint"></p>',
                     buttonWithId({ id: 'VectFox_lorebase_vectors_link', text: 'Set on the Core page', icon: 'fa-arrow-right' }),
                 ]),
-                hint({ text: "VectFox's embedding model writes each selected entry's vectors, on both choices." }),
+                hint({ text: "VectFox's embedding model writes each selected entry's vectors, on every choice." }),
             ], { isSpan: true })}
             ${field([
                 fieldLabel({ text: 'Pick timeout (s)', forId: 'VectFox_lorebase_pick_timeout_seconds', hasHelp: true }),
@@ -498,8 +505,8 @@ function tokenLines(report) {
     return lines;
 }
 
-// Fast and Cheap [Jev]'s search before Jev: how many entries it kept of how many, or that the entries were few enough
-// for Jev to be asked about every one. A search that failed says so in the failure's line instead.
+// A Jev choice's search before Jev: how many entries it kept of how many, or that the entries were few enough for Jev to
+// be asked about every one. A search that failed says so in the failure's line instead.
 function searchLines({ search, contentCount }) {
     if (!search) return [];
     if (search.poolCount !== null) {
@@ -509,11 +516,20 @@ function searchLines({ search, contentCount }) {
     return [{ icon: 'fa-magnifying-glass', text: 'No search', name: `Jev was asked about all ${formatCount(contentCount)} entries, as a search runs above ${formatCount(search.seats)}` }];
 }
 
+// Accurate and Fast [Jev]'s second call: how many parts Jev read, of how many of the best entries, and how long it took.
+function partsReadLines({ partsRead }) {
+    if (!partsRead) return [];
+    const { entryCount, partCount, seconds } = partsRead;
+    const parts = `${formatCount(partCount)} ${partCount === 1 ? 'part' : 'parts'}`;
+    const entries = entryCount === 1 ? 'the best entry' : `the ${formatCount(entryCount)} best entries`;
+    return [{ icon: 'fa-puzzle-piece', text: 'Parts read', name: `${parts} of ${entries}, in ${formatSeconds(seconds)}` }];
+}
+
 // High Accuracy's pick: of its prompt's tokens, those the provider read from its cache, which holds the entry list from
 // reply to reply while the selection and the keys stay (§3 and §7.5 of lorebook-multi-vector.md). A pick that failed
 // says so in the failure's line instead.
-function pickCacheLines({ accuracy, pickTokens, failure }) {
-    if (accuracy === 'fast' || failure) return [];
+function pickCacheLines({ isJev, pickTokens, failure }) {
+    if (isJev || failure) return [];
     const text = 'Pick read from the cache';
     if (!pickTokens || pickTokens.prompt === null) return [{ icon: 'fa-database', text, name: 'not reported by the provider' }];
     if (pickTokens.cached === null) {
@@ -547,30 +563,36 @@ function pickPills(pick) {
     return pills;
 }
 
+// What a pick sends, its parts or the whole entry, or why it sends nothing; with its tokens once they are counted.
+function sendsLine(pick, tokenCount) {
+    const tokens = tokenCount === null ? '' : `, ${formatCount(tokenCount)} tokens`;
+    if (!pick.isSent) return { status: 'warning', text: 'Sends nothing', name: `${notSentReason(pick).reason}${tokens}` };
+    const sent = pick.sentParts ? sentPartsLabel(pick.sentParts) : 'the whole entry';
+    return { text: 'Sends', name: `${sent}${tokens}${pick.isChangedSincePick ? ', as it changed after the pick' : ''}` };
+}
+
 function pickRecord(pick, index, report) {
-    const tokens = report.tokens ? `, ${formatCount(report.tokens.picks[index])} tokens` : '';
-    const sends = pick.isSent
-        ? { text: 'Sends', name: `the whole entry${tokens}` }
-        : { status: 'warning', text: 'Sends nothing', name: `${notSentReason(pick).reason}${tokens}` };
     return recordCard({
         icon: 'fa-book', name: pick.title, pills: pickPills(pick),
         body: resultList({ lines: [
             { text: 'Book', name: pick.bookName },
             { text: 'Jev rated it', name: Number.isFinite(pick.yes) ? pick.yes.toFixed(2) : null },
+            { text: 'Jev rated its parts', name: pick.partChances?.map((chance, partIndex) => `${chance.toFixed(2)} for part ${partIndex + 1}`).join(', ') },
             { text: 'Basis', name: pick.basis },
             { text: 'Why', name: pick.why },
             { text: 'Wants', name: pick.needs },
-            sends,
+            sendsLine(pick, report.tokens ? report.tokens.picks[index] : null),
             { status: 'warning', text: 'Not in the prompt', name: KEPT_OUT_BY_SCAN[pick.scanOutcome]?.reason },
         ] }),
     });
 }
 
-// What a report with no pick says: Fast and Cheap [Jev]'s picks are Jev's, High Accuracy's Luna's.
-const NO_PICK_TEXT = {
-    jev: 'Jev rated no entry above 0.25 for this reply.',
-    luna: 'Luna picked no entry for this reply.',
-};
+// What a report with no pick says: a Jev choice's picks are Jev's, on Accurate and Fast [Jev] by their parts, High
+// Accuracy's Luna's.
+function noPickText({ isJev, partsRead }) {
+    if (!isJev) return 'Luna picked no entry for this reply.';
+    return partsRead ? 'Jev rated every part it read below 0.3 for this reply.' : 'Jev rated no entry above 0.25 for this reply.';
+}
 
 // The selected entries the pick left out, folded until opened; each names its book when the reply read several.
 function skippedRecord(report) {
@@ -583,11 +605,11 @@ function skippedRecord(report) {
 }
 
 /**
- * One of the tester's reports in full: what was picked, on Fast and Cheap [Jev] the search before Jev, on High Accuracy
- * the pick's prompt tokens read from the provider's cache, the time, the tokens against what SillyTavern's keys would
- * send, and a failed pick; each pick with Luna's reasons or Jev's rating, and whether it went in whole, the Lore
- * budget left it out, or SillyTavern's World Info budget or scan kept it out; then the selected entries the pick left
- * out. An empty state when the open chat has no report.
+ * One of the tester's reports in full: what was picked, on a Jev choice the search before Jev, on Accurate and Fast [Jev]
+ * the parts it then read, on High Accuracy the pick's prompt tokens read from the provider's cache, the time, the tokens
+ * against what SillyTavern's keys would send, and a failed pick; each pick with Luna's reasons or Jev's ratings, and
+ * whether it went in whole or in part, the Lore budget left it out, or SillyTavern's World Info budget or scan kept it
+ * out; then the selected entries the pick left out. An empty state when the open chat has no report.
  *
  * @param {object|null} report - LoreBase's report, from loreBaseReports
  * @returns {string}
@@ -597,6 +619,7 @@ export function loreBaseReportMarkup(report) {
     const summary = [
         { icon: 'fa-list-check', text: 'Picked', name: `${formatCount(report.picks.length)} of ${formatCount(report.contentCount)} selected entries` },
         ...searchLines(report),
+        ...partsReadLines(report),
         ...pickCacheLines(report),
         { icon: 'fa-stopwatch', text: 'Time', name: timeLine(report.seconds) },
         ...tokenLines(report),
@@ -605,7 +628,7 @@ export function loreBaseReportMarkup(report) {
     if (report.unreadItemCount) summary.push({ status: 'warning', text: 'Answer items naming no entry', name: formatCount(report.unreadItemCount) });
     const picks = report.picks.length
         ? report.picks.map((pick, index) => pickRecord(pick, index, report))
-        : [emptyState({ icon: 'fa-hand', text: report.failure ? 'The pick failed, so no entry went in.' : NO_PICK_TEXT[report.accuracy === 'fast' ? 'jev' : 'luna'] })];
+        : [emptyState({ icon: 'fa-hand', text: report.failure ? 'The pick failed, so no entry went in.' : noPickText(report) })];
     return stack([
         resultList({ lines: summary }),
         groupTitle({ icon: 'fa-hand-pointer', text: 'Picks' }),

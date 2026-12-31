@@ -1,5 +1,5 @@
 /**
- * LoreBase's Fast and Cheap [Jev] connection (src/features/lorebase/lorebase-jev.js, plan D16 of InternalProject/Vectfox/
+ * The connection of LoreBase's Jev choices (src/features/lorebase/lorebase-jev.js, plan D16 of InternalProject/Vectfox/
  * plans/executed/lorebook-semantic-overhaul-passage-index.md): Jev runs on the OpenRouter or Custom profile chosen for it; VectFox
  * sends Similharity's decisions route the profile's source, URL, model and key ID, never a key; each setup that cannot
  * run says what is wrong, then what that costs (connectionConsequence, a stand-in here: lorebase-connection.test.js
@@ -92,19 +92,19 @@ describe("Jev's connection", () => {
 
     it('says what keeps the chosen setup from running', () => {
         const problem = id => resolveJevConnection({ lorebase_jev_connection_profile_id: id }).problem;
-        expect(problem('')).toContain('Fast and Cheap [Jev] has no profile for Jev');
+        expect(problem('')).toContain('No profile is chosen for Jev.');
         expect(problem('p-deleted')).toContain("Jev's profile is no longer in SillyTavern");
         expect(problem('p-claude')).toContain('is neither an OpenRouter nor a Custom profile');
         expect(problem('p-no-model')).toContain('names no model');
         expect(problem('p-no-url')).toContain('names no URL');
-        expect(problem('')).toBe(`Fast and Cheap [Jev] has no profile for Jev. ${WHERE_TO_FIX} ${OUT_OF_REPLIES}`);
+        expect(problem('')).toBe(`No profile is chosen for Jev. ${WHERE_TO_FIX} ${OUT_OF_REPLIES}`);
         expect(host.connectionConsequence).toHaveBeenCalledWith({ lorebase_jev_connection_profile_id: '' }, { isJev: true });
     });
 
     it('ends on what is wrong when it costs nothing now, as while LoreBase is off', () => {
         host.connectionConsequence = vi.fn(() => '');
         const problem = id => resolveJevConnection({ lorebase_jev_connection_profile_id: id }).problem;
-        expect(problem('')).toBe(`Fast and Cheap [Jev] has no profile for Jev. ${WHERE_TO_FIX}`);
+        expect(problem('')).toBe(`No profile is chosen for Jev. ${WHERE_TO_FIX}`);
         expect(problem('p-no-url')).toBe(`Jev's Custom profile "No URL" names no URL.`);
     });
 

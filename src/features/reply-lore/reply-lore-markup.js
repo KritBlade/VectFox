@@ -2,10 +2,12 @@
  * The reply lore list, as the wand menu's Last reply's lore shows it in a dialog: the lines over it, saying how many
  * entries each source chose, and the list, by book, each entry with a pill in its source's colour, LoreBase blue (the
  * accent), SillyTavern green, and a line saying what brought it in when that is known: Jev's chance of yes for a pick
- * of Fast and Cheap [Jev]; for one of SillyTavern's, the keyword that fired it, with
- * its secondary keys and their logic, or the rule that did, and a loop pill when an entry of an earlier loop fired it.
+ * of a Jev choice, with a line naming the parts sent of one that went in part; for one of SillyTavern's, the keyword that
+ * fired it, with its secondary keys and their logic, or the rule that did, and a loop pill when an entry of an earlier
+ * loop fired it.
  */
 import { groupTitle, listRow, stack, statusPill } from '../../shared/gui-dna/gui-dna-core.js';
+import { sentPartsLabel } from '../../shared/sent-parts-label.js';
 import { ACTIVATION_REASONS } from '../../sillytavern/world-info-activations-core.js';
 import { LOREBASE_SOURCE, replyLoreCounts } from './reply-lore-core.js';
 
@@ -51,8 +53,12 @@ function activationLine(activation) {
     return { text: 'Keywords', name: [primaryKey, activation.logic, activation.secondaryKeys.join(', ')].filter(Boolean).join(' ') };
 }
 
-function loreBaseLine(entry) {
-    return Number.isFinite(entry.jevChance) ? { text: "Jev's chance", name: `${Math.round(entry.jevChance * 100)}%` } : null;
+// The lines of LoreBase's pick: Jev's chance of yes, and the parts sent of one that went in part.
+function loreBaseLines({ jevChance, sentParts }) {
+    return [
+        Number.isFinite(jevChance) ? { text: "Jev's chance", name: `${Math.round(jevChance * 100)}%` } : null,
+        sentParts ? { text: 'Sent', name: sentPartsLabel(sentParts) } : null,
+    ];
 }
 
 function entryRow(entry) {
@@ -61,7 +67,7 @@ function entryRow(entry) {
     return listRow({
         icon: isLoreBase ? 'fa-wand-magic-sparkles' : 'fa-key',
         name: entry.title,
-        sub: isLoreBase ? loreBaseLine(entry) : activationLine(entry.activation),
+        sub: isLoreBase ? loreBaseLines(entry) : activationLine(entry.activation),
         pills: [
             statusPill({ text: isLoreBase ? 'LoreBase' : 'SillyTavern', status: isLoreBase ? 'accent' : 'success' }),
             ...(!isLoreBase && loop > 1 ? [statusPill({ name: `Loop ${loop}` })] : []),

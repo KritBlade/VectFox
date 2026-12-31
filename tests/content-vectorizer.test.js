@@ -10,12 +10,13 @@
  * vectfox-multi-collection-per-chat.md), each read at the window size its collection keeps (§2.7), and a chat file's
  * asks before reading it again; the dialog opened on New collection makes one; the dialog closes after a clean read of
  * something new and otherwise stays open saying why; Stop ends a run; the close is announced once, after any run; the
- * Action page's Sync chat reads what EventBase has not read once the user confirms, and says in a dialog when there is
- * nothing to read, the AutoSync page's Up to date included, or a run found nothing new, answering how it went in
- * READ_OUTCOME's words; /vf-vectorize reads a stretch named by message IDs after Sync's checks, through Catch up once
- * the user confirms the count of its windows' unread messages, or through Read again after its red confirm, its
- * messages named by their IDs, and says in a dialog when the stretch has nothing to read; the auto-sync catch-up reads
- * the open chat's new messages with no dialog. A run ends at the End message when one is set, and with Read windows
+ * Action page's Sync chat reads what EventBase has not read once the user confirms its count, asks whether to read the
+ * older messages too when some are unread, and says in a dialog when there is nothing to read or a run found nothing
+ * new, answering how it went in READ_OUTCOME's words; /vf-vectorize reads a stretch named by message IDs after Sync's
+ * checks, through Catch up once the user confirms the count of its windows' unread messages, or through Read again after
+ * its red confirm, its messages named by their IDs, and says in a dialog when the stretch has nothing to read; the
+ * auto-sync switch's question counts what its answers read, reads the ones chosen with no dialog, and says where
+ * auto-sync starts, never before the new messages. A run ends at the End message when one is set, and with Read windows
  * already read again on, Vectorize reads the stretch again after a red confirm of what it replaces and costs
  * (eventbase-read-range-again.md).
  */
@@ -46,6 +47,9 @@ const host = vi.hoisted(() => ({
     readAgainVerdict: null,
     readHashes: new Set(),
     unfinishedFingerprints: new Set(),
+    // Whether the collection has a window on its record or shown by its events, and where its auto-sync reads from.
+    hasReadWindows: false,
+    autoSyncStart: 0,
 }));
 
 vi.mock('../src/sillytavern/settings.js', () => ({ extension_settings: host.root, saveSettingsDebounced: vi.fn() }));
@@ -87,10 +91,16 @@ vi.mock('../src/features/eventbase/eventbase-chat-sync.js', () => ({
     }),
 }));
 vi.mock('../src/features/eventbase/eventbase-store.js', () => ({
-    getVectorizationTip: () => (host.priorWindows ? 120 : undefined),
-    hasReadWindows: () => false,
+    // How far behind its tip a chat is, in auto-sync's windows (eventbase-far-behind-tip.test.js).
+    FAR_BEHIND_WINDOW_COUNT: 5,
+    countWindowsBehind: (commitBoundary, tip, windowSize) => Math.floor(Math.max(0, commitBoundary - tip) / windowSize),
+    // The open chat's collection in use has the status's tip.
+    getVectorizationTip: registryKey => (host.priorWindows ? 120 : registryKey === host.syncStatus?.registryKey ? host.syncStatus?.vectorizationTip : undefined),
+    hasReadWindows: () => host.hasReadWindows,
+    autoSyncReadStart: () => host.autoSyncStart,
+    shouldUseTipFallback: ({ skipTipFallback, hasCollection, hasWindowRecord }) => !skipTipFallback && hasCollection && !hasWindowRecord,
     // The messages a collection has read, by their hashes, and its windows that failed (eventbase-window-record.test.js).
-    countUnreadMessages: vi.fn(hashes => hashes.filter(hash => !host.readHashes.has(String(hash))).length),
+    unreadMessagePositions: vi.fn(messageHashes => messageHashes.flatMap((hashes, position) => (hashes.some(hash => host.readHashes.has(String(hash))) ? [] : [position]))),
     getUnfinishedWindowFingerprints: vi.fn(() => host.unfinishedFingerprints),
     loadEventWindows: vi.fn(async () => ({ isRead: true })),
     prepareForFreshExtraction: vi.fn(async () => ({ skipTipFallback: true })),
@@ -125,7 +135,10 @@ vi.mock('../src/features/eventbase/eventbase-workflow.js', () => ({
     runEventBaseIngestion: vi.fn(),
     countUnfinishedWindows: () => 0,
     notifyUnfinishedWindows: vi.fn(),
+    // Auto-sync's windows of one turn, the AutoSync page's default.
+    getAutoSyncWindowSize: () => 2,
     getChatAutoSyncStatus: vi.fn(async () => host.syncStatus),
+    loadEventWindowsBeforeRead: vi.fn(async () => {}),
 }));
 vi.mock('../src/features/llm-provider/index.js', () => ({ validateLLMConfig: () => host.llmCheck }));
 // What a stretch read again holds and costs, and the link steps after it (eventbase-read-again.test.js holds them).
@@ -155,11 +168,11 @@ vi.mock('../src/shared/progress-tracker.js', () => ({ progressTracker: { setCanc
 vi.mock('../src/shared/model-config-notifier.js', () => ({ isInvalidModelConfigError: () => false, notifyInvalidModel: vi.fn() }));
 vi.mock('../src/shared/pick-files.js', () => ({ pickFiles: vi.fn(async () => []) }));
 
-const { openContentVectorizer, backfillCurrentChatWithProgress, syncOpenChat, vectorizeOpenChatStretch } = await import('../src/features/eventbase/content-vectorizer.js');
+const { catchUpBeforeAutoSync, openContentVectorizer, syncOpenChat, vectorizeOpenChatStretch } = await import('../src/features/eventbase/content-vectorizer.js');
 const { runEventBaseOnOpenChat } = await import('../src/features/eventbase/eventbase-chat-sync.js');
-const { runEventBaseIngestion } = await import('../src/features/eventbase/eventbase-workflow.js');
+const { loadEventWindowsBeforeRead, runEventBaseIngestion } = await import('../src/features/eventbase/eventbase-workflow.js');
 const { askWhichChatCollection, startNewChatCollection } = await import('../src/features/eventbase/eventbase-chat-collections.js');
-const { emptyEventBaseCollection, loadEventWindows, setCollectionWindowSize } = await import('../src/features/eventbase/eventbase-store.js');
+const { emptyEventBaseCollection, setCollectionWindowSize } = await import('../src/features/eventbase/eventbase-store.js');
 const { windowFingerprint } = await import('../src/features/eventbase/eventbase-window-record-core.js');
 const { chooseCleaningPreset, openTextCleaningDialog } = await import('../src/features/text-cleaning/index.js');
 const { pickFiles } = await import('../src/shared/pick-files.js');
@@ -225,6 +238,8 @@ beforeEach(async () => {
     host.readAgainVerdict = { isSuccess: true, message: 'Read 9 of 9 windows again, 19 events found.' };
     host.readHashes = new Set();
     host.unfinishedFingerprints = new Set();
+    host.hasReadWindows = false;
+    host.autoSyncStart = 0;
     host.root.vectfox = { eventbase_window_size: 4, eventbase_window_overlap: 1 };
     host.context = {
         chatId: 'chat.jsonl',
@@ -760,9 +775,37 @@ describe('a chat run that reads nothing new, stops or fails', () => {
     });
 });
 
+/** An open chat of this many messages, each hashed by its number from 1, one with no words by the IDs given. */
+const chatOf = (count, wordless = []) => Array.from({ length: count }, (_, id) => ({ mes: wordless.includes(id) ? '' : `Line ${id}.`, hash: id + 1 }));
+
+/** The numbers from one to another, as the hashes of the messages read. */
+const numbersFrom = (first, last) => Array.from({ length: last - first + 1 }, (_, index) => String(first + index));
+
+/** An open chat of this many messages, those numbered read, its status as the AutoSync page has it. */
+function chatRead({ messageCount, read, state = 'partial', tip, commitBoundary = messageCount }) {
+    host.context = { ...host.context, chat: chatOf(messageCount) };
+    host.readHashes = new Set(read);
+    host.hasReadWindows = read.length > 0;
+    host.syncStatus = { state, registryKey: 'qdrant:vf_eventbase_chat-uuid', chatMessageCount: messageCount, commitBoundary, vectorizationTip: tip, unfinishedWindowCount: 0 };
+}
+
+/** The stretch and the window size of the one run started. */
+const stretchRead = () => {
+    expect(runEventBaseOnOpenChat).toHaveBeenCalledTimes(1);
+    const { startFromMessage, endAtMessage, windowSizeOverride } = runEventBaseOnOpenChat.mock.calls[0][2];
+    return { startFromMessage, endAtMessage, windowSizeOverride };
+};
+
 describe('Sync chat', () => {
+    beforeEach(() => {
+        host.root.vectfox = { eventbase_window_size: 2, eventbase_window_overlap: 0 };
+        host.keptWindowSize = 2;
+        // 41 messages, the first 31 read.
+        chatRead({ messageCount: 41, read: numbersFrom(1, 31), tip: 31 });
+    });
+
     it('asks with what EventBase has not read, and runs nothing on Cancel', async () => {
-        host.syncStatus = { state: 'partial', chatMessageCount: 40, vectorizationTip: 30, unfinishedWindowCount: 2 };
+        host.unfinishedFingerprints = new Set([windowFingerprint([32, 33]), windowFingerprint([36, 37])]);
         host.answer = false;
         expect(await syncOpenChat()).toBe('cancelled');
         const [lines, options] = confirmPopup.mock.calls[0];
@@ -770,17 +813,107 @@ describe('Sync chat', () => {
             { icon: 'fa-rotate', text: 'Messages EventBase has not read:', name: '10' },
             { text: 'Windows that failed before, read again:', name: '2' },
         ]);
-        expect(options).toMatchObject({ okButton: 'Sync' });
+        expect(options).toEqual({ okButton: 'Sync', isCostly: false });
+        expect(choicePopup).not.toHaveBeenCalled();
         expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
     });
 
-    it("reads them on Sync as Resume does with the dialog's defaults, at the window size the collection keeps, with no dialog and no close announced", async () => {
-        host.keptWindowSize = 6;
+    it("reads them on Sync from the first one, as Resume does with the dialog's defaults, at the window size the collection keeps, with no dialog and no close announced", async () => {
         expect(await syncOpenChat()).toBe('read');
-        expect(runEventBaseOnOpenChat.mock.calls[0][2]).toMatchObject({ startFromMessage: 1, parallelWindows: 3, skipTipFallback: false, windowSizeOverride: 6 });
+        expect(stretchRead()).toEqual({ startFromMessage: 32, endAtMessage: null, windowSizeOverride: 2 });
+        expect(runEventBaseOnOpenChat.mock.calls[0][2]).toMatchObject({ parallelWindows: 3, skipTipFallback: false });
         expect(host.dialogs).toHaveLength(0);
         expect(closed).toEqual([]);
         expect(noticePopup).not.toHaveBeenCalled();
+    });
+
+    it('counts only the messages its whole windows hold, as its run reads no others', async () => {
+        host.keptWindowSize = 6;
+        host.answer = false;
+        await syncOpenChat();
+        // Windows of 6 after the greeting end at message 37, and messages 38 to 41 wait for the next.
+        expect(confirmPopup.mock.calls[0][0][0].name).toBe('6');
+    });
+
+    describe('with older messages left unread', () => {
+        // Messages 11 to 30 skipped, 31 to 35 read, and 36 to 41 new.
+        beforeEach(() => chatRead({ messageCount: 41, read: [...numbersFrom(1, 10), ...numbersFrom(31, 35)], tip: 35 }));
+
+        it('says how many are new and how many older, and reads nothing on Cancel', async () => {
+            expect(await syncOpenChat()).toBe('cancelled');
+            const [lines, { choices }] = choicePopup.mock.calls[0];
+            expect(lines.slice(0, 2)).toEqual([
+                { icon: 'fa-rotate', text: 'New messages EventBase has not read:', name: '6' },
+                { text: 'Older messages it has not read:', name: '20' },
+            ]);
+            expect(choices.map(choice => choice.text)).toEqual(['New messages only', 'Everything']);
+            expect(confirmPopup).not.toHaveBeenCalled();
+            expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
+        });
+
+        it('reads from the first new one on New messages only, so no older one is paid for', async () => {
+            host.choice = 'newer';
+            expect(await syncOpenChat()).toBe('read');
+            expect(stretchRead()).toMatchObject({ startFromMessage: 36, endAtMessage: null });
+        });
+
+        it('reads from the first older one on Everything', async () => {
+            host.choice = 'everything';
+            expect(await syncOpenChat()).toBe('read');
+            expect(stretchRead()).toMatchObject({ startFromMessage: 11, endAtMessage: null });
+        });
+
+        it('takes a new message with the words of one read long ago as new, with those around it', async () => {
+            // Message 38 says what message 3 did, so its hash is known.
+            host.context.chat[37].hash = 3;
+            await syncOpenChat();
+            expect(choicePopup.mock.calls[0][0].slice(0, 2).map(line => line.name)).toEqual(['5', '20']);
+        });
+
+        it('asks for the older ones alone on a chat up to date, opening on Cancel, and leaves its newest messages to wait', async () => {
+            // The latest turn, 40 and 41, has not settled.
+            chatRead({ messageCount: 41, read: [...numbersFrom(1, 10), ...numbersFrom(31, 39)], tip: 39, state: 'fully-vectorized', commitBoundary: 39 });
+            expect(await syncOpenChat()).toBe('read');
+            const [lines, options] = confirmPopup.mock.calls[0];
+            expect(lines[0]).toEqual({ icon: 'fa-rotate', text: 'Older messages EventBase has not read:', name: '20' });
+            expect(options).toEqual({ okButton: 'Sync', isCostly: true });
+            expect(stretchRead()).toMatchObject({ startFromMessage: 11, endAtMessage: 30 });
+            expect(noticePopup).not.toHaveBeenCalled();
+        });
+
+        it('takes what Keep up from here skipped as older, before auto-sync read anything after it', async () => {
+            // Read to message 10, then auto-sync turned on at message 35 with Keep up from here.
+            chatRead({ messageCount: 41, read: numbersFrom(1, 11), tip: 11 });
+            host.autoSyncStart = 35;
+            await syncOpenChat();
+            expect(choicePopup.mock.calls[0][0].slice(0, 2).map(line => line.name)).toEqual(['6', '24']);
+        });
+    });
+
+    it('leaves a latest reply swiped after its read to settle, on a chat up to date', async () => {
+        // Message 41 was read, then swiped, so its words are new.
+        chatRead({ messageCount: 41, read: numbersFrom(1, 40), tip: 41, state: 'fully-vectorized', commitBoundary: 39 });
+        expect(await syncOpenChat()).toBe('up-to-date');
+        expect(confirmPopup).not.toHaveBeenCalled();
+    });
+
+    it('counts from the tip for a collection imported without its record, as its run takes the messages before it as read', async () => {
+        chatRead({ messageCount: 41, read: [], tip: 31 });
+        host.answer = false;
+        await syncOpenChat();
+        expect(confirmPopup.mock.calls[0][0][0]).toEqual({ icon: 'fa-rotate', text: 'Messages EventBase has not read:', name: '10' });
+    });
+
+    it("says so and asks nothing when the collection's events, which say what was read, cannot be read", async () => {
+        const message = 'EventBase read nothing: it could not read the events of "Harbor Keeper".';
+        const unreadable = () => Object.assign(new Error(message), { code: 'event_windows_unread', problem: 'Qdrant is not answering' });
+        loadEventWindowsBeforeRead.mockRejectedValueOnce(unreadable());
+        expect(await syncOpenChat()).toBe('failed');
+        loadEventWindowsBeforeRead.mockRejectedValueOnce(unreadable());
+        expect(await vectorizeOpenChatStretch({ startMessageId: 5, endMessageId: 9, isReadingAgain: false })).toBe('failed');
+        expect(toastr.warning.mock.calls.map(([text]) => text)).toEqual([message, message]);
+        expect(confirmPopup).not.toHaveBeenCalled();
+        expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
     });
 
     it('says in a dialog when the run it was told to start finds nothing new, as no page of Vectorize Content is open to say it', async () => {
@@ -796,7 +929,7 @@ describe('Sync chat', () => {
         expect(confirmPopup).not.toHaveBeenCalled();
 
         askWhichChatCollection.mockImplementationOnce(async () => {
-            host.syncStatus = { state: 'partial', chatMessageCount: 40, vectorizationTip: 30, unfinishedWindowCount: 0 };
+            chatRead({ messageCount: 41, read: numbersFrom(1, 31), tip: 31 });
             return 'qdrant:vf_eventbase_harbor_2';
         });
         expect(await syncOpenChat()).toBe('read');
@@ -823,18 +956,18 @@ describe('Sync chat', () => {
     });
 
     it('says in a dialog that the chat is up to date, and asks nothing, when EventBase has read every message', async () => {
-        host.syncStatus = { state: 'fully-vectorized', chatMessageCount: 40, vectorizationTip: 40, unfinishedWindowCount: 0 };
+        chatRead({ messageCount: 41, read: numbersFrom(1, 41), tip: 41, state: 'fully-vectorized', commitBoundary: 39 });
         expect(await syncOpenChat()).toBe('up-to-date');
         expect(noticePopup.mock.calls[0][0][0]).toEqual({ icon: 'fa-circle-check', text: 'This chat is up to date.' });
         expect(confirmPopup).not.toHaveBeenCalled();
         expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
     });
 
-    it('takes the AutoSync page\'s Up to date over its own count, when the newest message waits for the next window', async () => {
-        host.syncStatus = { state: 'fully-vectorized', chatMessageCount: 13, commitBoundary: 11, vectorizationTip: 12, unfinishedWindowCount: 0 };
+    it('leaves the latest turn to wait on a chat up to date as the AutoSync page has it, though a whole window holds it', async () => {
+        chatRead({ messageCount: 13, read: numbersFrom(1, 11), tip: 11, state: 'fully-vectorized', commitBoundary: 11 });
         expect(await syncOpenChat()).toBe('up-to-date');
         const [lines] = noticePopup.mock.calls[0];
-        expect(lines[1]).toEqual({ parts: [{ text: 'EventBase has read ' }, { name: '12' }, { text: ' of its ' }, { name: '13' }, { text: ' messages.' }] });
+        expect(lines[1]).toEqual({ parts: [{ text: 'EventBase has read ' }, { name: '11' }, { text: ' of its ' }, { name: '13' }, { text: ' messages.' }] });
         expect(lines[2].text).toMatch(/^The rest wait until the chat goes on\./);
         expect(confirmPopup).not.toHaveBeenCalled();
         expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
@@ -857,20 +990,19 @@ describe('Sync chat', () => {
         expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
     });
 
-    it('asks with no count for a chat shorter than what EventBase read, as its tip counts nothing there, and reads on Sync', async () => {
-        // The tip, 14, says every message of the 10 was read, and the chat's would-be up-to-date verdict with it.
-        host.syncStatus = { state: 'vectorization-ahead', chatMessageCount: 10, vectorizationTip: 14, unfinishedWindowCount: 0 };
+    it('counts by what was read, not by the tip, on a chat shorter than what EventBase read', async () => {
+        // The tip, 14, is past the chat's 11 messages, of which 8 to 11 are unread.
+        chatRead({ messageCount: 11, read: numbersFrom(1, 7), tip: 14, state: 'vectorization-ahead' });
         expect(await syncOpenChat()).toBe('read');
-        expect(confirmPopup.mock.calls[0][0][0]).toEqual({ icon: 'fa-rotate', text: 'This chat is shorter than what EventBase read, so the messages it has not read cannot be counted.' });
-        expect(runEventBaseOnOpenChat.mock.calls[0][2]).toMatchObject({ startFromMessage: 1, skipTipFallback: false });
-        expect(noticePopup).not.toHaveBeenCalled();
+        expect(confirmPopup.mock.calls[0][0][0]).toEqual({ icon: 'fa-rotate', text: 'Messages EventBase has not read:', name: '4' });
+        expect(stretchRead()).toMatchObject({ startFromMessage: 8, endAtMessage: null });
+
+        chatRead({ messageCount: 11, read: numbersFrom(1, 11), tip: 14, state: 'vectorization-ahead' });
+        expect(await syncOpenChat()).toBe('up-to-date');
     });
 });
 
 describe('/vf-vectorize\'s stretch, named by message IDs', () => {
-    /** The open chat: one message per ID, hashed by its number from 1, a message with no words where given. */
-    const chatOf = (count, wordless = []) => Array.from({ length: count }, (_, id) => ({ mes: wordless.includes(id) ? '' : `Line ${id}.`, hash: id + 1 }));
-
     beforeEach(() => {
         host.root.vectfox = { eventbase_window_size: 4, eventbase_window_overlap: 0 };
         host.keptWindowSize = 4;
@@ -878,6 +1010,7 @@ describe('/vf-vectorize\'s stretch, named by message IDs', () => {
         host.syncStatus = { state: 'partial', registryKey: 'qdrant:vf_eventbase_chat-uuid', chatMessageCount: 13, vectorizationTip: 9, unfinishedWindowCount: 0 };
         // The window holding messages 6 to 9 is read; the one holding 10 to 13 failed before.
         host.readHashes = new Set(['6', '7', '8', '9']);
+        host.hasReadWindows = true;
         host.unfinishedFingerprints = new Set([windowFingerprint([10, 11, 12, 13])]);
     });
 
@@ -886,7 +1019,7 @@ describe('/vf-vectorize\'s stretch, named by message IDs', () => {
         host.keptWindowSize = undefined;
         host.root.vectfox.eventbase_window_size = 4;
         expect(await vectorizeOpenChatStretch({ startMessageId: 5, endMessageId: 9, isReadingAgain: false })).toBe('cancelled');
-        expect(loadEventWindows).toHaveBeenCalledWith('qdrant:vf_eventbase_chat-uuid', host.root.vectfox);
+        expect(loadEventWindowsBeforeRead).toHaveBeenCalledWith('qdrant:vf_eventbase_chat-uuid', host.root.vectfox);
         const [lines, options] = confirmPopup.mock.calls[0];
         expect(lines).toEqual([
             { icon: 'fa-rotate', text: 'Messages EventBase has not read, in the windows that hold messages #5 to #9:', name: '4' },
@@ -965,7 +1098,7 @@ describe('/vf-vectorize\'s stretch, named by message IDs', () => {
         await vi.waitFor(() => expect(host.dialogs).toHaveLength(1));
         await closeEveryDialog();
 
-        host.syncStatus = { state: 'partial', registryKey: 'qdrant:vf_eventbase_chat-uuid', chatMessageCount: 12, vectorizationTip: 8, unfinishedWindowCount: 0 };
+        host.syncStatus = { state: 'partial', registryKey: 'qdrant:vf_eventbase_chat-uuid', chatMessageCount: 13, commitBoundary: 11, vectorizationTip: 9, unfinishedWindowCount: 0 };
         host.llmCheck = { ok: false, reason: 'EventBase: no connection profile is chosen. Choose one on the Core page.' };
         expect(await vectorizeOpenChatStretch({ startMessageId: 5, endMessageId: 9, isReadingAgain: false })).toBe('no-model');
         expect(await vectorizeOpenChatStretch({ startMessageId: 5, endMessageId: 9, isReadingAgain: true })).toBe('no-model');
@@ -973,6 +1106,7 @@ describe('/vf-vectorize\'s stretch, named by message IDs', () => {
 
         host.llmCheck = { ok: true };
         host.runResult = 'until-stopped';
+        host.choice = 'everything';
         const running = syncOpenChat();
         await vi.waitFor(() => expect(runEventBaseOnOpenChat).toHaveBeenCalledTimes(1));
         expect(await vectorizeOpenChatStretch({ startMessageId: 5, endMessageId: 9, isReadingAgain: false })).toBe('busy');
@@ -984,11 +1118,115 @@ describe('/vf-vectorize\'s stretch, named by message IDs', () => {
     });
 });
 
-describe('the auto-sync catch-up', () => {
-    it("reads the open chat's new messages at the window size its collection keeps, with no dialog, and announces no close", async () => {
-        host.keptWindowSize = 6;
-        expect(await backfillCurrentChatWithProgress()).toEqual({ ran: true });
-        expect(runEventBaseOnOpenChat.mock.calls[0][2]).toMatchObject({ startFromMessage: 1, parallelWindows: 1, skipTipFallback: false, windowSizeOverride: 6 });
+describe("the auto-sync switch's question", () => {
+    /** The counts the question showed. */
+    const countsAsked = () => choicePopup.mock.calls[0][0].filter(line => line.name).map(line => line.name);
+    /** The question's answers, in order. */
+    const answersOffered = () => choicePopup.mock.calls[0][1].choices.map(choice => choice.text);
+
+    beforeEach(() => {
+        host.root.vectfox = { eventbase_window_size: 2, eventbase_window_overlap: 0 };
+        // The collection is read 10 messages a window, and auto-sync reads 2.
+        host.keptWindowSize = 10;
+        // 41 messages, the first 11 read, so 30 are new, in 3 windows of the collection.
+        chatRead({ messageCount: 41, read: numbersFrom(1, 11), tip: 11 });
+    });
+
+    it("counts the calls at the collection's window size, as its catch-up reads them, from the first new message, one window at a time, with no dialog", async () => {
+        host.choice = 'newer';
+        expect(await catchUpBeforeAutoSync(host.syncStatus)).toEqual({ floor: 11 });
+        expect(countsAsked()).toEqual(['30', '3']);
+        expect(answersOffered()).toEqual(['Catch up now', 'Keep up from here']);
+        expect(stretchRead()).toEqual({ startFromMessage: 12, endAtMessage: null, windowSizeOverride: 10 });
+        expect(runEventBaseOnOpenChat.mock.calls[0][2]).toMatchObject({ parallelWindows: 1, skipTipFallback: false });
+        expect(host.dialogs).toHaveLength(0);
         expect(closed).toEqual([]);
+    });
+
+    it('starts auto-sync at the new messages, asking and reading nothing, while fewer than 5 of its windows are new, though older ones are unread', async () => {
+        chatRead({ messageCount: 41, read: [...numbersFrom(1, 10), ...numbersFrom(31, 32)], tip: 32 });
+        expect(await catchUpBeforeAutoSync(host.syncStatus)).toEqual({ floor: 32 });
+        // The latest turn too, read before it settled: a run of auto-sync finds a swipe of it itself.
+        chatRead({ messageCount: 41, read: numbersFrom(1, 41), tip: 41, commitBoundary: 39 });
+        expect(await catchUpBeforeAutoSync(host.syncStatus)).toEqual({ floor: 41 });
+        // In a chat shorter than what was read, whose tip says nothing of it, the messages that have not settled are new.
+        chatRead({ messageCount: 41, read: numbersFrom(1, 41), tip: 60, commitBoundary: 39, state: 'vectorization-ahead' });
+        expect(await catchUpBeforeAutoSync(host.syncStatus)).toEqual({ floor: 39 });
+        // With nothing read, every message is.
+        chatRead({ messageCount: 8, read: [], tip: undefined, commitBoundary: 7 });
+        expect(await catchUpBeforeAutoSync(host.syncStatus)).toEqual({ floor: 0 });
+        expect(loadEventWindowsBeforeRead).not.toHaveBeenCalled();
+        expect(choicePopup).not.toHaveBeenCalled();
+        expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
+    });
+
+    describe('with older messages left unread', () => {
+        // Messages 11 to 30 skipped, 31 to 41 read, and 42 to 61 new. The older ones are in windows 2 to 11, 12 to 21 and
+        // 22 to 31, and the new ones in 42 to 51 and 52 to 61.
+        beforeEach(() => chatRead({ messageCount: 61, read: [...numbersFrom(1, 10), ...numbersFrom(31, 41)], tip: 41 }));
+
+        it('counts them apart, with the calls for both, and leaves auto-sync off on Cancel, reading nothing', async () => {
+            expect(await catchUpBeforeAutoSync(host.syncStatus)).toBeNull();
+            expect(countsAsked()).toEqual(['20', '2', '20', '5']);
+            expect(answersOffered()).toEqual(['New messages only', 'Everything', 'Keep up from here']);
+            expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
+        });
+
+        it('reads from the first new one on New messages only, so no older one is paid for', async () => {
+            host.choice = 'newer';
+            expect(await catchUpBeforeAutoSync(host.syncStatus)).toEqual({ floor: 41 });
+            expect(stretchRead()).toMatchObject({ startFromMessage: 42, endAtMessage: null });
+        });
+
+        it('reads from the first older one on Everything, auto-sync still starting at the new ones', async () => {
+            host.choice = 'everything';
+            expect(await catchUpBeforeAutoSync(host.syncStatus)).toEqual({ floor: 41 });
+            expect(stretchRead()).toMatchObject({ startFromMessage: 11, endAtMessage: null });
+        });
+
+        it('starts auto-sync past every message on Keep up from here, reading nothing', async () => {
+            host.choice = 'keep-up';
+            expect(await catchUpBeforeAutoSync(host.syncStatus)).toEqual({ floor: 'chatLength' });
+            expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
+        });
+    });
+
+    it("counts what no whole window of the collection holds at auto-sync's window size, as auto-sync reads it, and leaves out older ones no window can read", async () => {
+        // A window of 40 after the greeting's and the first ends at message 81, so messages 42 to 61 wait for it.
+        host.keptWindowSize = 40;
+        chatRead({ messageCount: 61, read: [...numbersFrom(1, 41), ...numbersFrom(46, 51)], tip: 51 });
+        await catchUpBeforeAutoSync(host.syncStatus);
+        expect(countsAsked()).toEqual(['10', '5']);
+        expect(answersOffered()).toEqual(['Catch up now', 'Keep up from here']);
+    });
+
+    it('asks nothing when each new message has the words of one read before, as auto-sync reads none of them', async () => {
+        chatRead({ messageCount: 41, read: numbersFrom(1, 41), tip: 11 });
+        expect(await catchUpBeforeAutoSync(host.syncStatus)).toEqual({ floor: 11 });
+        expect(choicePopup).not.toHaveBeenCalled();
+        expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
+    });
+
+    it("leaves auto-sync off, saying so and asking nothing, when the collection's events, which say what was read, cannot be read", async () => {
+        const message = 'EventBase read nothing: it could not read the events of "Harbor Keeper".';
+        loadEventWindowsBeforeRead.mockRejectedValueOnce(Object.assign(new Error(message), { code: 'event_windows_unread', problem: 'Qdrant is not answering' }));
+        expect(await catchUpBeforeAutoSync(host.syncStatus)).toBeNull();
+        expect(toastr.warning).toHaveBeenCalledWith(message, 'VectFox', { timeOut: 10000 });
+        expect(choicePopup).not.toHaveBeenCalled();
+        expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
+    });
+
+    it('starts no second run while one goes on, saying so, and auto-sync starts at the new messages all the same', async () => {
+        host.runResult = 'until-stopped';
+        const running = syncOpenChat();
+        await vi.waitFor(() => expect(runEventBaseOnOpenChat).toHaveBeenCalledTimes(1));
+        host.choice = 'newer';
+        expect(await catchUpBeforeAutoSync(host.syncStatus)).toEqual({ floor: 11 });
+        expect(toastr.info).toHaveBeenCalledWith('A vectorization is already running', 'VectFox');
+        expect(runEventBaseOnOpenChat).toHaveBeenCalledTimes(1);
+        // The progress panel's Stop.
+        const { progressTracker } = await import('../src/shared/progress-tracker.js');
+        progressTracker.setCancelHandler.mock.calls.at(-1)[0]();
+        await running;
     });
 });

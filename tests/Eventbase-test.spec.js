@@ -2032,12 +2032,12 @@ test('TEST 014 — Auto-sync backfill: fingerprint cache prevents duplicate wind
 //   is skipped, and none before it is read again but the one its turn starts with.
 //
 //   Smart-placement logic in stampAutoSyncMarker:
-//     - Collection non-empty: marker = max(source_window_end) + 1
-//       (backfill the gap between last-covered message and chat tail at
-//       the new window size)
-//     - Collection empty: marker = the chat's length, its messages with text
-//       (auto-sync starts "from now on" — no full re-extraction of a long
-//       pre-existing chat that was never vectorized)
+//     - With events: marker = max(source_window_end) + 1, or the place the
+//       auto-sync switch gives, its `floor`, when that is further (the gap
+//       from there to the chat's tail is read at auto-sync's window size)
+//     - With no event: marker = that place
+//     - With `floor: 'chatLength'`, as Keep up from here gives: marker = the
+//       chat's length, its messages with text (auto-sync starts "from now on")
 //
 //   Together with TEST 014's window record test, this proves the
 //   two-layer safety story:
@@ -2184,14 +2184,15 @@ test('TEST 015 — Auto-sync window-size change: start marker filters obsolete w
 //
 //  TEST 015 covered the marker get/clear contract and the workflow filter
 //  using simulated data. TEST 016 exercises the *production* function that
-//  actually computes the marker — `stampAutoSyncMarker(registryKey, settings)`
+//  actually computes the marker — `stampAutoSyncMarker(registryKey, settings, { floor })`
 //  in src/features/eventbase/eventbase-store.js — across its decision branches:
 //
 //    Branch A: no registry key                    → returns 0, no persistence
-//    Branch B: a collection the backend lacks     → marker = chatLength
-//    Branch C: a registered collection, no events → marker = chatLength (fallback)
+//    Branch B: a collection the backend lacks     → marker = the floor
+//    Branch C: a registered collection, no events → marker = the floor
 //    Branch D: a collection with source_window_end metadata
-//                                                 → marker = max(end) + 1
+//                                                 → marker = max(end) + 1, or
+//                                                   the floor when further
 //
 //  Branches A/B/C run in every environment. Branch D requires a backend that
 //  preserves item-level metadata: Qdrant, or Standard with the plugin, as
@@ -2199,19 +2200,19 @@ test('TEST 015 — Auto-sync window-size change: start marker filters obsolete w
 //  a Phase 4 with synthetic point inserts, this test
 //  asserts the three branches that work everywhere and lets the actual
 //  max+1 arithmetic — a trivial one-line reducer — stand on its own. The
-//  high-risk parts (branch selection, the chatLength fallback, re-stamp
-//  overwrite) are what real regressions hit.
+//  high-risk parts (branch selection, the floor, re-stamp overwrite) are
+//  what real regressions hit.
 //
 //  Phases:
 //    1. Branch A — empty registry key returns 0 sentinel, no write.
 //    2. Branch B — a key naming a collection the backend does not have.
 //       Its listChunks returns nothing or throws, caught, so the marker
-//       equals the chat's length, its messages with text as a run counts
-//       them, and persists.
+//       equals the floor, and persists.
 //    3. Branch C — synthetic vf_eventbase_<…> registered, no chunks on disk.
-//       The marker falls back to chatLength the same way.
+//       The marker goes to the floor the same way.
 //    4. Re-stamp idempotency — second call overwrites the persisted value.
-//    5. Floor override — { floor: 'chatLength' } stamps chat length directly.
+//    5. { floor: 'chatLength' } stamps the chat's length directly, its
+//       messages with text as a run counts them.
 //    Cleanup — clear the markers, delete the synthetic collection and records.
 
 test('TEST 016 — stampAutoSyncMarker smart placement (production-function smoke)', async () => {
@@ -2240,6 +2241,8 @@ test('TEST 016 — stampAutoSyncMarker smart placement (production-function smok
         const keyBranchB = `${registryBackend}:vf_eventbase_${backend}_playwright___vf_playwright_test_016__no_candidate`;
         const syntheticCollectionId = `vf_eventbase_${backend}_playwright___vf_playwright_test_016__empty_candidate`;
         const syntheticRegistryKey  = `${registryBackend}:${syntheticCollectionId}`;
+        // The place the switch would give: past any open chat's end, so no chat's length passes for it.
+        const floor = chatLengthOf() + 7;
 
         try {
             // ═══ Phase 1 — Branch A: empty registry key returns 0, no write ═══
@@ -2247,7 +2250,7 @@ test('TEST 016 — stampAutoSyncMarker smart placement (production-function smok
             // Capture the records so we can prove no spurious write happened.
             const recordsBefore = JSON.stringify(extension_settings?.vectfox?.collections || {});
 
-            const sentinel = await stampAutoSyncMarker('', settings);
+            const sentinel = await stampAutoSyncMarker('', settings, { floor });
             if (sentinel !== 0) {
                 console.error(`${TEST} [FAIL] Phase 1: empty key returned ${sentinel} instead of 0`);
                 return;
@@ -2259,12 +2262,11 @@ test('TEST 016 — stampAutoSyncMarker smart placement (production-function smok
             }
             console.log(`${TEST} Phase 1 ✓ Branch A early-exit: returned 0, no persistence`);
 
-            // ═══ Phase 2 — Branch B: a collection the backend lacks → marker = chatLength ═══
-            console.log(`${TEST} Phase 2: Branch B — a collection the backend does not have → marker should equal chat length`);
-            const chatLengthB = chatLengthOf();
-            const markerB = await stampAutoSyncMarker(keyBranchB, settings);
-            if (markerB !== chatLengthB) {
-                console.error(`${TEST} [FAIL] Phase 2: marker=${markerB}, expected chatLength=${chatLengthB}`);
+            // ═══ Phase 2 — Branch B: a collection the backend lacks → marker = the floor ═══
+            console.log(`${TEST} Phase 2: Branch B — a collection the backend does not have → marker should equal the floor`);
+            const markerB = await stampAutoSyncMarker(keyBranchB, settings, { floor });
+            if (markerB !== floor) {
+                console.error(`${TEST} [FAIL] Phase 2: marker=${markerB}, expected floor=${floor}`);
                 return;
             }
             const persistedB = getAutoSyncMarker(keyBranchB);
@@ -2272,19 +2274,18 @@ test('TEST 016 — stampAutoSyncMarker smart placement (production-function smok
                 console.error(`${TEST} [FAIL] Phase 2: persisted value ${persistedB} does not match returned ${markerB}`);
                 return;
             }
-            console.log(`${TEST} Phase 2 ✓ Branch B: marker=${markerB} (chatLength=${chatLengthB}) persisted via getAutoSyncMarker`);
+            console.log(`${TEST} Phase 2 ✓ Branch B: marker=${markerB} persisted via getAutoSyncMarker`);
 
-            // ═══ Phase 3 — Branch C: a registered collection, no events → fallback ═══
-            console.log(`${TEST} Phase 3: Branch C — registering synthetic ${syntheticRegistryKey} with no events → marker should fall back to chat length`);
+            // ═══ Phase 3 — Branch C: a registered collection, no events → marker = the floor ═══
+            console.log(`${TEST} Phase 3: Branch C — registering synthetic ${syntheticRegistryKey} with no events → marker should equal the floor`);
             registerCollection(syntheticRegistryKey);
 
-            const chatLengthC = chatLengthOf();
-            const markerC = await stampAutoSyncMarker(syntheticRegistryKey, settings);
-            if (markerC !== chatLengthC) {
-                console.error(`${TEST} [FAIL] Phase 3: marker=${markerC}, expected chatLength=${chatLengthC} (the candidate holds no source_window_end, so the marker should have fallen back). Branch C fallback may be broken.`);
+            const markerC = await stampAutoSyncMarker(syntheticRegistryKey, settings, { floor });
+            if (markerC !== floor) {
+                console.error(`${TEST} [FAIL] Phase 3: marker=${markerC}, expected floor=${floor} (the collection holds no source_window_end, so the marker should be at the floor)`);
                 return;
             }
-            console.log(`${TEST} Phase 3 ✓ Branch C: marker=${markerC} (chatLength=${chatLengthC}) — fallback held; candidate present but no readable source_window_end`);
+            console.log(`${TEST} Phase 3 ✓ Branch C: marker=${markerC} — at the floor; collection present but no readable source_window_end`);
 
             // ═══ Phase 4 — Re-stamp idempotency ═══
             console.log(`${TEST} Phase 4: re-stamping Branch B's collection overwrites the persisted value cleanly`);
@@ -2299,19 +2300,19 @@ test('TEST 016 — stampAutoSyncMarker smart placement (production-function smok
                 console.error(`${TEST} [FAIL] Phase 4 pre-condition: sentinel write didn't land — getAutoSyncMarker reads ${sentinelReadBack} instead of -999. Re-stamp overwrite assertion below would be meaningless.`);
                 return;
             }
-            const reStamped = await stampAutoSyncMarker(keyBranchB, settings);
-            if (reStamped !== chatLengthB) {
-                console.error(`${TEST} [FAIL] Phase 4: re-stamp returned ${reStamped}, expected ${chatLengthB}`);
+            const reStamped = await stampAutoSyncMarker(keyBranchB, settings, { floor });
+            if (reStamped !== floor) {
+                console.error(`${TEST} [FAIL] Phase 4: re-stamp returned ${reStamped}, expected ${floor}`);
                 return;
             }
-            if (getAutoSyncMarker(keyBranchB) !== chatLengthB) {
+            if (getAutoSyncMarker(keyBranchB) !== floor) {
                 console.error(`${TEST} [FAIL] Phase 4: re-stamp did not overwrite — getAutoSyncMarker still reads ${getAutoSyncMarker(keyBranchB)} after re-stamp`);
                 return;
             }
-            console.log(`${TEST} Phase 4 ✓ re-stamp overwrites prior value (sentinel -999 → ${chatLengthB})`);
+            console.log(`${TEST} Phase 4 ✓ re-stamp overwrites prior value (sentinel -999 → ${floor})`);
 
-            // ═══ Phase 5 — floor override: { floor: 'chatLength' } forces from-now-on ═══
-            // Used by the auto-sync enable "Just keep up from here" choice. Must stamp
+            // ═══ Phase 5 — { floor: 'chatLength' } forces from-now-on ═══
+            // Used by the auto-sync switch's "Keep up from here" choice. Must stamp
             // chat length directly (skipping the coverage scan) regardless of state.
             console.log(`${TEST} Phase 5: stampAutoSyncMarker(..., { floor: 'chatLength' }) stamps chat length directly`);
             const chatLenNow = chatLengthOf();
@@ -2327,7 +2328,7 @@ test('TEST 016 — stampAutoSyncMarker smart placement (production-function smok
             }
             console.log(`${TEST} Phase 5 ✓ floor override stamps chatLength (${chatLenNow}), overwriting sentinel -777`);
 
-            console.log(`${TEST} [PASS] stampAutoSyncMarker smart placement holds — Branch A early-exit, Branch B missing collection falls to chatLength, Branch C empty collection falls to chatLength, re-stamp overwrites, floor override forces chatLength. Branch D (max(source_window_end)+1) is not asserted by this test because env-1/2 standard-backend inserts strip metadata; the one-line reducer is trivial.`);
+            console.log(`${TEST} [PASS] stampAutoSyncMarker smart placement holds — Branch A early-exit, Branch B missing collection and Branch C empty collection at the floor, re-stamp overwrites, floor 'chatLength' forces the chat's length. Branch D (max(source_window_end)+1) is not asserted by this test because env-1/2 standard-backend inserts strip metadata; the one-line reducer is trivial.`);
         } finally {
             // Cleanup — the markers, then the synthetic collection and Branch B's record.
             // deleteCollection purges its vectors before it unregisters it and deletes

@@ -17,8 +17,8 @@
  * line, and in each book whose selections changed deletes the vectors of the entries no selection holds now. Each selected row shows
  * where its keys and vectors stand, redrawn as they are written or fail, and a filter shows the ready entries or those
  * without keys or vectors (§7.3 of lorebook-multi-vector.md). The footer says, on High Accuracy, what the pick reads
- * from the book, and on Fast and Cheap [Jev], how many of the selected entries taking part in the open chat Jev is asked
- * about on every reply. Regenerate keys writes the ticked entries' keys and descriptions anew under the progress panel,
+ * from the book, and on a Jev choice, how many of the selected entries taking part in the open chat Jev is asked about on
+ * every reply. Regenerate keys writes the ticked entries' keys and descriptions anew under the progress panel,
  * brought in front of the screen with its Stop; a selected row's pencil edits its keys and description in a dialog,
  * where Regenerate fills both boxes from the model for the user to read before saving.
  * Opening a book keeps the uids it holds, so an entry added later shows as new, drops the uids of deleted entries from
@@ -42,7 +42,8 @@ import { editedDescription, editedKeys } from './lorebase-keys-core.js';
 import { keyStateOf, onKeyStateChange, readBookKeys, regenerateKeys, saveEditedKeys, storedDescriptionsOf } from './lorebase-keys.js';
 import { keyWritingProblem } from './lorebase-setup.js';
 import { askToWriteMissingKeysAndVectors, writeMissingKeysAndVectors } from './lorebase-keys-question.js';
-import { FAST_AND_CHEAP, decidedEntries, loreBaseAccuracyOf } from './lorebase-reply-core.js';
+import { partsReadLimit } from './lorebase-jev-parts-core.js';
+import { ACCURATE_AND_FAST, decidedEntries, isJevAccuracy, loreBudgetOf } from './lorebase-reply-core.js';
 import { isEntryReady } from './lorebase-readiness.js';
 import { regenerateKeysOfEntries, selectedEntriesNotReady, storedCountsOfBooks } from './lorebase-storage.js';
 import { missingSummaryOf } from './lorebase-storage-core.js';
@@ -193,8 +194,8 @@ function takingPartOf(session, entryCount) {
 
 /**
  * Count the ready entries of the open chat's other books with a selection in use here, as the WorldInfo page counts
- * them (chatBookLocks, then storedCountsOfBooks), for the footer on Fast and Cheap [Jev]; with no chat open, or when they
- * cannot be counted, they stay unknown.
+ * them (chatBookLocks, then storedCountsOfBooks), for the footer on a Jev choice; with no chat open, or when they cannot
+ * be counted, they stay unknown.
  * @param {object} session
  * @param {string} bookName - The book shown
  * @returns {Promise<void>}
@@ -213,8 +214,9 @@ async function countOtherBooksTakingPart(session, bookName) {
 }
 
 /**
- * The footer's summary: on High Accuracy what the pick reads from the book, on Fast and Cheap [Jev] how many ready
- * entries Jev is asked about on every reply; then where the selected entries' keys and vectors stand.
+ * The footer's summary: on High Accuracy what the pick reads from the book, on a Jev choice how many ready entries Jev
+ * is asked about on every reply, and on Accurate and Fast [Jev] that it then reads the parts of the best ones; then where
+ * the selected entries' keys and vectors stand.
  */
 function renderSummaryText(root, session) {
     const counts = { ready: 0, writing: 0, failed: 0, missing: 0 };
@@ -234,8 +236,10 @@ function renderSummaryText(root, session) {
     const footer = selectionFooter(session.book, shownSelectionOf(session), {
         keysOf, descriptionOf: uid => descriptions[uid] ?? '', isReady: entry => isEntryReady(session.bookName, entry, extension_settings.vectfox),
     });
+    const { lorebase_accuracy: accuracy, lorebase_lore_budget_tokens: loreBudget } = extension_settings.vectfox ?? {};
     const choice = {
-        isFastAndCheap: loreBaseAccuracyOf(extension_settings.vectfox?.lorebase_accuracy) === FAST_AND_CHEAP,
+        isJevPicking: isJevAccuracy(accuracy),
+        partsReadTokens: accuracy === ACCURATE_AND_FAST ? partsReadLimit(loreBudgetOf(loreBudget)) : null,
         takingPart: takingPartOf(session, footer.entryCount),
     };
     byId(root, ids.summary).textContent = [summaryText(footer, choice), readinessLine].filter(Boolean).join(' ');

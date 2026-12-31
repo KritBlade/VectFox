@@ -1,8 +1,9 @@
 /**
  * What LoreBase's setup lacks (src/features/lorebase/lorebase-setup.js, §2 and §7.2 of InternalProject/Vectfox/plans/
  * executed/lorebook-multi-vector.md): the first thing missing, in the order a new user sets it up: Qdrant, VectFox's embedding
- * model, LoreBase's model, then Jev's profile, on Fast and Cheap [Jev] alone; and the model that picks each reply's
- * entries, which turning LoreBase on needs: Jev on Fast and Cheap [Jev], LoreBase's own model on High Accuracy.
+ * model, LoreBase's model, then Jev's profile, on the Jev choices alone; and the model that picks each reply's entries,
+ * which turning LoreBase on needs: Jev on Fast and Cheap [Jev] and Accurate and Fast [Jev], LoreBase's own model on High
+ * Accuracy.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,7 +22,8 @@ const { keyWritingProblem, loreBaseSetupProblem, replyModel, replyModelProblem, 
 const { BOTH_KINDS, KEYS, VECTORS } = await import('../src/features/lorebase/lorebase-storage-core.js');
 
 const READY = { vector_backend: 'qdrant', lorebase_accuracy: 'fast' };
-const NO_JEV = 'Fast and Cheap [Jev] has no profile for Jev.';
+const NO_JEV = 'No profile is chosen for Jev.';
+const JEV_CHOICES = ['fast', 'accurate'];
 
 beforeEach(() => {
     host.embeddingProblem = '';
@@ -48,9 +50,9 @@ describe("what LoreBase's setup lacks", () => {
         expect(loreBaseSetupProblem(READY)).toBe(NO_JEV);
     });
 
-    it("asks for Jev's profile on Fast and Cheap [Jev] alone, keeps the full stop an embedding problem ends on, and names the Core page once", () => {
+    it("asks for Jev's profile on either Jev choice and not on High Accuracy, keeps the full stop an embedding problem ends on, and names the Core page once", () => {
         host.jev = { ok: false, problem: NO_JEV };
-        expect(loreBaseSetupProblem({ ...READY, lorebase_accuracy: 'high' })).toBe('');
+        expect(['fast', 'accurate', 'high'].map(choice => loreBaseSetupProblem({ ...READY, lorebase_accuracy: choice }))).toEqual([NO_JEV, NO_JEV, '']);
         host.embeddingProblem = 'The profile "Harbor Ollama" was deleted in SillyTavern.';
         expect(loreBaseSetupProblem(READY)).toBe(
             'VectFox\'s embedding model writes LoreBase\'s vectors, and it cannot run yet: The profile "Harbor Ollama" was deleted in SillyTavern. Set it on the Core page.');
@@ -90,13 +92,15 @@ describe("the model that picks each reply's entries", () => {
         expect(replyModel({ ...READY, lorebase_accuracy: 'high' })).toMatchObject({ isJev: false, problem: 'LoreBase: missing_model' });
     });
 
-    it("is Jev on Fast and Cheap [Jev], whatever LoreBase's own model, which only writes the keys there", () => {
-        expect(replyModelProblem(READY)).toBe('');
+    it.each(JEV_CHOICES)("is Jev on a Jev choice (%s), whatever LoreBase's own model, which only writes the keys there", choice => {
+        const settings = { ...READY, lorebase_accuracy: choice };
+        expect(replyModel(settings).isJev).toBe(true);
+        expect(replyModelProblem(settings)).toBe('');
         host.jev = { ok: false, problem: NO_JEV };
-        expect(replyModelProblem(READY)).toBe(NO_JEV);
+        expect(replyModelProblem(settings)).toBe(NO_JEV);
         host.jev = { ok: true };
         host.connection = { ok: false, reason: 'missing_model' };
-        expect(replyModelProblem(READY)).toBe('');
+        expect(replyModelProblem(settings)).toBe('');
     });
 
     it("is LoreBase's own model on High Accuracy, whatever Jev's profile", () => {

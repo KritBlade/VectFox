@@ -1,5 +1,5 @@
 /**
- * LoreBase's Fast and Cheap [Jev] choice, its connection (plan D16 and §5.6 of InternalProject/Vectfox/plans/
+ * The connection of LoreBase's Jev choices (plan D16 and §5.6 of InternalProject/Vectfox/plans/
  * executed/lorebook-semantic-overhaul-passage-index.md): Jev runs on the SillyTavern profile chosen on its own row of the
  * WorldInfo page, an OpenRouter or Custom profile naming a decisions model: Jev, or Gemini Decision on a Custom profile
  * whose URL is on Google's API host. VectFox sends Similharity the profile's source, URL, model and key ID, never a key;
@@ -37,7 +37,7 @@ const TEST_QUESTIONS = { e1: { type: 'noul', instructions: 'Does the next reply 
 export function resolveJevConnection(settings) {
     const cannotRun = (...sentences) => ({ ok: false, problem: [...sentences, connectionConsequence(settings, { isJev: true })].filter(Boolean).join(' ') });
     const profileId = String(settings?.[JEV_PROFILE_SETTING] ?? '').trim();
-    if (!profileId) return cannotRun('Fast and Cheap [Jev] has no profile for Jev.', WHERE_TO_FIX);
+    if (!profileId) return cannotRun('No profile is chosen for Jev.', WHERE_TO_FIX);
     const profile = findConnectionProfile(profileId);
     if (!profile) return cannotRun("Jev's profile is no longer in SillyTavern.", WHERE_TO_FIX);
     const fields = connectionProfileDecisionsFields(profile);

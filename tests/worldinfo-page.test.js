@@ -4,9 +4,11 @@
  * The settings panel's WorldInfo page on GUI-DNA (src/features/settings-panel/worldinfo-page-markup.js): three tabs on
  * the Sub-tabs gene, opening on Main, which holds LoreBase's books and model cards, LoreBase's switch first, then
  * Entity-Lore, whose card holds its switch, its two counts, its Max tokens, which only the Advanced view shows, Run now
- * and the character list, and LoreBase tester; nothing of the old vector search; every control keeps the id its wiring uses; the page is drawn from GUI-DNA alone with none of the old debug tools; the
- * LoreBase book list says what each book of the open chat has selected and where it is locked, then Add a lorebook
- * with the books it does not load; and the tester's report says what LoreBase did on a reply (§5.10).
+ * and the character list, and LoreBase tester; nothing of the old vector search; every control keeps the id its wiring
+ * uses; the page is drawn from GUI-DNA alone with none of the old debug tools; the model card offers its three choices, each
+ * explained behind Accuracy's (?); the LoreBase book list says what each book of the open chat has selected and where it
+ * is locked, then Add a lorebook with the books it does not load; and the tester's report says what LoreBase did on a
+ * reply (§5.10), on Accurate and Fast [Jev] the parts Jev read and those each pick sends.
  */
 /* global document, Node -- this file runs under the jsdom environment */
 
@@ -17,9 +19,12 @@ const {
     loreBaseVectorsLineText, worldInfoPageMarkup,
 } = await import('../src/features/settings-panel/worldinfo-page-markup.js');
 const { KEY_CALLS_AT_ONCE_MAX } = await import('../src/features/lorebase/lorebase-keys-core.js');
-const { FAST_AND_CHEAP, loreBaseAccuracyOf } = await import('../src/features/lorebase/lorebase-reply-core.js');
-const { LORE_BUDGET_MAX, LORE_BUDGET_MIN, PICK_TIMEOUT_SECONDS_MAX, PICK_TIMEOUT_SECONDS_MIN } = await import('../src/features/lorebase/lorebase-reply-core.js');
+const {
+    LORE_BUDGET_MAX, LORE_BUDGET_MIN, PICK_TIMEOUT_SECONDS_MAX, PICK_TIMEOUT_SECONDS_MIN, accuracyPresetOf, isJevAccuracy, loreBaseAccuracyOf,
+} = await import('../src/features/lorebase/lorebase-reply-core.js');
 const { PICK_LIMIT_MAX, PICK_LIMIT_MIN } = await import('../src/features/lorebase/lorebase-pick-core.js');
+const { JEV_PICK_CUT, POOL_SEATS } = await import('../src/features/lorebase/lorebase-jev-core.js');
+const { JEV_PART_CUT } = await import('../src/features/lorebase/lorebase-jev-parts-core.js');
 const { CATCH_UP_EVERY_EVENTS, ENTITY_LORE_MAX_TOKENS, WRITE_AT_EVENTS } = await import('../src/features/entity-lore/entity-lore-core.js');
 
 // The ids settings-panel.js, lorebase-books-card.js and lorebase-tester-card.js wire on the WorldInfo page.
@@ -45,20 +50,41 @@ describe('WorldInfo page markup', () => {
         document.body.innerHTML = `<div id="VectFox_settings">${worldInfoPageMarkup()}</div>`;
     });
 
-    it('opens the model card on Accuracy, offers Fast and Cheap [Jev] first and High Accuracy, and hides Jev\'s group until it is chosen (D16)', () => {
+    it('opens the model card on Accuracy, offers Fast and Cheap [Jev] first, Accurate and Fast [Jev] beside it, then High Accuracy, and hides Jev\'s group until a Jev choice is chosen (D16)', () => {
         const card = document.getElementById('VectFox_lorebase_model_card');
         expect(card.querySelector('.vfx-card-body select, .vfx-card-body input')).toBe(document.getElementById('VectFox_lorebase_accuracy'));
         expect([...document.getElementById('VectFox_lorebase_accuracy').options].map(option => [option.value, option.textContent]))
-            .toEqual([['fast', 'Fast and Cheap [Jev]'], ['high', 'High Accuracy']]);
-        // Each value is a choice the reply runs as itself, the default first.
+            .toEqual([['fast', 'Fast and Cheap [Jev]'], ['accurate', 'Accurate and Fast [Jev]'], ['high', 'High Accuracy']]);
+        // Each value is a choice the reply runs as itself, and the two that name Jev are those Jev picks on.
         const values = [...document.getElementById('VectFox_lorebase_accuracy').options].map(option => option.value);
-        expect([values.map(loreBaseAccuracyOf), values[0]]).toEqual([values, FAST_AND_CHEAP]);
+        expect([values.map(loreBaseAccuracyOf), values.map(isJevAccuracy)]).toEqual([values, [true, true, false]]);
         const titles = [...card.querySelectorAll('.vfx-group-title')].map(title => title.textContent.trim());
         expect(titles).toEqual(['Keys and picks', 'Keys', 'Jev']);
         expect(document.getElementById('VectFox_lorebase_role_picks').style.display).toBe('');
         expect(document.getElementById('VectFox_lorebase_role_keys').style.display).toBe('none');
         expect(document.getElementById('VectFox_lorebase_jev_group').style.display).toBe('none');
         expect(document.getElementById('VectFox_lorebase_jev_group').contains(document.getElementById('VectFox_lorebase_jev_test_connection'))).toBe(true);
+    });
+
+    it('explains each choice behind Accuracy\'s (?), in the dropdown\'s order, with what a reply takes and costs, and the numbers each sets', () => {
+        const field = document.getElementById('VectFox_lorebase_accuracy').closest('.vfx-field');
+        expect(field.querySelector('.vfx-field-label .vfx-help-toggle')).not.toBeNull();
+        // The hint is one line on the card: the page's rule is 90 characters at most.
+        const hintText = field.querySelector('.vfx-hint').textContent;
+        expect([hintText, hintText.length <= 90]).toEqual(['Accurate and Fast [Jev] sends more needed lore. High Accuracy runs on your own model.', true]);
+
+        const [fast, accurate, high, numbers, ...others] = [...field.querySelectorAll('.vfx-detail')].map(detail => detail.textContent);
+        expect(others).toEqual([]);
+        const names = [...document.getElementById('VectFox_lorebase_accuracy').options].map(option => option.textContent);
+        expect([fast, accurate, high].map((text, index) => text.startsWith(names[index]))).toEqual([true, true, true]);
+        for (const text of [fast, accurate, high]) expect(text).toMatch(/About (a second|5 seconds) and about \$0\.00\d\d? a reply/u);
+        // The numbers it names are those the reply runs on.
+        expect(fast).toContain(`above ${POOL_SEATS} entries, the ${POOL_SEATS} a search finds best`);
+        expect(fast).toContain(`rates above ${JEV_PICK_CUT} whole`);
+        const tokensOf = choice => `the Lore budget to ${accuracyPresetOf(choice).loreBudget.toLocaleString('en-US')} tokens`;
+        expect(numbers).toContain(`Choosing High Accuracy sets the Pick limit to ${accuracyPresetOf('high').pickLimit} entries and ${tokensOf('high')}`);
+        expect(numbers).toContain(`choosing a Jev choice sets ${tokensOf('fast')}`);
+        expect(accuracyPresetOf('accurate')).toEqual(accuracyPresetOf('fast'));
     });
 
     it("opens the model card's body on its setup notice, hidden and empty until drawn, then has the Vectors line and its button to the Core page (§7.2) just before its last field", () => {
@@ -73,7 +99,7 @@ describe('WorldInfo page markup', () => {
         expect(vectorsField.querySelector('.vfx-field-label').textContent).toBe('Vectors');
     });
 
-    it('ends the model card on the Pick timeout, in the Standard view and on both choices, from the least to the most seconds the pick reads', () => {
+    it('ends the model card on the Pick timeout, in the Standard view and on every choice, from the least to the most seconds the pick reads', () => {
         const body = document.querySelector('#VectFox_lorebase_model_card .vfx-card-body');
         const box = document.getElementById('VectFox_lorebase_pick_timeout_seconds');
         const slider = document.querySelector('.vfx-range[data-vfx-slider-for="VectFox_lorebase_pick_timeout_seconds"]');
@@ -133,7 +159,7 @@ describe('WorldInfo page markup', () => {
         expect(field.nextElementSibling.querySelector('#VectFox_lorebase_delete_all')).not.toBeNull();
     });
 
-    it('offers the Lore budget on both choices, after the Pick limit and outside its group and Jev\'s, from the least to the most the reply reads', () => {
+    it('offers the Lore budget on every choice, after the Pick limit and outside its group and Jev\'s, from the least to the most the reply reads', () => {
         const box = document.getElementById('VectFox_lorebase_lore_budget_tokens');
         const slider = document.querySelector('.vfx-range[data-vfx-slider-for="VectFox_lorebase_lore_budget_tokens"]');
         expect([box.type, box.min, box.max, box.step]).toEqual(['number', String(LORE_BUDGET_MIN), String(LORE_BUDGET_MAX), '500']);
@@ -505,23 +531,30 @@ describe('loreBaseBooksMarkup', () => {
 describe("the tester's report (§5.10)", () => {
     const lighthouse = {
         bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', basis: 'named in the chat', certain: true,
-        why: 'Wren asks who keeps the lamp.', needs: 'the keeper', yes: null, wholeText: 'whole', isSent: true, isOversized: false, scanOutcome: 'in_prompt',
+        why: 'Wren asks who keeps the lamp.', needs: 'the keeper', yes: null, partChances: null, wholeText: 'whole', sentParts: null, isChangedSincePick: false,
+        isSent: true, isOversized: false, scanOutcome: 'in_prompt',
     };
     // Picked, and left out: the Lore budget was full before it.
     const tidewardens = {
         bookName: 'Harbor Atlas', uid: 1, title: 'Tidewardens', basis: 'in the scene, not named', certain: false,
-        why: 'The bells may ring.', needs: 'the bells', yes: null, wholeText: 'whole', isSent: false, isOversized: false, scanOutcome: null,
+        why: 'The bells may ring.', needs: 'the bells', yes: null, partChances: null, wholeText: 'whole', sentParts: null, isChangedSincePick: false,
+        isSent: false, isOversized: false, scanOutcome: null,
     };
     const measured = {
-        id: 7, chatId: 'chat', type: 'swipe', accuracy: 'high', madeAt: Date.UTC(2026, 10, 15, 15, 42, 10),
+        id: 7, chatId: 'chat', type: 'swipe', isJev: false, madeAt: Date.UTC(2026, 10, 15, 15, 42, 10),
         contentCount: 3, picks: [lighthouse, tidewardens], skipped: [{ bookName: 'Harbor Atlas', uid: 2, title: 'Old Pier' }],
         unreadItemCount: 0,
         failure: null,
+        partsRead: null,
         pickTokens: { prompt: 15070, cached: 10141 },
         seconds: { pick: 2.63, total: 6.81 },
         isUnderWay: false, messageIndex: 12, swipeId: 1, isMeasuring: false, measureFailure: null,
         tokens: { sent: 412, picked: 1230, picks: [412, 818], promptWorldInfo: 5000 },
         keysState: 'measured', keys: { entries: 3, tokens: 3456, worldInfo: 8044 },
+    };
+    // A pick of Jev's, which has no reasons of Luna's.
+    const jevPick = {
+        ...lighthouse, basis: undefined, certain: undefined, why: undefined, needs: undefined, yes: 0.64, wholeText: 'The lighthouse stands on the north cliff.',
     };
     const drawn = report => {
         document.body.innerHTML = loreBaseReportMarkup(report);
@@ -551,13 +584,13 @@ describe("the tester's report (§5.10)", () => {
         ]);
     });
 
-    it("says on High Accuracy when the provider did not report the pick's tokens read from its cache, and nothing of it on Fast and Cheap [Jev] or a failed pick (§7.5)", () => {
+    it("says on High Accuracy when the provider did not report the pick's tokens read from its cache, and nothing of it on a Jev choice or a failed pick (§7.5)", () => {
         const cacheLines = report => drawn(report).summary.filter(line => line.startsWith('Pick read from the cache'));
         expect(cacheLines({ ...measured, pickTokens: { prompt: 15070, cached: null } }))
             .toEqual(["Pick read from the cache: not reported by the provider, of the pick's 15,070 prompt tokens"]);
         expect(cacheLines({ ...measured, pickTokens: { prompt: 15070, cached: 0 } })).toEqual(["Pick read from the cache: 0 of the pick's 15,070 prompt tokens"]);
         expect(cacheLines({ ...measured, pickTokens: null })).toEqual(['Pick read from the cache: not reported by the provider']);
-        expect(cacheLines({ ...measured, accuracy: 'fast', pickTokens: null })).toEqual([]);
+        expect(cacheLines({ ...measured, isJev: true, pickTokens: null })).toEqual([]);
         expect(cacheLines({ ...measured, pickTokens: null, picks: [], failure: { detail: 'its answer could not be read' } })).toEqual([]);
     });
 
@@ -578,29 +611,70 @@ describe("the tester's report (§5.10)", () => {
     });
 
     it("shows Jev's rating on a Fast and Cheap [Jev] pick, which has no reasons of Luna's (D16), and the tokens alone when every pick went in", () => {
-        const jevPick = {
-            bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', basis: undefined, certain: undefined, why: undefined, needs: undefined, yes: 0.64,
-            wholeText: 'The lighthouse stands on the north cliff.', isSent: true, isOversized: false, scanOutcome: 'in_prompt',
-        };
-        const { summary, records } = drawn({ ...measured, accuracy: 'fast', picks: [jevPick], tokens: { sent: 9, picked: 9, picks: [9], promptWorldInfo: 5000 } });
+        const { summary, records } = drawn({ ...measured, isJev: true, picks: [jevPick], tokens: { sent: 9, picked: 9, picks: [9], promptWorldInfo: 5000 } });
         expect(records[0].pills).toEqual([]);
         expect(records[0].lines).toEqual(['Book: Harbor Atlas', 'Jev rated it: 0.64', 'Sends: the whole entry, 9 tokens']);
         expect(summary).toContain('LoreBase sent: 9 tokens');
+        expect(summary.some(line => line.startsWith('Parts read'))).toBe(false);
+    });
+
+    describe('on Accurate and Fast [Jev]', () => {
+        const inPart = {
+            ...jevPick, partChances: [0.81, 0.12, 0.45, 0.3, 0, 0.29, 0.1],
+            sentParts: { indexes: [0, 2, 3], count: 7, text: 'three parts' },
+        };
+        const onAccurateAndFast = report => drawn({
+            ...measured, isJev: true, pickTokens: null, search: { seats: 100, poolCount: null }, partsRead: { entryCount: 12, partCount: 34, seconds: 0.31 },
+            picks: [inPart], tokens: { sent: 410, picked: 410, picks: [410], promptWorldInfo: 5000 }, ...report,
+        });
+        const partsReadLine = partsRead => onAccurateAndFast({ partsRead }).summary.filter(line => line.startsWith('Parts read'));
+
+        it('says after the search how many parts of the best entries Jev read, and in how long', () => {
+            const { summary } = onAccurateAndFast();
+            expect(summary.slice(1, 3)).toEqual([
+                'No search: Jev was asked about all 3 entries, as a search runs above 100', 'Parts read: 34 parts of the 12 best entries, in 0.3 s',
+            ]);
+            expect(partsReadLine({ entryCount: 1, partCount: 1, seconds: 0.2 })).toEqual(['Parts read: 1 part of the best entry, in 0.2 s']);
+            expect(partsReadLine(null)).toEqual([]);
+        });
+
+        it("shows Jev's rating of a pick and of each of its parts, and which parts it sends, with their tokens", () => {
+            expect(onAccurateAndFast().records[0].lines).toEqual([
+                'Book: Harbor Atlas', 'Jev rated it: 0.64',
+                'Jev rated its parts: 0.81 for part 1, 0.12 for part 2, 0.45 for part 3, 0.30 for part 4, 0.00 for part 5, 0.29 for part 6, 0.10 for part 7',
+                'Sends: parts 1, 3, and 4 of 7, 410 tokens',
+            ]);
+            const one = { ...inPart, sentParts: { indexes: [2], count: 7, text: 'one part' } };
+            expect(onAccurateAndFast({ picks: [one], tokens: null }).records[0].lines.at(-1)).toBe('Sends: part 3 of 7');
+        });
+
+        it('says a pick sends the whole entry when every part of it was chosen, or as it changed after the pick', () => {
+            const sendsLineOf = pick => onAccurateAndFast({ picks: [pick] }).records[0].lines.at(-1);
+            expect(sendsLineOf({ ...inPart, partChances: [0.8, 0.4], sentParts: null })).toBe('Sends: the whole entry, 410 tokens');
+            expect(sendsLineOf({ ...inPart, sentParts: null, isChangedSincePick: true })).toBe('Sends: the whole entry, 410 tokens, as it changed after the pick');
+        });
+
+        it('says when it picked nothing whether Jev rated every part too low, or no entry high enough to read its parts', () => {
+            onAccurateAndFast({ picks: [] });
+            expect(document.body.textContent).toContain(`Jev rated every part it read below ${JEV_PART_CUT} for this reply.`);
+            onAccurateAndFast({ picks: [], partsRead: null });
+            expect(document.body.textContent).toContain(`Jev rated no entry above ${JEV_PICK_CUT} for this reply.`);
+        });
     });
 
     it("says on Fast and Cheap [Jev] how many entries the search kept for Jev, and its seconds beside Jev's", () => {
         const searched = drawn({
-            ...measured, accuracy: 'fast', contentCount: 313, search: { seats: 100, poolCount: 100 },
+            ...measured, isJev: true, contentCount: 313, search: { seats: 100, poolCount: 100 },
             seconds: { search: 0.62, pick: 0.48, total: 1.12 },
         });
         expect(searched.summary).toEqual(expect.arrayContaining([
             'Searched: Jev was asked about the 100 best of 313 entries', 'Time: search 0.6 s, pick 0.5 s, 1.1 s in all',
         ]));
-        const few = drawn({ ...measured, accuracy: 'fast', contentCount: 21, search: { seats: 100, poolCount: null } });
+        const few = drawn({ ...measured, isJev: true, contentCount: 21, search: { seats: 100, poolCount: null } });
         expect(few.summary).toContain('No search: Jev was asked about all 21 entries, as a search runs above 100');
         // A search that failed says so in the pick's failure, not as no search.
         const failed = drawn({
-            ...measured, accuracy: 'fast', contentCount: 313, search: { seats: 100, poolCount: null }, picks: [], skipped: [],
+            ...measured, isJev: true, contentCount: 313, search: { seats: 100, poolCount: null }, picks: [], skipped: [],
             failure: { detail: 'the search failed: Hybrid query failed' },
         });
         expect(failed.summary.some(line => /search/u.test(line) && !line.startsWith('The pick failed'))).toBe(false);
@@ -691,7 +765,7 @@ describe("the tester's report (§5.10)", () => {
     });
 
     it("says Jev rated no entry above the cut when Fast and Cheap [Jev] picked none, and Luna picked none otherwise", () => {
-        drawn({ ...measured, accuracy: 'fast', picks: [] });
+        drawn({ ...measured, isJev: true, picks: [] });
         expect(document.body.textContent).toContain('Jev rated no entry above 0.25 for this reply.');
         drawn({ ...measured, picks: [] });
         expect(document.body.textContent).toContain('Luna picked no entry for this reply.');

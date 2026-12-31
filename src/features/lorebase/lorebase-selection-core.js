@@ -54,8 +54,8 @@ function isCodeKey(key) {
     return digits.length > 0 && digits.length * 2 >= characters.length;
 }
 
-// Template code opens with <%, as ST-Prompt-Template writes it.
-const hasTemplateCode = content => String(content ?? '').includes('<%');
+/** Whether an entry's text holds template code, which opens with <%, as ST-Prompt-Template writes it. */
+export const hasTemplateCode = content => String(content ?? '').includes('<%');
 
 function templateCodeShare(content) {
     const codeLength = (content.match(TEMPLATE_BLOCK) ?? []).reduce((total, block) => total + block.length, 0);

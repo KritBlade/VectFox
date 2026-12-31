@@ -4,25 +4,24 @@
  * size, and packed greedily up to the size, so each piece can be embedded and searched on its own and nothing is
  * dropped. Pure: no SillyTavern, no network.
  */
-import { CJK_CHARACTER, CJK_RANGES, LATIN_WORD, lineAndSentenceParts, packWindows } from '../../shared/text-windows.js';
+import { CJK_RANGES, TOKENS_PER_LATIN_WORD, cjkAndLatinTokens, lineAndSentenceParts, matchCount, packWindows } from '../../shared/text-windows.js';
 
-// A letter of any script but Latin and CJK: Cyrillic, Greek, Arabic, Thai and the rest.
+// A letter outside A to Z and CJK: Cyrillic, Greek, Arabic, Thai and the rest, and a Latin letter with an accent.
 const OTHER_SCRIPT_LETTER = new RegExp(`[^\\P{L}A-Za-z${CJK_RANGES}]`, 'gu');
 const NON_SPACE = /\S/g;
-const TOKENS_PER_LATIN_WORD = 1.3;
 const CHARACTERS_PER_TOKEN = 4;
 
 /**
- * A search text's size in tokens, erring high for every script: 1 per CJK character, 1.3 per Latin word, 1 per letter
- * of any other script, and never less than a quarter of its non-space characters, so a long link or code run counts
- * too. Additive, with no rounding, so parts packed within a size stay within it.
+ * A search text's size in tokens, counted high: 1 per CJK character, 1.3 per Latin word, 1 per letter of any other
+ * script, and never less than a quarter of its non-space characters, so a long link or code run counts too. It is
+ * still low for Hindi, Tamil or Georgian on OpenAI's embedding tokenizer, which takes 2 to 3 tokens for a letter.
+ * Additive, with no rounding, so parts packed within a size stay within it.
  * @param {string} text
  * @returns {number}
  */
 export function searchTokens(text) {
-    const count = pattern => (text.match(pattern) || []).length;
-    const byScript = count(CJK_CHARACTER) + count(LATIN_WORD) * TOKENS_PER_LATIN_WORD + count(OTHER_SCRIPT_LETTER);
-    return Math.max(byScript, count(NON_SPACE) / CHARACTERS_PER_TOKEN);
+    const byScript = cjkAndLatinTokens(text) + matchCount(text, OTHER_SCRIPT_LETTER);
+    return Math.max(byScript, matchCount(text, NON_SPACE) / CHARACTERS_PER_TOKEN);
 }
 
 /**

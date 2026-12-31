@@ -10,9 +10,9 @@
  * Agent Mode on Same as EventBase model names the EventBase model's profile; embedding never stores the profile option
  * itself, opens on it for a new install's Custom type with no profile, choosing a profile stores its ID and type, and
  * its readout is drawn again once the Similharity probe settles; each Test connection runs its feature's test on the
- * panel's settings and reports the answer, a cut the provider made included; LoreBase's Jev profile row shows only on
- * Fast and Cheap [Jev], offers Disabled, then only OpenRouter and Custom profiles, saves the choice and says what keeps
- * it from running; a value the Accuracy dropdown no longer offers opens as High Accuracy.
+ * panel's settings and reports the answer, a cut the provider made included; LoreBase's Jev profile row shows only on the
+ * Jev choices, offers Disabled, then only OpenRouter and Custom profiles, saves the choice and says what keeps it from
+ * running; a value the Accuracy dropdown no longer offers opens as High Accuracy.
  */
 /* global document, toastr -- this file runs under the jsdom environment, and stubs SillyTavern's toastr per test */
 
@@ -46,10 +46,10 @@ vi.mock('../src/features/eventbase/index.js', () => ({
     testStoryArcConnection: (...args) => host.tests.storyarc(...args),
 }));
 vi.mock('../src/features/lorebase/index.js', async () => {
-    // The choices' values and their reading, as the barrel has them: pure.
-    const { FAST_AND_CHEAP, loreBaseAccuracyOf } = await vi.importActual('../src/features/lorebase/lorebase-reply-core.js');
+    // What reads a choice's value, as the barrel has it: pure.
+    const { isJevAccuracy, loreBaseAccuracyOf } = await vi.importActual('../src/features/lorebase/lorebase-reply-core.js');
     return {
-        FAST_AND_CHEAP,
+        isJevAccuracy,
         loreBaseAccuracyOf,
         testLoreBaseConnection: (...args) => host.tests.lorebase(...args),
         testJevConnection: (...args) => host.tests.jev(...args),
@@ -308,7 +308,7 @@ describe('a chat consumer\'s Provider dropdown', () => {
     });
 });
 
-describe("LoreBase's Accuracy rows and Jev's profile (Fast and Cheap [Jev], D16)", () => {
+describe("LoreBase's Accuracy rows and Jev's profile (the Jev choices, D16)", () => {
     const JEV_GROUP = 'VectFox_lorebase_jev_group';
     const JEV_ROWS = 'VectFox_lorebase_jev_connection_profile_rows';
     const JEV_SELECT = 'VectFox_lorebase_jev_connection_profile';
@@ -320,11 +320,11 @@ describe("LoreBase's Accuracy rows and Jev's profile (Fast and Cheap [Jev], D16)
         jev: isShown(element(JEV_GROUP)) && isShown(element(JEV_ROWS)),
     });
 
-    it('shows Jev only on Fast and Cheap [Jev], where the own model only writes keys, and the Pick limit only on High Accuracy, offers the OpenRouter and Custom profiles, and saves the choice', () => {
+    it.each(['fast', 'accurate'])('shows Jev on a Jev choice (%s), where the own model only writes keys, and the Pick limit only on High Accuracy, offers the OpenRouter and Custom profiles, and saves the choice', jevChoice => {
         const settings = mount({ ...baseSettings(), lorebase_accuracy: 'high', lorebase_jev_connection_profile_id: '' });
         expect(shownRows()).toEqual({ picks: true, keys: false, pickLimit: true, jev: false });
 
-        choose('VectFox_lorebase_accuracy', 'fast');
+        choose('VectFox_lorebase_accuracy', jevChoice);
         expect(shownRows()).toEqual({ picks: false, keys: true, pickLimit: false, jev: true });
         expect(optionsOf(JEV_SELECT).filter(option => !option.isDisabled).map(option => option.value)).toEqual(['', 'p-harbor', 'p-lantern']);
 
@@ -342,9 +342,11 @@ describe("LoreBase's Accuracy rows and Jev's profile (Fast and Cheap [Jev], D16)
         expect(shownRows()).toEqual({ picks: true, keys: false, pickLimit: true, jev: false });
     });
 
-    it('opens on the saved Accuracy: Jev shown on a saved Fast and Cheap [Jev], hidden on High Accuracy and on a value the dropdown no longer offers', () => {
-        mount({ ...baseSettings(), lorebase_accuracy: 'fast', lorebase_jev_connection_profile_id: '' });
-        expect(shownRows()).toEqual({ picks: false, keys: true, pickLimit: false, jev: true });
+    it('opens on the saved Accuracy: Jev shown on a saved Jev choice, hidden on High Accuracy and on a value the dropdown no longer offers', () => {
+        for (const jevChoice of ['fast', 'accurate']) {
+            mount({ ...baseSettings(), lorebase_accuracy: jevChoice, lorebase_jev_connection_profile_id: '' });
+            expect(shownRows()).toEqual({ picks: false, keys: true, pickLimit: false, jev: true });
+        }
 
         mount({ ...baseSettings(), lorebase_accuracy: 'high', lorebase_jev_connection_profile_id: 'p-lantern' });
         expect(shownRows()).toEqual({ picks: true, keys: false, pickLimit: true, jev: false });

@@ -26,7 +26,7 @@ import { vectorDatabaseOf } from './eventbase-search.js';
 import { readStoryLanguage } from './story-language.js';
 import { hashSourceMessage, sourceMessageHashes } from './eventbase-message-hash.js';
 import { FIRST_TURN_START, chatWindowsOf, windowsInStretch } from './eventbase-window-grid-core.js';
-import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, writeEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncReadStart, autoSyncTurnWindowsStart, loadEventWindows, hasReadWindows } from './eventbase-store.js';
+import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, writeEventBaseProgress, getAutoSyncMarker, moveAutoSyncMarkerBack, autoSyncReadStart, autoSyncTurnWindowsStart, loadEventWindows, hasReadWindows, FAR_BEHIND_WINDOW_COUNT } from './eventbase-store.js';
 import { retrieveEventsForTurn } from './agentic-retrieval.js';
 import { collectionInUse, noCollectionInUseText, resolveEventBaseRunTarget, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
 import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from './eventbase-injection.js';
@@ -155,6 +155,42 @@ export function notifyUnfinishedWindows(result, nextStep = 'Resume in Vectorize 
  * message names the collection for the user; its `problem` says what the listing met, for the console.
  */
 export const EVENT_WINDOWS_UNREAD = 'event_windows_unread';
+
+/**
+ * Load the windows a collection's events show, which count as read with the record's (§3.3 of
+ * InternalProject/Vectfox/plans/executed/eventbase-window-record.md), before a run reads by them or a question counts by
+ * them. A record trimmed to them says nothing without them: the windows it left to the events would read as unread, and
+ * their events be stored twice. So a load that fails then throws, and the run or the question stops there.
+ * @param {string} registryKey - The collection's registry key ("backend:id")
+ * @param {object} settings - VectFox settings
+ * @throws {Error} EVENT_WINDOWS_UNREAD
+ */
+export async function loadEventWindowsBeforeRead(registryKey, settings) {
+    const eventWindows = await loadEventWindows(registryKey, settings);
+    if (eventWindows.isRead || !readEventBaseProgress(registryKey).isTrimmed) return;
+    // The user reads the collection by its name; the database's own words go to the console (`problem`).
+    throw Object.assign(new Error(`EventBase read nothing: it could not read the events of "${collectionNameOf(registryKey)}", which say which windows it has read. Try again once the database answers.`), { code: EVENT_WINDOWS_UNREAD, problem: eventWindows.problem });
+}
+
+/**
+ * Say that a collection the chat was read into holds no event any more, so its reading record starts over: the chat
+ * counts as unread, which costs calls to read again and leaves its old messages in every prompt. Only the console says
+ * it of a record of a few windows, as those may have found no event.
+ * @param {string} registryKey - The collection's registry key ("backend:id")
+ * @param {{extractedWindows?: string[], isTrimmed?: boolean}} record - Its pointer before it starts over
+ */
+function tellOfEmptiedCollection(registryKey, record) {
+    const windowCount = record.extractedWindows?.length ?? 0;
+    log.warn(`[EventBase] ${registryKey} holds no event, but its record holds ${windowCount} window(s)${record.isTrimmed ? ' and left others to its events' : ''}: the record starts over`);
+    if (!record.isTrimmed && windowCount < FAR_BEHIND_WINDOW_COUNT) return;
+    globalThis.toastr?.warning(
+        `"${collectionNameOf(registryKey)}" holds no events any more, though EventBase had read this chat into it: they were deleted, or the database lost them. `
+        + 'VectFox now counts the chat as unread, so Ghosting leaves its old messages in every prompt, and each reply costs more. '
+        + 'Resume in Vectorize Content reads the chat again, with calls to your EventBase model.',
+        'VectFox: the collection is empty',
+        { timeOut: 30000, extendedTimeOut: 10000 },
+    );
+}
 
 /** What to change when auto-sync before a reply ran out of time on its extraction calls, or on another run's. */
 export const SLOW_EXTRACTION_ADVICE = 'Pick a faster EventBase model, or raise Retrieval timeout (Advanced view), on the Core page.';
@@ -308,14 +344,8 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     const storyLanguage = readStoryLanguage(messages, settings);
     log.verbose(`[EventBase] Story language: ${storyLanguage.isCjkStory ? 'CJK' : 'not CJK'}; the "${storyLanguage.promptMode}" extraction prompt (CJK tokenizer mode "${settings.cjk_tokenizer_mode || 'intl'}")`);
 
-    // The windows the collection's events show, which count as read with the record's (§3.3 of
-    // InternalProject/Vectfox/plans/executed/eventbase-window-record.md). A record trimmed to them cannot be read without them:
-    // the windows it left to the events would read as unread, and their events be stored twice. So the run stops.
-    const eventWindows = await loadEventWindows(registryKey, settings);
-    if (!eventWindows.isRead && readEventBaseProgress(registryKey).isTrimmed) {
-        // The user reads the collection by its name; the database's own words go to the console (`problem`).
-        throw Object.assign(new Error(`EventBase read nothing: it could not read the events of "${collectionNameOf(registryKey)}", which say which windows it has read. Try again once the database answers.`), { code: EVENT_WINDOWS_UNREAD, problem: eventWindows.problem });
-    }
+    const markerAtRunStart = isAutoSync ? getAutoSyncMarker(registryKey) : undefined;
+    await loadEventWindowsBeforeRead(registryKey, settings);
 
     // An empty collection whose record holds windows, or left them to the events, had its events deleted outside
     // VectFox, so its record starts fresh, unless the collection is known empty (isKnownEmpty): then its windows found
@@ -326,7 +356,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
             const existingHashes = await getSavedHashes(collectionId, settings);
             if (!existingHashes?.length) {
                 if ((record.extractedWindows?.length ?? 0) > 0 || record.isTrimmed) {
-                    log.verbose('[EventBase] Collection is empty but cache has entries — resetting extraction caches');
+                    tellOfEmptiedCollection(registryKey, record);
                     // Both the window record and the tip: a tip left behind makes the tip-based
                     // fast-forward skip every window, as ensureVectorizationTip reads the
                     // backend only when no tip is known.
@@ -339,10 +369,17 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
         }
     }
 
-    // A chat that got shorter than its auto-sync marker, as after messages are deleted or a summarizer replaces some
-    // with a summary, has the marker moved back to its unread end before the quick-exit below can end the run, so
-    // auto-sync reads its new messages again.
-    if (isAutoSync) capAutoSyncMarker(registryKey, messages, { windowSize, step, hashFn: sourceMessageHashes });
+    // Auto-sync turned off while the backend answered above has cleared its marker (clearAutoSyncMarker). Without one,
+    // the run would read every older message auto-sync skips.
+    if (markerAtRunStart !== undefined && getAutoSyncMarker(registryKey) === undefined) {
+        log.verbose('[EventBase] Auto-sync was turned off as this run began, so it reads nothing');
+        return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
+    }
+
+    // Auto-sync's marker moves back before the quick-exit below can end the run, when the chat got shorter than it, as
+    // after messages are deleted or a summarizer replaces some with a summary, and when the last reply read before it
+    // was swiped since. So auto-sync reads the new messages, and that reply.
+    if (isAutoSync) moveAutoSyncMarkerBack(registryKey, messages, { windowSize, step, hashFn: sourceMessageHashes });
     // Auto-sync's turn windows start at the turn its start marker falls in and every step after it, whatever window
     // size stamped the marker; every other run's start at the message after the greeting.
     const turnWindowsStart = isAutoSync ? autoSyncTurnWindowsStart(registryKey, step) : FIRST_TURN_START;

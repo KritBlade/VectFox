@@ -1,14 +1,17 @@
 /**
- * LoreBase's Fast and Cheap [Jev] choice (plan D16 and §5.6 of InternalProject/Vectfox/plans/
+ * LoreBase's Jev choices (plan D16 and §5.6 of InternalProject/Vectfox/plans/
  * executed/lorebook-semantic-overhaul-passage-index.md, §5 of lorebook-multi-vector.md): Jev, a decisions model, reads the scene
- * and one yes-or-no question per entry, its title and keys, and answers each with its chance of yes; the entries above
- * 0.25 go whole, best first, until the first that would pass the lore budget (jevPicks), one as big as SillyTavern's whole
- * World Info budget passed over (pickSizes in lorebase-reply-core.js). Above POOL_SEATS entries, a search first finds the
- * POOL_SEATS that Jev is asked about, and its ranks order the entries Jev rates the same. The state and questions are
- * T22's word for word (`decision_state` and `decision_pick_questions` in tools/lorebase-benchmark/segment_trials.py), the
- * budget T37's (`budgeted_entries`), and the fill T55's (stopping at the first pick that does not fit, ties in the
- * search's order); tests/lorebase-jev-core.test.js holds them to its own rendering. Pure: no SillyTavern, no network.
+ * and one yes-or-no question per entry, its title and keys, and answers each with its chance of yes. On Fast and Cheap
+ * [Jev] the entries above 0.25 go whole, best first, until the first that would pass the lore budget (jevPicks), one as big
+ * as SillyTavern's whole World Info budget passed over (pickSizes in lorebase-reply-core.js); on Accurate and Fast [Jev]
+ * Jev then reads the parts of the best of them, and the parts it rates high enough go in (lorebase-jev-parts-core.js). Above
+ * POOL_SEATS entries, a search first finds the POOL_SEATS that Jev is asked about, and its ranks order the entries Jev
+ * rates the same. The state and questions are T22's word for word (`decision_state` and `decision_pick_questions` in
+ * tools/lorebase-benchmark/segment_trials.py), the budget T37's (`budgeted_entries`), and the fill T55's (stopping at the
+ * first pick that does not fit, ties in the search's order); tests/lorebase-jev-core.test.js holds them to its own
+ * rendering. Pure: no SillyTavern, no network.
  */
+import { entriesToRead, jevPartsFill, jevPartsRequest, partChances } from './lorebase-jev-parts-core.js';
 import { tableOfContents } from './lorebase-pick-core.js';
 import { callFailureDetail, pickSizes, sentPickOf, withinLoreBudget } from './lorebase-reply-core.js';
 
@@ -73,8 +76,7 @@ const tieOrder = (a, b) => (Number.isFinite(a.searchRank) && Number.isFinite(b.s
  * @returns {Array<{number: number, bookName: string, uid: number, title: string, keys: string[], yes: number}>}
  */
 export function jevPicks(yes, contents, tokensOf, budget) {
-    const rated = ratedByJev(yes, contents).filter(item => item.yes > JEV_PICK_CUT);
-    return withinLoreBudget(rated, tokensOf, budget, { shouldStopAtFirstMisfit: true });
+    return withinLoreBudget(ratedAboveCut(ratedByJev(yes, contents)), tokensOf, budget, { shouldStopAtFirstMisfit: true });
 }
 
 /** Every entry Jev rated, with its chance of yes, best first, a tie ordered as jevPicks orders it. */
@@ -85,49 +87,95 @@ function ratedByJev(yes, contents) {
         .sort((a, b) => b.yes - a.yes || tieOrder(a, b));
 }
 
+const ratedAboveCut = rated => rated.filter(item => item.yes > JEV_PICK_CUT);
+
+const secondsSince = startedAt => (performance.now() - startedAt) / 1000;
+
 /**
- * A reply's lore from Jev's picks, shaped as loreForReply's: every pick sent whole but the oversized, keeping Jev's
- * chance of yes for the reply lore list, and every entry Jev rated, for the console.
+ * Fast and Cheap [Jev]'s picks: the entries it rated above the cut, whole, within the lore budget (jevPicks), each marked
+ * oversized or not (pickSizes).
+ * @param {Record<string, number>} yes - The rating's answer
+ * @param {object[]} asked - The entries Jev was asked about
+ * @param {Array<{bookName: string, entries: object[]}>} books - The books taking part
+ * @param {{loreBudget: number, worldInfoBudget: number}} budgets - In tokens
+ * @returns {{picks: Array<ReturnType<typeof jevPicks>[number] & {isOversized: boolean}>}}
+ */
+function picksWhole(yes, asked, books, { loreBudget, worldInfoBudget }) {
+    const { isOversized, loreTokensOf } = pickSizes(books, worldInfoBudget);
+    return { picks: jevPicks(yes, asked, loreTokensOf, loreBudget).map(pick => ({ ...pick, isOversized: isOversized(pick) })) };
+}
+
+/**
+ * Accurate and Fast [Jev]'s picks: Jev reads the parts of the best entries it rated above the cut (entriesToRead), and
+ * the parts it rates high enough go in within the lore budget (jevPartsFill). With no such entry it is not asked again.
+ * @param {string} sceneState - The rating's state
+ * @param {ReturnType<typeof ratedByJev>} rated
+ * @param {Array<{bookName: string, entries: object[]}>} books - The books taking part
+ * @param {(state: string, questions: object) => Promise<{yes: Record<string, number>}>} askParts
+ * @param {{loreBudget: number, worldInfoBudget: number}} budgets - In tokens
+ * @returns {Promise<{picks: ReturnType<typeof jevPartsFill>, partsRating?: import('./lorebase-reply-core.js').ReplyLore['partsRating']}>}
+ * @throws {Error} When the request fails, or its answer lacks a part
+ */
+async function picksInParts(sceneState, rated, books, askParts, budgets) {
+    const readEntries = entriesToRead(ratedAboveCut(rated), books, budgets.loreBudget);
+    if (!readEntries.length) return { picks: [] };
+    const { state, questions } = jevPartsRequest(sceneState, readEntries);
+    const startedAt = performance.now();
+    const { yes } = await askParts(state, questions);
+    const seconds = secondsSince(startedAt);
+    const chances = partChances(yes, readEntries);
+    const entries = readEntries.map(({ pick: { bookName, uid, title } }, index) => ({ bookName, uid, title, chances: chances[index] }));
+    return { picks: jevPartsFill(readEntries, chances, budgets), partsRating: { seconds, entries } };
+}
+
+/**
+ * A reply's lore from Jev's picks, shaped as loreForReply's: every pick sent but the oversized, whole or its chosen
+ * parts, keeping Jev's chance of yes for the reply lore list, and every rating Jev gave, for the console and the tester.
  * @param {object} turn
- * @param {ReturnType<typeof jevPicks>} turn.picks
- * @param {(pick: object) => boolean} turn.isOversized - From pickSizes
+ * @param {Array<{bookName: string, uid: number, title: string, yes: number, isOversized: boolean,
+ *   sentParts?: import('./lorebase-jev-parts-core.js').SentParts}>} turn.picks - Most needed first
  * @param {Array<{bookName: string, entries: object[]}>} turn.books - The books taking part
  * @param {number} turn.contentCount - The books' entries in the table of contents
  * @param {number|null} turn.pickSeconds - How long Jev took; null when it was not asked
  * @param {{seats: number, poolCount: number|null, seconds: number|null}} turn.search - The search before Jev
  * @param {ReturnType<typeof ratedByJev>} [turn.rated] - Every entry Jev rated, best first; none when it was not asked
+ * @param {import('./lorebase-reply-core.js').ReplyLore['partsRating']} [turn.partsRating] - Jev's ratings of the parts,
+ *   when it was asked for them
  * @returns {import('./lorebase-reply-core.js').ReplyLore}
  */
-export function jevReplyLore({ picks, isOversized, books, contentCount, pickSeconds, search, rated = [] }) {
-    const sentPicks = picks.filter(pick => !isOversized(pick))
-        .map(pick => ({ ...sentPickOf(pick, books), jevChance: pick.yes }));
-    const oversizedPicks = picks.filter(isOversized).map(({ bookName, uid, title }) => ({ bookName, uid, title }));
+function jevReplyLore({ picks, books, contentCount, pickSeconds, search, rated = [], partsRating }) {
+    const sentPicks = picks.filter(pick => !pick.isOversized)
+        .map(pick => ({ ...sentPickOf(pick, books), jevChance: pick.yes, ...(pick.sentParts ? { sentParts: pick.sentParts } : {}) }));
+    const oversizedPicks = picks.filter(pick => pick.isOversized).map(({ bookName, uid, title }) => ({ bookName, uid, title }));
     const jevRatings = rated.map(({ bookName, uid, title, yes, searchRank }) => ({ bookName, uid, title, yes, searchRank }));
-    return { contentCount, picks, unreadItemCount: 0, pickSeconds, search, sentPicks, oversizedPicks, failure: null, jevRatings };
+    return {
+        contentCount, picks, unreadItemCount: 0, pickSeconds, search, sentPicks, oversizedPicks, failure: null, jevRatings,
+        ...(partsRating ? { partsRating } : {}),
+    };
 }
 
-const secondsSince = startedAt => (performance.now() - startedAt) / 1000;
-
 /**
- * The lore for one reply on Fast and Cheap [Jev] (§5 of lorebook-multi-vector.md): at POOL_SEATS entries or fewer in
- * the table of contents of the books taking part, Jev is asked about every one; above, the search's POOL_SEATS best,
- * in the table's order, each with its searchRank. Jev's picks go whole within the lore budget (jevPicks), the books
- * sharing it. A failed search, as a failed request to Jev, is a failed pick, which leaves every selected entry out (D14).
+ * The lore for one reply on a Jev choice (§5 of lorebook-multi-vector.md): at POOL_SEATS entries or fewer in the table of
+ * contents of the books taking part, Jev is asked about every one; above, the search's POOL_SEATS best, in the table's
+ * order, each with its searchRank. On Fast and Cheap [Jev] its picks go whole within the lore budget (jevPicks), the
+ * books sharing it; on Accurate and Fast [Jev] it is asked once more, about their parts (picksInParts). A failed search, as
+ * either failed request to Jev, is a failed pick, which leaves every selected entry out (D14).
  * @param {object} turn
  * @param {string} turn.scene - From sceneText
  * @param {Array<{bookName: string, entries: object[], keysByUid?: Record<string, string[]>}>} turn.books - The books
  *   taking part, in book order, each with its ready entries and their keys
- * @param {(state: string, questions: object) => Promise<{yes: Record<string, number>}>} turn.ask - Asks Jev; throws
- *   when the request fails
+ * @param {(state: string, questions: object) => Promise<{yes: Record<string, number>}>} turn.ask - Asks Jev to rate the
+ *   entries; throws when the request fails
+ * @param {((state: string, questions: object) => Promise<{yes: Record<string, number>}>)|null} [turn.askParts] - On
+ *   Accurate and Fast [Jev], asks Jev to rate the parts, and throws as ask does; none on Fast and Cheap [Jev]
  * @param {(contents: object[]) => Promise<object[]>} turn.searchPool - The search's pool of the table of contents,
  *   each item with its searchRank (searchReplyPool); throws when the search fails
  * @param {number} turn.loreBudget - In tokens, from loreBudgetOf
  * @param {number} turn.worldInfoBudget - SillyTavern's World Info budget, in tokens
  * @returns {Promise<import('./lorebase-reply-core.js').ReplyLore>}
  */
-export async function loreForReplyByJev({ scene, books, ask, searchPool, loreBudget, worldInfoBudget }) {
+export async function loreForReplyByJev({ scene, books, ask, askParts = null, searchPool, loreBudget, worldInfoBudget }) {
     const contents = tableOfContents(books);
-    const { isOversized, loreTokensOf } = pickSizes(books, worldInfoBudget);
     const search = { seats: POOL_SEATS, poolCount: null, seconds: null };
     const failed = (detail, error, pickSeconds) => ({
         contentCount: contents.length, picks: [], unreadItemCount: 0, pickSeconds, search, sentPicks: [], oversizedPicks: [],
@@ -145,15 +193,18 @@ export async function loreForReplyByJev({ scene, books, ask, searchPool, loreBud
         search.seconds = secondsSince(searchStartedAt);
         search.poolCount = asked.length;
         // A search that found no part of a ready entry leaves Jev nothing to be asked.
-        if (!asked.length) return jevReplyLore({ picks: [], isOversized, books, contentCount: contents.length, pickSeconds: null, search });
+        if (!asked.length) return jevReplyLore({ picks: [], books, contentCount: contents.length, pickSeconds: null, search });
     }
+    const budgets = { loreBudget, worldInfoBudget };
     const startedAt = performance.now();
     try {
-        const { yes } = await ask(jevState(scene), jevQuestions(asked));
-        const picks = jevPicks(yes, asked, loreTokensOf, loreBudget);
-        return jevReplyLore({
-            picks, isOversized, books, contentCount: contents.length, pickSeconds: secondsSince(startedAt), search, rated: ratedByJev(yes, asked),
-        });
+        const sceneState = jevState(scene);
+        const { yes } = await ask(sceneState, jevQuestions(asked));
+        const rated = ratedByJev(yes, asked);
+        const { picks, partsRating } = askParts
+            ? await picksInParts(sceneState, rated, books, askParts, budgets)
+            : picksWhole(yes, asked, books, budgets);
+        return jevReplyLore({ picks, books, contentCount: contents.length, pickSeconds: secondsSince(startedAt), search, rated, partsRating });
     } catch (error) {
         return failed(callFailureDetail(error), error, secondsSince(startedAt));
     }

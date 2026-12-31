@@ -2,12 +2,14 @@
  * LoreBase's pick (plan §5.6 and D6 of InternalProject/Vectfox/plans/executed/lorebook-semantic-overhaul-passage-index.md):
  * GPT-6 Luna reads the scene and the titles of the selected entries, each followed by the keys and the description
  * LoreBase's model wrote for it (D17; T49 of InternalProject/Vectfox/plans/lorebase-vector-test.md), and picks the
- * entries the next reply needs, at most the Pick limit. The prompt is the route trials' toc_focus (InternalProject/
- * Vectfox/tools/lorebase-benchmark/route_trials.py), the limit in place of their 6, with T49's line asking for the
- * characters in the scene, and the table of contents at the end of the system prompt as T28's luna_keys_table_in_system
- * asked it, its lines T20's luna_keys lines (segment_trials.py) each ending in its description as T48's
- * withDescriptions arm wrote it (high_accuracy_runs_in_tab.js in tools/lorebase-benchmark/high-accuracy-variants);
- * tests/lorebase-pick.test.js holds it. Pure: no SillyTavern, no network.
+ * entries the scene is about or rests on, at most the Pick limit. It is asked about the scene, all its messages, and not
+ * about what the next reply needs: Luna reads that as what the user's last message is about, and leaves out the lore only
+ * earlier messages turn on. The rest of the prompt is the route trials' toc_focus (InternalProject/Vectfox/tools/
+ * lorebase-benchmark/route_trials.py), the limit in place of their 6, with T49's line asking for the characters in the
+ * scene, and the table of contents at the end of the system prompt as T28's luna_keys_table_in_system asked it, its lines
+ * T20's luna_keys lines (segment_trials.py) each ending in its description as T48's withDescriptions arm wrote it
+ * (high_accuracy_runs_in_tab.js in tools/lorebase-benchmark/high-accuracy-variants); tests/lorebase-pick.test.js holds
+ * it. Pure: no SillyTavern, no network.
  */
 import { chatHead } from './lorebase-scene-core.js';
 import { entryTitle } from './lorebase-splitter.js';
@@ -33,16 +35,16 @@ const PICK_SYSTEM_PROMPT = 'You help a roleplay app look things up in its lorebo
     + 'and add no facts of your own. Return JSON only.';
 
 const pickInstructions = pickLimit => [
-    `Pick the entries the next reply needs, most needed first, at most ${pickLimit}. `
-        + "The reply answers the user's last message: pick what that message names or is about. "
-        + "Pick an entry named only in earlier messages when the user's last message is still about it, not because it was mentioned. "
-        + 'Also pick the characters in the scene now. Pick none when it needs none.',
+    `Pick the entries the scene is about or rests on, most relevant first, at most ${pickLimit}: `
+        + 'what its messages, not only the last one, are doing, talking about or reaching back for. '
+        + 'Also pick the characters in the scene now. '
+        + 'Leave out what is only mentioned in passing, and pick none when nothing fits.',
     'For each pick, give:',
     '- basis: why you picked it, one of "named in the chat", "in the scene, not named", '
         + '"the character speaking or spoken to", "background for the reply", "other";',
     '- certain: true when the next reply will certainly draw on it, false when it only might;',
-    '- why: one sentence on why the next reply needs it;',
-    '- needs: what in that entry the reply needs, in a few words.',
+    '- why: one sentence on what in the scene turns on it;',
+    '- needs: what in that entry the scene rests on, in a few words.',
     'Write why and needs in English.',
     'Return {"entries": [{"number": <number>, "basis": "...", "certain": true, "why": "...", "needs": "..."}, ...]}',
 ].join('\n');

@@ -4,9 +4,9 @@
  * The lore of the latest reply (src/features/reply-lore/reply-lore.js), for the wand menu's Last reply's lore: only a
  * reply's World Info scan counts, never a quiet or dry generation's, and only a reply's scan has its lines read; a
  * reply whose scan activates nothing lists none; a chat change clears the list; and the dialog says why there is no
- * list, or lists the entries by book, LoreBase's picks in blue (the accent) with Jev's chance, and SillyTavern's own in
- * green with the keyword or rule that fired them and a loop pill after the first loop, or no line when nothing was
- * read.
+ * list, or lists the entries by book, LoreBase's picks in blue (the accent) with Jev's chance and the parts sent of one
+ * that went in part, and SillyTavern's own in green with the keyword or rule that fired them and a loop pill after the
+ * first loop, or no line when nothing was read.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -66,7 +66,7 @@ const SCAN = [
 beforeEach(() => {
     emit('chat_id_changed');
     vi.clearAllMocks();
-    host.picks = new Map([['Harbor Atlas.0', { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', jevChance: null }]]);
+    host.picks = new Map([['Harbor Atlas.0', { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', jevChance: null, sentParts: null }]]);
     host.activations = new Map();
 });
 
@@ -118,10 +118,11 @@ describe('the latest reply', () => {
         expect(stopReadingActivations).toHaveBeenCalledTimes(2);
     });
 
-    it("shows what brought each entry in: Jev's chance on a pick of Fast and Cheap [Jev], SillyTavern's keyword, keywords and logic, or rule, and the loop after the first", async () => {
+    it("shows what brought each entry in: Jev's chance on a pick of a Jev choice, with the parts sent of one in part, SillyTavern's keyword, keywords and logic, or rule, and the loop after the first", async () => {
         host.picks = new Map([
-            ['Harbor Atlas.0', { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', jevChance: 0.823 }],
-            ['Harbor Atlas.5', { bookName: 'Harbor Atlas', uid: 5, title: 'Lantern Room', jevChance: null }],
+            ['Harbor Atlas.0', { bookName: 'Harbor Atlas', uid: 0, title: 'Lighthouse of Vell', jevChance: 0.823, sentParts: null }],
+            ['Harbor Atlas.5', { bookName: 'Harbor Atlas', uid: 5, title: 'Lantern Room', jevChance: null, sentParts: null }],
+            ['Harbor Atlas.6', { bookName: 'Harbor Atlas', uid: 6, title: 'Tidewardens', jevChance: 0.64, sentParts: { indexes: [0, 2], count: 7, tokens: 90 } }],
         ]);
         host.activations = new Map([
             ['Tide Tables.3', { primaryKey: ' spring tide ', loop: 1 }],
@@ -133,6 +134,7 @@ describe('the latest reply', () => {
         activate([
             { world: 'Harbor Atlas', uid: 0 },
             { world: 'Harbor Atlas', uid: 5 },
+            { world: 'Harbor Atlas', uid: 6 },
             { world: 'Tide Tables', uid: 3, comment: 'Spring tides' },
             { world: 'Tide Tables', uid: 4, comment: 'Neap tides' },
             { world: 'Notes', uid: 9, comment: 'Background' },
@@ -142,6 +144,7 @@ describe('the latest reply', () => {
         expect((await shown()).details).toEqual([
             "Lighthouse of Vell | Jev's chance: 82% | LoreBase",
             'Lantern Room |  | LoreBase',
+            "Tidewardens | Jev's chance: 64% / Sent: parts 1 and 3 of 7 | LoreBase",
             'Spring tides | Keyword: spring tide | SillyTavern',
             'Neap tides | Keywords: neap AND ANY moon, quarter | SillyTavern, Loop 2',
             'Background | Constant | SillyTavern',

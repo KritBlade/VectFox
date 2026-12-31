@@ -13,7 +13,6 @@ import { saveSettingsDebounced, extension_settings } from '../../sillytavern/set
 import { getCurrentChatId } from '../../sillytavern/chat.js';
 import { eventSource, event_types } from '../../sillytavern/events.js';
 import { getRequestHeaders } from '../../sillytavern/requests.js';
-import { storyMessages } from '../../shared/chat-messages.js';
 import { clearKeyBox, OPENROUTER_KEY_BOX, QDRANT_KEY_BOX, VLLM_KEY_BOX, wireKeyBox } from './api-key-boxes.js';
 import {
     getOpenRouterApiKey,
@@ -385,7 +384,7 @@ function bindSettingsEvents(settings, callbacks) {
             const enabling = $(this).prop('checked');
             const $checkbox = $(this);
 
-            const { askWhichChatCollection, getChatAutoSyncStatus, useChatCollection } = await import('../eventbase/index.js');
+            const { askWhichChatCollection, catchUpBeforeAutoSync, getChatAutoSyncStatus, useChatCollection } = await import('../eventbase/index.js');
             const { setCollectionAutoSync } = await import('../collections/index.js');
             let status = await getChatAutoSyncStatus(settings);
             const chatId = getCurrentChatId();
@@ -449,73 +448,45 @@ function bindSettingsEvents(settings, callbacks) {
                 // Use registry-key form ("backend:id") so metadata writes land in the
                 // same bucket as the loader/import path.
                 const lockKey = status.registryKey || status.collectionId;
+                // The chat it is locked to: a catch-up runs for minutes, and another chat may be open once it ends.
+                const lockChatId = getCurrentChatId();
 
-                // --- Backlog catch-up gate ---
-                // Auto-sync backfills the whole gap (tip → now) on its next trigger —
-                // for a large gap that's a surprise burst of LLM calls. So for a big
-                // gap, confirm first: run the catch-up now (with progress) or skip it
-                // ("just keep up from here"). Small gaps catch up silently as before.
+                // Auto-sync reads every new message left unread, each window a call, once
+                // the next message comes. A chat far behind asks first: read them now with
+                // a progress bar, skip them, or leave auto-sync off. It stays off too when
+                // the question fails, as those calls would then go out unasked.
                 // See InternalProject/Vectfox/plans/executed/autosync-backlog-catchup-on-enable.md.
-                let markerFloorOverride; // undefined → smart placement (catch up to tip)
+                let markerPlacement = null;
                 try {
-                    const { FAR_BEHIND_WINDOW_COUNT, countWindowsBehind, getAutoSyncWindowSize, getVectorizationTip } = await import('../eventbase/index.js');
-                    const chatMsgCount = typeof status.chatMessageCount === 'number'
-                        ? status.chatMessageCount
-                        : storyMessages().length;
-                    const tip = getVectorizationTip(lockKey) ?? 0;
-                    const windowSize = Math.max(1, getAutoSyncWindowSize(settings));
-                    // Clamp the backlog to the commit boundary — the active last turn is
-                    // held back by the settle-lag and settles on its own, so it isn't
-                    // "pending backlog". See InternalProject/Vectfox/plans/executed/autosync-settle-lag.md.
-                    const boundary = typeof status.commitBoundary === 'number' ? status.commitBoundary : chatMsgCount;
-                    const pendingMsgs = Math.max(0, boundary - tip);
-                    const pendingWindows = countWindowsBehind(boundary, tip, windowSize);
-
-                    if (pendingWindows >= FAR_BEHIND_WINDOW_COUNT) {
-                        const { choicePopup } = await import('../../sillytavern/popup.js');
-                        const choice = await choicePopup([
-                            { icon: 'fa-clock-rotate-left', text: 'Messages not vectorized yet:', name: String(pendingMsgs) },
-                            { text: 'Extraction calls, about:', name: String(pendingWindows) },
-                            { text: 'Catch up now reads them with a progress bar you can stop. Keep up from here skips them. Cancel leaves auto-sync off.' },
-                        ], { choices: [{ text: 'Catch up now', value: 'catch-up' }, { text: 'Keep up from here', value: 'keep-up' }] });
-                        if (choice === 'catch-up') {
-                            // Run the backfill now with the progress panel. Resolves at
-                            // extraction completion; the marker then lands at the
-                            // freshly-advanced tip (smart placement below).
-                            const { backfillCurrentChatWithProgress } = await import('../eventbase/index.js');
-                            await backfillCurrentChatWithProgress();
-                        } else if (choice === 'keep-up') {
-                            // Keep up from here — skip the backlog (floor the marker at "now").
-                            markerFloorOverride = 'chatLength';
-                        } else {
-                            // Cancel or Escape — abort enabling entirely.
-                            $checkbox.prop('checked', false);
-                            _disableSummarizerInjectionBecauseAutoSyncIsOff('needs auto-sync');
-                            await refreshAutoSyncCheckbox(settings);
-                            return;
-                        }
-                    }
+                    markerPlacement = await catchUpBeforeAutoSync(status);
                 } catch (err) {
-                    log.warn('[VectFox] auto-sync backlog gate failed (continuing with default placement):', err?.message || err);
+                    log.error('[AutoSync][checkbox] The question for messages left unread failed, so auto-sync stays off:', err);
+                    toastr.error(`VectFox could not ask about the messages left unread: ${err?.message || err}. Check the console log.`, 'Auto-sync not enabled');
                 }
-
-                // In use in this chat, the chat's other collections unlocked there, and enabled (every non-revert path).
-                useChatCollection(lockKey);
-                setCollectionAutoSync(lockKey, true);
+                if (!markerPlacement) {
+                    $checkbox.prop('checked', false);
+                    _disableSummarizerInjectionBecauseAutoSyncIsOff('needs auto-sync');
+                    await refreshAutoSyncCheckbox(settings);
+                    return;
+                }
 
                 // Stamp the collection's auto-sync start marker, so auto-sync reads
                 // no window starting before it, which may hold messages read before
-                // at another window size. See InternalProject/Vectfox/plans/executed/autosync-independent-window-and-last-n-injection.md §9.
-                // Smart placement: stamps at max(source_window_end)+1 when events
-                // exist (backfills the gap at the new window size), or at current
-                // chat length when collection is empty. markerFloorOverride='chatLength'
-                // forces from-now-on when the user chose "just keep up from here".
+                // at another window size, or older ones it skips (stampAutoSyncMarker).
+                // Stamped while auto-sync is still off: the stamp lists the collection,
+                // and a run that a message starts meanwhile would find no marker and
+                // read every older message.
+                // See Doc/technical/auto-sync.md, "Where auto-sync starts".
                 try {
                     const { stampAutoSyncMarker } = await import('../eventbase/index.js');
-                    await stampAutoSyncMarker(lockKey, settings, markerFloorOverride ? { floor: markerFloorOverride } : {});
+                    await stampAutoSyncMarker(lockKey, settings, markerPlacement);
                 } catch (err) {
                     log.warn('[VectFox] Failed to stamp auto-sync marker on enable:', err?.message || err);
                 }
+
+                // In use in this chat, the chat's other collections unlocked there, and enabled (every non-revert path).
+                useChatCollection(lockKey, { chatId: lockChatId });
+                setCollectionAutoSync(lockKey, true);
 
                 log.lifecycle(`VectFox: Chat auto-sync ENABLED for ${lockKey} (state=${status.state})`);
             } else {
@@ -1222,19 +1193,20 @@ function bindSettingsEvents(settings, callbacks) {
     // Query depth (how many recent messages to include in search query)
     bindNumberSetting(settings, { id: 'VectFox_query_depth', key: 'query', initial: settings.query || 2, isInteger: true });
 
-    // Auto-sync window (AutoSync page), in turns. A new size re-stamps the auto-sync marker of the
-    // chat's collection, so auto-sync starts from the current tip instead of re-extracting the chat.
+    // Auto-sync window (AutoSync page), in turns. With auto-sync on, a new size moves the start marker of
+    // the chat's collection on to its first unread message, so no window of the new size holds messages
+    // read before, and never back, so the messages Keep up from here skipped stay skipped.
     bindNumberSetting(settings, { id: 'VectFox_eventbase_autosync_window_turns', key: 'eventbase_autosync_window_turns', initial: settings.eventbase_autosync_window_turns ?? 1, isInteger: true });
-    let _stampedWindowTurns = settings.eventbase_autosync_window_turns ?? 1;
+    let _lastWindowTurns = settings.eventbase_autosync_window_turns ?? 1;
     $('#VectFox_eventbase_autosync_window_turns').on('change', async () => {
-        if (settings.eventbase_autosync_window_turns === _stampedWindowTurns) return;
-        _stampedWindowTurns = settings.eventbase_autosync_window_turns;
+        if (settings.eventbase_autosync_window_turns === _lastWindowTurns) return;
+        _lastWindowTurns = settings.eventbase_autosync_window_turns;
         try {
-            const { collectionInUse, stampAutoSyncMarker } = await import('../eventbase/index.js');
+            const { collectionInUse, moveAutoSyncMarkerForward } = await import('../eventbase/index.js');
             const { collection } = collectionInUse(extension_settings.vectfox);
-            if (collection) await stampAutoSyncMarker(collection.registryKey, extension_settings.vectfox);
+            if (collection?.isAutoSyncOn) await moveAutoSyncMarkerForward(collection.registryKey, extension_settings.vectfox);
         } catch (err) {
-            log.warn('[VectFox] Failed to re-stamp marker on auto-sync window change:', err?.message || err);
+            log.warn('[VectFox] Failed to move the auto-sync marker on for a new auto-sync window size:', err?.message || err);
         }
     });
 
@@ -1310,7 +1282,7 @@ function bindSettingsEvents(settings, callbacks) {
 
     // While Summarizer Injection is on, the auto-sync window is held at 1 turn, so each reply
     // is extracted before the next injection. The box's own events set it, which saves it and
-    // re-stamps the marker, so the hold never sets off a re-extraction.
+    // moves the marker on, so the hold never sets off a re-extraction.
     const _applySummarizerLock = () => {
         const enabled = !!settings.summarizer_injection_enabled;
         const $window = $('#VectFox_eventbase_autosync_window_turns');
@@ -1451,7 +1423,7 @@ function bindSettingsEvents(settings, callbacks) {
             saveSettingsDebounced();
         });
 
-    // LoreBase's Pick timeout: how long the pick's model call may take on either choice, read by each reply as it starts.
+    // LoreBase's Pick timeout: how long each model call of the pick may take, on every choice, read by each reply as it starts.
     bindNumberSetting(settings, {
         id: 'VectFox_lorebase_pick_timeout_seconds', key: 'lorebase_pick_timeout_seconds',
         initial: pickTimeoutSecondsOf(settings.lorebase_pick_timeout_seconds), isInteger: true,

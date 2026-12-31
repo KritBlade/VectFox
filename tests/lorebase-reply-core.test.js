@@ -5,15 +5,15 @@
  * it, its picks sent whole within the lore budget (D18), what a failed pick leaves out (D14) and what it says, for a
  * reply or for Try a pick; when a reply says it leaves out selected entries that have no keys (D17): once per chat, and
  * again when the books or their counts change; the choice a lorebase_accuracy value runs (plan §2 of InternalProject/
- * Vectfox/plans/executed/lorebook-multi-vector.md), the Pick limit and Lore budget each choice starts from, and the Pick
- * timeout the pick's model call gets on both.
+ * Vectfox/plans/executed/lorebook-multi-vector.md) and whether Jev picks on it, the Pick limit and Lore budget each
+ * choice starts from, and the Pick timeout each model call of the pick gets on every choice.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { pickMessages, tableOfContents } from '../src/features/lorebase/lorebase-pick-core.js';
 import {
     LORE_BUDGET_DEFAULT, LORE_BUDGET_MAX, LORE_BUDGET_MIN, PICK_TIMEOUT_SECONDS_DEFAULT, PICK_TIMEOUT_SECONDS_MAX, PICK_TIMEOUT_SECONDS_MIN,
-    accuracyPresetOf, activeBookNames, couldNotPickMessage, decidedEntries, inputFilterRefusalMessage, isReplyGeneration, loreBaseAccuracyOf,
-    loreBudgetOf, loreForReply, pickTimeoutSecondsOf, unreadyEntriesNotice, wholeEntryTokens, withinLoreBudget,
+    accuracyPresetOf, activeBookNames, couldNotPickMessage, decidedEntries, inputFilterRefusalMessage, isJevAccuracy, isReplyGeneration,
+    loreBaseAccuracyOf, loreBudgetOf, loreForReply, pickTimeoutSecondsOf, unreadyEntriesNotice, wholeEntryTokens, withinLoreBudget,
 } from '../src/features/lorebase/lorebase-reply-core.js';
 
 describe('which generations get a pick (D8)', () => {
@@ -91,21 +91,27 @@ describe('the entries LoreBase decides', () => {
 });
 
 describe('the choice a lorebase_accuracy value runs', () => {
-    it('is Fast and Cheap [Jev] on fast, and High Accuracy on high and on any value the dropdown no longer offers', () => {
-        expect(['fast', 'high', 'default', undefined].map(loreBaseAccuracyOf)).toEqual(['fast', 'high', 'high', 'high']);
+    it('is each Jev choice on its own value, and High Accuracy on high and on any value the dropdown no longer offers', () => {
+        expect(['fast', 'accurate', 'high', 'default', undefined].map(loreBaseAccuracyOf)).toEqual(['fast', 'accurate', 'high', 'high', 'high']);
+    });
+
+    it('is one Jev picks on for fast and accurate alone, whatever else a profile holds', () => {
+        expect(['fast', 'accurate', 'high', 'default', 'Accurate', '', null, undefined].map(isJevAccuracy))
+            .toEqual([true, true, false, false, false, false, false, false]);
     });
 });
 
 describe('the Pick limit and Lore budget each choice starts from (D18)', () => {
-    it("starts High Accuracy at its T43 Pick limit of 12 and Lore budget of 6,000, and Fast and Cheap [Jev] at the defaults, 6 and 4,000", () => {
+    it('starts High Accuracy at its T43 Pick limit of 12 and Lore budget of 6,000, and both Jev choices at the defaults, 6 and 4,000', () => {
         expect(accuracyPresetOf('high')).toEqual({ pickLimit: 12, loreBudget: 6000 });
         expect(accuracyPresetOf('fast')).toEqual({ pickLimit: 6, loreBudget: 4000 });
+        expect(accuracyPresetOf('accurate')).toEqual({ pickLimit: 6, loreBudget: 4000 });
         expect(accuracyPresetOf('default')).toEqual(accuracyPresetOf('high'));
         expect(Object.isFrozen(accuracyPresetOf('high'))).toBe(true);
     });
 });
 
-describe('the lore budget, on both choices', () => {
+describe('the lore budget, on every choice', () => {
     it('is 4,000 tokens by default, and a whole number from 1,000 to 12,000 from its saved value', () => {
         expect([LORE_BUDGET_DEFAULT, LORE_BUDGET_MIN, LORE_BUDGET_MAX]).toEqual([4000, 1000, 12000]);
         expect([undefined, '', 'many', null].map(loreBudgetOf)).toEqual([4000, 4000, 4000, 4000]);
@@ -121,7 +127,7 @@ describe('the lore budget, on both choices', () => {
         expect(keep(1000, [])).toEqual([]);
     });
 
-    it("stops at the first pick that would pass the budget when asked, as Fast and Cheap [Jev]'s fill does (T55)", () => {
+    it("stops at the first pick that would pass the budget when asked, as the Jev choices' fills do (T55)", () => {
         const sizes = { a: 700, b: 2500, c: 400, d: 300 };
         const keep = (budget, order = ['a', 'b', 'c', 'd']) => withinLoreBudget(order, pick => sizes[pick], budget, { shouldStopAtFirstMisfit: true });
         // b would pass 1,500, so c and d, which would still fit, stay out.
@@ -141,7 +147,7 @@ describe('the lore budget, on both choices', () => {
     });
 });
 
-describe("the Pick timeout, the pick's model call's limit on both choices", () => {
+describe('the Pick timeout, the limit of each model call of the pick on every choice', () => {
     it('is 30 s by default, and a whole number of seconds from 10 to 300 from its saved value', () => {
         expect([PICK_TIMEOUT_SECONDS_DEFAULT, PICK_TIMEOUT_SECONDS_MIN, PICK_TIMEOUT_SECONDS_MAX]).toEqual([30, 10, 300]);
         expect([undefined, '', 'slow', null].map(pickTimeoutSecondsOf)).toEqual([30, 30, 30, 30]);
@@ -188,6 +194,21 @@ describe("a reply's pick and what it sends (D18)", () => {
         expect(tight.sentPicks.map(pick => pick.title)).toEqual(['Lighthouse of Vell']);
     });
 
+    it('holds entries in any alphabet to the lore budget and to SillyTavern\'s', async () => {
+        const inRussian = { uid: 5, comment: 'Маяк Велл', content: 'Смотритель Оррин зажигает лампу каждую ночь.\n'.repeat(20) };
+        const inThai = { uid: 6, comment: 'ประภาคารเวลล์', content: 'ผู้ดูแลออร์รินจุดตะเกียงทุกคืน\n'.repeat(20) };
+        const ask = vi.fn(async () => [pickItem(1), pickItem(2)]);
+        const books = [{ bookName: 'Harbor Atlas', entries: [inRussian, inThai] }];
+        const titles = async budgets => {
+            const lore = await loreForReply({ scene, books, ask, pickLimit: 6, ...budgets });
+            return [lore.sentPicks, lore.oversizedPicks].map(picks => picks.map(pick => pick.title));
+        };
+
+        expect(await titles({ loreBudget: 1000 })).toEqual([['Маяк Велл', 'ประภาคารเวลล์'], []]);
+        expect(await titles({ loreBudget: 400 })).toEqual([['Маяк Велл'], []]);
+        expect(await titles({ loreBudget: 1000, worldInfoBudget: 250 })).toEqual([[], ['Маяк Велл', 'ประภาคารเวลล์']]);
+    });
+
     it("passes over a pick as big as SillyTavern's whole World Info budget, which takes none of the lore budget, but not one on Ignore budget", async () => {
         const ask = vi.fn(async () => [pickItem(1), pickItem(3), pickItem(2)]);
         const [first, second, third] = [lighthouse, fogSeason, tidewardens].map(wholeEntryTokens);
@@ -224,7 +245,7 @@ describe("a reply's pick and what it sends (D18)", () => {
         const ask = vi.fn(async () => [pickItem(2), pickItem(1), pickItem(3)]);
         const lore = await loreForReply({ scene, books: [harborAtlas, wrenJournal], ask, pickLimit: 1, loreBudget: 6000 });
         expect(ask.mock.calls[0][0]).toEqual(pickMessages(scene, tableOfContents([harborAtlas, wrenJournal]), 1));
-        expect(ask.mock.calls[0][0][1].content).toContain('most needed first, at most 1.');
+        expect(ask.mock.calls[0][0][1].content).toContain('most relevant first, at most 1:');
         expect(lore.picks.map(pick => pick.title)).toEqual(['Tidewardens']);
         expect(lore.sentPicks.map(pick => pick.title)).toEqual(['Tidewardens']);
     });

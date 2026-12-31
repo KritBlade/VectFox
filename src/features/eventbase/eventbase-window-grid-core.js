@@ -15,7 +15,8 @@
  *
  * runEventBaseIngestion reads by these windows, and Vectorize Content counts a
  * stretch it reads again by them (eventbase-read-range-again.md), as /vf-vectorize
- * counts the messages of a stretch EventBase has not read.
+ * counts the messages of a stretch EventBase has not read, and the auto-sync switch
+ * the calls its catch-up takes.
  * ============================================================================
  */
 
@@ -93,4 +94,21 @@ export function windowStepOf(windowSize, overlap) {
  */
 export function stretchWindowsOf({ messageCount, windowSize, overlap, startFromMessage = 1, endAtMessage = null }) {
     return windowsInStretch(chatWindowsOf({ messageCount, windowSize, step: windowStepOf(windowSize, overlap) }), { startFromMessage, endAtMessage });
+}
+
+/**
+ * How many of these windows hold at least one of the messages given. A run reads a window as long as one of its messages
+ * is unread, so for the unread ones this is how many extraction calls it makes; at most, when windows overlap, as one
+ * window read may hold the unread message of the next.
+ *
+ * @param {{start: number, end: number}[]} windows - From chatWindowsOf or stretchWindowsOf
+ * @param {number[]} positions - The messages' places in story order, from 0
+ * @returns {number}
+ */
+export function countWindowsHolding(windows, positions) {
+    const wanted = new Set(positions);
+    return windows.filter(({ start, end }) => {
+        for (let position = start; position <= end; position += 1) if (wanted.has(position)) return true;
+        return false;
+    }).length;
 }

@@ -598,7 +598,7 @@ A test that can't run in your setup skips softly instead of failing. That matter
 | 013 | A made-up Qdrant round trip of EventBase | Skips, no plugin | Skips, no Qdrant | Runs |
 | 014 | Auto-sync catching up: the window record keeps windows from being read twice | Runs | Runs | Runs |
 | 015 | Auto-sync after a window size change: the start marker drops the old windows | Runs | Runs | Runs |
-| 016 | `stampAutoSyncMarker`'s placement (branch A's early exit, B with no candidate, C with an empty one, and a new stamp writing over) | Runs | Runs | Runs |
+| 016 | `stampAutoSyncMarker`'s placement (branch A's early exit, B with no collection and C with an empty one, both at the floor, a new stamp writing over, and `'chatLength'`) | Runs | Runs | Runs |
 | 017 | Pause (`enabled=false`) keeps a locked EventBase collection out of the search, and Resume brings it back with its lock | Runs | Runs | Runs |
 | 019 | The AutoSync refresh only mirrors: locks, auto-sync and the pause are the same after 3 calls | Runs | Runs | Runs |
 | 023 | Waiting for the latest turn: a swipe on the open turn is never read | Runs | Runs | Runs |

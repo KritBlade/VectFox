@@ -52,11 +52,18 @@ describe('the Accuracy dropdown (D18)', () => {
         expect(host.saveSettingsDebounced).toHaveBeenCalled();
     });
 
-    it('sets the Lore budget to 4,000 and the Pick limit back to 6 when Fast and Cheap [Jev] is chosen', () => {
+    it.each(['fast', 'accurate'])('sets the Lore budget to 4,000 and the Pick limit back to 6 when a Jev choice (%s) is chosen', jevChoice => {
         const settings = mount({ lorebase_accuracy: 'high', lorebase_pick_limit: 12, lorebase_lore_budget_tokens: 6000 });
-        choose('fast');
-        expect(settings).toMatchObject({ lorebase_accuracy: 'fast', lorebase_pick_limit: 6, lorebase_lore_budget_tokens: 4000 });
+        choose(jevChoice);
+        expect(settings).toMatchObject({ lorebase_accuracy: jevChoice, lorebase_pick_limit: 6, lorebase_lore_budget_tokens: 4000 });
         expect(shown('VectFox_lorebase_lore_budget_tokens')).toEqual(['4000', '4000']);
+    });
+
+    it('opens on a saved Accurate and Fast [Jev] as itself, setting nothing', () => {
+        const settings = mount({ lorebase_accuracy: 'accurate', lorebase_pick_limit: 6, lorebase_lore_budget_tokens: 5000 });
+        expect(document.getElementById('VectFox_lorebase_accuracy').value).toBe('accurate');
+        expect(settings).toMatchObject({ lorebase_accuracy: 'accurate', lorebase_lore_budget_tokens: 5000 });
+        expect(host.saveSettingsDebounced).not.toHaveBeenCalled();
     });
 
     it("keeps the user's own numbers until the dropdown is chosen again, which sets the choice's own", () => {
