@@ -108,16 +108,20 @@ function countsLine({ chatMessageCount, vectorizedCount, isLatestTurnSettling })
  * What auto-sync is doing for the open chat, as a line with its tone: success, warning,
  * or a plain line while it is off.
  */
-function stateLine({ state, isVectFoxOn, isOnForChat, unfinishedWindowCount, noneInUseText, branchOf }) {
+function stateLine({ state, isVectFoxOn, isOnForChat, unfinishedWindowCount, noneInUseText, branchOf, otherChatsText }) {
     if (state === 'no-chat') return { status: 'warning', text: 'No chat open.' };
     if (state === 'no-collection' && branchOf) {
         return { status: 'warning', parts: [
             { text: 'This chat is a branch of ' },
             { name: `"${branchOf}"` },
-            { text: ", a new story to VectFox. It isn't vectorized yet, so auto-sync doesn't run here. Turning auto-sync on starts it." },
+            { text: `, a new story to VectFox. It isn't vectorized yet, so auto-sync doesn't run here. ${otherChatsText ? `${otherChatsText} ` : ''}Turning auto-sync on starts it.` },
         ] };
     }
+    if (state === 'no-collection' && otherChatsText) {
+        return { status: 'warning', text: `Not vectorized yet. ${otherChatsText} Turning auto-sync on checks which of its events match this chat, and offers to copy them.` };
+    }
     if (state === 'no-collection') return { status: 'warning', text: 'Not vectorized yet. Turning auto-sync on starts it.' };
+    if (state === 'none-locked' && otherChatsText) return { status: 'warning', text: `${noneInUseText} ${otherChatsText} Choose one above, or turn auto-sync on to be asked.` };
     if (state === 'none-locked') return { status: 'warning', text: `${noneInUseText} Choose one above.` };
     if (!isVectFoxOn) return { icon: 'fa-circle', text: 'Paused while VectFox is off.' };
     if (!isOnForChat) return { icon: 'fa-circle', text: 'Off for this chat.' };
@@ -165,12 +169,14 @@ export function autoSyncCollectionMarkup(collections, inUseKey = null) {
  * @param {number|null} [status.vectorizedCount] - Messages vectorization covers
  * @param {boolean} [status.isLatestTurnSettling] - Up to date but for the newest turn, held back until it settles
  * @param {number} [status.unfinishedWindowCount] - Windows that failed and hold no events
- * @param {string} [status.noneInUseText] - With collections and none in use: why EventBase reads and writes nothing here
+ * @param {string} [status.noneInUseText] - With collections and none in use: why, and what EventBase leaves undone here
  * @param {string|null} [status.branchOf] - With no collection: the chat this one was branched from, as a branch or a
  *   checkpoint is a new story to VectFox (branchParentChatId)
+ * @param {string|null} [status.otherChatsText] - With none of its own in use: what the collections of other chats
+ *   locked here do (otherChatsCollectionsText)
  * @returns {string}
  */
-export function autoSyncStatusMarkup({ state, isVectFoxOn, isOnForChat = false, chatMessageCount = null, vectorizedCount = null, isLatestTurnSettling = false, unfinishedWindowCount = 0, noneInUseText = '', branchOf = null }) {
+export function autoSyncStatusMarkup({ state, isVectFoxOn, isOnForChat = false, chatMessageCount = null, vectorizedCount = null, isLatestTurnSettling = false, unfinishedWindowCount = 0, noneInUseText = '', branchOf = null, otherChatsText = null }) {
     if (isVectFoxOn && isOnForChat && state === 'vectorization-ahead') {
         return resultList({ lines: [
             { status: 'warning', text: 'This chat is shorter than what EventBase read.' },
@@ -178,6 +184,6 @@ export function autoSyncStatusMarkup({ state, isVectFoxOn, isOnForChat = false, 
             { name: `Messages were deleted, a summary replaced some, or the events came from a longer copy of this chat. Auto-sync goes on with the chat's new messages, and ghosting takes out only messages EventBase has read. Sync chat on the Action page reads what EventBase has not read.` },
         ] });
     }
-    const line = stateLine({ state, isVectFoxOn, isOnForChat, unfinishedWindowCount, noneInUseText, branchOf });
+    const line = stateLine({ state, isVectFoxOn, isOnForChat, unfinishedWindowCount, noneInUseText, branchOf, otherChatsText });
     return resultList({ lines: [line, countsLine({ chatMessageCount, vectorizedCount, isLatestTurnSettling })] });
 }

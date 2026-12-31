@@ -1,55 +1,42 @@
 /**
- * EventBase fork for branch/checkpoint chats — parent matching, split point,
- * and which events are copied.
+ * Which of another chat's events are this chat's too (matchCollectionToChat in src/features/eventbase/
+ * eventbase-fork-core.js): each event whose messages stand at the same places here, by their hashes, for a branch and
+ * for an imported copy of a chat alike; the windows a copy counts as read, and those it must not; and the question the
+ * auto-sync switch asks before the copy.
  *
- * Message hashes go through hashSourceMessage, the same function the extractor
- * stores in `source_message_hashes` and the window record fingerprints, so the
- * fixtures below are built with it.
+ * Message hashes go through hashSourceMessage, the same function the extractor stores in `source_message_hashes` and
+ * the window record's fingerprints, so the fixtures below are built with it.
  */
 
 import { describe, it, expect } from 'vitest';
 import { hashSourceMessage, sourceMessageHashes } from '../src/features/eventbase/eventbase-message-hash.js';
+import { windowFingerprint } from '../src/features/eventbase/eventbase-window-record-core.js';
 import {
-    measureSharedPrefix,
-    rankForkSourcesFromWindowRecords,
-    collectSourceMessageHashes,
-    selectChunksBeforeSplit,
-    toBranchChunk,
+    copyEventsQuestionOf,
     findEmbeddingMismatch,
-    summarizeCopiedWindows,
+    hasWindowsOfStory,
+    matchCollectionToChat,
+    toChunkOfChat,
 } from '../src/features/eventbase/eventbase-fork-core.js';
 
-const message = (name, mes) => ({ name, mes });
-const fingerprint = (hashes) => hashes.map(String).sort().join(',');
-const windowsOf = (hashes, size) => {
-    const windows = [];
-    for (let start = 0; start + size <= hashes.length; start += size) windows.push(hashes.slice(start, start + size));
-    return windows;
-};
-const eventChunk = (start, end, sourceHashes, extra = {}) => ({
-    hash: start * 1000 + end,
-    text: `event ${start}-${end}`,
-    index: end,
-    vector: [0.1, 0.2],
-    metadata: {
-        source_window_start: start,
-        source_window_end: end,
-        source_message_ids: Array.from({ length: end - start + 1 }, (_, i) => start + i),
-        source_message_hashes: sourceHashes,
-        chat_uuid: 'parent-uuid',
-        ...extra,
-    },
+/** A story: the greeting, message 0, then the user's at every odd place, each message with words of its own. */
+const storyOf = (messageCount, name = 'line') => Array.from({ length: messageCount }, (_, place) => ({
+    name: place % 2 ? 'Wren' : 'Harbor Keeper', is_user: place % 2 === 1, mes: `${name} ${place}`,
+}));
+const edited = (messages, place) => messages.map((message, index) => (index === place ? { ...message, mes: `${message.mes}, reworded` } : message));
+/** The event of a window of the chat it was read from, by its first and last message. */
+const eventOf = (messages, start, end) => ({
+    source_window_start: start, source_window_end: end, source_message_hashes: messages.slice(start, end + 1).map(hashSourceMessage),
 });
-
-// Parent: 12 messages. Branch: shares the first 8, then diverges.
-const parentMessages = Array.from({ length: 12 }, (_, i) => message(i % 2 ? 'Char' : 'User', `parent line ${i}`));
-const branchMessages = [
-    ...parentMessages.slice(0, 8),
-    message('User', 'branch line 8'),
-    message('Char', 'branch line 9'),
+const windowOf = (messages, start, end) => windowFingerprint(messages.slice(start, end + 1).map(hashSourceMessage));
+/** The greeting's window, then one event for each turn. */
+const eventsOf = messages => [
+    eventOf(messages, 0, 0),
+    ...Array.from({ length: Math.floor((messages.length - 1) / 2) }, (_, turn) => eventOf(messages, turn * 2 + 1, turn * 2 + 2)),
 ];
-const parentHashes = parentMessages.map(hashSourceMessage);
-const branchHashes = branchMessages.map(hashSourceMessage);
+const placesOf = events => events.map(event => [event.source_window_start, event.source_window_end]);
+
+const STORY = storyOf(13);
 
 describe('hashSourceMessage', () => {
     it('keeps the stored hash values (window record and stored events depend on them)', () => {
@@ -62,107 +49,103 @@ describe('hashSourceMessage', () => {
     });
 });
 
-describe('measureSharedPrefix', () => {
-    it('stops at the first message the parent never had', () => {
-        expect(measureSharedPrefix(branchHashes, new Set(parentHashes.map(String)))).toBe(8);
+describe('the events that are this chat\'s too', () => {
+    it('are all of them in a copy of the chat they were read from, as an import is', () => {
+        const match = matchCollectionToChat({ events: eventsOf(STORY), recordWindows: [] }, storyOf(13));
+        expect(match.matchedEvents).toHaveLength(7);
+        expect(match).toMatchObject({ isSameStory: true, tip: 13, olderUnreadCount: 0, newerUnreadCount: 0 });
     });
 
-    it('stops early at a message whose hash was never recorded', () => {
-        const known = new Set(parentHashes.map(String));
-        known.delete(String(parentHashes[3]));
-        expect(measureSharedPrefix(branchHashes, known)).toBe(3);
+    it('are those before the split in a branch, none of a window the split falls in or of the parent\'s later story', () => {
+        const branch = [...STORY.slice(0, 8), ...storyOf(12, 'another way').slice(8)];
+        const match = matchCollectionToChat({ events: eventsOf(STORY), recordWindows: [] }, branch);
+        expect(placesOf(match.matchedEvents)).toEqual([[0, 0], [1, 2], [3, 4], [5, 6]]);
+        expect(match).toMatchObject({ isSameStory: true, tip: 7, olderUnreadCount: 0, newerUnreadCount: 5 });
     });
 
-    it('matches a message under the hash of its whole text, as a parent read by earlier versions recorded it', () => {
-        const withPicture = [message('User', 'Open the gate.'), message('Char', '<maintext>The gate opens.\n\n<img src="gate.png"></maintext>')];
-        // The hash of the whole text, as earlier versions of VectFox stored it: the second of sourceMessageHashes.
-        const recordedBefore = new Set(withPicture.map(each => sourceMessageHashes(each).at(-1)));
-        expect(sourceMessageHashes(withPicture[1])).toHaveLength(2);
-        expect(measureSharedPrefix(withPicture.map(sourceMessageHashes), recordedBefore)).toBe(2);
-        expect(measureSharedPrefix(withPicture.map(hashSourceMessage), recordedBefore)).toBe(1);
+    it('leave out only the window of a message edited since, and go on after it', () => {
+        const match = matchCollectionToChat({ events: eventsOf(STORY), recordWindows: [] }, edited(STORY, 4));
+        expect(placesOf(match.matchedEvents)).toEqual([[0, 0], [1, 2], [5, 6], [7, 8], [9, 10], [11, 12]]);
+        expect(match).toMatchObject({ tip: 13, olderUnreadCount: 2, newerUnreadCount: 0 });
+    });
+
+    it('go on after a window that gave no event, whose window stays read when the record holds it', () => {
+        const events = eventsOf(STORY).filter(event => event.source_window_start !== 3);
+        const noEvent = windowOf(STORY, 3, 4);
+        expect(matchCollectionToChat({ events, recordWindows: [noEvent] }, STORY)).toMatchObject({ tip: 13, olderUnreadCount: 0 });
+        expect(matchCollectionToChat({ events, recordWindows: [noEvent] }, STORY).windows).toContain(noEvent);
+        const withoutRecord = matchCollectionToChat({ events, recordWindows: [] }, STORY);
+        expect(withoutRecord.matchedEvents).toHaveLength(6);
+        expect(withoutRecord).toMatchObject({ tip: 13, olderUnreadCount: 2 });
+    });
+
+    it('are none after a message deleted in the middle, and those messages do not count as read, though their windows stand elsewhere here', () => {
+        const shorter = STORY.filter((_message, place) => place !== 4);
+        // The record as before a trim: it holds the windows the events show too.
+        const recordWindows = eventsOf(STORY).map(event => windowFingerprint(event.source_message_hashes));
+        const match = matchCollectionToChat({ events: eventsOf(STORY), recordWindows }, shorter);
+        expect(placesOf(match.matchedEvents)).toEqual([[0, 0], [1, 2]]);
+        expect(match.windows).toHaveLength(2);
+        expect(match).toMatchObject({ tip: 3, newerUnreadCount: 9 });
+    });
+
+    it('keep no window of the record that is not this chat\'s', () => {
+        const other = storyOf(13, 'another story');
+        const match = matchCollectionToChat({ events: eventsOf(STORY), recordWindows: [windowOf(other, 3, 4), ''] }, STORY);
+        expect(match.windows).not.toContain(windowOf(other, 3, 4));
+        expect(match.windows).not.toContain('');
+    });
+
+    it('match a message under the hash of its whole text, as earlier versions recorded it', () => {
+        const withPicture = [...STORY.slice(0, 2), { ...STORY[2], mes: '<maintext>The gate opens.\n\n<img src="gate.png"></maintext>' }];
+        const [, wholeTextHash] = sourceMessageHashes(withPicture[2]);
+        expect(wholeTextHash).toBeDefined();
+        const event = { source_window_start: 1, source_window_end: 2, source_message_hashes: [hashSourceMessage(withPicture[1]), Number(wholeTextHash)] };
+        expect(matchCollectionToChat({ events: [event], recordWindows: [] }, withPicture)).toMatchObject({ isSameStory: true, matchedEvents: [event], olderUnreadCount: 1 });
+    });
+
+    it('are none for payloads that cannot be placed: no hashes, no place, hashes alone, or a count that differs from the window\'s', () => {
+        const whole = eventOf(STORY, 1, 2);
+        const events = [
+            { ...whole, source_message_hashes: undefined }, { ...whole, source_message_hashes: [] }, { ...whole, source_window_start: undefined },
+            { ...whole, source_window_end: undefined }, { ...whole, source_window_end: 3 }, { ...whole, source_window_start: -1, source_window_end: 0 },
+            { _hash: 7 }, undefined,
+        ];
+        expect(matchCollectionToChat({ events, recordWindows: [] }, STORY)).toMatchObject({ matchedEvents: [], isSameStory: false, windows: [], tip: 0, newerUnreadCount: 13 });
+        expect(matchCollectionToChat({ events: [whole], recordWindows: [] }, [])).toMatchObject({ matchedEvents: [], isSameStory: false, tip: 0 });
     });
 });
 
-describe('rankForkSourcesFromWindowRecords', () => {
-    const collection = (name, windowFingerprints, isLockedToParentChat = false) =>
-        ({ registryKey: `qdrant:vf_eventbase_qdrant_wren_harbor_${name}`, collectionId: `vf_eventbase_qdrant_wren_harbor_${name}`, windowFingerprints, isLockedToParentChat });
+describe('the same story', () => {
+    // Two stories with one character: the greeting is the same, and nothing after it.
+    const other = [STORY[0], ...storyOf(13, 'another story').slice(1)];
 
-    it('finds the parent collection and the split point from its window record alone', () => {
-        const parent = collection('parent-uuid', windowsOf(parentHashes, 2).map(fingerprint));
-        expect(rankForkSourcesFromWindowRecords([parent], branchHashes)).toEqual([
-            { registryKey: parent.registryKey, collectionId: parent.collectionId, sharedPrefixLength: 8, coveredWindowCount: 4 },
-        ]);
+    it('is not told by the greeting alone, which every chat with the character starts with', () => {
+        const match = matchCollectionToChat({ events: eventsOf(STORY), recordWindows: [] }, other);
+        expect(placesOf(match.matchedEvents)).toEqual([[0, 0]]);
+        expect(match.isSameStory).toBe(false);
+        expect(hasWindowsOfStory([windowOf(STORY, 0, 0), windowOf(STORY, 1, 2)], other)).toBe(false);
     });
 
-    it('stops at the parent\'s extraction tip when auto-sync was off for its later messages', () => {
-        const parent = collection('parent-uuid', windowsOf(parentHashes.slice(0, 4), 2).map(fingerprint));
-        expect(rankForkSourcesFromWindowRecords([parent], branchHashes)[0])
-            .toMatchObject({ sharedPrefixLength: 4, coveredWindowCount: 2 });
-    });
-
-    it('ignores a collection that shares only the greeting, and one with no window record', () => {
-        const unrelated = [parentMessages[0], message('User', 'a different opening'), message('Char', 'reply')];
-        const candidates = [collection('other-uuid', [fingerprint(unrelated.slice(0, 2).map(hashSourceMessage))]), collection('empty-uuid', [])];
-        expect(rankForkSourcesFromWindowRecords(candidates, branchHashes)).toEqual([]);
-    });
-
-    it('ranks the longest shared prefix first', () => {
-        const candidates = [
-            collection('grandparent-uuid', windowsOf(parentHashes.slice(0, 4), 2).map(fingerprint)),
-            collection('parent-uuid', windowsOf(parentHashes, 2).map(fingerprint)),
-        ];
-        expect(rankForkSourcesFromWindowRecords(candidates, branchHashes).map(c => c.collectionId))
-            .toEqual(['vf_eventbase_qdrant_wren_harbor_parent-uuid', 'vf_eventbase_qdrant_wren_harbor_grandparent-uuid']);
-    });
-
-    it('puts the one locked to the parent chat first of two that share as many messages, before more covered windows', () => {
-        // Both share the 8 messages: one read in windows of 2 (4 covered), the locked one in windows of 4 (2 covered).
-        const candidates = [
-            collection('parent-uuid', windowsOf(parentHashes.slice(0, 8), 2).map(fingerprint)),
-            collection('parent-uuid_mh3k2x1a', windowsOf(parentHashes.slice(0, 8), 4).map(fingerprint), true),
-        ];
-        expect(rankForkSourcesFromWindowRecords(candidates, branchHashes).map(c => [c.collectionId, c.coveredWindowCount]))
-            .toEqual([['vf_eventbase_qdrant_wren_harbor_parent-uuid_mh3k2x1a', 2], ['vf_eventbase_qdrant_wren_harbor_parent-uuid', 4]]);
+    it('is told by one window holding a message of the user\'s, from the events or from the windows read alone', () => {
+        expect(matchCollectionToChat({ events: [eventOf(STORY, 1, 2)], recordWindows: [] }, STORY).isSameStory).toBe(true);
+        expect(hasWindowsOfStory([windowOf(STORY, 1, 2)], STORY)).toBe(true);
+        expect(hasWindowsOfStory([], STORY)).toBe(false);
     });
 });
 
-describe('selecting the events to copy', () => {
-    const parentChunks = [
-        ...windowsOf(parentHashes, 2).map((hashes, i) => eventChunk(i * 2, i * 2 + 1, hashes)),
-        // Message 2 was edited in the parent after this event was extracted.
-        eventChunk(2, 3, [111, parentHashes[3]]),
-    ];
-
-    it('copies every event before the split — including ones whose message was edited later', () => {
-        const split = measureSharedPrefix(branchHashes, collectSourceMessageHashes(parentChunks));
-        expect(split).toBe(8);
-        const copied = selectChunksBeforeSplit(parentChunks, split);
-        expect(copied.map(c => c.metadata.source_window_end)).toEqual([1, 3, 5, 7, 3]);
-    });
-
-    it('drops chunks that are not chat-window events', () => {
-        expect(selectChunksBeforeSplit([{ metadata: {} }, eventChunk(0, 1, [])], 8)).toHaveLength(1);
-    });
-
-    it('re-homes a copied event to the branch without changing the point', () => {
-        const chunk = eventChunk(0, 1, parentHashes.slice(0, 2));
-        const copy = toBranchChunk(chunk, 'branch-uuid');
-        expect(copy.metadata.chat_uuid).toBe('branch-uuid');
-        expect(copy.hash).toBe(chunk.hash);
+describe('toChunkOfChat', () => {
+    it('sets the chat of a copied event without changing the point or its source', () => {
+        const chunk = { hash: 1001, text: 'an event', index: 2, vector: [0.1, 0.2], metadata: { ...eventOf(STORY, 1, 2), chat_uuid: 'source-uuid' } };
+        const copy = toChunkOfChat(chunk, 'this-uuid');
+        expect(copy).toEqual({ ...chunk, metadata: { ...chunk.metadata, chat_uuid: 'this-uuid' } });
         expect(copy.vector).toBe(chunk.vector);
-        expect(chunk.metadata.chat_uuid).toBe('parent-uuid');
-    });
-
-    it('carries the tip and window hashes over to the branch', () => {
-        const copied = selectChunksBeforeSplit(parentChunks, 8);
-        const { tip, sourceHashLists } = summarizeCopiedWindows(copied);
-        expect(tip).toBe(8);
-        expect(sourceHashLists).toHaveLength(5);
+        expect(chunk.metadata.chat_uuid).toBe('source-uuid');
     });
 });
 
 describe('findEmbeddingMismatch', () => {
-    const chunks = [eventChunk(0, 1, [], { embeddingSource: 'openrouter', embeddingModel: 'baai/bge-m3' })];
+    const chunks = [{ metadata: { embeddingSource: 'openrouter', embeddingModel: 'baai/bge-m3' } }];
 
     it('passes when the embedding matches', () => {
         expect(findEmbeddingMismatch(chunks, { source: 'openrouter', model: 'baai/bge-m3' })).toBeNull();
@@ -174,6 +157,43 @@ describe('findEmbeddingMismatch', () => {
     });
 
     it('skips fields the backend did not store', () => {
-        expect(findEmbeddingMismatch([eventChunk(0, 1, [])], { source: 'openrouter', model: 'x' })).toBeNull();
+        expect(findEmbeddingMismatch([{ metadata: {} }], { source: 'openrouter', model: 'x' })).toBeNull();
+    });
+});
+
+describe('the question before the copy', () => {
+    const source = {
+        name: 'Harbor Keeper', isParentChats: false, isLockedHere: true, hasOwnCollections: false,
+        eventCount: 1893, matchedEventCount: 1889, olderUnreadCount: 0, newerUnreadCount: 0,
+    };
+    const wordsOf = question => question.lines.map(line => [line.text, line.name].filter(part => part !== undefined).join(' '));
+
+    it('names a collection locked here, how many of its events match, and that it is unlocked', () => {
+        const question = copyEventsQuestionOf(source);
+        expect(wordsOf(question)).toEqual([
+            'Locked to this chat, but made from another one: Harbor Keeper',
+            'Events in it that match this chat, message by message: 1889 of 1893',
+            "Copy events puts them into a collection of this chat's own, which auto-sync then adds to, with no model calls and no embedding. The original keeps all its events.",
+            'The original is unlocked from this chat, so a reply never reads an event twice.',
+            "Vectorize from scratch reads this chat's whole history again.",
+        ]);
+        expect(question.choices).toEqual([{ text: 'Copy events', value: 'copy' }, { text: 'Vectorize from scratch', value: 'other' }]);
+    });
+
+    it('offers a chat with collections of its own to choose one, and counts what the copy leaves unread', () => {
+        const question = copyEventsQuestionOf({ ...source, hasOwnCollections: true, olderUnreadCount: 4, newerUnreadCount: 12 });
+        expect(wordsOf(question)).toEqual(expect.arrayContaining([
+            'New messages after them, still to read: 12',
+            'Older messages no copied event covers: 4',
+            'Auto-sync skips those. Sync chat on the Action page reads them.',
+            'Use another collection lets you choose one this chat already has.',
+        ]));
+        expect(question.choices[1]).toEqual({ text: 'Use another collection', value: 'other' });
+    });
+
+    it('says a branch is one, and nothing of a lock the parent\'s collection does not have here', () => {
+        const words = wordsOf(copyEventsQuestionOf({ ...source, isParentChats: true, isLockedHere: false }));
+        expect(words.slice(0, 2)).toEqual(['This chat is a branch or checkpoint.', "The parent chat's collection: Harbor Keeper"]);
+        expect(words.join(' ')).not.toContain('unlocked');
     });
 });

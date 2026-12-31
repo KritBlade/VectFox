@@ -157,6 +157,16 @@ describe('autoSyncStatusMarkup', () => {
         ]);
     });
 
+    it("says that another chat's collection locked here is read only, and what turning auto-sync on does about it", () => {
+        const otherChatsText = '"Harbor Keeper" is locked here, but it was made from another chat. Replies read it, and auto-sync can\'t write to it.';
+        const noneInUseText = 'No collection is in use in this chat, so EventBase writes nothing here.';
+        const textOf = status => linesOf({ isVectFoxOn: true, otherChatsText, ...status })[0].text;
+        expect(textOf({ state: 'no-collection' }))
+            .toBe(`Not vectorized yet. ${otherChatsText} Turning auto-sync on checks which of its events match this chat, and offers to copy them.`);
+        expect(textOf({ state: 'none-locked', noneInUseText })).toBe(`${noneInUseText} ${otherChatsText} Choose one above, or turn auto-sync on to be asked.`);
+        expect(textOf({ state: 'no-collection', branchOf: 'Harbor Night' })).toContain(`doesn't run here. ${otherChatsText} Turning auto-sync on starts it.`);
+    });
+
     it('says plainly when auto-sync is paused or off, with the counts', () => {
         expect(linesOf({ ...live, state: 'fully-vectorized', isVectFoxOn: false })).toEqual([
             { tone: 'plain', text: 'Paused while VectFox is off.' },

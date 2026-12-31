@@ -65,6 +65,7 @@ import {
   describeCompaction,
   describeStoryLinkCoverage,
   describeStoryLinksImport,
+  isOtherChatsCollection,
   planCollectionCompaction,
   planStoryLinksDelete,
   planStoryLinksImport,
@@ -933,7 +934,11 @@ function embeddingOfCollection(collection) {
 function activeHereLine(collection, isActiveByKey) {
   if (isActiveByKey.get(collectionKey(collection)) !== true) return "";
   // The chats it is locked to, as Active here reads them.
-  return activeLockLine({ isCharacterScope: collection.scope !== "chat", chatLockCount: getCollectionLockCount(collectionKey(collection)) });
+  return activeLockLine({
+    isCharacterScope: collection.scope !== "chat",
+    chatLockCount: getCollectionLockCount(collectionKey(collection)),
+    isOtherChats: isOtherChatsCollection(collection.id),
+  });
 }
 
 /**
