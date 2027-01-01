@@ -1,8 +1,7 @@
 /**
  * A collection exported and imported through the Database Browser keeps each point's hash, its StoryArc links, the
- * entity merges and hidden names of StoryArc's Entity tab, and Entity-Lore's record of the entries written from its
- * events. A file from VectFox 3.6 and earlier carries no StoryArc lists, and leaves the lists of the collection it
- * replaces.
+ * lists of StoryArc's Entity tab, and Entity-Lore's record of the entries written from its events. A file from an older
+ * VectFox carries fewer of those lists, and from 3.6 none, and leaves the others of the collection it replaces.
  *
  * Runs the real exportCollection, importCollection, the Qdrant backend's insert an import writes through, and the
  * link graph. Only the host and the plugin's chunk endpoints are faked; the fake stores points the way the plugin
@@ -70,6 +69,13 @@ const SETTINGS = { vector_backend: 'qdrant', embedding_provider: 'openrouter' };
 const FIRST_HASH = 9007199254740001;
 const SECOND_HASH = 9007199254740002;
 const THIRD_HASH = 9007199254740003;
+const ENTITY_LISTS = {
+    storyEntityMerges: { Rose: ['Rosie'] },
+    storyEntityCategories: { 'harbor guild': 'concepts' },
+    storyEntityWordKinds: { rose: 'name', captain: 'everyday_word' },
+    storyEntityWordKindsByUser: { captain: 'name' },
+    storyEntityHiddenNames: ['Waitress'],
+};
 
 let storedItems = [];
 
@@ -155,15 +161,16 @@ describe('a Database Browser export and import of a linked collection', () => {
         expect(measureStoryLinkCoverage(eventsAsRetrievalReadsThem())).toMatchObject({ linkedCount: 2, hasUsableLinks: true });
     });
 
-    it('keeps the Entity tab\'s merges and hidden names', async () => {
+    it('keeps every list of the Entity tab, and the record has no other', async () => {
         const registryKey = buildRegistryKey(COLLECTION_ID, SETTINGS);
-        setCollectionMeta(registryKey, { storyEntityMerges: { Rose: ['Rosie'] }, storyEntityHiddenNames: ['Waitress'] });
+        expect(Object.keys(getCollectionMeta(registryKey)).filter(field => field.startsWith('storyEntity')).sort()).toEqual(Object.keys(ENTITY_LISTS).sort());
+        setCollectionMeta(registryKey, ENTITY_LISTS);
         const fileWithNames = await exportCollection(COLLECTION_ID, SETTINGS, { backend: 'qdrant', source: 'openrouter', model: '' });
         extension_settings.vectfox.collections = {};
 
         await importCollection(fileWithNames, SETTINGS, { overwrite: true });
 
-        expect(getCollectionMeta(registryKey)).toMatchObject({ storyEntityMerges: { Rose: ['Rosie'] }, storyEntityHiddenNames: ['Waitress'] });
+        expect(getCollectionMeta(registryKey)).toMatchObject(ENTITY_LISTS);
     });
 
     it("keeps Entity-Lore's record of the entries written from its events, and imports a collection without one with none", async () => {
@@ -191,24 +198,35 @@ describe('a Database Browser export and import of a linked collection', () => {
         expect(getCollectionMeta(registryKey).storyEntityHiddenNames).toEqual([]);
     });
 
-    it('keeps the merges and hidden names of the collection a file from VectFox 3.6 replaces, as the file carries none', async () => {
+    it('keeps the lists of the collection a file from VectFox 3.6 replaces, as the file carries none', async () => {
         const registryKey = buildRegistryKey(COLLECTION_ID, SETTINGS);
-        setCollectionMeta(registryKey, { storyEntityMerges: { Rose: ['Rosie'] }, storyEntityHiddenNames: ['Waitress'] });
+        setCollectionMeta(registryKey, ENTITY_LISTS);
         const releasedFile = { ...exportFile, settings: { alwaysActive: false, triggers: [], triggerMatchMode: 'any', context: '', xmlTag: '' } };
 
         await importCollection(releasedFile, SETTINGS, { overwrite: true });
 
-        expect(getCollectionMeta(registryKey)).toMatchObject({ storyEntityMerges: { Rose: ['Rosie'] }, storyEntityHiddenNames: ['Waitress'] });
+        expect(getCollectionMeta(registryKey)).toMatchObject(ENTITY_LISTS);
+    });
+
+    it('keeps the categories and the sorted names of the collection a file with merges and hidden names alone replaces', async () => {
+        const registryKey = buildRegistryKey(COLLECTION_ID, SETTINGS);
+        setCollectionMeta(registryKey, ENTITY_LISTS);
+        const earlierFile = { ...exportFile, settings: { storyEntityMerges: { Heron: ['Captain Heron'] }, storyEntityHiddenNames: [] } };
+
+        await importCollection(earlierFile, SETTINGS, { overwrite: true });
+
+        expect(getCollectionMeta(registryKey)).toMatchObject({ ...ENTITY_LISTS, storyEntityMerges: { Heron: ['Captain Heron'] }, storyEntityHiddenNames: [] });
     });
 
     it("writes a file's StoryArc lists over the collection's as they are, empty ones too", async () => {
         const registryKey = buildRegistryKey(COLLECTION_ID, SETTINGS);
-        expect(exportFile.settings).toMatchObject({ storyEntityMerges: {}, storyEntityHiddenNames: [] });
-        setCollectionMeta(registryKey, { storyEntityMerges: { Rose: ['Rosie'] }, storyEntityHiddenNames: ['Waitress'] });
+        const emptyLists = { storyEntityMerges: {}, storyEntityCategories: {}, storyEntityWordKinds: {}, storyEntityWordKindsByUser: {}, storyEntityHiddenNames: [] };
+        expect(exportFile.settings).toMatchObject(emptyLists);
+        setCollectionMeta(registryKey, ENTITY_LISTS);
 
         await importCollection(exportFile, SETTINGS, { overwrite: true });
 
-        expect(getCollectionMeta(registryKey)).toMatchObject({ storyEntityMerges: {}, storyEntityHiddenNames: [] });
+        for (const [field, emptyList] of Object.entries(emptyLists)) expect(getCollectionMeta(registryKey)[field], field).toEqual(emptyList);
     });
 });
 

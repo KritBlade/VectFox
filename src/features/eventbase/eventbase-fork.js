@@ -24,6 +24,7 @@ import {
     isCollectionActiveHere,
     removeCollectionLock,
     setCollectionMeta,
+    storyArcListsIn,
     fetchPortableChunks,
     insertChunksWithVectors,
 } from '../collections/index.js';
@@ -161,8 +162,8 @@ export async function findEventBaseForkSource(settings) {
  * Copy the source's events that are this chat's too into a collection of this chat's own: its first, or its next while
  * it has some already. Then put that collection in use here, the source unlocked here, and set its pointer from what
  * was copied: the windows read, the tip after the last message an event holds, and the source collection's window size,
- * so auto-sync goes on from there. An event whose messages stand at another place here takes that place's numbers. The
- * source keeps its events and its other locks.
+ * so auto-sync goes on from there. An event whose messages stand at another place here takes that place's numbers. What
+ * the source's Entity tab was told of its names goes with the events. The source keeps its events and its other locks.
  *
  * Which events are copied is worked out again from the events as they are read with their vectors. Shows the progress
  * panel and can be stopped from it. On failure or stop during the copy, the partly written collection is deleted.
@@ -229,9 +230,8 @@ export async function forkEventBaseFromSource(settings, source) {
 
         progressTracker.updateProgress(3, 'Activating for this chat...');
         registerCollection(target.registryKey);
-        const { storyEntityMerges, storyEntityHiddenNames } = getCollectionMeta(source.registryKey);
         setCollectionMeta(target.registryKey, {
-            scope: 'chat', storyEntityMerges, storyEntityHiddenNames, ...(target.name ? { displayName: target.name } : {}),
+            scope: 'chat', ...storyArcListsIn(getCollectionMeta(source.registryKey)), ...(target.name ? { displayName: target.name } : {}),
         });
         // In use here, the chat's other own collections unlocked; the source, a collection of another chat, is unlocked
         // below, as a reply would read each copied event twice.

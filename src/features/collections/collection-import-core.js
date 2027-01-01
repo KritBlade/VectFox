@@ -2,25 +2,44 @@
  * What an import of a collection file writes over, worked out before the Database Browser's Import a collection asks.
  * An import puts the file's collection in place of the one here with its ID (importCollection): its chunks, the
  * StoryArc lists and Entity-Lore record the file carries, its name, its locks, its auto-sync and its pause. These say
- * what a collection here loses, and what it keeps because the file carries none: VectFox 3.6 and earlier exported no
- * StoryArc lists. Pure: collection-export.js reads the collection here, and imports.
+ * what a collection here loses, and what it keeps because the file carries none: an older VectFox exported fewer
+ * StoryArc lists, and 3.6 none. Pure: collection-export.js reads the collection here, and imports.
  */
 import { parseCollectionId } from '../../shared/collection-ids.js';
 import { counted } from '../../shared/counted.js';
 
+// Each Merge into another name on StoryArc's Entity tab folds one name into the one kept.
+const mergedNameCount = merges => Object.values(merges ?? {}).reduce((sum, others) => sum + (Array.isArray(others) ? others.length : 0), 0);
+const hiddenNameCount = hiddenNames => (Array.isArray(hiddenNames) ? hiddenNames.length : 0);
+const nameCountByKey = valuesByName => Object.keys(valuesByName ?? {}).length;
+
 /**
- * StoryArc's lists a file carries, each as importCollection writes it. A list the file lacks is left out, so the
- * collection's own stays: VectFox 3.6 and earlier exported neither.
- *
- * @param {object|undefined} fileSettings - The file's `settings`
- * @returns {{storyEntityMerges?: object, storyEntityHiddenNames?: string[]}}
+ * StoryArc's lists of a collection's names, which its record and a file's `settings` hold under the same fields: the
+ * field of each, an empty one, how many names one holds, and what the Entity tab shows those names as, in the order the
+ * confirm says them. Export, import and a branch's copy carry every list here (storyArcListsIn).
  */
-export function storyArcListsOfFile(fileSettings) {
-    const lists = {};
-    if (!fileSettings || typeof fileSettings !== 'object') return lists;
-    if (Object.hasOwn(fileSettings, 'storyEntityMerges')) lists.storyEntityMerges = fileSettings.storyEntityMerges || {};
-    if (Object.hasOwn(fileSettings, 'storyEntityHiddenNames')) lists.storyEntityHiddenNames = fileSettings.storyEntityHiddenNames || [];
-    return lists;
+const STORY_ARC_LISTS = Object.freeze([
+    { field: 'storyEntityMerges', emptyList: {}, countNames: mergedNameCount, namesAre: 'merged into another' },
+    { field: 'storyEntityCategories', emptyList: {}, countNames: nameCountByKey, namesAre: 'put in another category' },
+    { field: 'storyEntityWordKinds', emptyList: {}, countNames: nameCountByKey, namesAre: 'sorted from everyday words' },
+    { field: 'storyEntityWordKindsByUser', emptyList: {}, countNames: nameCountByKey, namesAre: 'sorted by hand' },
+    { field: 'storyEntityHiddenNames', emptyList: [], countNames: hiddenNameCount, namesAre: 'hidden' },
+]);
+
+/**
+ * StoryArc's lists in a collection's record or in a file's `settings`, as a file, an import or a branch's copy takes
+ * them: copies, so no collection shares a list with another. A list it lacks is left out, so the collection an import
+ * writes over keeps its own.
+ *
+ * @param {object|undefined} record - From getCollectionMeta, or a file's `settings`
+ * @returns {{storyEntityMerges?: object, storyEntityCategories?: object, storyEntityWordKinds?: object,
+ *   storyEntityWordKindsByUser?: object, storyEntityHiddenNames?: string[]}}
+ */
+export function storyArcListsIn(record) {
+    if (!record || typeof record !== 'object') return {};
+    return Object.fromEntries(STORY_ARC_LISTS
+        .filter(({ field }) => Object.hasOwn(record, field))
+        .map(({ field, emptyList }) => [field, structuredClone(record[field] || emptyList)]));
 }
 
 /**
@@ -39,23 +58,17 @@ export function typedNameOfFile(sourceCollection, sourceId) {
     return parseCollectionId(name).format === 'vectfox' ? undefined : name;
 }
 
-// Each Merge into another name on StoryArc's Entity tab folds one name into the one kept.
-const mergedNameCount = merges => Object.values(merges ?? {}).reduce((sum, others) => sum + (Array.isArray(others) ? others.length : 0), 0);
-const hiddenNameCount = hiddenNames => (Array.isArray(hiddenNames) ? hiddenNames.length : 0);
-
 /**
  * StoryArc's lists in words, or '' when they hold no name.
- * @param {object|undefined} merges
- * @param {string[]|undefined} hiddenNames
+ * @param {object} lists - From storyArcListsIn
  * @returns {string}
  */
-function storyArcListWords(merges, hiddenNames) {
-    const words = [];
-    const mergedCount = mergedNameCount(merges);
-    const hiddenCount = hiddenNameCount(hiddenNames);
-    if (mergedCount) words.push(`${counted(mergedCount, 'name')} merged into another`);
-    if (hiddenCount) words.push(`${counted(hiddenCount, 'name')} hidden`);
-    return words.join(', ');
+function storyArcListWords(lists) {
+    return STORY_ARC_LISTS
+        .map(({ field, countNames, namesAre }) => ({ count: countNames(lists[field]), namesAre }))
+        .filter(({ count }) => count > 0)
+        .map(({ count, namesAre }) => `${counted(count, 'name')} ${namesAre}`)
+        .join(', ');
 }
 
 /**
@@ -64,8 +77,7 @@ function storyArcListWords(merges, hiddenNames) {
  * @returns {{text: string, name: string}|null}
  */
 export function storyArcListsLine(fileSettings) {
-    const lists = storyArcListsOfFile(fileSettings);
-    const words = storyArcListWords(lists.storyEntityMerges, lists.storyEntityHiddenNames);
+    const words = storyArcListWords(storyArcListsIn(fileSettings));
     return words ? { text: "StoryArc's Entity tab:", name: words } : null;
 }
 
@@ -85,7 +97,8 @@ export function storyArcListsLine(fileSettings) {
  */
 export function describeImportOverCollection(here, file) {
     const { meta } = here;
-    const fileLists = storyArcListsOfFile(file.settings);
+    const fileLists = storyArcListsIn(file.settings);
+    const keptLists = storyArcListsIn(meta);
     const replaced = [];
 
     if (here.chunkCount === null) {
@@ -93,13 +106,11 @@ export function describeImportOverCollection(here, file) {
     } else if (here.chunkCount > 0) {
         replaced.push({ text: 'Deleted:', name: `${counted(here.chunkCount, 'chunk')}${here.hasStoryLinks ? ', with the StoryArc links of their events' : ''}` });
     }
-    const hereMergedCount = mergedNameCount(meta.storyEntityMerges);
-    if (hereMergedCount && fileLists.storyEntityMerges) {
-        replaced.push({ text: "Names merged into another on StoryArc's Entity tab:", name: `${hereMergedCount}, with the file's ${mergedNameCount(fileLists.storyEntityMerges)}` });
-    }
-    const hereHiddenCount = hiddenNameCount(meta.storyEntityHiddenNames);
-    if (hereHiddenCount && fileLists.storyEntityHiddenNames) {
-        replaced.push({ text: "Names hidden on StoryArc's Entity tab:", name: `${hereHiddenCount}, with the file's ${hiddenNameCount(fileLists.storyEntityHiddenNames)}` });
+    for (const { field, countNames, namesAre } of STORY_ARC_LISTS) {
+        if (!fileLists[field]) continue;
+        delete keptLists[field];
+        const hereCount = countNames(meta[field]);
+        if (hereCount) replaced.push({ text: `Names ${namesAre} on StoryArc's Entity tab:`, name: `${hereCount}, with the file's ${countNames(fileLists[field])}` });
     }
     if (meta.entityLore && file.settings?.entityLore) {
         replaced.push({ text: "Entity-Lore's record of the entries it wrote:", name: "with the file's" });
@@ -116,7 +127,7 @@ export function describeImportOverCollection(here, file) {
     if (meta.enabled === false) replaced.push({ text: 'Paused:', name: 'yes, resumed' });
 
     const keptWords = [
-        storyArcListWords(fileLists.storyEntityMerges ? undefined : meta.storyEntityMerges, fileLists.storyEntityHiddenNames ? undefined : meta.storyEntityHiddenNames),
+        storyArcListWords(keptLists),
         meta.entityLore && !file.settings?.entityLore ? "Entity-Lore's record of the entries it wrote" : '',
     ].filter(Boolean);
     const kept = keptWords.length ? [{ text: 'Kept, as the file carries none:', name: keptWords.join(', ') }] : [];

@@ -2,13 +2,13 @@
  * What an import of a collection file writes over in the collection here with its ID, and what of it stays because
  * the file carries none (collection-import-core.js). The Database Browser's Import a collection shows both before it
  * asks, so no import replaces anything without saying so. A file from VectFox 3.6 and earlier carries no StoryArc
- * lists, and leaves the collection's own.
+ * lists, and one from before 4.1.57 only the merges and the hidden names: a list it lacks leaves the collection's own.
  */
 import { describe, it, expect, vi } from 'vitest';
 import {
     describeImportOverCollection,
+    storyArcListsIn,
     storyArcListsLine,
-    storyArcListsOfFile,
     typedNameOfFile,
 } from '../src/features/collections/collection-import-core.js';
 
@@ -26,25 +26,47 @@ const RELEASED_FILE_SETTINGS = {
     conditions: { enabled: false, logic: 'AND', rules: [] },
     temporalDecay: { enabled: false, mode: 'exponential', halfLife: 50, linearRate: 0.01, minRelevance: 0.3 },
 };
-const FILE_SETTINGS = { storyEntityMerges: { Rose: ['Rosie', 'Miss Rose'] }, storyEntityHiddenNames: ['Waitress'] };
-const EMPTY_META = { enabled: true, autoSync: false, displayName: null, storyEntityMerges: {}, storyEntityHiddenNames: [] };
+const FILE_SETTINGS = {
+    storyEntityMerges: { Rose: ['Rosie', 'Miss Rose'] },
+    storyEntityCategories: { 'harbor guild': 'concepts' },
+    storyEntityWordKinds: { rose: 'name', captain: 'everyday_word', deck: 'everyday_word' },
+    storyEntityWordKindsByUser: { captain: 'name' },
+    storyEntityHiddenNames: ['Waitress'],
+};
+const EMPTY_LISTS = { storyEntityMerges: {}, storyEntityCategories: {}, storyEntityWordKinds: {}, storyEntityWordKindsByUser: {}, storyEntityHiddenNames: [] };
+const EMPTY_META = { enabled: true, autoSync: false, displayName: null, ...EMPTY_LISTS };
 const NOTHING_HERE = { chunkCount: 0, hasStoryLinks: false, meta: EMPTY_META, chatLockCount: 0, characterLockCount: 0 };
 const MERGES_HERE = { Tamsin: ['Tam'], Heron: ['the captain', 'Captain Heron'] };
+const LISTS_HERE = {
+    storyEntityMerges: MERGES_HERE,
+    storyEntityCategories: { heron: 'people', gull: 'concepts' },
+    storyEntityWordKinds: { tamsin: 'name', heron: 'name', gull: 'name', pier: 'everyday_word' },
+    storyEntityWordKindsByUser: { pier: 'name', gull: 'everyday_word', mate: 'everyday_word' },
+    storyEntityHiddenNames: ['Guard', 'Sailor'],
+};
 
-describe('storyArcListsOfFile', () => {
-    it('gives the lists a file carries, as they are', () => {
-        expect(storyArcListsOfFile(FILE_SETTINGS)).toEqual(FILE_SETTINGS);
-        expect(storyArcListsOfFile({ storyEntityMerges: {}, storyEntityHiddenNames: [] })).toEqual({ storyEntityMerges: {}, storyEntityHiddenNames: [] });
+describe('storyArcListsIn', () => {
+    it('gives the lists a file or a record holds, as they are, and nothing else of it', () => {
+        expect(storyArcListsIn(FILE_SETTINGS)).toEqual(FILE_SETTINGS);
+        expect(storyArcListsIn({ ...EMPTY_META, entityLore: {} })).toEqual(EMPTY_LISTS);
     });
 
-    it('leaves out a list a file lacks, as a file VectFox 3.6 made lacks both', () => {
-        expect(storyArcListsOfFile(RELEASED_FILE_SETTINGS)).toEqual({});
-        expect(storyArcListsOfFile({ storyEntityMerges: { Rose: ['Rosie'] } })).toEqual({ storyEntityMerges: { Rose: ['Rosie'] } });
-        expect(storyArcListsOfFile(undefined)).toEqual({});
+    it('leaves out a list a file lacks, as a file VectFox 3.6 made lacks them all', () => {
+        expect(storyArcListsIn(RELEASED_FILE_SETTINGS)).toEqual({});
+        expect(storyArcListsIn({ storyEntityMerges: { Rose: ['Rosie'] } })).toEqual({ storyEntityMerges: { Rose: ['Rosie'] } });
+        expect(storyArcListsIn(undefined)).toEqual({});
     });
 
     it('reads a list the file holds as null as an empty one', () => {
-        expect(storyArcListsOfFile({ storyEntityMerges: null, storyEntityHiddenNames: null })).toEqual({ storyEntityMerges: {}, storyEntityHiddenNames: [] });
+        expect(storyArcListsIn(Object.fromEntries(Object.keys(EMPTY_LISTS).map(field => [field, null])))).toEqual(EMPTY_LISTS);
+    });
+
+    it('gives copies, so a change to one collection\'s list never reaches another\'s, or the next one made empty', () => {
+        const copy = storyArcListsIn(FILE_SETTINGS);
+        copy.storyEntityMerges.Rose.push('Rosalind');
+        storyArcListsIn({ storyEntityMerges: null }).storyEntityMerges.Heron = ['the captain'];
+        expect(FILE_SETTINGS.storyEntityMerges).toEqual({ Rose: ['Rosie', 'Miss Rose'] });
+        expect(storyArcListsIn({ storyEntityMerges: null })).toEqual({ storyEntityMerges: {} });
     });
 });
 
@@ -69,13 +91,17 @@ describe('typedNameOfFile', () => {
 });
 
 describe('storyArcListsLine', () => {
-    it('counts each name merged into another, and the hidden names', () => {
-        expect(storyArcListsLine(FILE_SETTINGS)).toEqual({ text: "StoryArc's Entity tab:", name: '2 names merged into another, 1 name hidden' });
+    it('counts the names of each list the file carries', () => {
+        expect(storyArcListsLine(FILE_SETTINGS)).toEqual({
+            text: "StoryArc's Entity tab:",
+            name: '2 names merged into another, 1 name put in another category, 3 names sorted from everyday words, 1 name sorted by hand, 1 name hidden',
+        });
+        expect(storyArcListsLine({ storyEntityMerges: { Rose: ['Rosie'] }, storyEntityHiddenNames: [] })).toEqual({ text: "StoryArc's Entity tab:", name: '1 name merged into another' });
     });
 
     it('says nothing of a file that carries no lists, or lists with no name', () => {
         expect(storyArcListsLine(RELEASED_FILE_SETTINGS)).toBeNull();
-        expect(storyArcListsLine({ storyEntityMerges: {}, storyEntityHiddenNames: [] })).toBeNull();
+        expect(storyArcListsLine(EMPTY_LISTS)).toBeNull();
     });
 });
 
@@ -94,8 +120,7 @@ describe('describeImportOverCollection', () => {
                 enabled: false,
                 autoSync: true,
                 displayName: 'Tamsin, first voyage',
-                storyEntityMerges: MERGES_HERE,
-                storyEntityHiddenNames: ['Guard', 'Sailor'],
+                ...LISTS_HERE,
                 entityLore: { bookName: 'VectFox NPCs - Tamsin', entries: {} },
             },
             chatLockCount: 2,
@@ -107,6 +132,9 @@ describe('describeImportOverCollection', () => {
             replaced: [
                 { text: 'Deleted:', name: '1100 chunks, with the StoryArc links of their events' },
                 { text: "Names merged into another on StoryArc's Entity tab:", name: "3, with the file's 2" },
+                { text: "Names put in another category on StoryArc's Entity tab:", name: "2, with the file's 1" },
+                { text: "Names sorted from everyday words on StoryArc's Entity tab:", name: "4, with the file's 3" },
+                { text: "Names sorted by hand on StoryArc's Entity tab:", name: "3, with the file's 1" },
                 { text: "Names hidden on StoryArc's Entity tab:", name: "2, with the file's 1" },
                 { text: "Entity-Lore's record of the entries it wrote:", name: "with the file's" },
                 { text: 'Name:', name: 'Tamsin, first voyage, with Tamsin at sea' },
@@ -119,21 +147,28 @@ describe('describeImportOverCollection', () => {
     });
 
     it("keeps the StoryArc lists here when the file carries none, as a file VectFox 3.6 made, and says so", () => {
-        const here = { ...NOTHING_HERE, chunkCount: 40, meta: { ...EMPTY_META, storyEntityMerges: MERGES_HERE, storyEntityHiddenNames: ['Guard'] } };
+        const here = { ...NOTHING_HERE, chunkCount: 40, meta: { ...EMPTY_META, ...LISTS_HERE } };
 
         expect(describeImportOverCollection(here, { settings: RELEASED_FILE_SETTINGS })).toEqual({
             replaced: [{ text: 'Deleted:', name: '40 chunks' }],
-            kept: [{ text: 'Kept, as the file carries none:', name: '3 names merged into another, 1 name hidden' }],
+            kept: [{
+                text: 'Kept, as the file carries none:',
+                name: '3 names merged into another, 2 names put in another category, 4 names sorted from everyday words, 3 names sorted by hand, 2 names hidden',
+            }],
         });
     });
 
-    it('replaces the list a file carries and keeps the one it lacks', () => {
-        const here = { ...NOTHING_HERE, meta: { ...EMPTY_META, storyEntityMerges: MERGES_HERE, storyEntityHiddenNames: ['Guard'] } };
+    it('replaces the lists a file carries, empty ones too, and keeps those it lacks', () => {
+        const here = { ...NOTHING_HERE, meta: { ...EMPTY_META, ...LISTS_HERE } };
 
-        expect(describeImportOverCollection(here, { settings: { storyEntityMerges: {} } })).toEqual({
-            replaced: [{ text: "Names merged into another on StoryArc's Entity tab:", name: "3, with the file's 0" }],
-            kept: [{ text: 'Kept, as the file carries none:', name: '1 name hidden' }],
+        expect(describeImportOverCollection(here, { settings: { storyEntityMerges: {}, storyEntityHiddenNames: ['Waitress'] } })).toEqual({
+            replaced: [
+                { text: "Names merged into another on StoryArc's Entity tab:", name: "3, with the file's 0" },
+                { text: "Names hidden on StoryArc's Entity tab:", name: "2, with the file's 1" },
+            ],
+            kept: [{ text: 'Kept, as the file carries none:', name: '2 names put in another category, 4 names sorted from everyday words, 3 names sorted by hand' }],
         });
+        expect(here.meta).toEqual({ ...EMPTY_META, ...LISTS_HERE });
     });
 
     it("keeps Entity-Lore's record here when the file carries none", () => {

@@ -174,7 +174,7 @@ describe('StoryArc Entity tab, hidden names read when it shows', () => {
 });
 
 describe('what reads hidden names', () => {
-    it("is only the Entity tab, the metadata defaults, Export, Import and its confirm's words, and the chat fork that carry them, and Start over, which shows them all again", () => {
+    it("is only the Entity tab, the metadata defaults, the lists that Export, Import, its confirm and the chat fork carry, and Start over, which shows them all again", () => {
         const sourceRoot = join(process.cwd(), 'src');
         const filesOf = folder => readdirSync(folder, { withFileTypes: true })
             .flatMap(entry => (entry.isDirectory() ? filesOf(join(folder, entry.name)) : [join(folder, entry.name)]));
@@ -184,11 +184,9 @@ describe('what reads hidden names', () => {
             .sort();
 
         expect(readers).toEqual([
-            'features/collections/collection-export.js',
             'features/collections/collection-import-core.js',
             'features/collections/collection-metadata.js',
             'features/eventbase/content-vectorizer.js',
-            'features/eventbase/eventbase-fork.js',
             'features/eventbase/eventbase-store.js',
             'features/eventbase/story-arc-entities.js',
             'features/eventbase/story-arc-page.js',
