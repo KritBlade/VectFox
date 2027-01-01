@@ -3,11 +3,11 @@
  * STORY ARC PAGE
  * ============================================================================
  * Runs the StoryArc page on the settings panel's rail, and its three tabs: Main, with
- * the mode and its settings, LinkGraph, with the story web, and Entity, with the merged
- * names and the names it hides. The tabs are GUI-DNA's Sub-tabs gene, which the
- * panel's gene behaviours switch; the page hears each switch. The page reads the
- * chat's events each time it shows, and again when asked. The web is drawn when the
- * LinkGraph tab shows, and stops while that tab or the page is hidden.
+ * the mode and its settings, LinkGraph, with the story web, and Entity, with the story's
+ * names by category, which it merges, hides and puts in another category. The tabs are
+ * GUI-DNA's Sub-tabs gene, which the panel's gene behaviours switch; the page hears each
+ * switch. The page reads the chat's events each time it shows, and again when asked. The
+ * web is drawn when the LinkGraph tab shows, and stops while that tab or the page is hidden.
  * ============================================================================
  */
 
@@ -15,11 +15,14 @@ import { log } from '../../sillytavern/log.js';
 import { notice } from '../../shared/gui-dna/gui-dna-core.js';
 import { listViewAfterSearchWord } from '../../shared/list-view-on-search.js';
 import { announceEntityNameSplit, announceEntityNamesMerged } from './eventbase-announcements.js';
-import { readEntityMerges, readHiddenEntityNames, saveEntityMerges, saveHiddenEntityNames } from './story-arc-entities.js';
-import { buildEntityNameWriter, entityNamesLeftAlone, filterEntities, isHiddenEntityName, listEntities, mergeEntityNames, separateHiddenEntities, showEntityNameAgain, splitEntityName, withKeptEntityNames } from './story-arc-entity-core.js';
-import { ENTITY_MERGE_TARGET_ID, ENTITY_SPLIT_NAME_ID, entityListMarkup, hiddenNamesButton } from './story-arc-entity-ui.js';
+import { readEntityNameRules, readHiddenEntityNames, saveEntityCategories, saveEntityMerges, saveHiddenEntityNames } from './story-arc-entities.js';
+import {
+    ALL_ENTITY_CATEGORIES, buildEntityNameWriter, entityNamesLeftAlone, eventsBeforeCategory, filterEntities, isHiddenEntityName, listEntities,
+    mergeEntityNames, separateHiddenEntities, showEntityNameAgain, splitEntityName, withEntityCategory, withKeptEntityNames,
+} from './story-arc-entity-core.js';
+import { ENTITY_CHOSEN_CATEGORY_ID, ENTITY_MERGE_TARGET_ID, ENTITY_SPLIT_NAME_ID, entityListMarkup, hiddenNamesButton } from './story-arc-entity-ui.js';
 import { readChatStoryEvents } from './story-arc-links.js';
-import { ENTITY_KIND_SELECT_ID, STORY_ARC_ELEMENT_ID, STORY_ARC_PAGE_ID } from './story-arc-page-markup.js';
+import { STORY_ARC_ELEMENT_ID, STORY_ARC_PAGE_ID } from './story-arc-page-markup.js';
 import { findStoryWebEvents } from './story-arc-retrieval.js';
 import { drawStoryWeb } from './story-arc-web.js';
 import { buildStoryWeb, linksOfNode, selectedEventMarkup } from './story-arc-web-core.js';
@@ -27,6 +30,8 @@ import { buildStoryWeb, linksOfNode, selectedEventMarkup } from './story-arc-web
 const TOAST_TITLE = 'VectFox StoryArc';
 /** The tab the story web is on. */
 const WEB_TAB = 'linkgraph';
+/** How names read while the page has no events. */
+const NO_NAME_RULES = Object.freeze({ merges: {}, categories: {} });
 
 const page = {
     isOpen: false,
@@ -34,7 +39,7 @@ const page = {
     collectionKey: '',
     collectionName: '',
     events: [],
-    merges: {},
+    nameRules: NO_NAME_RULES,
     hiddenNames: [],
     isShowingHidden: false,
     web: null,
@@ -43,18 +48,18 @@ const page = {
     webViewStatus: '',
     isWebFloating: null,
     openTab: 'main',
-    entityKind: 'people',
+    entityCategory: ALL_ENTITY_CATEGORIES,
+    listedEntities: null, // the rows of the category shown, and what they were listed from (entitiesShown)
     entityWord: '',
     entityPageIndex: 0,
     entityPageIndexBeforeSearch: 0, // the page the list was on when a search word was typed, shown again once it is cleared (list-view-on-search.js)
-    mergingName: null,
-    splittingName: null,
+    openPanel: null, // {panel, name}: the panel open under a row, by the action that opens it, and the row's name
 };
 
 const elementOf = id => document.getElementById(id);
 
 /** Events as the page shows them, with kept names. */
-const readableEvents = () => withKeptEntityNames(page.events, buildEntityNameWriter(page.merges, page.events));
+const readableEvents = () => withKeptEntityNames(page.events, buildEntityNameWriter(page.nameRules, page.events));
 
 function showProblem(id, problem) {
     elementOf(id).innerHTML = problem ? notice({ status: 'warning', name: problem }) : '';
@@ -62,17 +67,27 @@ function showProblem(id, problem) {
 
 // ---------------------------------------------------------------------------- Entity tab
 
+/**
+ * The entities of the category shown. They are listed again only when the events, the name rules or the category changed:
+ * a long chat's take a moment, and every key of a search paints the tab.
+ */
+function entitiesShown() {
+    const { events, nameRules, entityCategory, listedEntities } = page;
+    const isListed = listedEntities?.events === events && listedEntities.nameRules === nameRules && listedEntities.entityCategory === entityCategory;
+    if (!isListed) page.listedEntities = { events, nameRules, entityCategory, rows: listEntities(events, nameRules, entityCategory) };
+    return page.listedEntities.rows;
+}
+
 function paintEntityTab() {
-    const { shownRows, hiddenRows } = separateHiddenEntities(listEntities(page.events, page.merges, page.entityKind), page.hiddenNames);
-    // The hidden list closes once this kind hides no name, as when its last one is shown again.
+    const { shownRows, hiddenRows } = separateHiddenEntities(entitiesShown(), page.hiddenNames);
+    // The hidden list closes once this category hides no name, as when its last one is shown again.
     if (!hiddenRows.length) page.isShowingHidden = false;
     const { list, pagerMarkup, pageIndex } = entityListMarkup({
         rows: filterEntities(page.isShowingHidden ? hiddenRows : shownRows, page.entityWord),
-        kind: page.entityKind,
         pageIndex: page.entityPageIndex,
-        mergingName: page.mergingName,
-        splittingName: page.splittingName,
+        openPanel: page.openPanel,
         nameChoices: shownRows.map(row => row.name),
+        themeEvents: eventsBeforeCategory(page.events, page.entityCategory),
         isShowingHidden: page.isShowingHidden,
     });
     page.entityPageIndex = pageIndex;
@@ -87,12 +102,18 @@ function applyHiddenNames(hiddenNames) {
     saveHiddenEntityNames(page.collectionKey, hiddenNames);
 }
 
-/** Save a change to the merges, and show it wherever names are shown. */
-function applyMerges(merges) {
-    page.merges = merges;
-    saveEntityMerges(page.collectionKey, merges);
-    page.mergingName = null;
-    page.splittingName = null;
+/** List the names of one category, or of them all, from the first page, with no panel open. */
+function showCategory(category) {
+    page.entityCategory = category;
+    page.entityPageIndex = 0;
+    page.entityPageIndexBeforeSearch = 0;
+    page.openPanel = null;
+}
+
+/** Show a saved change to how names read wherever names are shown, with the panel that made it closed. */
+function showNameRules(nameRules) {
+    page.nameRules = nameRules;
+    page.openPanel = null;
     paintEntityTab();
     if (page.web) {
         const { nodes } = buildStoryWeb(readableEvents());
@@ -100,15 +121,25 @@ function applyMerges(merges) {
     }
 }
 
+function applyMerges(merges) {
+    saveEntityMerges(page.collectionKey, merges);
+    showNameRules({ ...page.nameRules, merges });
+}
+
+function applyCategories(categories) {
+    saveEntityCategories(page.collectionKey, categories);
+    showNameRules({ ...page.nameRules, categories });
+}
+
 async function confirmMerge(sourceName) {
     const targetName = elementOf(ENTITY_MERGE_TARGET_ID)?.value ?? '';
-    const { isMerged, merges, reason, keptName } = mergeEntityNames(page.merges, sourceName, targetName);
+    const { isMerged, merges, reason, keptName } = mergeEntityNames(page.nameRules.merges, sourceName, targetName);
     if (!isMerged) {
         toastr.warning(reason, TOAST_TITLE);
         return;
     }
     const mergedNames = [keptName, ...merges[keptName]];
-    const leftAlone = entityNamesLeftAlone(merges, page.events).filter(name => name.includes(sourceName) && !mergedNames.includes(name));
+    const leftAlone = entityNamesLeftAlone({ ...page.nameRules, merges }, page.events).filter(name => name.includes(sourceName) && !mergedNames.includes(name));
     const { confirmPopup } = await import('../../sillytavern/popup.js');
     const isConfirmed = await confirmPopup([
         { text: 'Merge these names?' },
@@ -124,16 +155,17 @@ async function confirmMerge(sourceName) {
     announceEntityNamesMerged({ collectionKey: page.collectionKey, keptName, otherNames: merges[keptName] ?? [] });
 }
 
+/** Open a row's panel in place of any other, or close it when it is the one open. */
+function togglePanel(panel, name) {
+    const isOpen = page.openPanel?.panel === panel && page.openPanel.name === name;
+    page.openPanel = isOpen ? null : { panel, name };
+}
+
 async function runEntityAction(action, name) {
-    if (action === 'merge') {
-        page.mergingName = page.mergingName === name ? null : name;
-        page.splittingName = null;
-    } else if (action === 'split') {
-        page.splittingName = page.splittingName === name ? null : name;
-        page.mergingName = null;
+    if (action === 'merge' || action === 'split' || action === 'category') {
+        togglePanel(action, name);
     } else if (action === 'close-panel') {
-        page.mergingName = null;
-        page.splittingName = null;
+        page.openPanel = null;
     } else if (action === 'hide') {
         if (!isHiddenEntityName(page.hiddenNames, name)) applyHiddenNames([...page.hiddenNames, name]);
     } else if (action === 'unhide') {
@@ -142,8 +174,7 @@ async function runEntityAction(action, name) {
         page.isShowingHidden = !page.isShowingHidden;
         page.entityPageIndex = 0;
         page.entityPageIndexBeforeSearch = 0;
-        page.mergingName = null;
-        page.splittingName = null;
+        page.openPanel = null;
     } else if (action === 'page-previous') {
         page.entityPageIndex = Math.max(page.entityPageIndex - 1, 0);
     } else if (action === 'page-next') {
@@ -153,8 +184,11 @@ async function runEntityAction(action, name) {
         return;
     } else if (action === 'split-confirm') {
         const splitName = elementOf(ENTITY_SPLIT_NAME_ID).value;
-        applyMerges(splitEntityName(page.merges, name, splitName));
+        applyMerges(splitEntityName(page.nameRules.merges, name, splitName));
         announceEntityNameSplit({ collectionKey: page.collectionKey, keptName: name, splitName });
+        return;
+    } else if (action === 'category-confirm') {
+        applyCategories(withEntityCategory(page.nameRules.categories, name, elementOf(ENTITY_CHOSEN_CATEGORY_ID).value));
         return;
     }
     paintEntityTab();
@@ -254,7 +288,7 @@ async function findLinks() {
         question,
         collectionKey: page.collectionKey,
         storedEvents: page.events,
-        merges: page.merges,
+        nameRules: page.nameRules,
         settings: page.settings,
     });
     if (!found.reachedHashes.length) {
@@ -301,7 +335,7 @@ async function readAndPaintPage() {
     showProblem(STORY_ARC_ELEMENT_ID.entityProblem, chat.problem);
     if (chat.problem) {
         page.events = [];
-        page.merges = {};
+        page.nameRules = NO_NAME_RULES;
         page.hiddenNames = [];
         page.collectionKey = '';
         page.collectionName = '';
@@ -312,7 +346,7 @@ async function readAndPaintPage() {
     page.events = chat.events;
     page.collectionKey = chat.registryKey;
     page.collectionName = chat.name;
-    page.merges = readEntityMerges([chat.registryKey]);
+    page.nameRules = readEntityNameRules([chat.registryKey]);
     page.hiddenNames = readHiddenEntityNames(chat.registryKey);
     paintEntityTab();
     page.isWebDue = true;
@@ -350,10 +384,8 @@ export function wireStoryArcPage(settings) {
         if (event.key !== 'Enter') return;
         findLinks().catch(error => log.error('[VectFox-StoryArc] A story web search failed:', error));
     });
-    elementOf(ENTITY_KIND_SELECT_ID)?.addEventListener('change', (event) => {
-        page.entityKind = event.target.value;
-        page.entityPageIndex = 0;
-        page.entityPageIndexBeforeSearch = 0;
+    elementOf(STORY_ARC_ELEMENT_ID.entityCategory).addEventListener('change', (event) => {
+        showCategory(event.target.value);
         paintEntityTab();
     });
     // A search shows its first page, and clearing its word shows again the page the list was on when it was typed.
@@ -367,10 +399,15 @@ export function wireStoryArcPage(settings) {
     });
 }
 
-/** Show the page: it reads this chat's events and draws its web. Runs when the rail shows it in the open panel. */
+/**
+ * Show the page: it reads this chat's events and draws its web, and its Entity tab opens on every category. Runs when
+ * the rail shows it in the open panel.
+ */
 export function showStoryArcPage() {
     if (page.isOpen) return Promise.resolve();
     page.isOpen = true;
+    showCategory(ALL_ENTITY_CATEGORIES);
+    elementOf(STORY_ARC_ELEMENT_ID.entityCategory).value = ALL_ENTITY_CATEGORIES;
     page.isWebFloating ??= !matchMedia('(prefers-reduced-motion: reduce)').matches;
     return readAndPaintPage();
 }

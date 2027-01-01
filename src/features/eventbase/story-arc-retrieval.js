@@ -22,7 +22,7 @@ import { dedupeEventsByIdentity, removeEventsVisibleInContext, searchFailureMess
 import { eventSearchSettings, searchEventCollection, vectorDatabaseOf } from './eventbase-search.js';
 import { STORY_POOL_SIZE, STORY_ROUTE_RULE, cutBlockToSeats, hasRecipe, hasThreadPick, isBlockCutNeeded, selectStoryRecipeEvents, storyBlockLimits } from './story-arc-core.js';
 import { buildEntityNameWriter, entityNamesInMessage, entitySearchText, hasEntityMerges, withKeptEntityNames } from './story-arc-entity-core.js';
-import { readEntityMerges } from './story-arc-entities.js';
+import { readEntityNameRules } from './story-arc-entities.js';
 import { inTimelineOrder, measureStoryLinkCoverage } from './story-arc-links-core.js';
 import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS, StepTimeLimitError } from '../../shared/timed-run.js';
 import { resolveAgenticQueryTimeoutMs } from '../../shared/retrieval-budget.js';
@@ -232,7 +232,7 @@ async function _cutLongBlock({ shape, keptNames, events, poolEvents, storedEvent
  * @param {object} params - The retrieval params (see retrieveEvents)
  * @param {string|null} params.storyArcCollectionKey - The chat's collection in use; null when none is, and no recipe runs
  * @param {import('../../shared/timed-run.js').TimedRun} params.run - The turn's run
- * @returns {{queryText: string, ebSettings: object, merges: Record<string, string[]>, listing: Promise<(object[]|null)[]>, pools: Promise<object[][]>|null, reading: {run: import('../../shared/timed-run.js').TimedRun, failedSearches: unknown[], queryTimeoutMs: number}, failedSearches: unknown[]}|null} null when no recipe could run
+ * @returns {{queryText: string, ebSettings: object, nameRules: import('./story-arc-entity-core.js').EntityNameRules, listing: Promise<(object[]|null)[]>, pools: Promise<object[][]>|null, reading: {run: import('../../shared/timed-run.js').TimedRun, failedSearches: unknown[], queryTimeoutMs: number}, failedSearches: unknown[]}|null} null when no recipe could run
  */
 export function startStoryRecipeReads(params) {
     const { keywordQuery, searchText, settings, storyArcCollectionKey, skipLiveQuery, run } = params;
@@ -240,14 +240,14 @@ export function startStoryRecipeReads(params) {
     if (skipLiveQuery || !storyArcCollectionKey || !queryText) return null;
     const storyCollectionIds = [storyArcCollectionKey];
     const ebSettings = eventSearchSettings(settings);
-    const merges = readEntityMerges(storyCollectionIds);
+    const nameRules = readEntityNameRules(storyCollectionIds);
     const failedSearches = [];
     const reading = { run, failedSearches, queryTimeoutMs: resolveAgenticQueryTimeoutMs(settings) };
     const listing = Promise.all(storyCollectionIds.map(collectionId => _listStoryEventsInRun(run, collectionId, ebSettings, reading.queryTimeoutMs)));
-    const pools = hasEntityMerges(merges) ? null : _queryPools(storyCollectionIds, queryText, ebSettings, reading);
+    const pools = hasEntityMerges(nameRules.merges) ? null : _queryPools(storyCollectionIds, queryText, ebSettings, reading);
     listing.catch(_noteUnreadReadFailure);
     pools?.catch(_noteUnreadReadFailure);
-    return { queryText, ebSettings, merges, listing, pools, reading, failedSearches };
+    return { queryText, ebSettings, nameRules, listing, pools, reading, failedSearches };
 }
 
 /**
@@ -271,11 +271,11 @@ export async function retrieveStoryRecipeEvents(route, params) {
         return { events: [], blockShape: route.shape, ruleName: STORY_ROUTE_RULE.RECIPE_FOUND_NOTHING, cutRuleName: '', pickedThreadCount: 0, entityNames: [] };
     }
 
-    const { queryText, ebSettings, merges, listing } = reads;
-    const isMerging = hasEntityMerges(merges);
+    const { queryText, ebSettings, nameRules, listing } = reads;
+    const isMerging = hasEntityMerges(nameRules.merges);
     // Which other names a search can use depends on how rare they are, so with merges the search waits for the listing.
     const poolText = isMerging
-        ? entitySearchText({ queryText, subject: route.subject, merges, storedEvents: (await listing).flatMap(events => events ?? []) })
+        ? entitySearchText({ queryText, subject: route.subject, nameRules, storedEvents: (await listing).flatMap(events => events ?? []) })
         : queryText;
     log.trace(`[VectFox-StoryArc] search text: "${queryText}"`);
     if (poolText !== queryText) log.trace(`[VectFox-StoryArc] search text with other names: "${poolText}"`);
@@ -283,7 +283,7 @@ export async function retrieveStoryRecipeEvents(route, params) {
     if (stored.includes(null)) {
         return { events: [], blockShape: route.shape, ruleName: STORY_ROUTE_RULE.LISTING_FAILED, cutRuleName: '', pickedThreadCount: 0, entityNames: [] };
     }
-    const writeName = buildEntityNameWriter(merges, stored.flat());
+    const writeName = buildEntityNameWriter(nameRules, stored.flat());
     const readable = events => (isMerging ? withKeptEntityNames(events, writeName) : events);
     const poolEvents = readable(_mergeHitsByPlace(pools));
     const storedEvents = readable(stored.flat());
@@ -308,7 +308,7 @@ export async function retrieveStoryRecipeEvents(route, params) {
         ruleName: events.length || isWaitingForLinks ? ruleName : STORY_ROUTE_RULE.RECIPE_FOUND_NOTHING,
         cutRuleName,
         pickedThreadCount: pickedThreads?.length ?? 0,
-        entityNames: entityNamesInMessage(queryText, merges),
+        entityNames: entityNamesInMessage(queryText, nameRules),
         failedSearchCount: reads.failedSearches.length,
         searchFailureMessage: searchFailureMessageOf(reads.failedSearches),
         setupFailureMessage: setupFailureMessageOf(reads.failedSearches),
@@ -323,14 +323,14 @@ export async function retrieveStoryRecipeEvents(route, params) {
  * @param {string} params.question
  * @param {string} params.collectionKey
  * @param {object[]} params.storedEvents - The collection's events, as stored
- * @param {Record<string, string[]>} params.merges
+ * @param {import('./story-arc-entity-core.js').EntityNameRules} params.nameRules
  * @param {object} params.settings
  * @returns {Promise<{closestHashes: number[], reachedHashes: number[]}>}
  */
-export async function findStoryWebEvents({ question, collectionKey, storedEvents, merges, settings }) {
+export async function findStoryWebEvents({ question, collectionKey, storedEvents, nameRules, settings }) {
     const ebSettings = eventSearchSettings(settings);
-    const searchText = entitySearchText({ queryText: question, subject: '', merges, storedEvents });
-    const writeName = buildEntityNameWriter(merges, storedEvents);
+    const searchText = entitySearchText({ queryText: question, subject: '', nameRules, storedEvents });
+    const writeName = buildEntityNameWriter(nameRules, storedEvents);
     // The story web draws what it finds, so a failed search is logged and finds nothing.
     const searchPiece = piece => searchEventCollection(collectionKey, piece, STORY_POOL_SIZE, ebSettings).catch(error => {
         log.warn(`[VectFox-StoryArc] Query failed (${collectionKey}):`, error);

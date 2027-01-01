@@ -8,9 +8,13 @@
  *   - a short name inside a different person's name is left alone, while a full name holding it as a part and a one-off spelling are rewritten,
  *   - the search asks for the other names of anyone the question names, except the rare ones,
  *   - the entity list counts a merged entity once and never loses one that no tag names,
+ *   - each category lists the names its own tag holds, and All lists each name of them all once, by the category most of
+ *     its events tag it under,
+ *   - concepts are read from events of schema 1.4 on, as earlier ones tag themes,
+ *   - a name put in a category by hand is listed there alone, whichever tag holds it,
  *   - a person known only by a title is not one of the people in an event that marks the name "title" (sub_tags),
  *     and a title merged into a name still counts for it,
- *   - the events an entity's row counts are the ones its count counted, for every row of every kind,
+ *   - the events an entity's row counts are the ones its count counted, for every row of every category,
  *   - merging carries a source's own other names, and splitting undoes it,
  *   - a name's spellings that differ only in case are one name, in the list, the hidden names, a merge and the search,
  *   - a Chinese, Japanese, Thai, Lao, Khmer or Burmese name counts only where it stands as a word, so a merged 家 never rewrites or counts 家族,
@@ -24,11 +28,13 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-    ENTITY_KINDS,
+    ALL_ENTITY_CATEGORIES,
+    ENTITY_CATEGORIES,
     buildEntityNameWriter,
     entityNamesInMessage,
     entityNamesLeftAlone,
     entitySearchText,
+    eventsBeforeCategory,
     eventsNamingEntity,
     filterEntities,
     hasEntityMerges,
@@ -38,55 +44,61 @@ import {
     separateHiddenEntities,
     showEntityNameAgain,
     splitEntityName,
+    withEntityCategory,
     withKeptEntityNames,
 } from '../src/features/eventbase/story-arc-entity-core.js';
 
+/** How names read with these merges, and with no name put in a category unless one is given. */
+const rulesOf = (merges, categories = {}) => ({ merges, categories });
+/** A row of listEntities for the people, with no category chosen by hand. */
+const personRow = (name, eventCount, otherNames = []) => ({ name, otherNames, eventCount, category: 'people', isCategoryChosen: false });
+
 describe('buildEntityNameWriter', () => {
     it('writes every other name as its kept name', () => {
-        const writeName = buildEntityNameWriter({ Rose: ['Rosie', '玫瑰'] });
+        const writeName = buildEntityNameWriter(rulesOf({ Rose: ['Rosie', '玫瑰'] }));
         expect(writeName('Rosie met 玫瑰 and Rose')).toBe('Rose met Rose and Rose');
     });
 
     it('leaves text alone with no merges', () => {
-        expect(buildEntityNameWriter({})('Rosie')).toBe('Rosie');
+        expect(buildEntityNameWriter(rulesOf({}))('Rosie')).toBe('Rosie');
     });
 
     it('takes a Latin name only as a whole word, in any case', () => {
-        const writeName = buildEntityNameWriter({ Rose: ['Dorin'] });
+        const writeName = buildEntityNameWriter(rulesOf({ Rose: ['Dorin'] }));
         expect(writeName('DORIN and Dorinda, Dorin的劍')).toBe('Rose and Dorinda, Rose的劍');
     });
 
     it('takes an accented Latin name only as a whole word, in any case', () => {
-        const writeName = buildEntityNameWriter({ Rose: ['Zoë'] });
+        const writeName = buildEntityNameWriter(rulesOf({ Rose: ['Zoë'] }));
         expect(writeName('Zoëlla, ZOË, 見Zoë and Zoë的劍')).toBe('Zoëlla, Rose, 見Rose and Rose的劍');
     });
 
     it('counts an accent mark written apart from its letter as part of the word', () => {
-        const writeName = buildEntityNameWriter({ Rose: ['Zoe', 'Lou'] });
+        const writeName = buildEntityNameWriter(rulesOf({ Rose: ['Zoe', 'Lou'] }));
         expect(writeName('Zoë and Zoe')).toBe('Zoë and Rose');
         expect(writeName('AndréLou and Lou')).toBe('AndréLou and Rose');
     });
 
     it('prefers the longest name where names overlap', () => {
-        const writeName = buildEntityNameWriter({ 雪: ['石頭·藍', '石頭'] });
+        const writeName = buildEntityNameWriter(rulesOf({ 雪: ['石頭·藍', '石頭'] }));
         expect(writeName('石頭·藍 見 石頭')).toBe('雪 見 雪');
     });
 
     it('leaves a different person\'s longer name alone, when several events tag it', () => {
         const events = Array.from({ length: 3 }, () => ({ characters: ['大石頭'] }));
-        const writeName = buildEntityNameWriter({ 雪: ['石頭'] }, events);
+        const writeName = buildEntityNameWriter(rulesOf({ 雪: ['石頭'] }), events);
         expect(writeName('石頭 和 大石頭')).toBe('雪 和 大石頭');
     });
 
     it('takes a one-off spelling, such as the name with a title on it', () => {
         const events = [{ characters: ['女神石頭'] }, { characters: ['石頭女神'] }];
-        const writeName = buildEntityNameWriter({ 雪: ['石頭'] }, events);
+        const writeName = buildEntityNameWriter(rulesOf({ 雪: ['石頭'] }), events);
         expect(writeName('女神石頭 和 石頭女神')).toBe('女神雪 和 雪女神');
     });
 
     it('rewrites a full name that holds the other name as a part', () => {
         const events = Array.from({ length: 3 }, () => ({ characters: ['石頭·霜'] }));
-        const writeName = buildEntityNameWriter({ 雪: ['石頭'] }, events);
+        const writeName = buildEntityNameWriter(rulesOf({ 雪: ['石頭'] }), events);
         expect(writeName('石頭·霜')).toBe('雪·霜');
     });
 
@@ -99,53 +111,53 @@ describe('buildEntityNameWriter', () => {
         ['in two scripts', { 'Rose·石頭': ['Rose'] }, 'Rose·石頭 見 Rose', 'Rose·石頭 見 Rose·石頭'],
         ['in Korean', { '대장 바다': ['바다'] }, '대장 바다가 바다를', '대장 바다가 대장 바다를'],
     ])('leaves a kept name that holds an other name whole, %s', (_script, merges, stored, written) => {
-        const writeName = buildEntityNameWriter(merges);
+        const writeName = buildEntityNameWriter(rulesOf(merges));
         expect(writeName(stored)).toBe(written);
         expect(writeName(written)).toBe(written);
     });
 
     it('leaves another entity\'s kept name whole', () => {
-        const writeName = buildEntityNameWriter({ 'Rose Smith': ['Rosie'], Ivy: ['Rose'] });
+        const writeName = buildEntityNameWriter(rulesOf({ 'Rose Smith': ['Rosie'], Ivy: ['Rose'] }));
         expect(writeName('Rose Smith met Rose and Rosie')).toBe('Rose Smith met Ivy and Rose Smith');
     });
 
     it('leaves a kept name whole where an other name runs into it or out of it', () => {
-        const writeName = buildEntityNameWriter({ 'Rose Smith': ['Rose', 'Lady Rose', 'Smith-san'] });
+        const writeName = buildEntityNameWriter(rulesOf({ 'Rose Smith': ['Rose', 'Lady Rose', 'Smith-san'] }));
         expect(writeName('Lady Rose Smith met Lady Rose')).toBe('Lady Rose Smith met Rose Smith');
         expect(writeName('Rose Smith-san met Smith-san')).toBe('Rose Smith-san met Rose Smith');
-        expect(buildEntityNameWriter({ 大石頭: ['石頭同學'] })('大石頭同學 見 石頭同學')).toBe('大石頭同學 見 大石頭');
+        expect(buildEntityNameWriter(rulesOf({ 大石頭: ['石頭同學'] }))('大石頭同學 見 石頭同學')).toBe('大石頭同學 見 大石頭');
     });
 
     it('takes an other name that holds the whole kept name', () => {
-        expect(buildEntityNameWriter({ Rose: ['Rose Smith'] })('Rose Smith met Rose')).toBe('Rose met Rose');
-        expect(buildEntityNameWriter({ 'Rose Smith': ['Rose', 'Rose Smith-san'] })('Rose Smith-san met Rose')).toBe('Rose Smith met Rose Smith');
+        expect(buildEntityNameWriter(rulesOf({ Rose: ['Rose Smith'] }))('Rose Smith met Rose')).toBe('Rose met Rose');
+        expect(buildEntityNameWriter(rulesOf({ 'Rose Smith': ['Rose', 'Rose Smith-san'] }))('Rose Smith-san met Rose')).toBe('Rose Smith met Rose Smith');
     });
 
     it('takes a place name inside a longer place tag', () => {
         const events = [{ locations: ['河谷村.大宅'] }];
-        const writeName = buildEntityNameWriter({ Valley: ['河谷'] }, events);
+        const writeName = buildEntityNameWriter(rulesOf({ Valley: ['河谷'] }), events);
         expect(writeName('河谷村.大宅')).toBe('Valley村.大宅');
     });
 
     it('takes a Chinese or Japanese name only where it stands as a word, never inside a longer word', () => {
-        const writeName = buildEntityNameWriter({ 雪: ['家', '我'] });
+        const writeName = buildEntityNameWriter(rulesOf({ 雪: ['家', '我'] }));
         expect(writeName('家族 大家 自家料理 他回到家了')).toBe('家族 大家 自家料理 他回到雪了');
         expect(writeName('我們 自我介紹 注意到我沒有')).toBe('我們 自我介紹 注意到雪沒有');
         expect(writeName('家族の写真 母は家に帰った')).toBe('家族の写真 母は雪に帰った');
-        const writeKanaName = buildEntityNameWriter({ Sky: ['ソラ'], Bloom: ['さくら'] });
+        const writeKanaName = buildEntityNameWriter(rulesOf({ Sky: ['ソラ'], Bloom: ['さくら'] }));
         expect(writeKanaName('ソラマメを食べた ソラが来た さくらんぼ さくらが咲いた')).toBe('ソラマメを食べた Skyが来た さくらんぼ Bloomが咲いた');
     });
 
     it('takes a Thai, Lao, Khmer or Burmese name only where it stands as a word, never inside a longer word', () => {
         // river, mother goes to market | parents, mother goes | star, beautiful flower | riverbank, big river
-        expect(buildEntityNameWriter({ Mother: ['แม่'] })('แม่น้ำ แม่ไปตลาด')).toBe('แม่น้ำ Motherไปตลาด');
-        expect(buildEntityNameWriter({ Mother: ['ແມ່'] })('ພໍ່ແມ່ ແມ່ໄປ')).toBe('ພໍ່ແມ່ Motherໄປ');
-        expect(buildEntityNameWriter({ Flower: ['ផ្កា'] })('ផ្កាយ ផ្កាស្អាត')).toBe('ផ្កាយ Flowerស្អាត');
-        expect(buildEntityNameWriter({ River: ['မြစ်'] })('မြစ်ကမ်း မြစ်ကြီး')).toBe('မြစ်ကမ်း Riverကြီး');
+        expect(buildEntityNameWriter(rulesOf({ Mother: ['แม่'] }))('แม่น้ำ แม่ไปตลาด')).toBe('แม่น้ำ Motherไปตลาด');
+        expect(buildEntityNameWriter(rulesOf({ Mother: ['ແມ່'] }))('ພໍ່ແມ່ ແມ່ໄປ')).toBe('ພໍ່ແມ່ Motherໄປ');
+        expect(buildEntityNameWriter(rulesOf({ Flower: ['ផ្កា'] }))('ផ្កាយ ផ្កាស្អាត')).toBe('ផ្កាយ Flowerស្អាត');
+        expect(buildEntityNameWriter(rulesOf({ River: ['မြစ်'] }))('မြစ်ကမ်း မြစ်ကြီး')).toBe('မြစ်ကမ်း Riverကြီး');
     });
 
     it('takes a Korean name where it starts a word, with only particles after it in that word', () => {
-        const writeName = buildEntityNameWriter({ Sea: ['바다'], Tree: ['나무'], Heaven: ['하늘'] });
+        const writeName = buildEntityNameWriter(rulesOf({ Sea: ['바다'], Tree: ['나무'], Heaven: ['하늘'] }));
         // the sea is seen, offshore, a seal, in the sea | trees, a pine, a woodcutter, a tree. | to heaven, sky blue
         expect(writeName('바다가 보인다 앞바다 바다표범 바다에서는')).toBe('Sea가 보인다 앞바다 바다표범 Sea에서는');
         expect(writeName('나무들이 소나무 나무꾼 나무.')).toBe('Tree들이 소나무 나무꾼 Tree.');
@@ -154,12 +166,12 @@ describe('buildEntityNameWriter', () => {
 
     it('still reads a one-syllable Korean name inside a word that looks like it with a particle', () => {
         // I too, a country, age: 나이 reads as 나 with the particle 이
-        expect(buildEntityNameWriter({ Self: ['나'] })('나도 나라 나이')).toBe('Self도 나라 Self이');
+        expect(buildEntityNameWriter(rulesOf({ Self: ['나'] }))('나도 나라 나이')).toBe('Self도 나라 Self이');
     });
 });
 
 describe('buildEntityNameWriter, a name inside quotation marks', () => {
-    const writeName = buildEntityNameWriter({ Rose: ['Master', '主人', '石頭'] });
+    const writeName = buildEntityNameWriter(rulesOf({ Rose: ['Master', '主人', '石頭'] }));
 
     it.each([
         ['「」', '石頭要她稱自己為「主人」，主人 很高興', 'Rose要她稱自己為「主人」，Rose 很高興'],
@@ -185,8 +197,8 @@ describe('buildEntityNameWriter, a name inside quotation marks', () => {
     });
 
     it('does not take a name that holds the marks itself for a quoted one', () => {
-        expect(buildEntityNameWriter({ '「鐵」石頭': ['石頭'] })('「鐵」石頭 又名 石頭')).toBe('「鐵」石頭 又名 「鐵」石頭');
-        expect(buildEntityNameWriter({ Rose: ['「鐵」'] })('「鐵」來了')).toBe('Rose來了');
+        expect(buildEntityNameWriter(rulesOf({ '「鐵」石頭': ['石頭'] }))('「鐵」石頭 又名 石頭')).toBe('「鐵」石頭 又名 「鐵」石頭');
+        expect(buildEntityNameWriter(rulesOf({ Rose: ['「鐵」'] }))('「鐵」來了')).toBe('Rose來了');
     });
 
     it('is written in a player\'s message, which is mostly speech', () => {
@@ -197,12 +209,12 @@ describe('buildEntityNameWriter, a name inside quotation marks', () => {
 describe('entityNamesLeftAlone', () => {
     it('names the longer names that stay their own', () => {
         const events = Array.from({ length: 3 }, () => ({ characters: ['大石頭', '石頭·霜', 'Tom'] }));
-        expect(entityNamesLeftAlone({ 雪: ['石頭'] }, [...events, { characters: ['女神石頭'] }])).toEqual(['大石頭']);
+        expect(entityNamesLeftAlone(rulesOf({ 雪: ['石頭'] }), [...events, { characters: ['女神石頭'] }])).toEqual(['大石頭']);
     });
 
     it('names the kept names that hold an other name, a Latin one only as a whole word', () => {
-        expect(entityNamesLeftAlone({ 'Rose Smith': ['Rosie'], Roseanne: ['Annie'], Ivy: ['rose'] }, [])).toEqual(['Rose Smith']);
-        expect(entityNamesLeftAlone({ '石頭·霜': ['石頭'] }, [])).toEqual(['石頭·霜']);
+        expect(entityNamesLeftAlone(rulesOf({ 'Rose Smith': ['Rosie'], Roseanne: ['Annie'], Ivy: ['rose'] }), [])).toEqual(['Rose Smith']);
+        expect(entityNamesLeftAlone(rulesOf({ '石頭·霜': ['石頭'] }), [])).toEqual(['石頭·霜']);
     });
 });
 
@@ -216,7 +228,7 @@ describe('withKeptEntityNames', () => {
             characters: ['Rosie', 'Tom'],
             story_links: [{ event_id: 'x', type: 'continues', thread: 'Rosie trains' }],
         }];
-        const [written] = withKeptEntityNames(stored, buildEntityNameWriter({ Rose: ['Rosie'] }));
+        const [written] = withKeptEntityNames(stored, buildEntityNameWriter(rulesOf({ Rose: ['Rosie'] })));
         expect(written.text).toBe('Rose wins');
         expect(written.cause).toBe('Rose trains');
         expect(written.characters).toEqual(['Rose', 'Tom']);
@@ -233,7 +245,7 @@ describe('withKeptEntityNames', () => {
             result: 'Tom calls Rosie "Rosie"',
             characters: ['Rosie'],
             story_links: [{ event_id: 'x', type: 'continues', thread: 'Why Rosie is "Rosie"' }],
-        }], buildEntityNameWriter({ Rose: ['Rosie'] }));
+        }], buildEntityNameWriter(rulesOf({ Rose: ['Rosie'] })));
         expect(written).toEqual({
             text: 'Rose is called "Rosie"',
             summary: 'Rose asks to be called "Rosie"',
@@ -249,59 +261,59 @@ describe('entitySearchText', () => {
 
     it('adds the other names of someone the question names', () => {
         const storedEvents = [...eventsHolding('Rose', 5), ...eventsHolding('Rosa', 5)];
-        expect(entitySearchText({ queryText: 'How did Rose win?', subject: '', merges: { Rose: ['Rosa'] }, storedEvents })).toBe('How did Rose win? Rosa');
+        expect(entitySearchText({ queryText: 'How did Rose win?', subject: '', nameRules: rulesOf({ Rose: ['Rosa'] }), storedEvents })).toBe('How did Rose win? Rosa');
     });
 
     it('adds them when only the subject names the entity', () => {
         const storedEvents = [...eventsHolding('Rose', 5), ...eventsHolding('Rosa', 5)];
-        expect(entitySearchText({ queryText: 'How did you win?', subject: 'rose', merges: { Rose: ['Rosa'] }, storedEvents })).toBe('How did you win? Rose Rosa');
+        expect(entitySearchText({ queryText: 'How did you win?', subject: 'rose', nameRules: rulesOf({ Rose: ['Rosa'] }), storedEvents })).toBe('How did you win? Rose Rosa');
     });
 
     it('leaves a rare name out of the search', () => {
         const storedEvents = [...eventsHolding('Rose', 95), ...eventsHolding('Rosie', 5), ...eventsHolding('Rosa', 20)];
-        expect(entitySearchText({ queryText: 'How did Rose win?', subject: '', merges: { Rose: ['Rosie', 'Rosa'] }, storedEvents })).toBe('How did Rose win? Rosa');
+        expect(entitySearchText({ queryText: 'How did Rose win?', subject: '', nameRules: rulesOf({ Rose: ['Rosie', 'Rosa'] }), storedEvents })).toBe('How did Rose win? Rosa');
     });
 
     it('adds the main name when the question uses the rare one', () => {
         const storedEvents = [...eventsHolding('Rose', 95), ...eventsHolding('Rosie', 5)];
-        expect(entitySearchText({ queryText: 'How did Rosie win?', subject: '', merges: { Rose: ['Rosie'] }, storedEvents })).toBe('How did Rosie win? Rose');
+        expect(entitySearchText({ queryText: 'How did Rosie win?', subject: '', nameRules: rulesOf({ Rose: ['Rosie'] }), storedEvents })).toBe('How did Rosie win? Rose');
     });
 
     it('changes nothing for a question about someone else', () => {
         const storedEvents = eventsHolding('Rose', 5);
-        expect(entitySearchText({ queryText: 'How did Tom win?', subject: 'Tom', merges: { Rose: ['Rosa'] }, storedEvents })).toBe('How did Tom win?');
+        expect(entitySearchText({ queryText: 'How did Tom win?', subject: 'Tom', nameRules: rulesOf({ Rose: ['Rosa'] }), storedEvents })).toBe('How did Tom win?');
     });
 
     it('finds a name in the question in any case, and a Latin name only as a whole word', () => {
         const storedEvents = [...eventsHolding('Rose', 5), ...eventsHolding('Rosa', 5)];
-        expect(entitySearchText({ queryText: 'How did rose win?', subject: '', merges: { Rose: ['Rosa'] }, storedEvents })).toBe('How did rose win? Rosa');
-        expect(entitySearchText({ queryText: 'How did Rosalind win?', subject: '', merges: { Rose: ['Rosa'] }, storedEvents })).toBe('How did Rosalind win?');
+        expect(entitySearchText({ queryText: 'How did rose win?', subject: '', nameRules: rulesOf({ Rose: ['Rosa'] }), storedEvents })).toBe('How did rose win? Rosa');
+        expect(entitySearchText({ queryText: 'How did Rosalind win?', subject: '', nameRules: rulesOf({ Rose: ['Rosa'] }), storedEvents })).toBe('How did Rosalind win?');
     });
 
     it('finds a Chinese name in the question only where it stands as a word', () => {
         const storedEvents = [...eventsHolding('雪', 5), ...eventsHolding('家', 5)];
-        expect(entitySearchText({ queryText: '家族的事情', subject: '', merges: { 雪: ['家'] }, storedEvents })).toBe('家族的事情');
-        expect(entitySearchText({ queryText: '他回到家了', subject: '', merges: { 雪: ['家'] }, storedEvents })).toBe('他回到家了 雪');
+        expect(entitySearchText({ queryText: '家族的事情', subject: '', nameRules: rulesOf({ 雪: ['家'] }), storedEvents })).toBe('家族的事情');
+        expect(entitySearchText({ queryText: '他回到家了', subject: '', nameRules: rulesOf({ 雪: ['家'] }), storedEvents })).toBe('他回到家了 雪');
     });
 });
 
 describe('entityNamesInMessage', () => {
     it('names the other names a message uses', () => {
-        expect(entityNamesInMessage('Rosie and Tom', { Rose: ['Rosie', 'Rosa'] })).toEqual([{ name: 'Rosie', keptName: 'Rose' }]);
+        expect(entityNamesInMessage('Rosie and Tom', rulesOf({ Rose: ['Rosie', 'Rosa'] }))).toEqual([{ name: 'Rosie', keptName: 'Rose' }]);
     });
 
     it('names a Korean other name only where the message starts a word with it', () => {
-        expect(entityNamesInMessage('앞바다에 갔다', { Sea: ['바다'] })).toEqual([]);
-        expect(entityNamesInMessage('바다에 갔다', { Sea: ['바다'] })).toEqual([{ name: '바다', keptName: 'Sea' }]);
+        expect(entityNamesInMessage('앞바다에 갔다', rulesOf({ Sea: ['바다'] }))).toEqual([]);
+        expect(entityNamesInMessage('바다에 갔다', rulesOf({ Sea: ['바다'] }))).toEqual([{ name: '바다', keptName: 'Sea' }]);
     });
 
     it('names an accented other name only where the message uses it as a whole word', () => {
-        expect(entityNamesInMessage('Zoëy and Zoëlla met Renée', { Rose: ['Zoë', 'Renée'] })).toEqual([{ name: 'Renée', keptName: 'Rose' }]);
+        expect(entityNamesInMessage('Zoëy and Zoëlla met Renée', rulesOf({ Rose: ['Zoë', 'Renée'] }))).toEqual([{ name: 'Renée', keptName: 'Rose' }]);
     });
 
     it('names a Chinese other name only where the message uses it as a word', () => {
-        expect(entityNamesInMessage('大家好，我們走吧', { 雪: ['家', '我'] })).toEqual([]);
-        expect(entityNamesInMessage('我說', { 雪: ['家', '我'] })).toEqual([{ name: '我', keptName: '雪' }]);
+        expect(entityNamesInMessage('大家好，我們走吧', rulesOf({ 雪: ['家', '我'] }))).toEqual([]);
+        expect(entityNamesInMessage('我說', rulesOf({ 雪: ['家', '我'] }))).toEqual([{ name: '我', keptName: '雪' }]);
     });
 });
 
@@ -313,19 +325,12 @@ describe('listEntities', () => {
         { text: 'Tom', characters: ['Tom ', 'Tom'] },
     ];
 
-    it('lists one kind, most named first, counting a tag once per event', () => {
-        expect(listEntities(events, {}, 'people')).toEqual([
-            { name: 'Rosa', otherNames: [], eventCount: 2 },
-            { name: 'Rose', otherNames: [], eventCount: 2 },
-            { name: 'Tom', otherNames: [], eventCount: 2 },
-        ]);
+    it('lists one category, most named first, counting a tag once per event', () => {
+        expect(listEntities(events, rulesOf({}), 'people')).toEqual([personRow('Rosa', 2), personRow('Rose', 2), personRow('Tom', 2)]);
     });
 
     it('shows a merged entity once, counting each event naming it once', () => {
-        expect(listEntities(events, { Rose: ['Rosa'] }, 'people')).toEqual([
-            { name: 'Rose', otherNames: ['Rosa'], eventCount: 3 },
-            { name: 'Tom', otherNames: [], eventCount: 2 },
-        ]);
+        expect(listEntities(events, rulesOf({ Rose: ['Rosa'] }), 'people')).toEqual([personRow('Rose', 3, ['Rosa']), personRow('Tom', 2)]);
     });
 
     it('counts a merged Chinese name only in events whose text uses it as a word', () => {
@@ -334,11 +339,19 @@ describe('listEntities', () => {
             { text: '他回到家了', characters: ['家'] },
             { text: '家族 的 事', characters: ['Tom'] },
         ];
-        expect(listEntities(chineseEvents, { 雪: ['家'] }, 'people')[0]).toEqual({ name: '雪', otherNames: ['家'], eventCount: 2 });
+        expect(listEntities(chineseEvents, rulesOf({ 雪: ['家'] }), 'people')[0]).toEqual(personRow('雪', 2, ['家']));
     });
 
-    it('keeps a merged entity no tag names, so it can be split again', () => {
-        expect(listEntities(events, { Harbour: ['Port'] }, 'people')[3]).toEqual({ name: 'Harbour', otherNames: ['Port'], eventCount: 0 });
+    it('keeps a merged entity no tag names, under people and All, so it can be split again', () => {
+        const rules = rulesOf({ Harbour: ['Port'] });
+        expect(listEntities(events, rules, 'people')[3]).toEqual(personRow('Harbour', 0, ['Port']));
+        expect(listEntities(events, rules, ALL_ENTITY_CATEGORIES)).toContainEqual(personRow('Harbour', 0, ['Port']));
+        expect(listEntities(events, rules, 'locations').map(row => row.name)).toEqual(['Bay']);
+    });
+
+    it('lists a name that is also a word every object knows', () => {
+        const rows = listEntities([{ text: 'the constructor', characters: ['constructor'] }], rulesOf({}), 'people');
+        expect(rows).toEqual([personRow('constructor', 1)]);
     });
 
     const casedEvents = [
@@ -349,18 +362,100 @@ describe('listEntities', () => {
     ];
 
     it('lists a name\'s spellings that differ only in case as one row, in the spelling most events tag', () => {
-        expect(listEntities(casedEvents, {}, 'people')).toEqual([
-            { name: 'Rose', otherNames: [], eventCount: 3 },
-            { name: 'Rosie', otherNames: [], eventCount: 1 },
-        ]);
+        expect(listEntities(casedEvents, rulesOf({}), 'people')).toEqual([personRow('Rose', 3), personRow('Rosie', 1)]);
     });
 
     it('shows a merged entity by its kept name, whichever spelling the events tag', () => {
-        expect(listEntities(casedEvents, { rose: ['Rosie'] }, 'people')).toEqual([{ name: 'rose', otherNames: ['Rosie'], eventCount: 4 }]);
-        expect(listEntities(casedEvents, { Tom: ['ROSE'] }, 'people')).toEqual([
-            { name: 'Tom', otherNames: ['ROSE'], eventCount: 3 },
-            { name: 'Rosie', otherNames: [], eventCount: 1 },
+        expect(listEntities(casedEvents, rulesOf({ rose: ['Rosie'] }), 'people')).toEqual([personRow('rose', 4, ['Rosie'])]);
+        expect(listEntities(casedEvents, rulesOf({ Tom: ['ROSE'] }), 'people')).toEqual([personRow('Tom', 3, ['ROSE']), personRow('Rosie', 1)]);
+    });
+});
+
+describe('listEntities, by category', () => {
+    const events = [
+        { text: 'Mara rows to Vell Harbor', characters: ['Mara'], locations: ['Vell Harbor'], concepts: ['trust'], schema_version: 1.3 },
+        { text: 'the Tidewatch meets at Vell Harbor', characters: [], locations: ['Vell Harbor', 'Tidewatch'], concepts: ['Tidewatch'], schema_version: 1.4 },
+        { text: 'Mara joins the Tidewatch', characters: ['Mara'], locations: [], concepts: ['Tidewatch', 'Ember Accord'], schema_version: 1.4 },
+        { text: 'Vell Harbor burns', characters: ['Vell Harbor'], locations: ['Vell Harbor'], schema_version: 1.4 },
+    ];
+    const namesAndCounts = (category, rules = rulesOf({})) => listEntities(events, rules, category).map(row => [row.name, row.eventCount]);
+    const categoryInAll = (name, rules) => listEntities(events, rules, ALL_ENTITY_CATEGORIES).find(row => row.name === name).category;
+
+    it('lists the names its own tag holds, a name tagged under two in both', () => {
+        expect(namesAndCounts('people')).toEqual([['Mara', 2], ['Vell Harbor', 1]]);
+        expect(namesAndCounts('locations')).toEqual([['Vell Harbor', 3], ['Tidewatch', 1]]);
+        expect(namesAndCounts('concepts')).toEqual([['Tidewatch', 2], ['Ember Accord', 1]]);
+    });
+
+    it('lists every name once for All, counting an event once, by the category most of its events tag it under', () => {
+        expect(listEntities(events, rulesOf({}), ALL_ENTITY_CATEGORIES)).toEqual([
+            { name: 'Vell Harbor', otherNames: [], eventCount: 3, category: 'locations', isCategoryChosen: false },
+            personRow('Mara', 2),
+            { name: 'Tidewatch', otherNames: [], eventCount: 2, category: 'concepts', isCategoryChosen: false },
+            { name: 'Ember Accord', otherNames: [], eventCount: 1, category: 'concepts', isCategoryChosen: false },
         ]);
+    });
+
+    it('takes people before locations before concepts where the events tie', () => {
+        const tied = [{ text: 'Vell', characters: ['Vell'], locations: ['Vell'], concepts: ['Vell'], schema_version: 1.4 }];
+        expect(listEntities(tied, rulesOf({}), ALL_ENTITY_CATEGORIES)[0].category).toBe('people');
+        expect(listEntities([{ ...tied[0], characters: [] }], rulesOf({}), ALL_ENTITY_CATEGORIES)[0].category).toBe('locations');
+    });
+
+    it('leaves out the concepts of events before schema 1.4, which are themes, and names those events', () => {
+        expect(namesAndCounts('concepts').map(([name]) => name)).not.toContain('trust');
+        expect(namesAndCounts(ALL_ENTITY_CATEGORIES).map(([name]) => name)).not.toContain('trust');
+        expect(eventsBeforeCategory(events, 'concepts')).toEqual([events[0]]);
+        expect(eventsBeforeCategory([{ concepts: ['trust'] }, { concepts: [] }, {}], 'concepts')).toEqual([{ concepts: ['trust'] }]);
+        for (const category of ['people', 'locations', ALL_ENTITY_CATEGORIES]) expect(eventsBeforeCategory(events, category)).toEqual([]);
+    });
+
+    it('shows a merged entity under the categories that tag one of its names, counting every event naming it', () => {
+        const rules = rulesOf({ 'Vell Harbor': ['Tidewatch'] });
+        for (const category of ['people', 'locations', 'concepts', ALL_ENTITY_CATEGORIES]) expect(namesAndCounts(category, rules)).toContainEqual(['Vell Harbor', 4]);
+        expect(namesAndCounts('concepts', rulesOf({ Mara: ['Marigold'] })).map(([name]) => name)).not.toContain('Mara');
+    });
+
+    it('lists a name put in a category by hand there alone, with every event that tags it, whichever tag holds it', () => {
+        const rules = rulesOf({}, { tidewatch: 'people' });
+        expect(namesAndCounts('people', rules)).toContainEqual(['Tidewatch', 2]);
+        expect(namesAndCounts('locations', rules).map(([name]) => name)).not.toContain('Tidewatch');
+        expect(namesAndCounts('concepts', rules).map(([name]) => name)).not.toContain('Tidewatch');
+        expect(listEntities(events, rules, 'people').find(row => row.name === 'Tidewatch')).toEqual({ ...personRow('Tidewatch', 2), isCategoryChosen: true });
+        expect(categoryInAll('Tidewatch', rules)).toBe('people');
+    });
+
+    it('goes by the category of a merged entity\'s kept name, and back to the other name\'s own once split', () => {
+        const categories = { tidewatch: 'people', 'vell harbor': 'concepts' };
+        expect(categoryInAll('Vell Harbor', rulesOf({ 'Vell Harbor': ['Tidewatch'] }, categories))).toBe('concepts');
+        expect(categoryInAll('Tidewatch', rulesOf({}, categories))).toBe('people');
+    });
+
+    it('puts a merged entity no tag names where the user put it', () => {
+        const rules = rulesOf({ Harbour: ['Port'] }, { harbour: 'locations' });
+        expect(namesAndCounts('locations', rules)).toContainEqual(['Harbour', 0]);
+        expect(namesAndCounts('people', rules).map(([name]) => name)).not.toContain('Harbour');
+    });
+
+    it('goes by its tags for a name saved in a category there is not', () => {
+        expect(categoryInAll('Tidewatch', rulesOf({}, { tidewatch: 'factions' }))).toBe('concepts');
+        expect(categoryInAll('Tidewatch', rulesOf({}, { tidewatch: 'constructor' }))).toBe('concepts');
+    });
+});
+
+describe('withEntityCategory', () => {
+    it('puts a name in a category, in place of the one it had in any case, and keeps the others', () => {
+        expect(withEntityCategory({ vell: 'people', mara: 'people' }, 'Vell', 'locations')).toEqual({ mara: 'people', vell: 'locations' });
+    });
+
+    it('takes a name back to the category its events tag', () => {
+        expect(withEntityCategory({ vell: 'people', mara: 'people' }, 'VELL', '')).toEqual({ mara: 'people' });
+    });
+
+    it('leaves the categories it was given unchanged', () => {
+        const before = { vell: 'people' };
+        withEntityCategory(before, 'Vell', 'concepts');
+        expect(before).toEqual({ vell: 'people' });
     });
 });
 
@@ -373,17 +468,14 @@ describe('listEntities, a person known only by a title', () => {
     ];
 
     it('leaves a name out of the people in each event that marks it "title"', () => {
-        expect(listEntities(events, {}, 'people')).toEqual([
-            { name: 'Aria', otherNames: [], eventCount: 2 },
-            { name: 'Lady Mira', otherNames: [], eventCount: 1 },
-        ]);
-        expect(eventsNamingEntity(events, {}, 'Lady Mira')).toEqual([events[2]]);
-        expect(eventsNamingEntity(events, {}, 'the Tide Queen')).toEqual([]);
+        expect(listEntities(events, rulesOf({}), 'people')).toEqual([personRow('Aria', 2), personRow('Lady Mira', 1)]);
+        expect(eventsNamingEntity(events, rulesOf({}), 'Lady Mira', 'people')).toEqual([events[2]]);
+        expect(eventsNamingEntity(events, rulesOf({}), 'the Tide Queen', 'people')).toEqual([]);
     });
 
     it('still counts a title merged into a name, in every event naming either', () => {
-        expect(listEntities(events, { Maris: ['the Tide Queen'] }, 'people'))
-            .toContainEqual({ name: 'Maris', otherNames: ['the Tide Queen'], eventCount: 2 });
+        expect(listEntities(events, rulesOf({ Maris: ['the Tide Queen'] }), 'people'))
+            .toContainEqual(personRow('Maris', 2, ['the Tide Queen']));
     });
 });
 
@@ -399,11 +491,15 @@ describe('eventsNamingEntity', () => {
         { text: 'Mira bows to the Tide Queen', characters: ['Mira', 'the Tide Queen'], sub_tags: { 'the Tide Queen': ['title'] } },
     ];
     const mergeSets = [{}, { Rose: ['Rosa'] }, { rose: ['Rosie'] }, { Tom: ['ROSE'] }, { 雪: ['家'] }, { Harbour: ['Bay'] }, { Maris: ['the Tide Queen'] }];
+    const everyChoice = [ALL_ENTITY_CATEGORIES, ...Object.keys(ENTITY_CATEGORIES)];
 
-    it.each(mergeSets)('gives every row of listEntities the events its count counts (merges %j)', (merges) => {
-        for (const kind of Object.keys(ENTITY_KINDS)) {
-            for (const row of listEntities(events, merges, kind)) {
-                expect(eventsNamingEntity(events, merges, row.name, kind), `${kind} ${row.name}`).toHaveLength(row.eventCount);
+    it.each(mergeSets)('gives every row of listEntities the events its count counts, in every category (merges %j)', (merges) => {
+        for (const categories of [{}, { rose: 'locations', bay: 'people', tom: 'concepts' }]) {
+            const rules = rulesOf(merges, categories);
+            for (const category of everyChoice) {
+                for (const row of listEntities(events, rules, category)) {
+                    expect(eventsNamingEntity(events, rules, row.name, category), `${category} ${row.name}`).toHaveLength(row.eventCount);
+                }
             }
         }
     });
@@ -411,15 +507,15 @@ describe('eventsNamingEntity', () => {
     it('reads a merged entity by its text, from its kept name or an other name, in the stored order', () => {
         const merges = { Rose: ['Rosa'] };
         const expected = [events[0], events[1], events[2], events[4]];
-        expect(eventsNamingEntity(events, merges, 'Rose')).toEqual(expected);
-        expect(eventsNamingEntity(events, merges, 'rosa')).toEqual(expected);
+        expect(eventsNamingEntity(events, rulesOf(merges), 'Rose', 'people')).toEqual(expected);
+        expect(eventsNamingEntity(events, rulesOf(merges), 'rosa', 'people')).toEqual(expected);
     });
 
-    it("reads any other name by its kind's tag, in any case and once per event", () => {
-        expect(eventsNamingEntity(events, {}, 'rose')).toEqual([events[0], events[2], events[4]]);
-        expect(eventsNamingEntity(events, {}, 'Tom')).toEqual([events[0], events[3], events[6]]);
-        expect(eventsNamingEntity(events, {}, 'the Tide Queen')).toEqual([]);
-        expect(eventsNamingEntity(events, {}, 'Nobody')).toEqual([]);
+    it("reads any other name by its category's tag, in any case and once per event", () => {
+        expect(eventsNamingEntity(events, rulesOf({}), 'rose', 'people')).toEqual([events[0], events[2], events[4]]);
+        expect(eventsNamingEntity(events, rulesOf({}), 'Tom', 'people')).toEqual([events[0], events[3], events[6]]);
+        expect(eventsNamingEntity(events, rulesOf({}), 'the Tide Queen', 'people')).toEqual([]);
+        expect(eventsNamingEntity(events, rulesOf({}), 'Nobody', 'people')).toEqual([]);
     });
 });
 
@@ -473,6 +569,11 @@ describe('mergeEntityNames', () => {
         const before = { Rose: ['Rosie'] };
         mergeEntityNames(before, 'Rosa', 'Rose');
         expect(before).toEqual({ Rose: ['Rosie'] });
+    });
+
+    it('merges a name that is also a word every object knows', () => {
+        expect(mergeEntityNames({}, 'constructor', 'Rose').merges).toEqual({ Rose: ['constructor'] });
+        expect(mergeEntityNames({}, 'Rose', 'constructor').merges).toEqual({ constructor: ['Rose'] });
     });
 });
 

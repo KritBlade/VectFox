@@ -6,19 +6,22 @@
  *   - the story web has each action its handlers read,
  *   - its tabs are the Sub-tabs gene, opening on Main,
  *   - only the DNA's own classes, state classes and Font Awesome icons are used,
- *   - the entity list pages, opens one panel under its row, and escapes names,
- *   - the Entity tab offers a choice of kind only once StoryArc lists more than one kind of name, each from ENTITY_KINDS.
+ *   - the entity list pages, opens one panel under its row, draws each row with its category's icon, and escapes names,
+ *   - the Entity tab offers every category of ENTITY_CATEGORIES, All first and chosen,
+ *   - the list says which events' concepts it leaves out, and the messages to read again for the story's own.
  */
 
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import {
-    ENTITY_KIND_SELECT_ID, STORY_ARC_ELEMENT_ID, linkEstimateText, linkPassChoices, storyArcPageMarkup, storyLinkPill, storyLinkStatusMarkup,
+    STORY_ARC_ELEMENT_ID, linkEstimateText, linkPassChoices, storyArcPageMarkup, storyLinkPill, storyLinkStatusMarkup,
 } from '../src/features/eventbase/story-arc-page-markup.js';
+import { ENTITY_CATEGORIES } from '../src/features/eventbase/story-arc-entity-core.js';
 import { estimateStoryLinkPass } from '../src/features/eventbase/story-arc-links-core.js';
 import { ENTITY_ROWS_PER_PAGE, entityListMarkup, hiddenNamesButton } from '../src/features/eventbase/story-arc-entity-ui.js';
 
-const rowsOf = count => Array.from({ length: count }, (_, place) => ({ name: `Name ${place}`, otherNames: [], eventCount: count - place }));
-const listParams = { kind: 'people', pageIndex: 0, mergingName: null, splittingName: null, nameChoices: [] };
+const rowOf = (name, others = {}) => ({ name, otherNames: [], eventCount: 1, category: 'people', isCategoryChosen: false, ...others });
+const rowsOf = count => Array.from({ length: count }, (_, place) => rowOf(`Name ${place}`, { eventCount: count - place }));
+const listParams = { pageIndex: 0, openPanel: null, nameChoices: [] };
 
 describe('storyArcPageMarkup', () => {
     const markup = storyArcPageMarkup();
@@ -97,26 +100,11 @@ describe('storyArcPageMarkup', () => {
     });
 });
 
-describe('the Entity tab\'s choice of kind', () => {
-    afterEach(() => {
-        vi.doUnmock('../src/features/eventbase/story-arc-entity-core.js');
-        vi.resetModules();
-    });
-
-    it('is not there while StoryArc lists people only', () => {
-        expect(storyArcPageMarkup()).not.toContain(`id="${ENTITY_KIND_SELECT_ID}"`);
-    });
-
-    it('offers every kind once ENTITY_KINDS holds a second one, the first chosen', async () => {
-        vi.resetModules();
-        vi.doMock('../src/features/eventbase/story-arc-entity-core.js', async (importOriginal) => {
-            const original = await importOriginal();
-            const places = { tag: 'locations', leftOutMarks: [], name: 'Places', icon: 'fa-location-dot' };
-            return { ...original, ENTITY_KINDS: { ...original.ENTITY_KINDS, places } };
-        });
-        const { storyArcPageMarkup: markupWithTwoKinds } = await import('../src/features/eventbase/story-arc-page-markup.js');
-        const kindSelect = markupWithTwoKinds().match(new RegExp(`<select id="${ENTITY_KIND_SELECT_ID}"[^>]*>(.*?)</select>`))?.[1];
-        expect(kindSelect).toBe('<option value="people" selected>People</option><option value="places">Places</option>');
+describe('the Entity tab\'s choice of category', () => {
+    it('offers All first and chosen, then every category', () => {
+        const categorySelect = storyArcPageMarkup().match(new RegExp(`<select id="${STORY_ARC_ELEMENT_ID.entityCategory}"[^>]*>(.*?)</select>`))[1];
+        const options = [...categorySelect.matchAll(/<option value="([^"]*)"[^>]*?( selected)?>([^<]*)<\/option>/g)].map(([, value, selected, text]) => [value, text, Boolean(selected)]);
+        expect(options).toEqual([['all', 'All', true], ['people', 'People', false], ['locations', 'Locations', false], ['concepts', 'Concepts', false]]);
     });
 });
 
@@ -142,19 +130,25 @@ describe('entityListMarkup', () => {
         expect(entityListMarkup({ ...listParams, rows: [] }).list).toContain('No names here.');
     });
 
+    it('draws each row with the icon of its category', () => {
+        for (const [category, { icon }] of Object.entries(ENTITY_CATEGORIES)) {
+            expect(entityListMarkup({ ...listParams, rows: [rowOf('Vell', { category })] }).list).toContain(`fa-solid ${icon} vfx-row-icon`);
+        }
+    });
+
     it('offers Split only on a merged entity', () => {
-        const merged = [{ name: 'Rose', otherNames: ['Rosie', 'Rosa'], eventCount: 3 }];
+        const merged = [rowOf('Rose', { otherNames: ['Rosie', 'Rosa'] })];
         expect(entityListMarkup({ ...listParams, rows: merged }).list).toContain('data-entity-action="split"');
         expect(entityListMarkup({ ...listParams, rows: rowsOf(1) }).list).not.toContain('data-entity-action="split"');
     });
 
     it('shows other names as written', () => {
-        const merged = [{ name: 'Rose', otherNames: ['Rosie', 'Rosa'], eventCount: 3 }];
+        const merged = [rowOf('Rose', { otherNames: ['Rosie', 'Rosa'] })];
         expect(entityListMarkup({ ...listParams, rows: merged }).list).toContain('Rosie · Rosa');
     });
 
     it('opens the Merge panel under its row, offering other names', () => {
-        const { list } = entityListMarkup({ ...listParams, rows: rowsOf(2), mergingName: 'Name 0', nameChoices: ['Name 0', 'Name 1'] });
+        const { list } = entityListMarkup({ ...listParams, rows: rowsOf(2), openPanel: { panel: 'merge', name: 'Name 0' }, nameChoices: ['Name 0', 'Name 1'] });
         expect(list).toContain('data-entity-action="merge-confirm"');
         expect(list.indexOf('merge-confirm')).toBeLessThan(list.indexOf('>Name 1<'));
         expect(list).toContain('<option value="Name 1">');
@@ -162,14 +156,23 @@ describe('entityListMarkup', () => {
     });
 
     it('opens the Split panel with the row\'s other names', () => {
-        const merged = [{ name: 'Rose', otherNames: ['Rosie'], eventCount: 1 }];
-        const { list } = entityListMarkup({ ...listParams, rows: merged, splittingName: 'Rose' });
+        const merged = [rowOf('Rose', { otherNames: ['Rosie'] })];
+        const { list } = entityListMarkup({ ...listParams, rows: merged, openPanel: { panel: 'split', name: 'Rose' } });
         expect(list).toContain('data-entity-action="split-confirm"');
         expect(list).toContain('value="Rosie"');
     });
 
+    it('opens the Change category panel on the category the row goes by: its own choice, or its events\' tags', () => {
+        const chosenIn = (row) => {
+            const { list } = entityListMarkup({ ...listParams, rows: [row], openPanel: { panel: 'category', name: 'Vell' } });
+            return [...list.matchAll(/<option value="([^"]*)"[^>]* selected>/g)].map(([, value]) => value);
+        };
+        expect(chosenIn(rowOf('Vell', { category: 'locations' }))).toEqual(['']);
+        expect(chosenIn(rowOf('Vell', { category: 'locations', isCategoryChosen: true }))).toEqual(['locations']);
+    });
+
     it('escapes a name', () => {
-        const { list } = entityListMarkup({ ...listParams, rows: [{ name: '<i>Rose</i>', otherNames: [], eventCount: 1 }] });
+        const { list } = entityListMarkup({ ...listParams, rows: [rowOf('<i>Rose</i>')] });
         expect(list).not.toContain('<i>Rose</i>');
         expect(list).toContain('&lt;i&gt;Rose&lt;/i&gt;');
     });
@@ -181,18 +184,28 @@ describe('entityListMarkup', () => {
     });
 
     it('lists hidden names with Show again only, under a notice, and opens no panel', () => {
-        const merged = [{ name: 'Rose', otherNames: ['Rosie'], eventCount: 2 }];
-        const { list } = entityListMarkup({ ...listParams, rows: merged, isShowingHidden: true, mergingName: 'Rose' });
+        const merged = [rowOf('Rose', { otherNames: ['Rosie'] })];
+        const { list } = entityListMarkup({ ...listParams, rows: merged, isShowingHidden: true, openPanel: { panel: 'merge', name: 'Rose' } });
         expect(list).toContain('data-entity-action="unhide"');
         expect(list).toContain('Show again');
         expect(list).toContain('StoryArc still reads them in every search.');
         expect(list).toContain('Rosie');
-        for (const action of ['merge', 'split', 'hide', 'merge-confirm']) expect(list).not.toContain(`data-entity-action="${action}"`);
+        for (const action of ['merge', 'split', 'category', 'hide', 'merge-confirm']) expect(list).not.toContain(`data-entity-action="${action}"`);
+    });
+
+    it('says which events\' concepts are left out as themes, and the messages to read again, on an empty list too', () => {
+        const themeEvents = [{ source_window_start: 12, source_window_end: 13 }, { source_window_start: 2, source_window_end: 3 }];
+        const noticeIn = params => entityListMarkup({ ...listParams, rows: [], ...params }).list;
+        expect(noticeIn({ themeEvents })).toContain('2 events from an older VectFox are left out, as concepts were themes then, such as trust. To add the story&#39;s own terms, read messages 2 to 13 again in Vectorize Content.');
+        expect(noticeIn({ themeEvents: [themeEvents[0]], rows: rowsOf(1) })).toContain('1 event from an older VectFox is left out');
+        expect(noticeIn({ themeEvents: [{ source_window_start: null }] })).toContain('read their messages again in Vectorize Content.');
+        expect(noticeIn({})).not.toContain('Vectorize Content');
+        expect(noticeIn({ themeEvents, isShowingHidden: true })).not.toContain('Vectorize Content');
     });
 });
 
 describe('hiddenNamesButton', () => {
-    it('is not there while the kind hides no name', () => {
+    it('is not there while the category hides no name', () => {
         expect(hiddenNamesButton({ isShowingHidden: false, hasHiddenNames: false })).toBe('');
     });
 

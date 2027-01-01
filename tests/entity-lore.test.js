@@ -31,7 +31,8 @@
  *   - a long arc is written from the notes on each slice, each event with one time, and the book is saved one entry at
  *     a time,
  *   - the card reads each character's state as a run does, saving nothing, with no row for a name StoryArc's Entity tab
- *     hides, which Run now, a run and the name check skip too, its written entry as it was (D25); a row's button writes
+ *     hides, which Run now, a run and the name check skip too, its written entry as it was (D25), nor for a place or a
+ *     concept, one put there by hand on that tab included; a row's button writes
  *     one due character's entry after the name check on that name, or rewrites a written one from every event, or
  *     catches it up from the events since its last write, an edited one from the entry as the user left it; Catch up
  *     says why when no event
@@ -67,7 +68,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const host = vi.hoisted(() => ({
-    settings: {}, chatId: '', worldNames: [], books: {}, collectionMeta: {}, events: [], merges: {}, chatBooks: [], characters: [],
+    settings: {}, chatId: '', worldNames: [], books: {}, collectionMeta: {}, events: [], merges: {}, categories: {}, chatBooks: [], characters: [],
     selections: {}, chatChangeHandlers: new Set(), isYes: true, isLoreBaseWriting: false, inUseCollectionId: '', ask: null, loreBaseKeys: {},
     chatMetadata: { integrity: 'harbor-uuid' }, connectionQueue: null,
 }));
@@ -131,7 +132,7 @@ vi.mock('../src/features/eventbase/index.js', async () => {
         }),
         isStoryArcActive: settings => settings.story_arc_mode_enabled === true,
         readChatStoryEvents: vi.fn(async () => ({ collectionId: 'harbor-collection', registryKey: 'qdrant:harbor-collection', name: 'Harbor', events: host.events })),
-        readEntityMerges: () => host.merges,
+        readEntityNameRules: () => ({ merges: host.merges, categories: host.categories }),
         inTimelineOrder: events => [...events].sort((a, b) => a.timeline_sort_key - b.timeline_sort_key),
         timelineValueOf: event => event.timeline_sort_key,
         formatStoryLine: event => `- #${event.timeline_sort_key}: ${event.text} (when: ${[event.DateTime, event.scene_time].filter(Boolean).join(', ') || `Day ${event.timeline_sort_key}`})`,
@@ -252,7 +253,7 @@ beforeEach(() => {
     Object.assign(host, {
         settings: { entity_lore_enabled: true, story_arc_mode_enabled: true, lorebase_enabled: true, vector_backend: 'qdrant' },
         chatId: CHAT_ID, worldNames: ['Harbor Atlas'], books: { 'Harbor Atlas': { entries: { 0: { uid: 0, comment: 'Captain Brannoc', key: ['Brannoc'], content: 'A captain.' } } } },
-        collectionMeta: {}, events: [], merges: {}, chatBooks: ['Harbor Atlas'], selections: {}, isYes: true, isLoreBaseWriting: false,
+        collectionMeta: {}, events: [], merges: {}, categories: {}, chatBooks: ['Harbor Atlas'], selections: {}, isYes: true, isLoreBaseWriting: false,
         inUseCollectionId: 'harbor-collection', ask: answering(), loreBaseKeys: {},
         characters: [{ name: 'Keeper Orrin', description: 'Keeper Orrin keeps the lighthouse with his cat, Biscuit.' }],
         connectionQueue: new CallQueue(),
@@ -676,6 +677,17 @@ describe("the card's rows (§3)", () => {
 
         host.collectionMeta[REGISTRY_KEY].storyEntityHiddenNames = [];
         expect((await readEntityLoreCharacters()).states.map(({ name, state }) => [name, state])).toEqual([['Hollis', 'catch_up_due'], ['Ash', 'due'], ['Tamsin', 'written']]);
+    });
+
+    it("reads StoryArc's people alone: no place, merged or not, and no name its Entity tab put in another category", async () => {
+        const placed = eventsNaming('Ash', 15).map(event => ({ ...event, text: `${event.text} At the Old Mill.`, locations: ['Old Mill'] }));
+        host.events = [...eventsNaming('Tamsin', 12), ...placed];
+        host.merges = { 'Old Mill': ['the mill'] };
+        const names = async () => (await readEntityLoreCharacters()).states.map(each => each.name);
+        expect(await names()).toEqual(['Ash', 'Tamsin']);
+
+        host.categories = { ash: 'locations', 'old mill': 'people' };
+        expect(await names()).toEqual(['Old Mill', 'Tamsin']);
     });
 
     it("writes one due character's entry now, after the name check on that name alone", async () => {

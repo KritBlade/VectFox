@@ -38,7 +38,9 @@ The check also catches 1 person under 2 names. If your story says both "Reyes" a
 
 Some names never even get to the check: the chat's character (or a group chat's members), your persona, anyone whose name is already a title or key in one of the chat's lorebooks, and names in the character card's description. They're covered already, so their rows just say why.
 
-A name you hid on StoryArc's [Entity](story-arc.md#entity) tab gets no row here at all. Entity-Lore leaves it alone: no name check, no entry, no catch-up. If it already has an entry, that entry stays in the lorebook as it is, and LoreBase still uses it. **Show again** on the Entity tab brings its row back, as it stood.
+Entity-Lore reads the **People** on StoryArc's [Entity](story-arc.md#entity) tab, and nothing else. A location or a concept gets no row, and neither does a name you moved there with **Change category**.
+
+A name you hid on that tab gets no row here at all. Entity-Lore leaves it alone: no name check, no entry, no catch-up. If it already has an entry, that entry stays in the lorebook as it is, and LoreBase still uses it. **Show again** on the Entity tab brings its row back, as it stood.
 
 ## Keeping it up to date
 

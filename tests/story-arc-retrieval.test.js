@@ -397,7 +397,7 @@ describe('findStoryWebEvents', () => {
             { ...event(30, 'Tom three'), _hash: 30, story_links: [] },
         ];
         queryReturns([stored[1]]);
-        const found = await findStoryWebEvents({ question: 'Where is Nora?', collectionKey: COLLECTION, storedEvents: stored, merges: { Nora: ['Oracle'] }, settings: baseParams.settings });
+        const found = await findStoryWebEvents({ question: 'Where is Nora?', collectionKey: COLLECTION, storedEvents: stored, nameRules: { merges: { Nora: ['Oracle'] }, categories: {} }, settings: baseParams.settings });
         expect(queryCollectionMock.mock.calls[0][1]).toBe('Where is Nora? Oracle');
         expect(found.closestHashes).toEqual([20]);
         expect(found.reachedHashes.sort()).toEqual([10, 20]);
@@ -418,7 +418,7 @@ describe('a StoryArc search text over the embedding provider\'s piece size', () 
         });
         const stored = [10, 20, 30].map(start => ({ ...event(start), _hash: start, story_links: [] }));
 
-        const found = await findStoryWebEvents({ question: 'Where did Nora go | what did Tom find', collectionKey: COLLECTION, storedEvents: stored, merges: {}, settings: baseParams.settings });
+        const found = await findStoryWebEvents({ question: 'Where did Nora go | what did Tom find', collectionKey: COLLECTION, storedEvents: stored, nameRules: { merges: {}, categories: {} }, settings: baseParams.settings });
 
         expect(queryCollectionMock.mock.calls.map(call => call[1])).toEqual(['Where did Nora go', 'what did Tom find']);
         expect(found.closestHashes).toEqual([20, 30, 10]);

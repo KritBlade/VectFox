@@ -23,8 +23,8 @@ import {
 } from '../src/features/collections/collection-metadata.js';
 import { RETIRED_COLLECTION_FIELDS } from '../src/app/settings-migration-collection-retired-fields.js';
 
-const listsOf = meta => [meta.tags, meta.storyEntityMerges, meta.storyEntityHiddenNames];
-const EMPTY_LISTS = [[], {}, []];
+const listsOf = meta => [meta.tags, meta.storyEntityMerges, meta.storyEntityCategories, meta.storyEntityHiddenNames];
+const EMPTY_LISTS = [[], {}, {}, []];
 
 beforeEach(() => {
     extension_settings.vectfox = { collections: {} };
@@ -35,6 +35,7 @@ describe('collection metadata defaults', () => {
         const first = getCollectionMeta('qdrant:vf_eventbase_qdrant_wren_first');
         first.tags.push('harbor');
         first.storyEntityMerges.Orrin = ['Keeper'];
+        first.storyEntityCategories.orrin = 'people';
         first.storyEntityHiddenNames.push('Gull');
 
         expect(listsOf(getCollectionMeta('qdrant:vf_eventbase_qdrant_wren_second'))).toEqual(EMPTY_LISTS);
@@ -48,6 +49,7 @@ describe('collection metadata defaults', () => {
 
         stored['vectra:test'].tags.push('lore');
         stored['vectra:test'].storyEntityMerges.Orrin = ['Keeper'];
+        stored['vectra:test'].storyEntityCategories.orrin = 'people';
         stored['vectra:test'].storyEntityHiddenNames.push('Gull');
 
         expect(listsOf(stored['vectra:VectFox_diag'])).toEqual(EMPTY_LISTS);

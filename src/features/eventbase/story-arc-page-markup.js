@@ -14,7 +14,7 @@ import { counted } from '../../shared/counted.js';
 import { LINK_PARALLEL_CALLS_DEFAULT, LINK_PARALLEL_CALLS_MAX, STORY_LINK_STATE, USABLE_DECIDED_SHARE, describeStoryLinkCoverage, storyLinkState } from './story-arc-links-core.js';
 import { chatProviderOptions, connectionProfileRows, testConnectionButton } from '../../shared/connection-profile-rows-markup.js';
 import { STORY_ARC_MAX_TOKENS_MAX, STORY_ARC_MAX_TOKENS_MIN } from '../../shared/constants.js';
-import { ENTITY_KINDS } from './story-arc-entity-core.js';
+import { ALL_ENTITY_CATEGORIES, ENTITY_CATEGORIES } from './story-arc-entity-core.js';
 
 /** The rail finds each page as VectFox_panel_<name> (settings-panel/panel-shell-markup.js). */
 export const STORY_ARC_PAGE_ID = 'VectFox_panel_storyarc';
@@ -26,14 +26,12 @@ export const STORY_ARC_ELEMENT_ID = Object.freeze({
     webSelected: 'VectFox_story_arc_web_selected',
     webProblem: 'VectFox_story_arc_web_problem',
     entityProblem: 'VectFox_story_arc_entity_problem',
+    entityCategory: 'VectFox_story_arc_entity_category',
     entitySearch: 'VectFox_story_arc_entity_search',
     entityList: 'VectFox_story_arc_entity_list',
     entityPager: 'VectFox_story_arc_entity_pager',
     entityHiddenToggle: 'VectFox_story_arc_entity_hidden_toggle',
 });
-
-/** The Entity tab's choice of which kind of name its list shows: there only while StoryArc lists more than one kind (ENTITY_KINDS). */
-export const ENTITY_KIND_SELECT_ID = 'VectFox_story_arc_entity_kind';
 
 const CHAT_CHIP = '<span class="vfx-chip"><i class="fa-solid fa-comments"></i><span>This chat</span></span>';
 
@@ -226,14 +224,15 @@ function connectionCard() {
     </section>`;
 }
 
-/** The choice of which kind of name the list shows: none while StoryArc lists one kind only. */
-function entityKindSelect() {
-    const kinds = Object.entries(ENTITY_KINDS);
-    if (kinds.length < 2) return '';
+/** The choice of which category's names the list shows, opening on all of them. */
+function entityCategorySelect() {
     return select({
-        id: ENTITY_KIND_SELECT_ID,
-        title: 'Kind of name',
-        options: kinds.map(([kind, { name }], index) => selectOption({ value: kind, name, isSelected: index === 0 })),
+        id: STORY_ARC_ELEMENT_ID.entityCategory,
+        title: 'Category',
+        options: [
+            selectOption({ value: ALL_ENTITY_CATEGORIES, text: 'All', isSelected: true }),
+            ...Object.entries(ENTITY_CATEGORIES).map(([category, { name }]) => selectOption({ value: category, text: name })),
+        ],
     });
 }
 
@@ -243,12 +242,12 @@ function entityCard() {
         ${cardHeader({
             icon: 'fa-users',
             title: 'Entities',
-            description: 'Merge the names of one person, or hide one. Nothing stored changes.',
+            description: 'Merge the names of one person, location or concept, or hide one. Nothing stored changes.',
             actions: CHAT_CHIP,
         })}
         <div class="vfx-card-body vfx-stack">
             <div class="vfx-control-row">
-                ${entityKindSelect()}
+                ${entityCategorySelect()}
                 <input type="text" id="${entitySearch}" class="vfx-input" placeholder="Search names" title="Search names">
                 <span id="${entityHiddenToggle}" class="vfx-story-arc-hidden-toggle"></span>
             </div>

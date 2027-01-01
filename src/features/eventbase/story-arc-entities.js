@@ -2,10 +2,10 @@
  * ============================================================================
  * STORY ARC ENTITIES, SAVED
  * ============================================================================
- * Where a collection's entity merges and the names the Entity tab hides live: its
- * metadata, which Export and Import carry. What a merge means is in
- * story-arc-entity-core.js. Hidden names are read by the Entity tab, and by
- * Entity-Lore, which lists and writes the rows the tab shows (shownEntityRows).
+ * Where a collection's entity merges, the categories its names were put in and the
+ * names the Entity tab hides live: its metadata, which Export and Import carry. What
+ * they mean is in story-arc-entity-core.js. Hidden names are read by the Entity tab,
+ * and by Entity-Lore, which lists and writes the rows the tab shows (shownEntityRows).
  * ============================================================================
  */
 
@@ -13,14 +13,18 @@ import { getCollectionMeta, setCollectionMeta } from '../collections/index.js';
 import { separateHiddenEntities } from './story-arc-entity-core.js';
 
 /**
- * The merges of the collections a turn reads. A chat normally has one; with more, a
- * later collection's kept name wins.
+ * How the names of the collections a turn reads read. A chat normally has one; with more,
+ * a later collection's kept name or category wins.
  *
  * @param {string[]} collectionKeys - Registry keys
- * @returns {Record<string, string[]>}
+ * @returns {import('./story-arc-entity-core.js').EntityNameRules}
  */
-export function readEntityMerges(collectionKeys) {
-    return Object.assign({}, ...collectionKeys.map(key => getCollectionMeta(key).storyEntityMerges));
+export function readEntityNameRules(collectionKeys) {
+    const metas = collectionKeys.map(key => getCollectionMeta(key));
+    return {
+        merges: Object.assign({}, ...metas.map(meta => meta.storyEntityMerges)),
+        categories: Object.assign({}, ...metas.map(meta => meta.storyEntityCategories)),
+    };
 }
 
 /**
@@ -29,6 +33,14 @@ export function readEntityMerges(collectionKeys) {
  */
 export function saveEntityMerges(collectionKey, merges) {
     setCollectionMeta(collectionKey, { storyEntityMerges: merges });
+}
+
+/**
+ * @param {string} collectionKey - Registry key
+ * @param {Record<string, string>} categories - Of EntityNameRules
+ */
+export function saveEntityCategories(collectionKey, categories) {
+    setCollectionMeta(collectionKey, { storyEntityCategories: categories });
 }
 
 /**

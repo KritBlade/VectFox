@@ -79,7 +79,7 @@ import { startTimedRun } from '../../shared/timed-run.js';
 import { getCollectionMeta, setCollectionMeta } from '../collections/index.js';
 import {
     buildEntityNameWriter, chineseScriptNameOf, collectionInUse, eventsNamingEntity, formatStoryLine, holdsName, inTimelineOrder,
-    isStoryArcActive, listEntities, readChatStoryEvents, readEntityMerges, readStoryLanguage, shownEntityRows, timelineValueOf, withKeptEntityNames,
+    isStoryArcActive, listEntities, readChatStoryEvents, readEntityNameRules, readStoryLanguage, shownEntityRows, timelineValueOf, withKeptEntityNames,
 } from '../eventbase/index.js';
 import { llmConnectionLabel, parseJsonArrayFromLlm } from '../llm-provider/index.js';
 import {
@@ -108,6 +108,8 @@ const ENTRIES_AT_ONCE = 3;
 // The reasoning effort of each kind of call: the name check only sorts names; an entry and its notes take the model's own.
 const NAME_CHECK_EFFORT = 'low';
 const ENTRY_EFFORT = null;
+// The category of StoryArc's names that entries are written for (ENTITY_CATEGORIES).
+const WRITTEN_CATEGORY = 'people';
 
 const WRITING_ALREADY = 'Entity-Lore is writing already; the progress panel shows it.';
 const TOAST_TITLE = 'VectFox Entity-Lore';
@@ -618,20 +620,20 @@ async function saveKeyedWithout(book, uid, name) {
 }
 
 /**
- * The open chat's characters as Entity-Lore sees them: its collection in use and stored events, StoryArc's merges and
- * people, the record, once the changes to it under way are made (recordChanges), its book's entries, what excludes a name
+ * The open chat's characters as Entity-Lore sees them: its collection in use and stored events, how StoryArc reads their
+ * names and its people, the record, once the changes to it under way are made (recordChanges), its book's entries, what excludes a name
  * here, and each person's state (§4.2, statesOf). A record whose book is gone starts over (D13), and each entry gone
  * from its book reads as deleted (§6).
  * @param {object} settings - VectFox settings
- * @returns {Promise<{problem: string}|{registryKey: string, events: object[], merges: object, rows: object[], record: object,
+ * @returns {Promise<{problem: string}|{registryKey: string, events: object[], nameRules: object, rows: object[], record: object,
  *   bookEntries: object[], exclusions: object, states: object[]}>}
  */
 async function readChatEntities(settings) {
     const story = await readChatStoryEvents(settings);
     if (story.problem) return { problem: story.problem };
     const { registryKey, events } = story;
-    const merges = readEntityMerges([registryKey]);
-    const rows = listEntities(events, merges, 'people');
+    const nameRules = readEntityNameRules([registryKey]);
+    const rows = listEntities(events, nameRules, WRITTEN_CATEGORY);
     // In its turn, so after the changes queued before it.
     await recordChanges.run(() => {});
     let record = storedRecordOf(registryKey);
@@ -643,8 +645,8 @@ async function readChatEntities(settings) {
         record = withMissingEntriesDeleted(record, bookEntries.map(entry => entry.uid));
     }
     const exclusions = await chatExclusions(record.bookName);
-    const states = statesOf(settings, { registryKey, events, merges, rows, record, exclusions, bookEntries });
-    return { registryKey, events, merges, rows, record, bookEntries, exclusions, states };
+    const states = statesOf(settings, { registryKey, events, nameRules, rows, record, exclusions, bookEntries });
+    return { registryKey, events, nameRules, rows, record, bookEntries, exclusions, states };
 }
 
 /**
@@ -654,7 +656,7 @@ async function readChatEntities(settings) {
  * no state (shownEntityRows, D25), so the card, Run now, a run and the name check skip it, and its written entry stays
  * as it is; the states are read among every person first, so another's keptApartFrom still names it.
  */
-function statesOf(settings, { registryKey, events, merges, rows, record, exclusions, bookEntries }) {
+function statesOf(settings, { registryKey, events, nameRules, rows, record, exclusions, bookEntries }) {
     const states = entityLoreStates(rows, {
         record,
         writeAt: writeAtEventsOf(settings[ENTITY_LORE_SETTING.writeAtEvents]),
@@ -662,7 +664,7 @@ function statesOf(settings, { registryKey, events, merges, rows, record, exclusi
         chat: exclusions,
         bookEntries,
     });
-    const hasNothingToRead = state => state.state === ENTITY_STATE.catchUpDue && !eventsToRead({ events, merges }, record, state).length;
+    const hasNothingToRead = state => state.state === ENTITY_STATE.catchUpDue && !eventsToRead({ events, nameRules }, record, state).length;
     return shownEntityRows(registryKey, states.map(state => (hasNothingToRead(state) ? { ...state, state: ENTITY_STATE.written } : state)));
 }
 
@@ -737,7 +739,7 @@ async function writeDueEntries(settings, { run, chatId }, scope) {
         settings, run, chatId, chat, record: chat.record, updatedUids: [], connection, maxTokens,
         outcome: { written: 0, caughtUp: 0, rewritten: 0, failed: 0, bookProblem: null },
         ask: askTextOnLoreBase(connection, { timeoutMs: callTimeLimitMs(maxTokens), contextLabel: CONTEXT_LABEL, signal: run.signal }),
-        writeName: buildEntityNameWriter(chat.merges, chat.events),
+        writeName: buildEntityNameWriter(chat.nameRules, chat.events),
         languageName: chineseScriptNameOf(readStoryLanguage(chatMessages(), settings)),
         // The run's saves of its book, one at a time, as each saves a loaded copy of the whole book. A save never
         // waits for its own turn, which would wait for it.
@@ -1006,7 +1008,7 @@ function failCall(job, what, error) {
 
 /** Every event naming any of `names`, each once, oldest first (§4.4). */
 function eventsNaming(chat, names) {
-    return inTimelineOrder([...new Set(names.flatMap(name => eventsNamingEntity(chat.events, chat.merges, name)))]);
+    return inTimelineOrder([...new Set(names.flatMap(name => eventsNamingEntity(chat.events, chat.nameRules, name, WRITTEN_CATEGORY)))]);
 }
 
 /**

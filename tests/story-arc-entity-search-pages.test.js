@@ -3,7 +3,7 @@
  *
  * StoryArc's Entity tab, on the page's real code and markup: a search word shows its first page, and clearing the word
  * shows again the page the list was on when it was typed, whatever pages the search went through. A word of spaces
- * searches nothing and moves no page.
+ * searches nothing and moves no page. Another category opens on its first page, the word kept.
  */
 /* global document -- this file runs under the jsdom environment */
 
@@ -14,7 +14,7 @@ const host = vi.hoisted(() => ({
     // 50 people, one event each: 3 pages of 20 rows.
     events: Array.from({ length: 50 }, (_, index) => {
         const name = `Person ${String(index + 1).padStart(2, '0')}`;
-        return { _hash: index + 1, event_id: `e${index + 1}`, text: `${name} walks to the Harbor Library.`, characters: [name], locations: ['Harbor Library'] };
+        return { _hash: index + 1, event_id: `e${index + 1}`, text: `${name} walks home.`, characters: [name] };
     }),
 }));
 
@@ -26,8 +26,9 @@ vi.mock('../src/features/eventbase/story-arc-links.js', () => ({
     readChatStoryEvents: async () => ({ events: host.events, registryKey: 'a-collection', problem: '' }),
 }));
 vi.mock('../src/features/eventbase/story-arc-entities.js', () => ({
-    readEntityMerges: () => ({}),
+    readEntityNameRules: () => ({ merges: {}, categories: {} }),
     saveEntityMerges: () => {},
+    saveEntityCategories: () => {},
     readHiddenEntityNames: () => [],
     saveHiddenEntityNames: () => {},
 }));
@@ -88,5 +89,19 @@ describe('StoryArc Entity tab, the page a search leaves', () => {
     it('moves no page for a word of spaces', () => {
         typeSearch('   ');
         expect(rowNames()).toEqual(thirdPageRows);
+    });
+
+    it('opens another category on its first page, which clearing a word kept from before shows too', () => {
+        typeSearch('Person');
+        const category = document.getElementById('VectFox_story_arc_entity_category');
+        category.value = 'people';
+        category.dispatchEvent(new Event('change'));
+        expect(rowNames()).toEqual(firstPageRows);
+
+        typeSearch('');
+        expect(rowNames()).toEqual(firstPageRows);
+        pressNextPage();
+        category.dispatchEvent(new Event('change'));
+        expect(rowNames()).toEqual(firstPageRows);
     });
 });

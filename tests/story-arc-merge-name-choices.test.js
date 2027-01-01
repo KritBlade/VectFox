@@ -2,9 +2,9 @@
  * @vitest-environment jsdom
  *
  * StoryArc's Entity tab, on the page's real code and markup: a row's Merge panel offers as the name to keep the other
- * people's names, all of them whatever the search, never the row's own name, and never a person known only by a title
- * (sub_tags "title"), who gets no row. With people the only kind of name, the tab offers no choice of kind. Before it
- * saves, Merge asks with the longer names that stay entities of their own, never a name of the entity being merged.
+ * names of the category shown, or of every one under All, all of them whatever the search, never the row's own name, and
+ * never a person known only by a title (sub_tags "title"), who gets no row. Before it saves, Merge asks with the longer
+ * names that stay entities of their own, never a name of the entity being merged.
  */
 /* global document -- this file runs under the jsdom environment */
 
@@ -30,8 +30,9 @@ vi.mock('../src/features/eventbase/story-arc-links.js', () => ({
     readChatStoryEvents: async () => ({ events: host.events, registryKey: 'a-collection', problem: '' }),
 }));
 vi.mock('../src/features/eventbase/story-arc-entities.js', () => ({
-    readEntityMerges: () => host.merges,
+    readEntityNameRules: () => ({ merges: host.merges, categories: {} }),
     saveEntityMerges: () => {},
+    saveEntityCategories: () => {},
     readHiddenEntityNames: () => [],
     saveHiddenEntityNames: () => {},
 }));
@@ -47,6 +48,12 @@ function typeSearch(word) {
 
 function press(action, rowName) {
     [...document.querySelectorAll(`[data-entity-action="${action}"]`)].find(button => button.dataset.name === rowName).click();
+}
+
+function showCategory(category) {
+    const choice = document.getElementById('VectFox_story_arc_entity_category');
+    choice.value = category;
+    choice.dispatchEvent(new Event('change'));
 }
 
 /** Open the Merge panel of a row, and read the names it offers. */
@@ -67,16 +74,24 @@ async function openEntityTab() {
 describe('StoryArc Merge panel, the names offered to keep', () => {
     beforeEach(openEntityTab);
 
-    it('lists the people by name, a person known only by a title not among them, with no choice of kind', () => {
+    it('lists the people by name, a person known only by a title not among them', () => {
+        showCategory('people');
         expect(rowNames()).toEqual(['Tobin', 'Elsie', 'Mara']);
-        expect(document.getElementById('VectFox_story_arc_entity_kind')).toBeNull();
     });
 
-    it('are the other people only', () => {
+    it('are the other names of the category shown', () => {
+        showCategory('people');
         expect(namesOfferedToKeep('Elsie')).toEqual(['Mara', 'Tobin']);
+        showCategory('locations');
+        expect(namesOfferedToKeep('Old Mill')).toEqual(['Harbor Library', 'Lighthouse']);
     });
 
-    it('are every other person, the ones the search hides included', () => {
+    it('are those of every category under All', () => {
+        expect(namesOfferedToKeep('Elsie')).toEqual(['Harbor Library', 'Lighthouse', 'Mara', 'Old Mill', 'Tobin']);
+    });
+
+    it('are every other name of the category, the ones the search hides included', () => {
+        showCategory('people');
         typeSearch('Tob');
         expect(namesOfferedToKeep('Tobin')).toEqual(['Elsie', 'Mara']);
     });

@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  *
  * StoryArc's Entity tab hides names, on the page's real code and markup: Hide takes a row off the list and saves it in
- * the collection's metadata, Show hidden lists the hidden names of the kind shown, and Show again puts one back. A
+ * the collection's metadata, Show hidden lists the hidden names of the category shown, and Show again puts one back. A
  * hidden name is not offered as the name to keep, and merging into one typed in shows it again. Only the Entity tab
  * reads hidden names, and Start over shows them all again, so StoryArc's search, router and block read every name as
  * before.
@@ -16,8 +16,8 @@ import { storyArcPageMarkup } from '../src/features/eventbase/story-arc-page-mar
 
 const host = vi.hoisted(() => ({
     events: [
-        { _hash: 1, event_id: 'e1', text: 'Mara and Tobin meet at the Harbor Library.', characters: ['Mara', 'Tobin'], locations: ['Harbor Library'], factions: [] },
-        { _hash: 2, event_id: 'e2', text: 'Elsie pours tea for Mara at the Lighthouse.', characters: ['Elsie', 'Mara'], locations: ['Lighthouse'], factions: [] },
+        { _hash: 1, event_id: 'e1', text: 'Mara and Tobin meet at the Harbor Library.', characters: ['Mara', 'Tobin'], locations: ['Harbor Library'] },
+        { _hash: 2, event_id: 'e2', text: 'Elsie pours tea for Mara at the Lighthouse.', characters: ['Elsie', 'Mara'], locations: ['Lighthouse'] },
     ],
     storedHiddenNames: [],
     savedHiddenNames: [],
@@ -33,8 +33,9 @@ vi.mock('../src/features/eventbase/story-arc-links.js', () => ({
     readChatStoryEvents: async () => ({ events: host.events, registryKey: 'qdrant:a-collection', problem: '' }),
 }));
 vi.mock('../src/features/eventbase/story-arc-entities.js', () => ({
-    readEntityMerges: () => ({}),
+    readEntityNameRules: () => ({ merges: {}, categories: {} }),
     saveEntityMerges: (key, merges) => host.savedMerges.push(merges),
+    saveEntityCategories: () => {},
     readHiddenEntityNames: () => host.storedHiddenNames,
     saveHiddenEntityNames: (key, names) => host.savedHiddenNames.push({ key, names }),
 }));
@@ -43,6 +44,13 @@ vi.mock('../src/features/eventbase/story-arc-retrieval.js', () => ({ findStoryWe
 const rowNames = () => [...document.querySelectorAll('#VectFox_story_arc_entity_list .vfx-row-name')].map(name => name.textContent);
 const toggleText = () => document.getElementById('VectFox_story_arc_entity_hidden_toggle').textContent.trim();
 const actionsOf = action => [...document.querySelectorAll(`#VectFox_story_arc_entity_list [data-entity-action="${action}"]`)];
+
+/** List one category's names, or 'all'. */
+function showCategory(category) {
+    const choice = document.getElementById('VectFox_story_arc_entity_category');
+    choice.value = category;
+    choice.dispatchEvent(new Event('change'));
+}
 
 function press(action, name) {
     const button = name === undefined
@@ -62,6 +70,23 @@ describe('StoryArc Entity tab, hidden names', () => {
         const { showStoryArcPage, wireStoryArcPage } = await import('../src/features/eventbase/story-arc-page.js');
         wireStoryArcPage({});
         await showStoryArcPage();
+        showCategory('people');
+    });
+
+    it('offers Show hidden only for the category that hides a name, and for All', () => {
+        showCategory('locations');
+        press('hide', 'Lighthouse');
+        expect(rowNames()).toEqual(['Harbor Library']);
+        expect(toggleText()).toBe('Show hidden');
+
+        showCategory('people');
+        expect(toggleText()).toBe('');
+
+        showCategory('all');
+        press('toggle-hidden');
+        expect(rowNames()).toEqual(['Lighthouse']);
+        showCategory('people');
+        expect(rowNames()).toEqual(['Mara', 'Elsie', 'Tobin']);
     });
 
     it('offers no Show hidden while nothing is hidden', () => {
@@ -139,6 +164,7 @@ describe('StoryArc Entity tab, hidden names read when it shows', () => {
         const { showStoryArcPage, wireStoryArcPage } = await import('../src/features/eventbase/story-arc-page.js');
         wireStoryArcPage({});
         await showStoryArcPage();
+        showCategory('people');
 
         expect(rowNames()).toEqual(['Mara', 'Tobin']);
         expect(toggleText()).toBe('Show hidden');
