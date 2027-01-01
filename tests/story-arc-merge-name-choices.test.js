@@ -3,7 +3,8 @@
  *
  * StoryArc's Entity tab, on the page's real code and markup: a row's Merge panel offers as the name to keep the other
  * people's names, all of them whatever the search, never the row's own name, and never a person known only by a title
- * (sub_tags "title"), who gets no row. With people the only kind of name, the tab offers no choice of kind.
+ * (sub_tags "title"), who gets no row. With people the only kind of name, the tab offers no choice of kind. Before it
+ * saves, Merge asks with the longer names that stay entities of their own, never a name of the entity being merged.
  */
 /* global document -- this file runs under the jsdom environment */
 
@@ -11,6 +12,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { storyArcPageMarkup } from '../src/features/eventbase/story-arc-page-markup.js';
 
 const host = vi.hoisted(() => ({
+    merges: {},
+    questions: [],
     events: [
         { _hash: 1, event_id: 'e1', text: 'Mara and Tobin meet the Tide Queen at the Harbor Library.', characters: ['Mara', 'Tobin', 'the Tide Queen'], locations: ['Harbor Library'], sub_tags: { 'the Tide Queen': ['title'] } },
         { _hash: 2, event_id: 'e2', text: 'Elsie climbs the Lighthouse.', characters: ['Elsie'], locations: ['Lighthouse'], sub_tags: {} },
@@ -19,6 +22,7 @@ const host = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/sillytavern/log.js', () => ({ log: { error: () => {}, warn: () => {} } }));
+vi.mock('../src/sillytavern/popup.js', () => ({ confirmPopup: async (lines) => { host.questions.push(lines); return false; } }));
 vi.mock('../src/features/eventbase/story-arc-web.js', () => ({
     drawStoryWeb: async () => ({ destroy: () => {}, setPaused: () => {}, setLines: () => {} }),
 }));
@@ -26,7 +30,7 @@ vi.mock('../src/features/eventbase/story-arc-links.js', () => ({
     readChatStoryEvents: async () => ({ events: host.events, registryKey: 'a-collection', problem: '' }),
 }));
 vi.mock('../src/features/eventbase/story-arc-entities.js', () => ({
-    readEntityMerges: () => ({}),
+    readEntityMerges: () => host.merges,
     saveEntityMerges: () => {},
     readHiddenEntityNames: () => [],
     saveHiddenEntityNames: () => {},
@@ -41,22 +45,27 @@ function typeSearch(word) {
     search.dispatchEvent(new Event('input'));
 }
 
+function press(action, rowName) {
+    [...document.querySelectorAll(`[data-entity-action="${action}"]`)].find(button => button.dataset.name === rowName).click();
+}
+
 /** Open the Merge panel of a row, and read the names it offers. */
 function namesOfferedToKeep(rowName) {
-    const mergeButton = [...document.querySelectorAll('[data-entity-action="merge"]')].find(button => button.dataset.name === rowName);
-    mergeButton.click();
+    press('merge', rowName);
     return [...document.querySelectorAll('#VectFox_story_arc_entity_names option')].map(option => option.value).sort();
 }
 
+async function openEntityTab() {
+    vi.resetModules();
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    document.body.innerHTML = storyArcPageMarkup();
+    const { showStoryArcPage, wireStoryArcPage } = await import('../src/features/eventbase/story-arc-page.js');
+    wireStoryArcPage({});
+    await showStoryArcPage();
+}
+
 describe('StoryArc Merge panel, the names offered to keep', () => {
-    beforeEach(async () => {
-        vi.resetModules();
-        vi.stubGlobal('matchMedia', () => ({ matches: false }));
-        document.body.innerHTML = storyArcPageMarkup();
-        const { showStoryArcPage, wireStoryArcPage } = await import('../src/features/eventbase/story-arc-page.js');
-        wireStoryArcPage({});
-        await showStoryArcPage();
-    });
+    beforeEach(openEntityTab);
 
     it('lists the people by name, a person known only by a title not among them, with no choice of kind', () => {
         expect(rowNames()).toEqual(['Tobin', 'Elsie', 'Mara']);
@@ -70,5 +79,29 @@ describe('StoryArc Merge panel, the names offered to keep', () => {
     it('are every other person, the ones the search hides included', () => {
         typeSearch('Tob');
         expect(namesOfferedToKeep('Tobin')).toEqual(['Elsie', 'Mara']);
+    });
+});
+
+describe('StoryArc Merge, the longer names its question says stay their own', () => {
+    /** Merge a row's name into another on a tab opened with these merges, and read the names the question says stay. */
+    async function namesSaidToStay({ merges, sourceName, targetName }) {
+        Object.assign(host, { merges, questions: [] });
+        await openEntityTab();
+        press('merge', sourceName);
+        document.getElementById('VectFox_story_arc_entity_merge_target').value = targetName;
+        press('merge-confirm', sourceName);
+        await vi.waitFor(() => expect(host.questions).toHaveLength(1));
+        return host.questions[0].find(line => line.text.startsWith('Stays its own entity'))?.name;
+    }
+
+    it('are another entity\'s kept name that holds the name', async () => {
+        expect(await namesSaidToStay({ merges: { 'Mara Vell': ['Marigold'] }, sourceName: 'Mara', targetName: 'Tobin' })).toBe('Mara Vell');
+    });
+
+    it('are never the kept name, nor a name already merged into it', async () => {
+        expect(await namesSaidToStay({ merges: {}, sourceName: 'Mara', targetName: 'Mara Vell' })).toBeUndefined();
+        const characters = ['石頭', '石頭君', '小石頭'];
+        host.events = Array.from({ length: 3 }, (_, place) => ({ _hash: place, event_id: `s${place}`, text: characters.join(' '), characters, sub_tags: {} }));
+        expect(await namesSaidToStay({ merges: { 大石頭: ['石頭君'] }, sourceName: '石頭', targetName: '大石頭' })).toBe('小石頭');
     });
 });

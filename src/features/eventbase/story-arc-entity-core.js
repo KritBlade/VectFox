@@ -213,29 +213,48 @@ export function hasEntityMerges(merges) {
     return Object.keys(merges ?? {}).length > 0;
 }
 
+/** Whether a kept name holds an other name, in any case: a Latin one only as a whole word, as the writer finds it. */
+function isHeldInKeptName(otherName, keptName) {
+    if (isSameName(otherName, keptName)) return false;
+    return isLatinName(otherName) ? holdsName(keptName, otherName) : keptName.toLowerCase().includes(otherName.toLowerCase());
+}
+
 /**
- * Longer names that merely hold an other name, which the writer leaves alone: a
- * different person's name can end in a short name. A full name with the other name as
- * one of its parts is still that person, and so is a spelling few events tag.
+ * Longer names that hold an other name, which the writer leaves alone. Every kept name
+ * that holds one is among them, as Rose Smith with Rose merged into it: it already reads
+ * as it should. So is a name several events tag, as a different person's name can end in
+ * a short name, but not a full name with the other name as one of its parts, which is
+ * still that person, nor a spelling few events tag.
  *
  * @param {Record<string, string[]>} merges
  * @param {object[]} storedEvents
  * @returns {string[]}
  */
 export function entityNamesLeftAlone(merges, storedEvents) {
-    const otherNames = Object.values(merges).flat().filter(name => !isLatinName(name));
+    const otherNames = Object.values(merges).flat();
+    const keptNames = Object.keys(merges).filter(kept => otherNames.some(other => isHeldInKeptName(other, kept)));
     const tagEventCount = new Map();
     for (const event of storedEvents) {
         for (const tag of new Set((event.characters ?? []).map(name => String(name).trim()))) tagEventCount.set(tag, (tagEventCount.get(tag) ?? 0) + 1);
     }
-    const ownEntities = [...tagEventCount].filter(([, count]) => count >= OWN_ENTITY_MIN_EVENTS).map(([tag]) => tag);
-    return [...new Set([...Object.keys(merges), ...ownEntities])]
-        .filter(name => otherNames.some(other => name.length > other.length && name.includes(other) && !name.split(NAME_PART_SEPARATORS).includes(other)));
+    const nonLatinOthers = otherNames.filter(name => !isLatinName(name));
+    const ownEntities = [...tagEventCount]
+        .filter(([, count]) => count >= OWN_ENTITY_MIN_EVENTS)
+        .map(([tag]) => tag)
+        .filter(name => nonLatinOthers.some(other => name.length > other.length && name.includes(other) && !name.split(NAME_PART_SEPARATORS).includes(other)));
+    return [...new Set([...keptNames, ...ownEntities])];
+}
+
+/** One pattern for every name given, the longest name first, so it wins where names overlap. */
+function asAnyNamePattern(names) {
+    return new RegExp([...new Set(names)].sort((a, b) => b.length - a.length).map(asPattern).join('|'), 'giu');
 }
 
 /**
  * A function that writes every other name as its kept name, where the name stands as a
- * word (standsAsWord). The longest name wins where names overlap. A name inside quotation
+ * word (standsAsWord). The longest name wins where names overlap. A kept name already in
+ * the text stays whole, as does a name of entityNamesLeftAlone: with Rose and Lady Rose
+ * merged into Rose Smith, neither is written inside Lady Rose Smith. A name inside quotation
  * marks stays as written, unless `shouldWriteQuotedNames` is set, as for a player's message,
  * which is mostly speech. A name that holds the marks itself, such as 「鐵」石頭, is not inside
  * them.
@@ -247,19 +266,23 @@ export function entityNamesLeftAlone(merges, storedEvents) {
 export function buildEntityNameWriter(merges, storedEvents = []) {
     if (!hasEntityMerges(merges)) return text => text;
     const keptByOther = keptNameByOtherName(merges);
-    const alternatives = [...new Set([...keptByOther.keys(), ...entityNamesLeftAlone(merges, storedEvents)])]
-        .sort((a, b) => b.length - a.length)
-        .map(asPattern);
-    const pattern = new RegExp(alternatives.join('|'), 'giu');
+    const otherNamePattern = asAnyNamePattern([...keptByOther.keys()]);
+    const wholeNamePattern = asAnyNamePattern([...Object.keys(merges), ...entityNamesLeftAlone(merges, storedEvents)]);
     return (text, { shouldWriteQuotedNames = false } = {}) => {
         let quotations = shouldWriteQuotedNames ? [] : null;
         const isQuoted = (place) => {
             quotations ??= quotationsOf(text);
             return quotations.some(({ start, end }) => place > start && place < end);
         };
-        return text.replace(pattern, (match, start) => {
-            const keptName = keptByOther.get(match.toLowerCase());
-            return keptName && standsAsWord(text, start, match) && !isQuoted(start) ? keptName : match;
+        let wholeNames = null;
+        // A match that holds all of such a name, as Rose Smith-san holds Rose Smith, is no part of it, so it is written.
+        const isPartOfWholeName = (start, end) => {
+            wholeNames ??= [...text.matchAll(wholeNamePattern)].map(({ index, 0: name }) => ({ start: index, end: index + name.length }));
+            return wholeNames.some(whole => start < whole.end && end > whole.start && (start > whole.start || end < whole.end));
+        };
+        return text.replace(otherNamePattern, (match, start) => {
+            const isWritten = standsAsWord(text, start, match) && !isPartOfWholeName(start, start + match.length) && !isQuoted(start);
+            return isWritten ? keptByOther.get(match.toLowerCase()) ?? match : match;
         });
     };
 }

@@ -107,7 +107,8 @@ async function confirmMerge(sourceName) {
         toastr.warning(reason, TOAST_TITLE);
         return;
     }
-    const leftAlone = entityNamesLeftAlone(merges, page.events).filter(name => name.includes(sourceName));
+    const mergedNames = [keptName, ...merges[keptName]];
+    const leftAlone = entityNamesLeftAlone(merges, page.events).filter(name => name.includes(sourceName) && !mergedNames.includes(name));
     const { confirmPopup } = await import('../../sillytavern/popup.js');
     const isConfirmed = await confirmPopup([
         { text: 'Merge these names?' },

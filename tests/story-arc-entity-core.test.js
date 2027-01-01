@@ -90,9 +90,35 @@ describe('buildEntityNameWriter', () => {
         expect(writeName('石頭·霜')).toBe('雪·霜');
     });
 
-    it('leaves a kept name that holds an other name alone', () => {
-        const writeName = buildEntityNameWriter({ 大石頭: ['石頭'] });
-        expect(writeName('大石頭 又名 石頭')).toBe('大石頭 又名 大石頭');
+    it.each([
+        ['in Chinese', { 大石頭: ['石頭'] }, '大石頭 又名 石頭', '大石頭 又名 大石頭'],
+        ['in Chinese, as one of its parts', { '石頭·霜': ['石頭'] }, '石頭·霜 又名 石頭', '石頭·霜 又名 石頭·霜'],
+        ['in Latin letters', { 'Rose Smith': ['Rose'] }, 'Rose Smith met Rose', 'Rose Smith met Rose Smith'],
+        ['in Latin letters, in another case', { 'Rose Smith': ['rose'] }, 'ROSE SMITH met Rose', 'ROSE SMITH met Rose Smith'],
+        ['in Latin letters, at its end', { 'Rose Smith': ['Smith'] }, 'Rose Smith\'s boat, Smith', 'Rose Smith\'s boat, Rose Smith'],
+        ['in two scripts', { 'Rose·石頭': ['Rose'] }, 'Rose·石頭 見 Rose', 'Rose·石頭 見 Rose·石頭'],
+        ['in Korean', { '대장 바다': ['바다'] }, '대장 바다가 바다를', '대장 바다가 대장 바다를'],
+    ])('leaves a kept name that holds an other name whole, %s', (_script, merges, stored, written) => {
+        const writeName = buildEntityNameWriter(merges);
+        expect(writeName(stored)).toBe(written);
+        expect(writeName(written)).toBe(written);
+    });
+
+    it('leaves another entity\'s kept name whole', () => {
+        const writeName = buildEntityNameWriter({ 'Rose Smith': ['Rosie'], Ivy: ['Rose'] });
+        expect(writeName('Rose Smith met Rose and Rosie')).toBe('Rose Smith met Ivy and Rose Smith');
+    });
+
+    it('leaves a kept name whole where an other name runs into it or out of it', () => {
+        const writeName = buildEntityNameWriter({ 'Rose Smith': ['Rose', 'Lady Rose', 'Smith-san'] });
+        expect(writeName('Lady Rose Smith met Lady Rose')).toBe('Lady Rose Smith met Rose Smith');
+        expect(writeName('Rose Smith-san met Smith-san')).toBe('Rose Smith-san met Rose Smith');
+        expect(buildEntityNameWriter({ 大石頭: ['石頭同學'] })('大石頭同學 見 石頭同學')).toBe('大石頭同學 見 大石頭');
+    });
+
+    it('takes an other name that holds the whole kept name', () => {
+        expect(buildEntityNameWriter({ Rose: ['Rose Smith'] })('Rose Smith met Rose')).toBe('Rose met Rose');
+        expect(buildEntityNameWriter({ 'Rose Smith': ['Rose', 'Rose Smith-san'] })('Rose Smith-san met Rose')).toBe('Rose Smith met Rose Smith');
     });
 
     it('takes a place name inside a longer place tag', () => {
@@ -172,6 +198,11 @@ describe('entityNamesLeftAlone', () => {
     it('names the longer names that stay their own', () => {
         const events = Array.from({ length: 3 }, () => ({ characters: ['大石頭', '石頭·霜', 'Tom'] }));
         expect(entityNamesLeftAlone({ 雪: ['石頭'] }, [...events, { characters: ['女神石頭'] }])).toEqual(['大石頭']);
+    });
+
+    it('names the kept names that hold an other name, a Latin one only as a whole word', () => {
+        expect(entityNamesLeftAlone({ 'Rose Smith': ['Rosie'], Roseanne: ['Annie'], Ivy: ['rose'] }, [])).toEqual(['Rose Smith']);
+        expect(entityNamesLeftAlone({ '石頭·霜': ['石頭'] }, [])).toEqual(['石頭·霜']);
     });
 });
 
