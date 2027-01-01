@@ -38,7 +38,7 @@ const drawn = (markup) => {
     holder.innerHTML = markup;
     return holder;
 };
-const row = (name, state, extra = {}) => ({ name, otherNames: [], eventCount: 12, state, ...extra });
+const row = (name, state, extra = {}) => ({ name, otherNames: [], everydayWords: [], eventCount: 12, state, ...extra });
 const rowOf = (state, extra) => drawn(entityLoreListMarkup({ rows: [row('Tamsin', state, extra)], pageIndex: 0, isSearching: false }).list);
 const pillsOf = holder => [...holder.querySelectorAll('.vfx-pill')].map(pill => pill.textContent);
 const buttonsOf = holder => [...holder.querySelectorAll('button')].map(button => button.textContent || button.title);
@@ -108,6 +108,11 @@ describe("a character's row (§3's table)", () => {
         expect([...holder.querySelectorAll('.vfx-row-sub')].map(line => line.textContent)).toEqual([
             'Also known as: Tam', "To count the two as one, merge their names on StoryArc's Entity tab.",
         ]);
+    });
+
+    it("shows the everyday words merged into a character after their other names, or alone", () => {
+        expect(subsOf(rowOf(ENTITY_STATE.waiting, { otherNames: ['Tam'], everydayWords: ['the keeper'] }))).toEqual(['Also known as: Tam · the keeper']);
+        expect(subsOf(rowOf(ENTITY_STATE.waiting, { everydayWords: ['the keeper'] }))).toEqual(['Also known as: the keeper']);
     });
 
     it('names the entry of another book a name is in, by its title or its uid, whether excluded by its name or linked by the name check (E2, E3)', () => {

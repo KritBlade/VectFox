@@ -33,7 +33,7 @@ vi.mock('../src/features/eventbase/story-arc-links.js', () => ({
     readChatStoryEvents: async () => ({ events: host.events, registryKey: 'qdrant:a-collection', problem: '' }),
 }));
 vi.mock('../src/features/eventbase/story-arc-entities.js', () => ({
-    readEntityNameRules: () => ({ merges: {}, categories: {} }),
+    readEntityNameRules: () => ({ merges: {}, categories: {}, wordKinds: {} }),
     saveEntityMerges: (key, merges) => host.savedMerges.push(merges),
     saveEntityCategories: () => {},
     readHiddenEntityNames: () => host.storedHiddenNames,

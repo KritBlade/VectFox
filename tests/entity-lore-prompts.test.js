@@ -16,6 +16,7 @@
  *     language, and a rewrite also reads the entry as it stands, keeping its ties and picking its key events again; a
  *     catch-up reads the entry as it stands and only the events since it was last written, which it says,
  *   - a slice's notes are asked for with its place in the arc, in two lists, each its share of the arc's lines,
+ *   - the entry and the notes say under the events who an everyday word in them means, and ask for that person's name,
  *   - an entry is read from its first heading, each heading alone on its line as the splitter reads it, and an answer
  *     with fewer than three headings or too short is not one; notes are read without their fences.
  *
@@ -282,6 +283,27 @@ describe('the entry (§4.4, §5.2)', () => {
         const fromNotes = userText(entryMessages({ name: 'Tamsin', storyText: 'notes', standingEntry: standing, isCatchUp: true, isFromNotes: true }));
         expect(fromNotes.startsWith('Notes on Tamsin since their entry was last written, part by part, oldest first:')).toBe(true);
         expect(fromNotes).toContain("Write Tamsin's entry again, whole, from the entry as it stands and the notes since it was written:");
+    });
+});
+
+describe('who an everyday word in the events means', () => {
+    const wordNotes = ['the keeper usually means Hollis here.', 'I usually means Tamsin here.'];
+
+    it('is said under the events of an entry and of a slice, which then ask for the name in its place', () => {
+        const standing = '[Identity]\nTamsin is a salt trader.';
+        const entry = userText(entryMessages({ name: 'Tamsin', storyText: 'Day 3 | the keeper waves', wordNotes, standingEntry: standing }));
+        expect(entry).toContain(`Day 3 | the keeper waves\n\n${wordNotes.join('\n')}\n\nTamsin's entry as it stands:\n\n${standing}\n\n`);
+        expect(entry).toContain("\n- Use every name exactly as the events write it, and a person's name in place of a word that usually means them.\n");
+        const notes = userText(notesMessages({ name: 'Tamsin', eventLines: ['Day 3 | the keeper waves'], wordNotes, sliceNumber: 1, sliceCount: 2 }));
+        expect(notes).toContain(`Day 3 | the keeper waves\n\n${wordNotes.join('\n')}\n\nTake notes on this part`);
+        expect(notes).toContain("\nKeep names as written, and write a person's name in place of a word that usually means them. Leave out where they were");
+    });
+
+    it('is left out of both where the events hold none', () => {
+        expect(userText(entryMessages({ name: 'Tamsin', storyText: 'Day 3 | a' }))).toContain('\n- Use every name exactly as the events write it.\n');
+        const notes = userText(notesMessages({ name: 'Tamsin', eventLines: ['Day 3 | a'], sliceNumber: 1, sliceCount: 2 }));
+        expect(notes).toContain('Day 3 | a\n\nTake notes on this part');
+        expect(notes).toContain('\nKeep names as written. Leave out where they were');
     });
 });
 

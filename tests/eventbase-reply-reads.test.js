@@ -3,7 +3,8 @@
  * D18 of InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md): the chat's collection in use, from the one
  * route (collectionInUse), unless it is paused, beside the collections of other chats and chat files locked here, each
  * unless paused; StoryArc reads the collection in use alone. With none in use, the chat's own events are read nowhere.
- * It searches with the user's line as Text Cleaning leaves it, and a preview with its own text as typed.
+ * It searches with the user's line as Text Cleaning leaves it, and a preview with its own text as typed. A StoryArc block
+ * is written with the names the question used and the everyday words merged into people.
  *
  * Drives the real runEventBaseRetrieval with the route, retrieveEventsForTurn, the archive search and Text Cleaning
  * stubbed, and records what each was handed.
@@ -81,6 +82,7 @@ vi.mock('../../../../textgen-settings.js', () => ({}));
 vi.mock('../../../../utils.js', () => ({}));
 
 const { runEventBaseRetrieval } = await import('../src/features/eventbase/eventbase-workflow.js');
+const { formatStoryArcForInjection } = await import('../src/features/eventbase/eventbase-injection.js');
 const { startTimedRun } = await import('../src/shared/timed-run.js');
 
 const lockedIn = (registryKey, isPaused = false) => ({ registryKey, collectionId: registryKey.slice(7), isPaused });
@@ -138,6 +140,14 @@ describe("what a reply's EventBase retrieval reads", () => {
         await turn();
         expect(state.retrieveEventsForTurn).not.toHaveBeenCalled();
         expect(state.searchArchiveEvents).not.toHaveBeenCalled();
+    });
+
+    it('writes a StoryArc block for its shape, with the names the question used and the everyday words merged into people', async () => {
+        const events = [{ summary: 'the Captain wins the duel' }];
+        const storyArcEntityNames = [{ name: 'Oracle', keptName: 'Nora' }], storyArcEverydayWords = [{ word: 'Captain', keptName: 'Nora' }];
+        state.retrieveEventsForTurn.mockResolvedValueOnce({ events, storyArcShape: 'chain', storyArcEntityNames, storyArcEverydayWords, debug: {} });
+        await turn();
+        expect(formatStoryArcForInjection).toHaveBeenCalledWith(events, 'chain', storyArcEntityNames, storyArcEverydayWords);
     });
 
     it("searches with the user's line as Text Cleaning leaves it", async () => {

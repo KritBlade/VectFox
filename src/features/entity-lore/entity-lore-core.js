@@ -122,6 +122,12 @@ const isPlainObject = value => typeof value === 'object' && value !== null && !A
 const isNameText = value => typeof value === 'string' && Boolean(value.trim());
 /** A counted character's names: its kept name, then its other names. */
 const namesOf = row => [row.name, ...(row.otherNames ?? [])];
+/**
+ * Every word StoryArc's merges count as a character: its names, then the everyday words merged into it, such as Master.
+ * What the user or the name check decided under any of them is the character's. An everyday word is no name of theirs,
+ * so it is never a key, and a book's entry titled so leaves no one out.
+ */
+const wordsOf = row => [...namesOf(row), ...(row.everydayWords ?? [])];
 // A title bare (E1 of entity-lore-names-across-languages.md): its leading bracketed tags and a trailing note in
 // parentheses taken off, in any case, as a book's titles carry tags and notes a model leaves off: "Orla" for
 // "[👤] Orla". LoreBase's entryTitle takes off one category prefix only, so "[DLC][角色][Orla]" keeps "[角色][Orla]".
@@ -254,12 +260,11 @@ export function readEntityLoreRecord(stored) {
  * into a locked character is locked with it.
  *
  * @param {{lockedNames: string[]}} record
- * @param {{name: string, otherNames?: string[]}} row
+ * @param {{name: string, otherNames?: string[], everydayWords?: string[]}} row
  * @returns {boolean}
  */
 export function isCharacterLocked(record, row) {
-    const names = [row.name, ...(row.otherNames ?? [])];
-    return record.lockedNames.some(locked => names.some(name => isSameName(name, locked)));
+    return record.lockedNames.some(locked => wordsOf(row).some(word => isSameName(word, locked)));
 }
 
 /**
@@ -267,13 +272,12 @@ export function isCharacterLocked(record, row) {
  * unlocked, every one of its names taken out.
  *
  * @param {object} record
- * @param {{name: string, otherNames?: string[]}} row
+ * @param {{name: string, otherNames?: string[], everydayWords?: string[]}} row
  * @param {boolean} isLocked
  * @returns {object} a new record
  */
 export function withCharacterLocked(record, row, isLocked) {
-    const names = [row.name, ...(row.otherNames ?? [])];
-    const others = record.lockedNames.filter(locked => !names.some(name => isSameName(name, locked)));
+    const others = record.lockedNames.filter(locked => !wordsOf(row).some(word => isSameName(word, locked)));
     return { ...record, lockedNames: isLocked ? [...others, row.name] : others };
 }
 
@@ -455,20 +459,20 @@ export function withNameMatchedToEntry(record, title, bookUids) {
 
 /**
  * The record after StoryArc's Entity tab merged names into one entity (D14): the entity's entry is the kept name's, or
- * else the first of its other names', written and held by the book still; one written under another name moves to the
- * kept name, and the names the name check matched to it follow it. The entry is due again (D17), so its text takes in
- * every name's events. Null when none of the names has one. Another name's entry stays as it is, `alsoWritten` naming
- * it.
+ * else the first of its other names' and then its everyday words', written and held by the book still; one written under
+ * another moves to the kept name, and the names the name check matched to it follow it. The entry is due again (D17), so
+ * its text takes in every name's events. Null when none of them has one. Another's entry stays as it is, `alsoWritten`
+ * naming it.
  *
  * @param {object} record
- * @param {{keptName: string, otherNames: string[]}} merge - The merged entity's names, as StoryArc keeps them
+ * @param {{keptName: string, otherNames: string[], everydayWords: string[]}} merge - The merged entity's words, as StoryArc keeps them
  * @param {Array<string|number>} bookUids - The uids of the entries the book holds now
  * @returns {{record: object, uid: string, movedFrom: string|null, alsoWritten: string[]}|null} record: a new record;
  *   movedFrom: the name the entry was written under, null when it was the kept name's
  */
-export function withMergedEntry(record, { keptName, otherNames }, bookUids) {
+export function withMergedEntry(record, { keptName, otherNames, everydayWords }, bookUids) {
     const heldUids = new Set(bookUids.map(String));
-    const [chosen, ...alsoWritten] = [keptName, ...otherNames].filter(name => heldWrittenEntry(record, name, heldUids));
+    const [chosen, ...alsoWritten] = [keptName, ...otherNames, ...everydayWords].filter(name => heldWrittenEntry(record, name, heldUids));
     if (chosen === undefined) return null;
     const entry = withNamesChanged(heldWrittenEntry(record, chosen, heldUids), NAMES_CHANGED_BY.merge);
     if (isSameName(chosen, keptName)) return { record: withEntry(record, keptName, entry), uid: entry.uid, movedFrom: null, alsoWritten };
@@ -566,14 +570,14 @@ function withKeptApart(record, pair) {
 /**
  * The names a counted character is kept apart from (D18): Allow again on a Same as row, or on a row the name check
  * linked to an entry of another book, said the two are not one character, so the name check never matches either to
- * the other (§4.3). From each pair the row holds one side of, by any of its names, the other side with every name of
+ * the other (§4.3). From each pair the row holds one side of, by any of its words, the other side with every name of
  * its character as StoryArc's merges make it; none from a pair the row holds both sides of, as merging the two names
  * counts them as one.
  *
  * @returns {string[]} each name once, in any case
  */
 function namesKeptApartFrom(record, row, rows) {
-    const holds = (each, name) => namesOf(each).some(other => isSameName(other, name));
+    const holds = (each, name) => wordsOf(each).some(other => isSameName(other, name));
     const others = record.keptApart.flatMap(({ name, from }) => (holds(row, name) === holds(row, from) ? [] : [holds(row, name) ? from : name]));
     const apart = [];
     for (const other of others) {

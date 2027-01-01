@@ -58,6 +58,8 @@ const NOTES_SYSTEM_PROMPT = 'You take notes on a roleplay story\'s stored events
     + 'Write the notes only, with no other text.';
 
 const oneLine = text => String(text ?? '').replace(/\s+/g, ' ').trim();
+/** What the events' everyday words mean, as lines under the events, after an empty one. */
+const wordNoteLines = wordNotes => (wordNotes.length ? ['', ...wordNotes] : []);
 const languageRule = languageName => `Write in the language the events are written in${languageName ? `: ${languageName}` : ''}.`;
 // An event's line opens with its # number, which only places it in the chat; its time is in its "when".
 const TIME_RULE = 'Give a time as an event\'s "when" gives it. Never write an event\'s # number, which only places it in the chat.';
@@ -187,6 +189,8 @@ export function readNameCheck(items, { candidates, entryTitles, sharedTitles = [
  * @param {string} entry.name - The character's kept name, the entry's title
  * @param {string[]} [entry.otherNames] - The character's other names: the merges' and those the name check matched to it
  * @param {string} entry.storyText - The events, one line each and oldest first, or the notes on them
+ * @param {string[]} [entry.wordNotes] - A sentence for each everyday word storyText holds for a person, such as Master,
+ *   saying who it means, which the entry then names
  * @param {boolean} [entry.isFromNotes] - Whether storyText is the notes on the events (notesMessages)
  * @param {string|null} [entry.standingEntry] - The entry as it stands, on a catch-up or a rewrite
  * @param {boolean} [entry.isCatchUp] - Whether storyText holds only the events since the standing entry was written; a
@@ -194,12 +198,12 @@ export function readNameCheck(items, { candidates, entryTitles, sharedTitles = [
  * @param {string|null} [entry.languageName] - The story's language, where its events leave it in doubt
  * @returns {Array<{role: string, content: string}>}
  */
-export function entryMessages({ name, otherNames = [], storyText, isFromNotes = false, standingEntry = null, isCatchUp = false, languageName = null }) {
+export function entryMessages({ name, otherNames = [], storyText, wordNotes = [], isFromNotes = false, standingEntry = null, isCatchUp = false, languageName = null }) {
     const since = isCatchUp ? ' since their entry was last written' : '';
     const source = isFromNotes
         ? `Notes on ${name}${since}, part by part, oldest first: what each part of the story shows of who they are, then its biggest events:`
         : `The story's events naming ${name}${since}, oldest first, one per line:`;
-    const parts = [source, '', String(storyText).trim(), ''];
+    const parts = [source, '', String(storyText).trim(), ...wordNoteLines(wordNotes), ''];
     if (standingEntry) parts.push(`${name}'s entry as it stands:`, '', String(standingEntry).trim(), '');
     const alsoCalled = otherNames.length ? `, also called ${otherNames.join(', ')}` : '';
     parts.push(
@@ -217,7 +221,7 @@ export function entryMessages({ name, otherNames = [], storyText, isFromNotes = 
             + 'proves to be another. Write each section as the latest ones tell it, not as the account they correct.',
         `- [Key events] holds the turning points that changed ${name} or the story most, picked from the story's start to now: one event per line, `
             + 'never two in one line, even two with the same time. Leave the smaller events out.',
-        '- Use every name exactly as the events write it.',
+        `- Use every name exactly as the events write it${wordNotes.length ? ', and a person\'s name in place of a word that usually means them' : ''}.`,
         `- ${TIME_RULE}`,
         `- ${languageRule(languageName)} Keep the headings in English, as written.`,
         `- At most ${ENTRY_WORDS} words. [Key events] at most ${KEY_EVENT_LINES} lines.`,
@@ -242,22 +246,24 @@ export function entryMessages({ name, otherNames = [], storyText, isFromNotes = 
  * The notes on one slice of a character's events, for an arc too long for one entry call (§4.4, §5.2): what the slice
  * shows of who they are, and its biggest events, oldest first, each list a share of the lines one arc's notes hold.
  *
- * @param {{name: string, eventLines: string[], sliceNumber: number, sliceCount: number, languageName?: string|null}} slice
+ * @param {{name: string, eventLines: string[], wordNotes?: string[], sliceNumber: number, sliceCount: number,
+ *   languageName?: string|null}} slice - wordNotes: as entryMessages takes them, of the slice's lines
  * @returns {Array<{role: string, content: string}>}
  */
-export function notesMessages({ name, eventLines, sliceNumber, sliceCount, languageName = null }) {
+export function notesMessages({ name, eventLines, wordNotes = [], sliceNumber, sliceCount, languageName = null }) {
     const linesEach = notesLinesPerSlice(sliceCount);
     const prompt = [
         `Part ${sliceNumber} of ${sliceCount} of the story's events naming ${name}, oldest first, one per line:`,
         '',
         eventLines.join('\n'),
+        ...wordNoteLines(wordNotes),
         '',
         `Take notes on this part for a lorebook entry about ${name}, in two lists:`,
         `Who they are: at most ${linesEach} lines, one fact per line, on what this part shows of ${name}'s identity, personality, past and ties. `
             + 'When it shows more of their past, or shows an earlier account of it was wrong, say so.',
         `Events: at most ${linesEach} lines, the events of this part that changed ${name} or the story most, oldest first, one event per line: `
             + 'when it happened, what happened, their part, the outcome.',
-        'Keep names as written. Leave out where they were, what they wore and how they felt.',
+        `Keep names as written${wordNotes.length ? ', and write a person\'s name in place of a word that usually means them' : ''}. Leave out where they were, what they wore and how they felt.`,
         TIME_RULE,
         languageRule(languageName),
     ].join('\n');

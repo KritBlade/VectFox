@@ -21,6 +21,9 @@ export const ENTITY_SPLIT_NAME_ID = 'VectFox_story_arc_entity_split_name';
 export const ENTITY_CHOSEN_CATEGORY_ID = 'VectFox_story_arc_entity_chosen_category';
 const ENTITY_NAME_CHOICES_ID = 'VectFox_story_arc_entity_names';
 
+/** Every word merged into a row's name: its other names, then its everyday words. */
+const mergedWordsOf = row => [...row.otherNames, ...row.everydayWords];
+
 /** A dropdown of the other names that can also be typed into, since a name can live only inside longer tags. */
 function mergeTargetInput(choices) {
     const options = choices.map(name => `<option value="${escapeHtmlAttribute(name)}"></option>`).join('');
@@ -48,7 +51,7 @@ function splitPanel(row) {
         text: 'Split a name off',
         body: field([
             controlRow([
-                select({ id: ENTITY_SPLIT_NAME_ID, title: 'Name to split off', options: row.otherNames.map(name => selectOption({ value: name, name })) }),
+                select({ id: ENTITY_SPLIT_NAME_ID, title: 'Name to split off', options: mergedWordsOf(row).map(name => selectOption({ value: name, name })) }),
                 button({ text: 'Split', icon: 'fa-code-branch', kind: 'primary', data: { 'entity-action': 'split-confirm', name: row.name } }),
                 button({ text: 'Cancel', data: { 'entity-action': 'close-panel' } }),
             ]),
@@ -79,19 +82,20 @@ const PANEL_MARKUP = { merge: mergePanel, split: splitPanel, category: categoryP
 
 function entityRow(row, isShowingHidden) {
     const forName = action => ({ 'entity-action': action, name: row.name });
+    const mergedWords = mergedWordsOf(row);
     const actions = isShowingHidden
         ? [button({ text: 'Show again', icon: 'fa-eye', data: forName('unhide') })]
         : [
             iconButton({ icon: 'fa-code-merge', title: 'Merge into another name', data: forName('merge') }),
-            ...(row.otherNames.length ? [iconButton({ icon: 'fa-code-branch', title: 'Split a name off', data: forName('split') })] : []),
+            ...(mergedWords.length ? [iconButton({ icon: 'fa-code-branch', title: 'Split a name off', data: forName('split') })] : []),
             iconButton({ icon: 'fa-tag', title: 'Change category', data: forName('category') }),
             iconButton({ icon: 'fa-eye-slash', title: 'Hide this name from the list', data: forName('hide') }),
         ];
     return listRow({
         icon: ENTITY_CATEGORIES[row.category].icon,
         name: row.name,
-        sub: row.otherNames.length ? { text: 'Also known as', name: row.otherNames.join(' · ') } : null,
-        pills: [statusPill({ name: `${row.eventCount} ${row.eventCount === 1 ? 'event' : 'events'}`, status: row.otherNames.length ? 'accent' : 'neutral' })],
+        sub: mergedWords.length ? { text: 'Also known as', name: mergedWords.join(' · ') } : null,
+        pills: [statusPill({ name: `${row.eventCount} ${row.eventCount === 1 ? 'event' : 'events'}`, status: mergedWords.length ? 'accent' : 'neutral' })],
         actions,
     });
 }
@@ -130,7 +134,7 @@ function themesNotice(events) {
  * The list's markup for one page of rows.
  *
  * @param {object} params
- * @param {{name: string, otherNames: string[], eventCount: number, category: string, isCategoryChosen: boolean}[]} params.rows
+ * @param {{name: string, otherNames: string[], everydayWords: string[], eventCount: number, category: string, isCategoryChosen: boolean}[]} params.rows
  *        - From listEntities, after any search
  * @param {number} params.pageIndex
  * @param {{panel: string, name: string}|null} params.openPanel - The panel open and the name of its row: panel is the

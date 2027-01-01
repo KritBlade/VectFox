@@ -548,7 +548,7 @@ It answers `{ ok: true, chatId, bookName, isBookMade, characters }`. `chatId` is
 | Field | What it is |
 |---|---|
 | `name` | The name most of its events tag it by, the one Entity-Lore keeps it under |
-| `otherNames` | Its other names, as StoryArc's Entity tab merged them |
+| `otherNames` | Its other names, as StoryArc's Entity tab merged them. A word anyone can be called by, like Master, isn't one of them, even when it's merged |
 | `eventCount` | How many of the chat's events name it |
 | `state` | Where its entry stands, see below |
 | `isLocked` | `true` when the user locked it, so Entity-Lore leaves its entry as it is |

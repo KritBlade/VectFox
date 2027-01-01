@@ -78,8 +78,9 @@ import { progressTracker } from '../../shared/progress-tracker.js';
 import { startTimedRun } from '../../shared/timed-run.js';
 import { getCollectionMeta, setCollectionMeta } from '../collections/index.js';
 import {
-    buildEntityNameWriter, chineseScriptNameOf, collectionInUse, eventsNamingEntity, formatStoryLine, holdsName, inTimelineOrder,
-    isStoryArcActive, listEntities, readChatStoryEvents, readEntityNameRules, readStoryLanguage, shownEntityRows, timelineValueOf, withKeptEntityNames,
+    buildEntityNameWriter, chineseScriptNameOf, collectionInUse, eventsNamingEntity, everydayWordNotes, everydayWordsOfPeople, formatStoryLine,
+    holdsName, inTimelineOrder, isStoryArcActive, listEntities, readChatStoryEvents, readEntityNameRules, readStoryLanguage, shownEntityRows,
+    timelineValueOf, withKeptEntityNames,
 } from '../eventbase/index.js';
 import { llmConnectionLabel, parseJsonArrayFromLlm } from '../llm-provider/index.js';
 import {
@@ -385,7 +386,7 @@ async function disallowAgainIn(collectionKey, name) {
  * Lock or Unlock (§3, T3): a locked character is never due, so neither a run nor Run now writes its first entry or
  * writes it again, and its entry stays as it is; unlocked, it is due again as its counts say. Refused while a run
  * writes.
- * @param {{name: string, otherNames?: string[]}} row - The card's row
+ * @param {{name: string, otherNames?: string[], everydayWords?: string[]}} row - The card's row
  * @param {boolean} isLocked
  * @returns {Promise<{problem: string|null}>}
  */
@@ -521,19 +522,21 @@ async function recordWithBookEntries(collectionKey) {
  * in its book, becomes the kept name's in the record, so the merged row reads it as its entry and never as a new one
  * due; it gets every name as a key, and the kept name as its title when it moved from a name it was titled by; and it
  * is due again, rewritten with every name's events (D17). At once, with no model call, LoreBase and Entity-Lore on or
- * off; during a run, once it ends.
- * @param {{collectionKey: string, keptName: string, otherNames: string[]}} merge - collectionKey: the collection's
- *   registry key; otherNames: every other name of the entity now
+ * off; during a run, once it ends. An everyday word merged into it, such as Master, is no key, as others can be called
+ * so.
+ * @param {{collectionKey: string, keptName: string, otherNames: string[], everydayWords: string[]}} merge -
+ *   collectionKey: the collection's registry key; otherNames and everydayWords: every other name of the entity now, and
+ *   every everyday word
  */
 export function onEntityNamesMerged(merge) {
     adoptNameChange(() => adoptMergedEntry(merge));
 }
 
 /** onEntityNamesMerged's work: the book's entry saved, then the record. Never throws: what fails is logged. */
-async function adoptMergedEntry({ collectionKey, keptName, otherNames }) {
+async function adoptMergedEntry({ collectionKey, keptName, otherNames, everydayWords }) {
     try {
         const book = await recordWithBookEntries(collectionKey);
-        const merged = book && withMergedEntry(book.record, { keptName, otherNames }, book.bookEntries.map(entry => entry.uid));
+        const merged = book && withMergedEntry(book.record, { keptName, otherNames, everydayWords }, book.bookEntries.map(entry => entry.uid));
         if (!merged) return;
         const { bookName } = book.record;
         const entry = book.bookEntries.find(each => String(each.uid) === merged.uid);
@@ -653,8 +656,9 @@ async function readChatEntities(settings) {
  * Each person's state (entityLoreStates), as the card and a run read it, before and after the name check. An entry due
  * to catch up whose character no event names since its last write reads as written: the count it is due at can rise
  * with events read again in the past, and a catch-up then has nothing to read. A name StoryArc's Entity tab hides has
- * no state (shownEntityRows, D25), so the card, Run now, a run and the name check skip it, and its written entry stays
- * as it is; the states are read among every person first, so another's keptApartFrom still names it.
+ * no state (shownEntityRows, D25), and neither has an everyday word, so the card, Run now, a run and the name check skip
+ * it, and its written entry stays as it is; the states are read among every person first, so another's keptApartFrom
+ * still names it.
  */
 function statesOf(settings, { registryKey, events, nameRules, rows, record, exclusions, bookEntries }) {
     const states = entityLoreStates(rows, {
@@ -739,7 +743,8 @@ async function writeDueEntries(settings, { run, chatId }, scope) {
         settings, run, chatId, chat, record: chat.record, updatedUids: [], connection, maxTokens,
         outcome: { written: 0, caughtUp: 0, rewritten: 0, failed: 0, bookProblem: null },
         ask: askTextOnLoreBase(connection, { timeoutMs: callTimeLimitMs(maxTokens), contextLabel: CONTEXT_LABEL, signal: run.signal }),
-        writeName: buildEntityNameWriter(chat.nameRules, chat.events),
+        nameWriter: buildEntityNameWriter(chat.nameRules, chat.events),
+        everydayWords: everydayWordsOfPeople(chat.events, chat.nameRules),
         languageName: chineseScriptNameOf(readStoryLanguage(chatMessages(), settings)),
         // The run's saves of its book, one at a time, as each saves a loaded copy of the whole book. A save never
         // waits for its own turn, which would wait for it.
@@ -1022,7 +1027,7 @@ function eventsToRead(chat, record, pick) {
 
 /** Events as an entry's call reads them, one line each, as StoryArc reads them, with one time each (§4.4). */
 function linesOf(job, events) {
-    return withKeptEntityNames(events, job.writeName).map(event => formatStoryLine(withOneEventTime(event)));
+    return withKeptEntityNames(events, job.nameWriter).map(event => formatStoryLine(withOneEventTime(event)));
 }
 
 /** The lines of every event naming any of `names`, oldest first (§4.4). */
@@ -1032,8 +1037,9 @@ function eventLinesOf(job, names) {
 
 /**
  * An entry's text from LoreBase's model (§4.4, §5.2): from the events given, or, above one slice, from the notes a call
- * writes on each slice; a catch-up and a rewrite read the entry as it stands too, unless it is written afresh after a
- * split or Allow again (D17), a catch-up's events being those since its last write.
+ * writes on each slice, each text with who the story means by the everyday words it holds; a catch-up and a rewrite read
+ * the entry as it stands too, unless it is written afresh after a split or Allow again (D17), a catch-up's events being
+ * those since its last write.
  * @param {object} job
  * @param {object} pick
  * @param {{otherNames: string[], events: object[], standingEntry: string|null}} read - From eventsToRead, oldest first
@@ -1046,17 +1052,19 @@ async function entryText(job, pick, { otherNames, events, standingEntry }) {
     const isCatchUp = pick.state === ENTITY_STATE.catchUpDue && Boolean(standingEntry);
     const entry = { name: pick.name, otherNames, standingEntry, isCatchUp, languageName: job.languageName };
     const request = { maxTokens: job.maxTokens, reasoningEffort: ENTRY_EFFORT };
-    let messages = entryMessages({ ...entry, storyText: lines.join('\n') });
+    const wordNotesOn = text => everydayWordNotes(text, job.everydayWords);
+    let storyText = lines.join('\n');
     if (slices.length > 1) {
         const notes = [];
         for (const [index, eventLines] of slices.entries()) {
-            const slice = { name: pick.name, eventLines, sliceNumber: index + 1, sliceCount: slices.length, languageName: job.languageName };
+            const slice = { name: pick.name, eventLines, wordNotes: wordNotesOn(eventLines.join('\n')), sliceNumber: index + 1, sliceCount: slices.length, languageName: job.languageName };
             const read = readNotesAnswer(await job.ask(notesMessages(slice), request));
             if (read.problem) throw new Error(`the notes on part ${index + 1} of ${slices.length}: ${read.problem}`);
             notes.push(read.notes);
         }
-        messages = entryMessages({ ...entry, storyText: notes.join('\n\n'), isFromNotes: true });
+        storyText = notes.join('\n\n');
     }
+    const messages = entryMessages({ ...entry, storyText, wordNotes: wordNotesOn(storyText), isFromNotes: slices.length > 1 });
     const read = readEntryAnswer(await job.ask(messages, request));
     if (read.problem) throw new Error(read.problem);
     return read.entry;

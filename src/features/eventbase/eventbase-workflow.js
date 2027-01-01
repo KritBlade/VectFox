@@ -1409,7 +1409,7 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
         log.lifecycle(`[EventBase] The search's run ended (${run.endReason().kind}), so nothing is injected or shown`);
         return;
     }
-    const { events, debug, storyArcShape, storyArcEntityNames } = turnSearch;
+    const { events, debug, storyArcShape, storyArcEntityNames, storyArcEverydayWords } = turnSearch;
 
     log.trace('[EventBase] Retrieval debug:', debug);
     // A search that failed on its setup, such as a deleted embedding profile, fails every turn until the user fixes it,
@@ -1444,7 +1444,7 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
     }
 
     const injectionResult = storyArcShape
-        ? formatStoryArcForInjection(events, storyArcShape, storyArcEntityNames)
+        ? formatStoryArcForInjection(events, storyArcShape, storyArcEntityNames, storyArcEverydayWords)
         : formatEventsForInjectionDetailed(events, settings);
     let injectionText = injectionResult.text;
     const injectedCount = injectionResult.includedCount;

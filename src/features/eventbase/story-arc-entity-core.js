@@ -15,6 +15,12 @@
  * A name inside quotation marks stays as the event wrote it: it is what someone said, or
  * the word itself, as in: she now calls him "Master".
  *
+ * A merged everyday word, such as Master, I or home, can mean someone or somewhere else in
+ * any sentence, so it finds its entity's events and is never written over in their text:
+ * only a tag that is the word alone reads as the kept name. A person's is found wherever a
+ * text holds it, a place's or a concept's only where an event tags it, as every story says
+ * "home" of many places.
+ *
  * Pure: no host imports.
  * ============================================================================
  */
@@ -23,6 +29,8 @@
  * @typedef {object} EntityNameRules - How a collection's names read, as its Entity tab saved it (readEntityNameRules)
  * @property {Record<string, string[]>} merges - { kept name: [other names] }
  * @property {Record<string, string>} categories - { name in lower case: category }, of the names the user put in one
+ * @property {Record<string, 'name'|'everyday_word'>} wordKinds - { name in lower case: whether it is a name or an everyday
+ *   word }, of those told apart so far; any other counts as a name
  */
 
 /**
@@ -39,6 +47,13 @@ export const ENTITY_CATEGORIES = Object.freeze({
 });
 /** The choice of category that lists the names of them all. */
 export const ALL_ENTITY_CATEGORIES = 'all';
+/** The category whose everyday words are found in a text, and not by its tag alone. */
+const PEOPLE = 'people';
+/** The category each tag is read for. */
+const CATEGORY_BY_TAG = new Map(Object.entries(ENTITY_CATEGORIES).map(([category, { tag }]) => [tag, category]));
+
+/** The word kind of an everyday word, in EntityNameRules. */
+const EVERYDAY_WORD = 'everyday_word';
 
 /** The event fields that can hold a name, which a reader or an LLM sees. */
 const NAME_FIELDS = ['text', 'summary', 'cause', 'result', 'characters', 'locations', 'items', 'concepts', 'keywords', 'open_threads'];
@@ -180,17 +195,22 @@ function quotationsOf(text) {
     return quotations;
 }
 
+/** A text with what it quotes taken out, the marks left in place. */
+function withoutQuotations(text) {
+    const quotations = quotationsOf(text);
+    const starts = [0, ...quotations.map(({ end }) => end)];
+    const ends = [...quotations.map(({ start }) => start + 1), text.length];
+    return starts.map((start, place) => text.slice(start, ends[place])).join('');
+}
+
 /** The other names merged into a kept name: none for a name no merge keeps, one such as "constructor" too. */
 const otherNamesOf = (merges, keptName) => (Object.hasOwn(merges, keptName) ? merges[keptName] : []);
 
-/** The kept name of every other name, keyed in lower case. */
-function keptNameByOtherName(merges) {
-    return new Map(Object.entries(merges).flatMap(([kept, others]) => others.map(other => [other.toLowerCase(), kept])));
-}
-
 /** The kept name of every name a merge holds, the kept name itself included, keyed in lower case. */
 function keptNameByName(merges) {
-    return new Map([...Object.keys(merges).map(kept => [kept.toLowerCase(), kept]), ...keptNameByOtherName(merges)]);
+    const keptNames = Object.keys(merges).map(kept => [kept.toLowerCase(), kept]);
+    const otherNames = Object.entries(merges).flatMap(([kept, others]) => others.map(other => [other.toLowerCase(), kept]));
+    return new Map([...keptNames, ...otherNames]);
 }
 
 /** The marks an event's `sub_tags` put on a name as its tag writes it: none for a name it does not mark. */
@@ -213,15 +233,19 @@ function taggedNames(event, category) {
 }
 
 /**
- * What the rules say of a name, in any case: the name its entity goes by, and the category the user put a kept name in,
- * null with none, as one saved that ENTITY_CATEGORIES does not have.
+ * What the rules say of a name, in any case: the name its entity goes by; the category the user put a kept name in,
+ * null with none, as one saved that ENTITY_CATEGORIES does not have; and whether it is an everyday word, and one that a
+ * merge holds.
  *
  * @param {EntityNameRules} nameRules
  */
-function nameRulesLookup({ merges, categories }) {
+function nameRulesLookup({ merges, categories, wordKinds }) {
     const keptByName = keptNameByName(merges);
     const chosenByName = new Map(Object.entries(categories));
+    const everydayWords = new Set(Object.entries(wordKinds).filter(([, kind]) => kind === EVERYDAY_WORD).map(([word]) => word));
     return {
+        isEverydayWord: name => everydayWords.has(name.toLowerCase()),
+        isMergedEverydayWord: name => everydayWords.has(name.toLowerCase()) && keptByName.has(name.toLowerCase()),
         keptNameOf: name => keptByName.get(name.toLowerCase()) ?? name,
         chosenCategoryOf: (keptName) => {
             const category = chosenByName.get(keptName.toLowerCase());
@@ -235,20 +259,23 @@ const categoriesOf = category => (category === ALL_ENTITY_CATEGORIES ? Object.ke
 
 /**
  * The names an event tags under one category, or under any for All, each written as its kept name: how an unmerged name is
- * counted. A name the user put in a category counts under that one alone, whichever tag holds it.
+ * counted. A name the user put in a category counts under that one alone, whichever tag holds it. A merged everyday word
+ * is left out, unless the merged everyday words alone are asked for: it says nothing of which category its entity is in
+ * while an event tags one of the entity's names.
  */
-function taggedKeptNames(event, category, { keptNameOf, chosenCategoryOf }) {
+function taggedKeptNames(event, category, { keptNameOf, chosenCategoryOf, isMergedEverydayWord }, { areMergedEverydayWords = false } = {}) {
     const wanted = categoriesOf(category);
     return Object.keys(ENTITY_CATEGORIES).flatMap(tagCategory => taggedNames(event, tagCategory)
+        .filter(name => isMergedEverydayWord(name) === areMergedEverydayWords)
         .map(keptNameOf)
         .filter(keptName => wanted.includes(chosenCategoryOf(keptName) ?? tagCategory)));
 }
 
 /** How many events tag each name under a category, or under any for All, in all and in each spelling, keyed in lower case. */
-function tagTallies(storedEvents, category, lookup) {
+function tagTallies(storedEvents, category, lookup, ofWords) {
     const tallyByLowerCaseName = new Map();
     for (const event of storedEvents) {
-        const spellings = new Set(taggedKeptNames(event, category, lookup));
+        const spellings = new Set(taggedKeptNames(event, category, lookup, ofWords));
         for (const lowerCaseName of new Set([...spellings].map(spelling => spelling.toLowerCase()))) {
             const tally = tallyByLowerCaseName.get(lowerCaseName) ?? { eventCount: 0, eventCountBySpelling: new Map() };
             tally.eventCount += 1;
@@ -264,21 +291,79 @@ function tagTallies(storedEvents, category, lookup) {
 
 /**
  * A function that says which category a name goes by: the one the user put it in, or else the one most events tag it
- * under, the first of ENTITY_CATEGORIES where two tie or none does.
+ * under, by the everyday words merged into it where no event tags one of its names, and the first of ENTITY_CATEGORIES
+ * where two tie or none does.
  *
  * @returns {(keptName: string) => string}
  */
 function categoryFinder(storedEvents, lookup) {
-    const tallies = Object.keys(ENTITY_CATEGORIES).map(category => ({ category, tallyByLowerCaseName: tagTallies(storedEvents, category, lookup) }));
-    return (keptName) => {
+    const talliesOf = ofWords => Object.keys(ENTITY_CATEGORIES).map(category => ({ category, tallyByLowerCaseName: tagTallies(storedEvents, category, lookup, ofWords) }));
+    const nameTallies = talliesOf();
+    const everydayWordTallies = talliesOf({ areMergedEverydayWords: true });
+    const mostTagged = (tallies, keptName) => {
         const counts = tallies.map(({ category, tallyByLowerCaseName }) => ({ category, eventCount: tallyByLowerCaseName.get(keptName.toLowerCase())?.eventCount ?? 0 }));
-        return lookup.chosenCategoryOf(keptName) ?? counts.reduce((most, each) => (each.eventCount > most.eventCount ? each : most)).category;
+        const most = counts.reduce((a, b) => (b.eventCount > a.eventCount ? b : a));
+        return most.eventCount > 0 ? most.category : null;
     };
+    return keptName => lookup.chosenCategoryOf(keptName)
+        ?? mostTagged(nameTallies, keptName)
+        ?? mostTagged(everydayWordTallies, keptName)
+        ?? Object.keys(ENTITY_CATEGORIES)[0];
 }
 
-/** The events whose text holds one of the names as a word: how a merged entity is counted. */
-function eventsHoldingNames(storedEvents, names) {
-    return storedEvents.filter(event => names.some(name => holdsName(String(event.text ?? ''), name)));
+/**
+ * @typedef {object} MergedEntity - An entity of several names, by what each of its words does
+ * @property {string} keptName
+ * @property {string[]} names - Its words that are names, the kept one first when it is: found in a text, and written as the kept name
+ * @property {string[]} everydayWords - Its words that are everyday words, the kept one among them when it is: they find events, and are not written over
+ * @property {string} category - The one it goes by (categoryFinder)
+ * @property {boolean} isCategoryChosen - Whether the user put it there
+ */
+
+/** How the events of a list read through its name rules, the last rules it was read with: a turn and a run ask several times over. */
+const readingByEvents = new WeakMap();
+
+/**
+ * How events read through the name rules: what the rules say of a name, which category a name goes by, and the merged
+ * entities. Neither the list nor the rules may change in place once read.
+ *
+ * @param {object[]} storedEvents
+ * @param {EntityNameRules} nameRules
+ * @returns {{nameRules: EntityNameRules, lookup: ReturnType<typeof nameRulesLookup>, categoryOf: (keptName: string) => string, mergedEntities: MergedEntity[]}}
+ */
+function readingOf(storedEvents, nameRules) {
+    const known = readingByEvents.get(storedEvents);
+    if (known?.nameRules === nameRules) return known;
+    const lookup = nameRulesLookup(nameRules);
+    const categoryOf = categoryFinder(storedEvents, lookup);
+    const mergedEntities = Object.entries(nameRules.merges).map(([keptName, others]) => ({
+        keptName,
+        names: [keptName, ...others].filter(word => !lookup.isEverydayWord(word)),
+        everydayWords: [keptName, ...others].filter(lookup.isEverydayWord),
+        category: categoryOf(keptName),
+        isCategoryChosen: lookup.chosenCategoryOf(keptName) !== null,
+    }));
+    const reading = { nameRules, lookup, categoryOf, mergedEntities };
+    readingByEvents.set(storedEvents, reading);
+    return reading;
+}
+
+/** Of an entity's names, or of its everyday words, those merged into its kept name. */
+const mergedInto = ({ keptName }, words) => words.filter(word => word !== keptName);
+
+/** Whether a tag of a category stands for an entity whose everyday word it is: one of the entity's own category, or any when the user put it there, as its events tag it otherwise. */
+const isTagOfEntity = ({ category, isCategoryChosen }, tagCategory) => isCategoryChosen || category === tagCategory;
+
+/**
+ * A merged entity's events: those whose text holds one of its names as a word, or a person's everyday word, and those
+ * that tag one of its everyday words as the entity (isTagOfEntity).
+ */
+function eventsOfEntity(storedEvents, entity) {
+    const { names, everydayWords, category } = entity;
+    const wordsInText = category === PEOPLE ? [...names, ...everydayWords] : names;
+    const tagCategories = everydayWords.length ? Object.keys(ENTITY_CATEGORIES).filter(each => isTagOfEntity(entity, each)) : [];
+    const isTagged = event => tagCategories.some(each => taggedNames(event, each).some(tag => everydayWords.some(word => isSameName(word, tag))));
+    return storedEvents.filter(event => wordsInText.some(word => holdsName(String(event.text ?? ''), word)) || isTagged(event));
 }
 
 /**
@@ -289,36 +374,53 @@ export function hasEntityMerges(merges) {
     return Object.keys(merges ?? {}).length > 0;
 }
 
-/** Whether a kept name holds an other name, in any case: a Latin one only as a whole word, as the writer finds it. */
-function isHeldInKeptName(otherName, keptName) {
-    if (isSameName(otherName, keptName)) return false;
-    return isLatinName(otherName) ? holdsName(keptName, otherName) : keptName.toLowerCase().includes(otherName.toLowerCase());
+/** Whether a longer name or word holds an other name, in any case: a Latin one only as a whole word, as the writer finds it. */
+function isHeldInLongerName(otherName, longerName) {
+    if (isSameName(otherName, longerName)) return false;
+    return isLatinName(otherName) ? holdsName(longerName, otherName) : longerName.toLowerCase().includes(otherName.toLowerCase());
+}
+
+/** The names several events tag under any of these categories that hold one of the other names, and not as a part of a full name. */
+function ownEntitiesHolding(otherNames, storedEvents, categories) {
+    const nonLatinOthers = otherNames.filter(name => !isLatinName(name));
+    if (!nonLatinOthers.length) return [];
+    const tagEventCount = new Map();
+    for (const event of storedEvents) {
+        const tags = categories.flatMap(category => event[ENTITY_CATEGORIES[category].tag] ?? []);
+        for (const tag of new Set(tags.map(name => String(name).trim()))) tagEventCount.set(tag, (tagEventCount.get(tag) ?? 0) + 1);
+    }
+    return [...tagEventCount]
+        .filter(([, count]) => count >= OWN_ENTITY_MIN_EVENTS)
+        .map(([tag]) => tag)
+        .filter(name => nonLatinOthers.some(other => name.length > other.length && name.includes(other) && !name.split(NAME_PART_SEPARATORS).includes(other)));
 }
 
 /**
  * Longer names that hold an other name, which the writer leaves alone. Every kept name
  * that holds one is among them, as Rose Smith with Rose merged into it: it already reads
- * as it should. So is a name several events tag, as a different person's name can end in
+ * as it should, and so is every everyday word, which is never written over, not in part
+ * either. So is a name several events tag, as a different person's name can end in
  * a short name, but not a full name with the other name as one of its parts, which is
- * still that person, nor a spelling few events tag.
+ * still that person, nor a spelling few events tag. Around a person's name only the tags
+ * of people count, as a longer place or concept such as "Rose's room" is still named for
+ * her; around a place's or a concept's the tags of every category do, as the king of Vell
+ * and the Vell academy are not Vell.
  *
  * @param {EntityNameRules} nameRules
  * @param {object[]} storedEvents
  * @returns {string[]}
  */
-export function entityNamesLeftAlone({ merges }, storedEvents) {
-    const otherNames = Object.values(merges).flat();
-    const keptNames = Object.keys(merges).filter(kept => otherNames.some(other => isHeldInKeptName(other, kept)));
-    const tagEventCount = new Map();
-    for (const event of storedEvents) {
-        for (const tag of new Set((event.characters ?? []).map(name => String(name).trim()))) tagEventCount.set(tag, (tagEventCount.get(tag) ?? 0) + 1);
-    }
-    const nonLatinOthers = otherNames.filter(name => !isLatinName(name));
-    const ownEntities = [...tagEventCount]
-        .filter(([, count]) => count >= OWN_ENTITY_MIN_EVENTS)
-        .map(([tag]) => tag)
-        .filter(name => nonLatinOthers.some(other => name.length > other.length && name.includes(other) && !name.split(NAME_PART_SEPARATORS).includes(other)));
-    return [...new Set([...keptNames, ...ownEntities])];
+export function entityNamesLeftAlone(nameRules, storedEvents) {
+    const { lookup, mergedEntities } = readingOf(storedEvents, nameRules);
+    const otherNamesOfEntities = entities => entities.flatMap(entity => mergedInto(entity, entity.names));
+    const otherNames = otherNamesOfEntities(mergedEntities);
+    const wordsKeptWhole = [...Object.keys(nameRules.merges), ...Object.keys(nameRules.wordKinds).filter(lookup.isEverydayWord)]
+        .filter(word => otherNames.some(other => isHeldInLongerName(other, word)));
+    const ownEntities = [
+        ...ownEntitiesHolding(otherNamesOfEntities(mergedEntities.filter(({ category }) => category === PEOPLE)), storedEvents, [PEOPLE]),
+        ...ownEntitiesHolding(otherNamesOfEntities(mergedEntities.filter(({ category }) => category !== PEOPLE)), storedEvents, Object.keys(ENTITY_CATEGORIES)),
+    ];
+    return [...new Set([...wordsKeptWhole, ...ownEntities])];
 }
 
 /** One pattern for every name given, the longest name first, so it wins where names overlap. */
@@ -327,7 +429,17 @@ function asAnyNamePattern(names) {
 }
 
 /**
- * A function that writes every other name as its kept name, where the name stands as a
+ * @typedef {object} EntityNameWriter - Writes kept names over what events and a player call an entity
+ * @property {(text: string, options?: {shouldWriteQuotedNames?: boolean}) => string} writeText - Every other name of a
+ *   text, and no everyday word
+ * @property {(tag: string, category: string) => string} writeTag - A tag of a category: as writeText does, and a tag
+ *   that is an everyday word alone as its entity's kept name, as it says who, where or what (isTagOfEntity)
+ * @property {(subject: string) => string} writeSubject - What a question is about: as writeText does, quoted names too,
+ *   and one that is an everyday word alone as its entity's kept name
+ */
+
+/**
+ * A writer of every other name as its kept name, where the name stands as a
  * word (standsAsWord). The longest name wins where names overlap. A kept name already in
  * the text stays whole, as does a name of entityNamesLeftAlone: with Rose and Lady Rose
  * merged into Rose Smith, neither is written inside Lady Rose Smith. A name inside quotation
@@ -336,15 +448,32 @@ function asAnyNamePattern(names) {
  * them.
  *
  * @param {EntityNameRules} nameRules
- * @param {object[]} [storedEvents] - Their `characters` tags say which longer names are other people (entityNamesLeftAlone)
- * @returns {(text: string, options?: {shouldWriteQuotedNames?: boolean}) => string}
+ * @param {object[]} [storedEvents] - Their tags say which longer names are someone or something else
+ *   (entityNamesLeftAlone), and which category an entity is in
+ * @returns {EntityNameWriter}
  */
 export function buildEntityNameWriter(nameRules, storedEvents = []) {
-    const { merges } = nameRules;
-    if (!hasEntityMerges(merges)) return text => text;
-    const keptByOther = keptNameByOtherName(merges);
+    const { mergedEntities } = readingOf(storedEvents, nameRules);
+    const keptByOther = new Map(mergedEntities.flatMap(entity => mergedInto(entity, entity.names).map(name => [name.toLowerCase(), entity.keptName])));
+    const writeText = keptByOther.size
+        ? otherNamesWriter(keptByOther, [...Object.keys(nameRules.merges), ...entityNamesLeftAlone(nameRules, storedEvents)])
+        : text => text;
+    const entityByEverydayWord = new Map(mergedEntities.flatMap(entity => entity.everydayWords.map(word => [word.toLowerCase(), entity])));
+    const entityCalled = word => entityByEverydayWord.get(word.trim().toLowerCase());
+    return {
+        writeText,
+        writeTag: (tag, category) => {
+            const entity = entityCalled(tag);
+            return entity && isTagOfEntity(entity, category) ? entity.keptName : writeText(tag);
+        },
+        writeSubject: subject => entityCalled(subject)?.keptName ?? writeText(subject, { shouldWriteQuotedNames: true }),
+    };
+}
+
+/** The function that writes each other name of a text as its kept name, but inside one of the whole names (buildEntityNameWriter). */
+function otherNamesWriter(keptByOther, wholeNameList) {
     const otherNamePattern = asAnyNamePattern([...keptByOther.keys()]);
-    const wholeNamePattern = asAnyNamePattern([...Object.keys(merges), ...entityNamesLeftAlone(nameRules, storedEvents)]);
+    const wholeNamePattern = asAnyNamePattern(wholeNameList);
     return (text, { shouldWriteQuotedNames = false } = {}) => {
         let quotations = shouldWriteQuotedNames ? [] : null;
         const isQuoted = (place) => {
@@ -368,19 +497,21 @@ export function buildEntityNameWriter(nameRules, storedEvents = []) {
  * Events as StoryArc reads them, with kept names, but for what they quote. The events given stay as they are.
  *
  * @param {object[]} events
- * @param {(text: string) => string} writeName - From buildEntityNameWriter
+ * @param {EntityNameWriter} writer - From buildEntityNameWriter
  * @returns {object[]}
  */
-export function withKeptEntityNames(events, writeName) {
+export function withKeptEntityNames(events, writer) {
     return events.map((event) => {
         const written = { ...event };
         for (const field of NAME_FIELDS) {
             const value = event[field];
-            if (typeof value === 'string') written[field] = writeName(value);
-            else if (Array.isArray(value)) written[field] = value.map(entry => (typeof entry === 'string' ? writeName(entry) : entry));
+            const category = CATEGORY_BY_TAG.get(field);
+            const writeEntry = entry => (category ? writer.writeTag(entry, category) : writer.writeText(entry));
+            if (typeof value === 'string') written[field] = writer.writeText(value);
+            else if (Array.isArray(value)) written[field] = value.map(entry => (typeof entry === 'string' ? writeEntry(entry) : entry));
         }
         if (Array.isArray(event.story_links)) {
-            written.story_links = event.story_links.map(link => (link.thread ? { ...link, thread: writeName(link.thread) } : link));
+            written.story_links = event.story_links.map(link => (link.thread ? { ...link, thread: writer.writeText(link.thread) } : link));
         }
         return written;
     });
@@ -389,7 +520,9 @@ export function withKeptEntityNames(events, writeName) {
 /**
  * The text to search for a question: stored vectors keep the names they were built
  * from, so it also asks for the other names of anyone the question or its subject
- * names, in any case, except the rare ones.
+ * names, in any case, except the rare ones. A person's everyday words are names to it,
+ * as an event can call them nothing else. A place's or a concept's are not, as they stand
+ * in questions and events about any other, unless one is the whole subject.
  *
  * @param {object} params
  * @param {string} params.queryText
@@ -400,30 +533,59 @@ export function withKeptEntityNames(events, writeName) {
  */
 export function entitySearchText({ queryText, subject, nameRules, storedEvents }) {
     const isInQuestion = name => holdsName(queryText, name);
-    const isAsked = name => isInQuestion(name) || (subject && isSameName(subject, name));
-    const addedNames = Object.entries(nameRules.merges)
-        .map(([kept, others]) => [kept, ...others])
-        .filter(names => names.some(isAsked))
-        .flatMap((names) => {
-            const counts = names.map(name => storedEvents.filter(event => holdsName(String(event.text ?? ''), name)).length);
-            const total = counts.reduce((sum, count) => sum + count, 0);
-            return names.filter((name, place) => !isInQuestion(name) && counts[place] / Math.max(total, 1) >= SEARCHED_NAME_SHARE);
-        });
+    const isSubject = name => Boolean(subject) && isSameName(subject, name);
+    const addedNames = readingOf(storedEvents, nameRules).mergedEntities.flatMap(({ names, everydayWords, category }) => {
+        const searchedWords = category === PEOPLE ? [...names, ...everydayWords] : names;
+        if (!searchedWords.some(isInQuestion) && ![...names, ...everydayWords].some(isSubject)) return [];
+        const counts = searchedWords.map(word => storedEvents.filter(event => holdsName(String(event.text ?? ''), word)).length);
+        const total = counts.reduce((sum, count) => sum + count, 0);
+        return searchedWords.filter((word, place) => !isInQuestion(word) && counts[place] / Math.max(total, 1) >= SEARCHED_NAME_SHARE);
+    });
     return addedNames.length ? `${queryText} ${addedNames.join(' ')}` : queryText;
 }
 
 /**
  * The other names a player's message uses, since the block below it reads with the
- * kept names.
+ * kept names. An everyday word is none of them, as the block keeps it.
  *
  * @param {string} message
  * @param {EntityNameRules} nameRules
  * @returns {{name: string, keptName: string}[]}
  */
-export function entityNamesInMessage(message, { merges }) {
-    return Object.entries(merges).flatMap(([keptName, others]) => others
-        .filter(name => holdsName(message, name))
+export function entityNamesInMessage(message, nameRules) {
+    const { isEverydayWord } = nameRulesLookup(nameRules);
+    return Object.entries(nameRules.merges).flatMap(([keptName, others]) => others
+        .filter(name => !isEverydayWord(name) && holdsName(message, name))
         .map(name => ({ name, keptName })));
+}
+
+/**
+ * The everyday words merged into people, each with the kept name of the person it usually means.
+ *
+ * @param {object[]} storedEvents
+ * @param {EntityNameRules} nameRules
+ * @returns {{word: string, keptName: string}[]}
+ */
+export function everydayWordsOfPeople(storedEvents, nameRules) {
+    return readingOf(storedEvents, nameRules).mergedEntities
+        .filter(({ category }) => category === PEOPLE)
+        .flatMap(entity => mergedInto(entity, entity.everydayWords).map(word => ({ word, keptName: entity.keptName })));
+}
+
+/**
+ * What a model reading events is told of the everyday words they hold, one sentence for each word: the events keep the
+ * word, and it says who they mean by it. A word they hold only inside quotation marks gets none, as there it is someone's
+ * speech, where "I" is the speaker.
+ *
+ * @param {string} text - The events, as the model reads them
+ * @param {{word: string, keptName: string}[]} everydayWords - From everydayWordsOfPeople
+ * @returns {string[]}
+ */
+export function everydayWordNotes(text, everydayWords) {
+    const unquotedText = withoutQuotations(text);
+    return everydayWords
+        .filter(({ word }) => holdsName(unquotedText, word))
+        .map(({ word, keptName }) => `${word} usually means ${keptName} here.`);
 }
 
 /**
@@ -431,29 +593,37 @@ export function entityNamesInMessage(message, { merges }) {
  * spellings that differ only in case are one row, shown in the spelling most events tag.
  * A name tagged under two categories is a row of each, and one row of All, which counts an
  * event once. A merged entity goes by its kept name, counts every event naming it, and
- * shows under the categories that tag one of its names. One that no tag names still shows,
- * under the category the user put it in, or else people, so it can be split again.
+ * shows under the category it goes by and under those that tag one of its names. One that no
+ * tag names still shows, under the category the user put it in, or else people, so it can be
+ * split again. A merged everyday word is never a row of its own.
  *
  * @param {object[]} storedEvents
  * @param {EntityNameRules} nameRules
  * @param {string} category - A category of ENTITY_CATEGORIES, or ALL_ENTITY_CATEGORIES
- * @returns {{name: string, otherNames: string[], eventCount: number, category: string, isCategoryChosen: boolean}[]} category:
- *   the one listed, and for All the one the name goes by (categoryFinder); isCategoryChosen: the user put the name in it
+ * @returns {{name: string, otherNames: string[], everydayWords: string[], isEverydayWord: boolean, eventCount: number,
+ *   category: string, isCategoryChosen: boolean}[]} otherNames: the names merged into it; everydayWords: the everyday
+ *   words merged into it; isEverydayWord: no word of it is a name; category: the one listed, and for All the one the
+ *   name goes by (categoryFinder); isCategoryChosen: the user put the name in it
  */
 export function listEntities(storedEvents, nameRules, category) {
-    const lookup = nameRulesLookup(nameRules);
-    const categoryOf = categoryFinder(storedEvents, lookup);
+    const { lookup, categoryOf, mergedEntities } = readingOf(storedEvents, nameRules);
     const tallyByLowerCaseName = tagTallies(storedEvents, category, lookup);
-    for (const [kept, others] of Object.entries(nameRules.merges)) {
-        const isListed = tallyByLowerCaseName.has(kept.toLowerCase()) || categoriesOf(category).includes(categoryOf(kept));
-        if (isListed) tallyByLowerCaseName.set(kept.toLowerCase(), { eventCount: eventsHoldingNames(storedEvents, [kept, ...others]).length, eventCountBySpelling: new Map([[kept, 0]]) });
+    const listedEntityByName = new Map();
+    for (const entity of mergedEntities) {
+        const { keptName } = entity;
+        if (!tallyByLowerCaseName.has(keptName.toLowerCase()) && !categoriesOf(category).includes(entity.category)) continue;
+        tallyByLowerCaseName.set(keptName.toLowerCase(), { eventCount: eventsOfEntity(storedEvents, entity).length, eventCountBySpelling: new Map([[keptName, 0]]) });
+        listedEntityByName.set(keptName, entity);
     }
     return [...tallyByLowerCaseName.values()]
         .map(({ eventCount, eventCountBySpelling }) => {
             const [name] = [...eventCountBySpelling].reduce((most, spelling) => (spelling[1] > most[1] ? spelling : most));
+            const entity = listedEntityByName.get(name);
             return {
                 name,
-                otherNames: otherNamesOf(nameRules.merges, name),
+                otherNames: entity ? mergedInto(entity, entity.names) : [],
+                everydayWords: entity ? mergedInto(entity, entity.everydayWords) : [],
+                isEverydayWord: entity ? !entity.names.length : lookup.isEverydayWord(name),
                 eventCount,
                 category: category === ALL_ENTITY_CATEGORIES ? categoryOf(name) : category,
                 isCategoryChosen: lookup.chosenCategoryOf(name) !== null,
@@ -464,7 +634,7 @@ export function listEntities(storedEvents, nameRules, category) {
 
 /**
  * The events an entity's row in listEntities counts, in their stored order, so a reader of "42 events" reads those
- * 42: for a merged entity every event whose text holds one of its names, for any other name every event that tags it
+ * 42: for a merged entity every event that names it (eventsOfEntity), for any other name every event that tags it
  * under the category, in any case.
  *
  * @param {object[]} storedEvents
@@ -474,11 +644,27 @@ export function listEntities(storedEvents, nameRules, category) {
  * @returns {object[]}
  */
 export function eventsNamingEntity(storedEvents, nameRules, name, category) {
-    const lookup = nameRulesLookup(nameRules);
+    const { lookup, mergedEntities } = readingOf(storedEvents, nameRules);
     const keptName = lookup.keptNameOf(name.trim());
-    const mergedName = Object.keys(nameRules.merges).find(kept => isSameName(kept, keptName));
-    if (mergedName) return eventsHoldingNames(storedEvents, [mergedName, ...nameRules.merges[mergedName]]);
+    const mergedEntity = mergedEntities.find(each => isSameName(each.keptName, keptName));
+    if (mergedEntity) return eventsOfEntity(storedEvents, mergedEntity);
     return storedEvents.filter(event => taggedKeptNames(event, category, lookup).some(tag => isSameName(tag, keptName)));
+}
+
+/**
+ * The events of every merged entity whose kept name holds a subject. Their text may not hold the kept name, as one that
+ * calls a person only by an everyday word, or names them only inside quotation marks, keeps what it wrote.
+ *
+ * @param {object[]} storedEvents - As stored
+ * @param {EntityNameRules} nameRules
+ * @param {string} subject - With kept names (EntityNameWriter.writeSubject), or '' for none, which no event names
+ * @returns {Set<object>}
+ */
+export function eventsNamingSubject(storedEvents, nameRules, subject) {
+    if (!subject) return new Set();
+    return new Set(readingOf(storedEvents, nameRules).mergedEntities
+        .filter(({ keptName }) => keptName.toLowerCase().includes(subject.toLowerCase()))
+        .flatMap(entity => eventsOfEntity(storedEvents, entity)));
 }
 
 /**
@@ -495,16 +681,16 @@ export function eventsBeforeCategory(storedEvents, category) {
 }
 
 /**
- * Rows whose name or other names hold a search word.
+ * Rows of which any word holds a search word: the name, its other names and its everyday words.
  *
- * @param {{name: string, otherNames: string[]}[]} rows
+ * @param {{name: string, otherNames: string[], everydayWords: string[]}[]} rows
  * @param {string} word
  * @returns {object[]}
  */
 export function filterEntities(rows, word) {
     const wanted = word.trim().toLowerCase();
     if (!wanted) return rows;
-    return rows.filter(row => [row.name, ...row.otherNames].some(name => name.toLowerCase().includes(wanted)));
+    return rows.filter(row => [row.name, ...row.otherNames, ...row.everydayWords].some(name => name.toLowerCase().includes(wanted)));
 }
 
 /**
@@ -558,6 +744,19 @@ export function separateHiddenEntities(rows, hiddenNames) {
 export function withEntityCategory(categories, name, category) {
     const others = Object.entries(categories).filter(([each]) => !isSameName(each, name));
     return Object.fromEntries(category ? [...others, [name.toLowerCase(), category]] : others);
+}
+
+/**
+ * The names and the everyday words merged into a kept name.
+ *
+ * @param {EntityNameRules} nameRules
+ * @param {string} keptName
+ * @returns {{otherNames: string[], everydayWords: string[]}}
+ */
+export function wordsMergedInto(nameRules, keptName) {
+    const { isEverydayWord } = nameRulesLookup(nameRules);
+    const words = otherNamesOf(nameRules.merges, keptName);
+    return { otherNames: words.filter(word => !isEverydayWord(word)), everydayWords: words.filter(isEverydayWord) };
 }
 
 /**

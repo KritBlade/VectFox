@@ -19,7 +19,14 @@
  *   - a name's spellings that differ only in case are one name, in the list, the hidden names, a merge and the search,
  *   - a Chinese, Japanese, Thai, Lao, Khmer or Burmese name counts only where it stands as a word, so a merged 家 never rewrites or counts 家族,
  *   - a Latin-script name, accented or not, counts only as a whole word, so a merged Zoë never rewrites Zoëlla,
- *   - a Korean name counts only where it starts a word with only particles after it, so a merged 바다 never rewrites 앞바다.
+ *   - a Korean name counts only where it starts a word with only particles after it, so a merged 바다 never rewrites 앞바다,
+ *   - a merged everyday word, such as Captain or home, finds its entity's events and is never written over in a text: a
+ *     person's wherever the text holds it, a place's or a concept's only where an event tags it,
+ *   - a tag or a question's subject that is an everyday word alone reads as its entity's kept name,
+ *   - an everyday word is no name: not one the block says it writes otherwise, nor a row of its own once merged,
+ *   - a model reading events is told who an everyday word of a person means, once, and not for a word someone says,
+ *   - a longer name that holds a place's or a concept's name, such as the king of Vell, is left alone whatever tags it,
+ *     while a person's name is written inside a place named for them.
  *
  * A name in a script written without spaces is found where the runtime's word splitter
  * starts and ends a word, and a Korean one where it starts a word followed only by
@@ -36,6 +43,9 @@ import {
     entitySearchText,
     eventsBeforeCategory,
     eventsNamingEntity,
+    eventsNamingSubject,
+    everydayWordNotes,
+    everydayWordsOfPeople,
     filterEntities,
     hasEntityMerges,
     isHiddenEntityName,
@@ -46,59 +56,62 @@ import {
     splitEntityName,
     withEntityCategory,
     withKeptEntityNames,
+    wordsMergedInto,
 } from '../src/features/eventbase/story-arc-entity-core.js';
 
 /** How names read with these merges, and with no name put in a category unless one is given. */
-const rulesOf = (merges, categories = {}) => ({ merges, categories });
+const rulesOf = (merges, categories = {}, wordKinds = {}) => ({ merges, categories, wordKinds });
+/** What writes a text with the kept names of these rules. */
+const textWriterOf = (rules, events) => buildEntityNameWriter(rules, events).writeText;
 /** A row of listEntities for the people, with no category chosen by hand. */
-const personRow = (name, eventCount, otherNames = []) => ({ name, otherNames, eventCount, category: 'people', isCategoryChosen: false });
+const personRow = (name, eventCount, otherNames = []) => ({ name, otherNames, everydayWords: [], isEverydayWord: false, eventCount, category: 'people', isCategoryChosen: false });
 
 describe('buildEntityNameWriter', () => {
     it('writes every other name as its kept name', () => {
-        const writeName = buildEntityNameWriter(rulesOf({ Rose: ['Rosie', '玫瑰'] }));
+        const writeName = textWriterOf(rulesOf({ Rose: ['Rosie', '玫瑰'] }));
         expect(writeName('Rosie met 玫瑰 and Rose')).toBe('Rose met Rose and Rose');
     });
 
     it('leaves text alone with no merges', () => {
-        expect(buildEntityNameWriter(rulesOf({}))('Rosie')).toBe('Rosie');
+        expect(textWriterOf(rulesOf({}))('Rosie')).toBe('Rosie');
     });
 
     it('takes a Latin name only as a whole word, in any case', () => {
-        const writeName = buildEntityNameWriter(rulesOf({ Rose: ['Dorin'] }));
+        const writeName = textWriterOf(rulesOf({ Rose: ['Dorin'] }));
         expect(writeName('DORIN and Dorinda, Dorin的劍')).toBe('Rose and Dorinda, Rose的劍');
     });
 
     it('takes an accented Latin name only as a whole word, in any case', () => {
-        const writeName = buildEntityNameWriter(rulesOf({ Rose: ['Zoë'] }));
+        const writeName = textWriterOf(rulesOf({ Rose: ['Zoë'] }));
         expect(writeName('Zoëlla, ZOË, 見Zoë and Zoë的劍')).toBe('Zoëlla, Rose, 見Rose and Rose的劍');
     });
 
     it('counts an accent mark written apart from its letter as part of the word', () => {
-        const writeName = buildEntityNameWriter(rulesOf({ Rose: ['Zoe', 'Lou'] }));
+        const writeName = textWriterOf(rulesOf({ Rose: ['Zoe', 'Lou'] }));
         expect(writeName('Zoë and Zoe')).toBe('Zoë and Rose');
         expect(writeName('AndréLou and Lou')).toBe('AndréLou and Rose');
     });
 
     it('prefers the longest name where names overlap', () => {
-        const writeName = buildEntityNameWriter(rulesOf({ 雪: ['石頭·藍', '石頭'] }));
+        const writeName = textWriterOf(rulesOf({ 雪: ['石頭·藍', '石頭'] }));
         expect(writeName('石頭·藍 見 石頭')).toBe('雪 見 雪');
     });
 
     it('leaves a different person\'s longer name alone, when several events tag it', () => {
         const events = Array.from({ length: 3 }, () => ({ characters: ['大石頭'] }));
-        const writeName = buildEntityNameWriter(rulesOf({ 雪: ['石頭'] }), events);
+        const writeName = textWriterOf(rulesOf({ 雪: ['石頭'] }), events);
         expect(writeName('石頭 和 大石頭')).toBe('雪 和 大石頭');
     });
 
     it('takes a one-off spelling, such as the name with a title on it', () => {
         const events = [{ characters: ['女神石頭'] }, { characters: ['石頭女神'] }];
-        const writeName = buildEntityNameWriter(rulesOf({ 雪: ['石頭'] }), events);
+        const writeName = textWriterOf(rulesOf({ 雪: ['石頭'] }), events);
         expect(writeName('女神石頭 和 石頭女神')).toBe('女神雪 和 雪女神');
     });
 
     it('rewrites a full name that holds the other name as a part', () => {
         const events = Array.from({ length: 3 }, () => ({ characters: ['石頭·霜'] }));
-        const writeName = buildEntityNameWriter(rulesOf({ 雪: ['石頭'] }), events);
+        const writeName = textWriterOf(rulesOf({ 雪: ['石頭'] }), events);
         expect(writeName('石頭·霜')).toBe('雪·霜');
     });
 
@@ -111,53 +124,53 @@ describe('buildEntityNameWriter', () => {
         ['in two scripts', { 'Rose·石頭': ['Rose'] }, 'Rose·石頭 見 Rose', 'Rose·石頭 見 Rose·石頭'],
         ['in Korean', { '대장 바다': ['바다'] }, '대장 바다가 바다를', '대장 바다가 대장 바다를'],
     ])('leaves a kept name that holds an other name whole, %s', (_script, merges, stored, written) => {
-        const writeName = buildEntityNameWriter(rulesOf(merges));
+        const writeName = textWriterOf(rulesOf(merges));
         expect(writeName(stored)).toBe(written);
         expect(writeName(written)).toBe(written);
     });
 
     it('leaves another entity\'s kept name whole', () => {
-        const writeName = buildEntityNameWriter(rulesOf({ 'Rose Smith': ['Rosie'], Ivy: ['Rose'] }));
+        const writeName = textWriterOf(rulesOf({ 'Rose Smith': ['Rosie'], Ivy: ['Rose'] }));
         expect(writeName('Rose Smith met Rose and Rosie')).toBe('Rose Smith met Ivy and Rose Smith');
     });
 
     it('leaves a kept name whole where an other name runs into it or out of it', () => {
-        const writeName = buildEntityNameWriter(rulesOf({ 'Rose Smith': ['Rose', 'Lady Rose', 'Smith-san'] }));
+        const writeName = textWriterOf(rulesOf({ 'Rose Smith': ['Rose', 'Lady Rose', 'Smith-san'] }));
         expect(writeName('Lady Rose Smith met Lady Rose')).toBe('Lady Rose Smith met Rose Smith');
         expect(writeName('Rose Smith-san met Smith-san')).toBe('Rose Smith-san met Rose Smith');
-        expect(buildEntityNameWriter(rulesOf({ 大石頭: ['石頭同學'] }))('大石頭同學 見 石頭同學')).toBe('大石頭同學 見 大石頭');
+        expect(textWriterOf(rulesOf({ 大石頭: ['石頭同學'] }))('大石頭同學 見 石頭同學')).toBe('大石頭同學 見 大石頭');
     });
 
     it('takes an other name that holds the whole kept name', () => {
-        expect(buildEntityNameWriter(rulesOf({ Rose: ['Rose Smith'] }))('Rose Smith met Rose')).toBe('Rose met Rose');
-        expect(buildEntityNameWriter(rulesOf({ 'Rose Smith': ['Rose', 'Rose Smith-san'] }))('Rose Smith-san met Rose')).toBe('Rose Smith met Rose Smith');
+        expect(textWriterOf(rulesOf({ Rose: ['Rose Smith'] }))('Rose Smith met Rose')).toBe('Rose met Rose');
+        expect(textWriterOf(rulesOf({ 'Rose Smith': ['Rose', 'Rose Smith-san'] }))('Rose Smith-san met Rose')).toBe('Rose Smith met Rose Smith');
     });
 
     it('takes a place name inside a longer place tag', () => {
         const events = [{ locations: ['河谷村.大宅'] }];
-        const writeName = buildEntityNameWriter(rulesOf({ Valley: ['河谷'] }), events);
+        const writeName = textWriterOf(rulesOf({ Valley: ['河谷'] }), events);
         expect(writeName('河谷村.大宅')).toBe('Valley村.大宅');
     });
 
     it('takes a Chinese or Japanese name only where it stands as a word, never inside a longer word', () => {
-        const writeName = buildEntityNameWriter(rulesOf({ 雪: ['家', '我'] }));
+        const writeName = textWriterOf(rulesOf({ 雪: ['家', '我'] }));
         expect(writeName('家族 大家 自家料理 他回到家了')).toBe('家族 大家 自家料理 他回到雪了');
         expect(writeName('我們 自我介紹 注意到我沒有')).toBe('我們 自我介紹 注意到雪沒有');
         expect(writeName('家族の写真 母は家に帰った')).toBe('家族の写真 母は雪に帰った');
-        const writeKanaName = buildEntityNameWriter(rulesOf({ Sky: ['ソラ'], Bloom: ['さくら'] }));
+        const writeKanaName = textWriterOf(rulesOf({ Sky: ['ソラ'], Bloom: ['さくら'] }));
         expect(writeKanaName('ソラマメを食べた ソラが来た さくらんぼ さくらが咲いた')).toBe('ソラマメを食べた Skyが来た さくらんぼ Bloomが咲いた');
     });
 
     it('takes a Thai, Lao, Khmer or Burmese name only where it stands as a word, never inside a longer word', () => {
         // river, mother goes to market | parents, mother goes | star, beautiful flower | riverbank, big river
-        expect(buildEntityNameWriter(rulesOf({ Mother: ['แม่'] }))('แม่น้ำ แม่ไปตลาด')).toBe('แม่น้ำ Motherไปตลาด');
-        expect(buildEntityNameWriter(rulesOf({ Mother: ['ແມ່'] }))('ພໍ່ແມ່ ແມ່ໄປ')).toBe('ພໍ່ແມ່ Motherໄປ');
-        expect(buildEntityNameWriter(rulesOf({ Flower: ['ផ្កា'] }))('ផ្កាយ ផ្កាស្អាត')).toBe('ផ្កាយ Flowerស្អាត');
-        expect(buildEntityNameWriter(rulesOf({ River: ['မြစ်'] }))('မြစ်ကမ်း မြစ်ကြီး')).toBe('မြစ်ကမ်း Riverကြီး');
+        expect(textWriterOf(rulesOf({ Mother: ['แม่'] }))('แม่น้ำ แม่ไปตลาด')).toBe('แม่น้ำ Motherไปตลาด');
+        expect(textWriterOf(rulesOf({ Mother: ['ແມ່'] }))('ພໍ່ແມ່ ແມ່ໄປ')).toBe('ພໍ່ແມ່ Motherໄປ');
+        expect(textWriterOf(rulesOf({ Flower: ['ផ្កា'] }))('ផ្កាយ ផ្កាស្អាត')).toBe('ផ្កាយ Flowerស្អាត');
+        expect(textWriterOf(rulesOf({ River: ['မြစ်'] }))('မြစ်ကမ်း မြစ်ကြီး')).toBe('မြစ်ကမ်း Riverကြီး');
     });
 
     it('takes a Korean name where it starts a word, with only particles after it in that word', () => {
-        const writeName = buildEntityNameWriter(rulesOf({ Sea: ['바다'], Tree: ['나무'], Heaven: ['하늘'] }));
+        const writeName = textWriterOf(rulesOf({ Sea: ['바다'], Tree: ['나무'], Heaven: ['하늘'] }));
         // the sea is seen, offshore, a seal, in the sea | trees, a pine, a woodcutter, a tree. | to heaven, sky blue
         expect(writeName('바다가 보인다 앞바다 바다표범 바다에서는')).toBe('Sea가 보인다 앞바다 바다표범 Sea에서는');
         expect(writeName('나무들이 소나무 나무꾼 나무.')).toBe('Tree들이 소나무 나무꾼 Tree.');
@@ -166,12 +179,12 @@ describe('buildEntityNameWriter', () => {
 
     it('still reads a one-syllable Korean name inside a word that looks like it with a particle', () => {
         // I too, a country, age: 나이 reads as 나 with the particle 이
-        expect(buildEntityNameWriter(rulesOf({ Self: ['나'] }))('나도 나라 나이')).toBe('Self도 나라 Self이');
+        expect(textWriterOf(rulesOf({ Self: ['나'] }))('나도 나라 나이')).toBe('Self도 나라 Self이');
     });
 });
 
 describe('buildEntityNameWriter, a name inside quotation marks', () => {
-    const writeName = buildEntityNameWriter(rulesOf({ Rose: ['Master', '主人', '石頭'] }));
+    const writeName = textWriterOf(rulesOf({ Rose: ['Master', '主人', '石頭'] }));
 
     it.each([
         ['「」', '石頭要她稱自己為「主人」，主人 很高興', 'Rose要她稱自己為「主人」，Rose 很高興'],
@@ -197,8 +210,8 @@ describe('buildEntityNameWriter, a name inside quotation marks', () => {
     });
 
     it('does not take a name that holds the marks itself for a quoted one', () => {
-        expect(buildEntityNameWriter(rulesOf({ '「鐵」石頭': ['石頭'] }))('「鐵」石頭 又名 石頭')).toBe('「鐵」石頭 又名 「鐵」石頭');
-        expect(buildEntityNameWriter(rulesOf({ Rose: ['「鐵」'] }))('「鐵」來了')).toBe('Rose來了');
+        expect(textWriterOf(rulesOf({ '「鐵」石頭': ['石頭'] }))('「鐵」石頭 又名 石頭')).toBe('「鐵」石頭 又名 「鐵」石頭');
+        expect(textWriterOf(rulesOf({ Rose: ['「鐵」'] }))('「鐵」來了')).toBe('Rose來了');
     });
 
     it('is written in a player\'s message, which is mostly speech', () => {
@@ -389,10 +402,10 @@ describe('listEntities, by category', () => {
 
     it('lists every name once for All, counting an event once, by the category most of its events tag it under', () => {
         expect(listEntities(events, rulesOf({}), ALL_ENTITY_CATEGORIES)).toEqual([
-            { name: 'Vell Harbor', otherNames: [], eventCount: 3, category: 'locations', isCategoryChosen: false },
+            { name: 'Vell Harbor', otherNames: [], everydayWords: [], isEverydayWord: false, eventCount: 3, category: 'locations', isCategoryChosen: false },
             personRow('Mara', 2),
-            { name: 'Tidewatch', otherNames: [], eventCount: 2, category: 'concepts', isCategoryChosen: false },
-            { name: 'Ember Accord', otherNames: [], eventCount: 1, category: 'concepts', isCategoryChosen: false },
+            { name: 'Tidewatch', otherNames: [], everydayWords: [], isEverydayWord: false, eventCount: 2, category: 'concepts', isCategoryChosen: false },
+            { name: 'Ember Accord', otherNames: [], everydayWords: [], isEverydayWord: false, eventCount: 1, category: 'concepts', isCategoryChosen: false },
         ]);
     });
 
@@ -440,6 +453,241 @@ describe('listEntities, by category', () => {
     it('goes by its tags for a name saved in a category there is not', () => {
         expect(categoryInAll('Tidewatch', rulesOf({}, { tidewatch: 'factions' }))).toBe('concepts');
         expect(categoryInAll('Tidewatch', rulesOf({}, { tidewatch: 'constructor' }))).toBe('concepts');
+    });
+});
+
+/** The word kinds that make each of these words an everyday word. */
+const everydayWords = (...words) => Object.fromEntries(words.map(word => [word.toLowerCase(), 'everyday_word']));
+
+describe('an everyday word merged into a person', () => {
+    const rules = rulesOf({ 'Rowan Vale': ['Rowan', 'Captain', '主人'] }, {}, { rowan: 'name', ...everydayWords('captain', '主人') });
+    const events = [
+        { text: 'Rowan rows out', characters: ['Rowan'] },
+        { text: 'the Captain sleeps', characters: ['Captain'], keywords: ['Captain'] },
+        { text: 'She now calls him "Captain"', characters: ['Mira'] },
+        { text: 'Mira waits', characters: ['Mira'], concepts: ['Captain'], schema_version: 1.4 },
+        { text: '她替主人開門', characters: ['主人'] },
+        { text: 'Captains drill at dawn', characters: [] },
+    ];
+
+    it('is never written over in a text, while his names are', () => {
+        const write = textWriterOf(rules, events);
+        expect(write('Rowan said the Captain was out')).toBe('Rowan Vale said the Captain was out');
+        expect(write('她替主人開門，Rowan 笑了')).toBe('她替主人開門，Rowan Vale 笑了');
+        expect(write('"Where is the Captain, Rowan?"', { shouldWriteQuotedNames: true })).toBe('"Where is the Captain, Rowan Vale?"');
+    });
+
+    it('reads as his name where it is his tag alone, and as written everywhere else', () => {
+        const read = withKeptEntityNames(events, buildEntityNameWriter(rules, events));
+        expect(read.map(event => event.characters)).toEqual([['Rowan Vale'], ['Rowan Vale'], ['Mira'], ['Mira'], ['Rowan Vale'], []]);
+        expect(read[1]).toMatchObject({ text: 'the Captain sleeps', keywords: ['Captain'] });
+        expect(read[3].concepts).toEqual(['Captain']);
+        expect(buildEntityNameWriter(rules, events).writeTag('the Captain of Rowan', 'people')).toBe('the Captain of Rowan Vale');
+    });
+
+    it('finds every event whose text holds it as a word, inside quotation marks too', () => {
+        expect(eventsNamingEntity(events, rules, 'Rowan Vale', 'people')).toEqual([events[0], events[1], events[2], events[4]]);
+        expect(eventsNamingEntity(events, rules, 'captain', 'people')).toHaveLength(4);
+    });
+
+    it('finds an event that tags it and does not hold it in its text', () => {
+        const tagged = [...events, { text: 'He rows home', characters: ['Captain'] }];
+        expect(eventsNamingEntity(tagged, rules, 'Rowan Vale', 'people')).toContain(tagged.at(-1));
+    });
+
+    it('is on his row apart from his names, and never a row of its own', () => {
+        const [row, ...others] = listEntities(events, rules, 'people');
+        expect(row).toEqual({ ...personRow('Rowan Vale', 4, ['Rowan']), everydayWords: ['Captain', '主人'] });
+        expect(others).toEqual([personRow('Mira', 2)]);
+        expect(listEntities(events, rules, 'concepts')).toEqual([]);
+        expect(listEntities(events, rules, ALL_ENTITY_CATEGORIES).map(each => each.name)).toEqual(['Rowan Vale', 'Mira']);
+    });
+
+    it('is searched for with his names, and asks for them', () => {
+        expect(entitySearchText({ queryText: 'Where is Rowan?', subject: '', nameRules: rules, storedEvents: events })).toBe('Where is Rowan? Captain 主人');
+        expect(entitySearchText({ queryText: 'Where is the Captain?', subject: '', nameRules: rules, storedEvents: events })).toBe('Where is the Captain? Rowan 主人');
+    });
+
+    it('is no name the block says it writes otherwise', () => {
+        expect(entityNamesInMessage('Captain Rowan', rules)).toEqual([{ name: 'Rowan', keptName: 'Rowan Vale' }]);
+    });
+});
+
+describe('an everyday word merged into a place or a concept', () => {
+    const rules = rulesOf({ 'Fern Cottage': ['the Fern', 'home', '家'], 'Harbor Rowing Club': ['the club'] }, {}, everydayWords('home', '家', 'the club'));
+    const events = [
+        { text: 'Mira sails home', characters: ['Mira'], locations: ['home'] },
+        { text: 'Tom walks home to his mother', characters: ['Tom'], locations: ['Old Mill'] },
+        { text: 'the Fern burns', locations: ['Fern Cottage'] },
+        { text: '離開 Ivy 家後', characters: ['Ivy'], locations: [] },
+        { text: 'the club meets', locations: [], concepts: ['the club'], schema_version: 1.4 },
+        { text: 'the club door opens', locations: ['the club'], concepts: ['trust'], schema_version: 1.3 },
+        { text: 'Harbor Rowing Club wins', concepts: ['Harbor Rowing Club'], schema_version: 1.4 },
+    ];
+
+    it('finds only the events that tag it as the place or the concept, in any case', () => {
+        expect(eventsNamingEntity(events, rules, 'Fern Cottage', 'locations')).toEqual([events[0], events[2]]);
+        expect(eventsNamingEntity(events, rules, 'Harbor Rowing Club', 'concepts')).toEqual([events[4], events[6]]);
+        const inCapitals = [...events, { text: 'Mira wakes', locations: ['HOME'] }];
+        expect(eventsNamingEntity(inCapitals, rules, 'Fern Cottage', 'locations')).toEqual([events[0], events[2], inCapitals.at(-1)]);
+    });
+
+    it('is never written over in a text, and its tag reads as the kept name in its own category alone', () => {
+        const read = withKeptEntityNames(events, buildEntityNameWriter(rules, events));
+        expect(read.map(event => event.text)).toEqual(['Mira sails home', 'Tom walks home to his mother', 'Fern Cottage burns', '離開 Ivy 家後', 'the club meets', 'the club door opens', 'Harbor Rowing Club wins']);
+        expect(read[0].locations).toEqual(['Fern Cottage']);
+        expect(read[4].concepts).toEqual(['Harbor Rowing Club']);
+        expect(read[5].locations).toEqual(['the club']);
+    });
+
+    it('stands for its entity under any tag once the user put the entity in a category', () => {
+        const chosen = { ...rules, categories: { 'harbor rowing club': 'locations' } };
+        expect(eventsNamingEntity(events, chosen, 'Harbor Rowing Club', 'locations')).toEqual([events[4], events[5], events[6]]);
+        expect(withKeptEntityNames(events, buildEntityNameWriter(chosen, events))[5].locations).toEqual(['Harbor Rowing Club']);
+    });
+
+    it('neither asks for its place nor is searched for, unless it is the whole subject', () => {
+        const search = (queryText, subject = '') => entitySearchText({ queryText, subject, nameRules: rules, storedEvents: events });
+        expect(search('When did Tom get home?')).toBe('When did Tom get home?');
+        expect(search('When did the Fern burn?')).toBe('When did the Fern burn?');
+        expect(search('When did we first go there?', 'home')).toBe('When did we first go there? the Fern');
+    });
+
+    it('puts its entity in the category that tags it only when no event tags a name of it', () => {
+        const categoryOf = (wordKinds, storedEvents) => listEntities(storedEvents, rulesOf({ Ember: ['the herald'] }, {}, wordKinds), ALL_ENTITY_CATEGORIES)[0].category;
+        const named = [{ characters: ['Ember'] }, { concepts: ['the herald'], schema_version: 1.4 }, { concepts: ['the herald'], schema_version: 1.4 }];
+        expect(categoryOf(everydayWords('the herald'), named)).toBe('people');
+        expect(categoryOf({}, named)).toBe('concepts');
+        expect(categoryOf(everydayWords('the herald'), named.slice(1))).toBe('concepts');
+    });
+});
+
+describe('an entity kept under an everyday word', () => {
+    const events = [
+        { text: 'Mira walks to School_Yard', locations: ['School_Yard'] },
+        { text: 'Mira waits in the yard', locations: ['the yard'] },
+        { text: 'the yard of the mill', locations: ['Old Mill'] },
+    ];
+    const rules = rulesOf({ 'the yard': ['School_Yard'] }, {}, everydayWords('the yard'));
+
+    it('finds events by its tag and its other names, which are written as it', () => {
+        expect(eventsNamingEntity(events, rules, 'the yard', 'locations')).toEqual([events[0], events[1]]);
+        expect(textWriterOf(rules, events)('Mira walks to School_Yard')).toBe('Mira walks to the yard');
+        expect(listEntities(events, rules, 'locations')[0]).toEqual({ name: 'the yard', otherNames: ['School_Yard'], everydayWords: [], isEverydayWord: false, eventCount: 2, category: 'locations', isCategoryChosen: false });
+    });
+
+    it('is an everyday word once none of its words is a name', () => {
+        const noName = { ...rules, wordKinds: everydayWords('the yard', 'School_Yard') };
+        expect(listEntities(events, noName, 'locations')[0]).toMatchObject({ name: 'the yard', everydayWords: ['School_Yard'], isEverydayWord: true });
+        expect(textWriterOf(noName, events)('Mira walks to School_Yard')).toBe('Mira walks to School_Yard');
+    });
+});
+
+describe('an everyday word no merge holds', () => {
+    it('stays a row that says so, counted by its tag', () => {
+        const events = [{ text: 'the guard sleeps', characters: ['the guard'] }, { text: 'the guard', characters: ['The Guard', 'Mira'] }];
+        expect(listEntities(events, rulesOf({}, {}, { ...everydayWords('the guard'), mira: 'name' }), 'people')).toEqual([
+            { ...personRow('the guard', 2), isEverydayWord: true },
+            personRow('Mira', 1),
+        ]);
+    });
+});
+
+describe('EntityNameWriter.writeSubject', () => {
+    const { writeSubject } = buildEntityNameWriter(rulesOf({ 'Rowan Vale': ['Rowan', 'Captain'] }, {}, everydayWords('captain')));
+
+    it('writes an everyday word alone as the kept name, and any other subject as a text', () => {
+        expect(writeSubject('captain')).toBe('Rowan Vale');
+        expect(writeSubject(' Captain ')).toBe('Rowan Vale');
+        expect(writeSubject('Captain Rowan')).toBe('Captain Rowan Vale');
+        expect(writeSubject('"Rowan"')).toBe('"Rowan Vale"');
+        expect(writeSubject('')).toBe('');
+    });
+});
+
+describe('everydayWordsOfPeople and everydayWordNotes', () => {
+    const rules = rulesOf({ 'Rowan Vale': ['Rowan', 'Captain', 'I'], 'Fern Cottage': ['home'], Keeper: ['the guard', 'Ivy'] }, {}, everydayWords('captain', 'i', 'home', 'the guard', 'keeper'));
+    const events = [{ characters: ['Rowan', 'Ivy'], locations: ['Fern Cottage'] }];
+    const words = everydayWordsOfPeople(events, rules);
+
+    it('name the person each word usually means, for people alone', () => {
+        expect(words).toEqual([{ word: 'Captain', keptName: 'Rowan Vale' }, { word: 'I', keptName: 'Rowan Vale' }, { word: 'the guard', keptName: 'Keeper' }]);
+    });
+
+    it('say it once for each word the text holds', () => {
+        expect(everydayWordNotes('- #1: the Captain wakes\n- #2: the Captain sleeps', words)).toEqual(['Captain usually means Rowan Vale here.']);
+        expect(everydayWordNotes('Rowan Vale wakes', words)).toEqual([]);
+    });
+
+    it('say nothing of a word the text holds only inside quotation marks, where "I" is the speaker', () => {
+        expect(everydayWordNotes('- #1: Ivy says "I love him" and “the Captain” 「I」', words)).toEqual([]);
+        expect(everydayWordNotes('- #1: Ivy says "I love him", and I smile', words)).toEqual(['I usually means Rowan Vale here.']);
+        expect(everydayWordNotes('- #1: Ivy says "I', words)).toEqual(['I usually means Rowan Vale here.']);
+    });
+});
+
+describe('eventsNamingSubject', () => {
+    const events = [
+        { text: 'the Captain sleeps', characters: ['Captain'] },
+        { text: 'She calls him "Rowan"', characters: ['Mira'] },
+        { text: 'Mira waits', characters: ['Mira'] },
+    ];
+    const rules = rulesOf({ 'Rowan Vale': ['Rowan', 'Captain'], Mira: ['Mimi'] }, {}, everydayWords('captain'));
+
+    it('gives the events of every merged entity whose kept name holds the subject, in any case', () => {
+        expect(eventsNamingSubject(events, rules, 'Rowan Vale')).toEqual(new Set([events[0], events[1]]));
+        expect(eventsNamingSubject(events, rules, 'rowan')).toEqual(new Set([events[0], events[1]]));
+        expect(eventsNamingSubject(events, rules, 'Tobin')).toEqual(new Set());
+    });
+
+    it('gives none without a subject', () => {
+        expect(eventsNamingSubject(events, rules, '')).toEqual(new Set());
+    });
+});
+
+describe('the longer names a place, a concept and a person leave alone', () => {
+    const thrice = tags => Array.from({ length: 3 }, () => tags);
+
+    it('are those any category tags around a place or a concept, and only people around a person', () => {
+        const events = [
+            ...thrice({ characters: ['石頭王'], locations: ['石頭學園'], concepts: ['石頭協議'], schema_version: 1.4 }),
+            { characters: [], locations: ['石頭國'] },
+        ];
+        expect(entityNamesLeftAlone(rulesOf({ 石頭國: ['石頭'] }, { 石頭國: 'locations' }), events)).toEqual(['石頭國', '石頭王', '石頭學園', '石頭協議']);
+        expect(entityNamesLeftAlone(rulesOf({ 雪: ['石頭'] }, { 雪: 'people' }), events)).toEqual(['石頭王']);
+        expect(textWriterOf(rulesOf({ 雪: ['石頭'] }, { 雪: 'people' }), events)('石頭 在 石頭學園')).toBe('雪 在 雪學園');
+    });
+
+    it('count a longer name once for an event that tags it under two categories', () => {
+        const tagged = { characters: [], locations: ['石頭學園'], concepts: ['石頭學園'], schema_version: 1.4 };
+        const rules = rulesOf({ 石頭國: ['石頭'] }, { 石頭國: 'locations' });
+        expect(entityNamesLeftAlone(rules, [tagged, tagged])).toEqual(['石頭國']);
+        expect(entityNamesLeftAlone(rules, [tagged, tagged, tagged])).toEqual(['石頭國', '石頭學園']);
+    });
+
+    it('are every everyday word that holds a name too, merged or not', () => {
+        const rules = rulesOf({ 'Rowan Vale': ['Vale', 'Rowan'] }, {}, everydayWords('vale keeper', 'keeper'));
+        expect(entityNamesLeftAlone(rules, [])).toEqual(['Rowan Vale', 'vale keeper']);
+        expect(textWriterOf(rules)('the Vale Keeper met Vale')).toBe('the Vale Keeper met Rowan Vale');
+    });
+});
+
+describe('wordsMergedInto', () => {
+    it('gives the names and the everyday words of a merge apart, and none for a name no merge keeps', () => {
+        const rules = rulesOf({ Rowan: ['Captain', 'Ro'] }, {}, everydayWords('captain'));
+        expect(wordsMergedInto(rules, 'Rowan')).toEqual({ otherNames: ['Ro'], everydayWords: ['Captain'] });
+        expect(wordsMergedInto(rules, 'constructor')).toEqual({ otherNames: [], everydayWords: [] });
+    });
+});
+
+describe('a list of events read with other rules', () => {
+    it('reads by the rules of each ask', () => {
+        const events = [{ text: 'the Captain sleeps', characters: ['Captain'] }, { text: 'Rowan', characters: ['Rowan'] }];
+        const merges = { Rowan: ['Captain'] };
+        expect(textWriterOf(rulesOf(merges), events)('the Captain')).toBe('the Rowan');
+        expect(textWriterOf(rulesOf(merges, {}, everydayWords('captain')), events)('the Captain')).toBe('the Captain');
+        expect(listEntities(events, rulesOf({}), 'people')).toHaveLength(2);
+        expect(listEntities(events, rulesOf(merges), 'people')).toHaveLength(1);
     });
 });
 
@@ -495,10 +743,12 @@ describe('eventsNamingEntity', () => {
 
     it.each(mergeSets)('gives every row of listEntities the events its count counts, in every category (merges %j)', (merges) => {
         for (const categories of [{}, { rose: 'locations', bay: 'people', tom: 'concepts' }]) {
-            const rules = rulesOf(merges, categories);
-            for (const category of everyChoice) {
-                for (const row of listEntities(events, rules, category)) {
-                    expect(eventsNamingEntity(events, rules, row.name, category), `${category} ${row.name}`).toHaveLength(row.eventCount);
+            for (const wordKinds of [{}, everydayWords('rosa', 'tom', 'bay', '家')]) {
+                const rules = rulesOf(merges, categories, wordKinds);
+                for (const category of everyChoice) {
+                    for (const row of listEntities(events, rules, category)) {
+                        expect(eventsNamingEntity(events, rules, row.name, category), `${category} ${row.name}`).toHaveLength(row.eventCount);
+                    }
                 }
             }
         }
@@ -521,8 +771,9 @@ describe('eventsNamingEntity', () => {
 
 describe('filterEntities', () => {
     it('finds a row by any of its names, in any case', () => {
-        const rows = [{ name: 'Rose', otherNames: ['Rosa'] }, { name: 'Tom', otherNames: [] }];
+        const rows = [{ name: 'Rose', otherNames: ['Rosa'], everydayWords: ['Captain'] }, { name: 'Tom', otherNames: [], everydayWords: [] }];
         expect(filterEntities(rows, 'rosa').map(row => row.name)).toEqual(['Rose']);
+        expect(filterEntities(rows, 'captain').map(row => row.name)).toEqual(['Rose']);
         expect(filterEntities(rows, 'TOM').map(row => row.name)).toEqual(['Tom']);
         expect(filterEntities(rows, '  ')).toEqual(rows);
     });

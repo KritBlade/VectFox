@@ -30,6 +30,8 @@
  *     still due,
  *   - a long arc is written from the notes on each slice, each event with one time, and the book is saved one entry at
  *     a time,
+ *   - an everyday word merged into a character, such as the keeper, brings its events in as they are written, each call
+ *     that reads one told who it means, and is no key and no other name of theirs; one no merge holds gets no entry,
  *   - the card reads each character's state as a run does, saving nothing, with no row for a name StoryArc's Entity tab
  *     hides, which Run now, a run and the name check skip too, its written entry as it was (D25), nor for a place or a
  *     concept, one put there by hand on that tab included; a row's button writes
@@ -68,7 +70,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const host = vi.hoisted(() => ({
-    settings: {}, chatId: '', worldNames: [], books: {}, collectionMeta: {}, events: [], merges: {}, categories: {}, chatBooks: [], characters: [],
+    settings: {}, chatId: '', worldNames: [], books: {}, collectionMeta: {}, events: [], merges: {}, categories: {}, wordKinds: {}, chatBooks: [], characters: [],
     selections: {}, chatChangeHandlers: new Set(), isYes: true, isLoreBaseWriting: false, inUseCollectionId: '', ask: null, loreBaseKeys: {},
     chatMetadata: { integrity: 'harbor-uuid' }, connectionQueue: null,
 }));
@@ -122,6 +124,8 @@ vi.mock('../src/features/eventbase/index.js', async () => {
         shownEntityRows: savedEntities.shownEntityRows,
         buildEntityNameWriter: entities.buildEntityNameWriter,
         eventsNamingEntity: entities.eventsNamingEntity,
+        everydayWordNotes: entities.everydayWordNotes,
+        everydayWordsOfPeople: entities.everydayWordsOfPeople,
         holdsName: entities.holdsName,
         listEntities: entities.listEntities,
         withKeptEntityNames: entities.withKeptEntityNames,
@@ -132,7 +136,7 @@ vi.mock('../src/features/eventbase/index.js', async () => {
         }),
         isStoryArcActive: settings => settings.story_arc_mode_enabled === true,
         readChatStoryEvents: vi.fn(async () => ({ collectionId: 'harbor-collection', registryKey: 'qdrant:harbor-collection', name: 'Harbor', events: host.events })),
-        readEntityNameRules: () => ({ merges: host.merges, categories: host.categories }),
+        readEntityNameRules: () => ({ merges: host.merges, categories: host.categories, wordKinds: host.wordKinds }),
         inTimelineOrder: events => [...events].sort((a, b) => a.timeline_sort_key - b.timeline_sort_key),
         timelineValueOf: event => event.timeline_sort_key,
         formatStoryLine: event => `- #${event.timeline_sort_key}: ${event.text} (when: ${[event.DateTime, event.scene_time].filter(Boolean).join(', ') || `Day ${event.timeline_sort_key}`})`,
@@ -253,7 +257,7 @@ beforeEach(() => {
     Object.assign(host, {
         settings: { entity_lore_enabled: true, story_arc_mode_enabled: true, lorebase_enabled: true, vector_backend: 'qdrant' },
         chatId: CHAT_ID, worldNames: ['Harbor Atlas'], books: { 'Harbor Atlas': { entries: { 0: { uid: 0, comment: 'Captain Brannoc', key: ['Brannoc'], content: 'A captain.' } } } },
-        collectionMeta: {}, events: [], merges: {}, categories: {}, chatBooks: ['Harbor Atlas'], selections: {}, isYes: true, isLoreBaseWriting: false,
+        collectionMeta: {}, events: [], merges: {}, categories: {}, wordKinds: {}, chatBooks: ['Harbor Atlas'], selections: {}, isYes: true, isLoreBaseWriting: false,
         inUseCollectionId: 'harbor-collection', ask: answering(), loreBaseKeys: {},
         characters: [{ name: 'Keeper Orrin', description: 'Keeper Orrin keeps the lighthouse with his cat, Biscuit.' }],
         connectionQueue: new CallQueue(),
@@ -526,6 +530,41 @@ describe('a run (§4.2 to §4.6)', () => {
         const entryCall = host.ask.mock.calls.find(([messages]) => entryNameOf(messages) === 'Tamsin')[0][1].content;
         expect(entryCall).toMatch(/^Notes on Tamsin, part by part, oldest first:/u);
         expect(createLorebookEntry).toHaveBeenCalledTimes(1);
+    });
+
+    describe('with an everyday word merged into a character', () => {
+        const NOTE = 'the keeper usually means Tamsin here.';
+        const bulk = 'The tide turns. '.repeat(200);
+
+        beforeEach(() => {
+            host.merges = { Tamsin: ['Marrow', 'the keeper'] };
+            host.wordKinds = { marrow: 'name', 'the keeper': 'everyday_word', 'the guard': 'everyday_word' };
+        });
+
+        it('reads its events as they are written, told who it means, and keys the entry by names alone', async () => {
+            host.events = [...eventsNaming('Tamsin', 8), ...eventsNaming('the keeper', 4, 'the keeper signs the ledger.'), ...eventsNaming('the guard', 20)];
+            await runAfterEventBase();
+            expect(checkedNames()).toEqual(['Tamsin']);
+            const entryCall = host.ask.mock.calls.find(([messages]) => entryNameOf(messages) === 'Tamsin')[0][1].content;
+            expect(entryCall.match(/^- #\d+: /gmu)).toHaveLength(12);
+            expect(entryCall).toContain(`the keeper signs the ledger. (when: Day ${host.events[11].timeline_sort_key})\n\n${NOTE}\n\n`);
+            expect(entryCall).toContain('a character in this story, also called Marrow.');
+            expect(host.books[BOOK].entries).toEqual({ 0: expect.objectContaining({ comment: 'Tamsin', key: ['Tamsin', 'Marrow'] }) });
+            const { states } = await readEntityLoreCharacters(host.settings);
+            expect(states.map(({ name, everydayWords, state }) => [name, everydayWords, state])).toEqual([['Tamsin', ['the keeper'], 'written']]);
+        });
+
+        it('tells each slice of a long arc that holds it, and the entry only where the notes still do', async () => {
+            host.events = [...eventsNaming('Tamsin', 11, `Tamsin works. ${bulk}`), ...eventsNaming('the keeper', 1, `the keeper waves. ${bulk}`)];
+            const model = answering();
+            host.ask = vi.fn(async messages => (isNotes(messages) && messages[1].content.includes(NOTE) ? 'Day 9: the keeper waved.' : model(messages)));
+            await runAfterEventBase();
+            const notesPrompts = host.ask.mock.calls.filter(([messages]) => isNotes(messages)).map(([messages]) => messages[1].content);
+            expect(notesPrompts.length).toBeGreaterThan(1);
+            expect(notesPrompts.map(prompt => prompt.includes(NOTE))).toEqual(notesPrompts.map(prompt => prompt.includes('the keeper waves.')));
+            expect(notesPrompts.at(-1)).toContain(NOTE);
+            expect(host.ask.mock.calls.find(([messages]) => entryNameOf(messages) === 'Tamsin')[0][1].content).toContain(`Day 9: the keeper waved.\n\n${NOTE}\n\n`);
+        });
     });
 
     it('gives each event one time: its DateTime to the minute, or its scene_time where it has none', async () => {
@@ -939,7 +978,7 @@ describe("the card's rows (§3)", () => {
 });
 
 describe("names merged or split on StoryArc's Entity tab, and a matched name allowed again (D14, D17)", () => {
-    const MERGE = { collectionKey: REGISTRY_KEY, keptName: 'Tamsin', otherNames: ['Marrow'] };
+    const MERGE = { collectionKey: REGISTRY_KEY, keptName: 'Tamsin', otherNames: ['Marrow'], everydayWords: [] };
     const SPLIT = { collectionKey: REGISTRY_KEY, keptName: 'Tamsin', splitName: 'Marrow' };
     const writtenAs = (name, uid) => ({ state: 'written', uid: String(uid), writtenAtEvents: 12, contentHash: entryContentHash(entryAbout(name)) });
     const bookOf = (entries) => {
@@ -962,6 +1001,21 @@ describe("names merged or split on StoryArc's Entity tab, and a matched name all
         host.merges = { Tamsin: ['Marrow'] };
         const { states } = await readEntityLoreCharacters(host.settings);
         expect(states.map(({ name, state }) => [name, state])).toEqual([['Tamsin', 'rewrite_due']]);
+    });
+
+    it('key no entry by an everyday word merged in, and make the entry written under one the kept name\'s, its keys kept', async () => {
+        bookOf([{ uid: 0, comment: 'Tamsin', key: ['Tamsin'], content: entryAbout('Tamsin') }]);
+        host.collectionMeta[REGISTRY_KEY] = { entityLore: { bookName: BOOK, entries: { Tamsin: writtenAs('Tamsin', 0) } } };
+        onEntityNamesMerged({ ...MERGE, everydayWords: ['the keeper'] });
+        await settle();
+        expect(host.books[BOOK].entries[0].key).toEqual(['Tamsin', 'Marrow']);
+
+        host.books[BOOK].entries = { 1: { uid: 1, comment: 'the keeper', key: ['the keeper'], content: entryAbout('the keeper') } };
+        host.collectionMeta[REGISTRY_KEY] = { entityLore: { bookName: BOOK, entries: { 'the keeper': writtenAs('the keeper', 1) } } };
+        onEntityNamesMerged({ ...MERGE, otherNames: [], everydayWords: ['the keeper'] });
+        await settle();
+        expect(host.books[BOOK].entries[1]).toMatchObject({ comment: 'Tamsin', key: ['Tamsin', 'the keeper'] });
+        expect(record().entries).toEqual({ Tamsin: { ...writtenAs('the keeper', 1), namesChangedBy: 'merge' } });
     });
 
     it("tell the change listeners with the chat's UUID once the record is saved, a merge and a split each", async () => {

@@ -110,7 +110,7 @@ const showCard = () => {
     elementOf(ENTITY_LORE_ELEMENT_ID.card).getClientRects = () => [{ width: 1, height: 1 }];
 };
 const settle = () => new Promise(resolve => { setTimeout(resolve, 0); });
-const character = (name, state, extra = {}) => ({ name, otherNames: [], eventCount: 12, state, ...extra });
+const character = (name, state, extra = {}) => ({ name, otherNames: [], everydayWords: [], eventCount: 12, state, ...extra });
 
 beforeEach(() => {
     vi.clearAllMocks();

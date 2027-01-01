@@ -21,7 +21,9 @@ import { getBackend, getQueryVector, listChunks } from '../vector-backend/index.
 import { dedupeEventsByIdentity, removeEventsVisibleInContext, searchFailureMessageOf, setupFailureMessageOf } from './eventbase-retrieval.js';
 import { eventSearchSettings, searchEventCollection, vectorDatabaseOf } from './eventbase-search.js';
 import { STORY_POOL_SIZE, STORY_ROUTE_RULE, cutBlockToSeats, hasRecipe, hasThreadPick, isBlockCutNeeded, selectStoryRecipeEvents, storyBlockLimits } from './story-arc-core.js';
-import { buildEntityNameWriter, entityNamesInMessage, entitySearchText, hasEntityMerges, withKeptEntityNames } from './story-arc-entity-core.js';
+import {
+    buildEntityNameWriter, entityNamesInMessage, entitySearchText, eventsNamingSubject, everydayWordsOfPeople, hasEntityMerges, withKeptEntityNames,
+} from './story-arc-entity-core.js';
 import { readEntityNameRules } from './story-arc-entities.js';
 import { inTimelineOrder, measureStoryLinkCoverage } from './story-arc-links-core.js';
 import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS, StepTimeLimitError } from '../../shared/timed-run.js';
@@ -211,11 +213,11 @@ function _mergeHitsByPlace(hitLists) {
  * takes no seat: by an LLM's choice, or by the fixed rule when `shouldCutByRule` is set.
  * `cutRuleName` is empty when the block needed no cut, or nothing may cut it.
  */
-async function _cutLongBlock({ shape, keptNames, events, poolEvents, storedEvents, chooseBlockEvents, shouldCutByRule, lineCount }) {
+async function _cutLongBlock({ shape, keptNames, subjectHashes, events, poolEvents, storedEvents, chooseBlockEvents, shouldCutByRule, lineCount }) {
     if ((!chooseBlockEvents && !shouldCutByRule) || !isBlockCutNeeded(shape, events.length, lineCount)) return { events, cutRuleName: '' };
     const chosenEvents = shouldCutByRule ? null : await chooseBlockEvents(events, keptNames, lineCount);
     const cutRuleName = shouldCutByRule ? STORY_ROUTE_RULE.BLOCK_CUT_BY_RULE : chosenEvents ? STORY_ROUTE_RULE.BLOCK_CUT : STORY_ROUTE_RULE.BLOCK_CUT_FAILED;
-    return { events: cutBlockToSeats({ shape, subject: keptNames.subject, events, poolEvents, chosenEvents, lineCount, storedEvents }), cutRuleName };
+    return { events: cutBlockToSeats({ shape, subject: keptNames.subject, subjectHashes, events, poolEvents, chosenEvents, lineCount, storedEvents }), cutRuleName };
 }
 
 /**
@@ -251,6 +253,13 @@ export function startStoryRecipeReads(params) {
 }
 
 /**
+ * @typedef {object} KeptNames - What a recipe's LLM calls are asked with
+ * @property {string} question - The player's message, with kept names
+ * @property {string} subject - The router's subject, with its kept name
+ * @property {{word: string, keptName: string}[]} everydayWords - The everyday words merged into people, which the events keep
+ */
+
+/**
  * Fetch a recipe's events, in time order. Returns no events when the turn should
  * keep the pre-search, and `ruleName` says which Route rule decided that.
  *
@@ -259,46 +268,49 @@ export function startStoryRecipeReads(params) {
  * @param {import('../../shared/timed-run.js').TimedRun} params.run - The turn's run, whose steps the reads and the
  *   LLM calls are; its end throws RunEndedError
  * @param {ReturnType<typeof startStoryRecipeReads>} [params.startedReads] - Reads started beside the router; started here when absent
- * @param {(storedEvents: object[], keptNames: {question: string, subject: string}) => Promise<string[]|null>} [params.pickThreads] - Asks an LLM which threads could hold the answer; null when that failed
- * @param {(events: object[], keptNames: {question: string, subject: string}, lineCount: number) => Promise<object[]|null>} [params.chooseBlockEvents] - Asks an LLM which of a long block's events answer the question; null when that failed. Without it or shouldCutByRule, no block is cut
+ * @param {(storedEvents: object[], keptNames: KeptNames) => Promise<string[]|null>} [params.pickThreads] - Asks an LLM which threads could hold the answer; null when that failed
+ * @param {(events: object[], keptNames: KeptNames, lineCount: number) => Promise<object[]|null>} [params.chooseBlockEvents] - Asks an LLM which of a long block's events answer the question; null when that failed. Without it or shouldCutByRule, no block is cut
  * @param {boolean} [params.shouldCutByRule] - Cut a long block by the fixed rule, with no LLM, as an ordinary turn does
- * @returns {Promise<{events: object[], blockShape: string, ruleName: string, cutRuleName: string, pickedThreadCount: number, entityNames: {name: string, keptName: string}[], failedSearchCount: number, searchFailureMessage: string, setupFailureMessage: string}>} blockShape says which block the events suit, entityNames which other names the question used, failedSearchCount how many of the recipe's searches failed, so its events may be missing some, and setupFailureMessage the first that failed on its setup
+ * @returns {Promise<{events: object[], blockShape: string, ruleName: string, cutRuleName: string, pickedThreadCount: number, entityNames: {name: string, keptName: string}[], everydayWords: {word: string, keptName: string}[], failedSearchCount: number, searchFailureMessage: string, setupFailureMessage: string}>} blockShape says which block the events suit, entityNames which other names the question used, everydayWords those merged into people, failedSearchCount how many of the recipe's searches failed, so its events may be missing some, and setupFailureMessage the first that failed on its setup
  */
 export async function retrieveStoryRecipeEvents(route, params) {
     const { chatLength, settings, storyArcCollectionKey, skipContextDedup, startedReads, pickThreads = async () => [], chooseBlockEvents, shouldCutByRule = false } = params;
     const reads = hasRecipe(route.shape) ? (startedReads ?? startStoryRecipeReads(params)) : null;
     if (!reads) {
-        return { events: [], blockShape: route.shape, ruleName: STORY_ROUTE_RULE.RECIPE_FOUND_NOTHING, cutRuleName: '', pickedThreadCount: 0, entityNames: [] };
+        return { events: [], blockShape: route.shape, ruleName: STORY_ROUTE_RULE.RECIPE_FOUND_NOTHING, cutRuleName: '', pickedThreadCount: 0, entityNames: [], everydayWords: [] };
     }
 
     const { queryText, ebSettings, nameRules, listing } = reads;
     const isMerging = hasEntityMerges(nameRules.merges);
     // Which other names a search can use depends on how rare they are, so with merges the search waits for the listing.
-    const poolText = isMerging
-        ? entitySearchText({ queryText, subject: route.subject, nameRules, storedEvents: (await listing).flatMap(events => events ?? []) })
-        : queryText;
+    const listedEvents = isMerging ? (await listing).flatMap(events => events ?? []) : [];
+    const poolText = isMerging ? entitySearchText({ queryText, subject: route.subject, nameRules, storedEvents: listedEvents }) : queryText;
     log.trace(`[VectFox-StoryArc] search text: "${queryText}"`);
     if (poolText !== queryText) log.trace(`[VectFox-StoryArc] search text with other names: "${poolText}"`);
     const [pools, stored] = await Promise.all([reads.pools ?? _queryPools([storyArcCollectionKey], poolText, ebSettings, reads.reading), listing]);
     if (stored.includes(null)) {
-        return { events: [], blockShape: route.shape, ruleName: STORY_ROUTE_RULE.LISTING_FAILED, cutRuleName: '', pickedThreadCount: 0, entityNames: [] };
+        return { events: [], blockShape: route.shape, ruleName: STORY_ROUTE_RULE.LISTING_FAILED, cutRuleName: '', pickedThreadCount: 0, entityNames: [], everydayWords: [] };
     }
-    const writeName = buildEntityNameWriter(nameRules, stored.flat());
-    const readable = events => (isMerging ? withKeptEntityNames(events, writeName) : events);
+    const writer = buildEntityNameWriter(nameRules, listedEvents);
+    const readable = events => (isMerging ? withKeptEntityNames(events, writer) : events);
     const poolEvents = readable(_mergeHitsByPlace(pools));
     const storedEvents = readable(stored.flat());
-    // The player's message is mostly speech, so its quoted names are written too, to match the events' tags and threads.
-    const writeAskedName = text => writeName(text, { shouldWriteQuotedNames: true });
-    const keptNames = { question: writeAskedName(queryText), subject: writeAskedName(route.subject) };
+    const keptNames = {
+        // The player's message is mostly speech, so its quoted names are written too, to match the events' tags and threads.
+        question: writer.writeText(queryText, { shouldWriteQuotedNames: true }),
+        subject: writer.writeSubject(route.subject),
+        everydayWords: everydayWordsOfPeople(listedEvents, nameRules),
+    };
+    const subjectHashes = new Set([...eventsNamingSubject(listedEvents, nameRules, keptNames.subject)].map(event => event._hash));
     const pickedThreads = hasThreadPick(route.shape) && measureStoryLinkCoverage(storedEvents).hasUsableLinks ? await pickThreads(storedEvents, keptNames) : [];
     const blockScale = settings.story_arc_block_scale;
-    const selection = selectStoryRecipeEvents({ shape: route.shape, subject: keptNames.subject, storedEvents, poolEvents, pickedThreads: pickedThreads ?? [], blockScale });
+    const selection = selectStoryRecipeEvents({ shape: route.shape, subject: keptNames.subject, subjectHashes, storedEvents, poolEvents, pickedThreads: pickedThreads ?? [], blockScale });
 
     const minImportance = settings.eventbase_retrieval_min_importance || 1;
     const important = dedupeEventsByIdentity(selection.events).filter(event => event.importance == null || event.importance >= minImportance);
     const block = inTimelineOrder(removeEventsVisibleInContext(important, { chatLength, settings, skipContextDedup }));
     const lineCount = storyBlockLimits(storedEvents.length, blockScale).lineCount;
-    const { events, cutRuleName } = await _cutLongBlock({ shape: route.shape, keptNames, events: block, poolEvents, storedEvents, chooseBlockEvents, shouldCutByRule, lineCount });
+    const { events, cutRuleName } = await _cutLongBlock({ shape: route.shape, keptNames, subjectHashes, events: block, poolEvents, storedEvents, chooseBlockEvents, shouldCutByRule, lineCount });
     // A current-state question has no recipe without links, which is a different reason from finding nothing.
     const isWaitingForLinks = route.shape === 'current' && selection.ruleName === STORY_ROUTE_RULE.LINKS_NOT_GENERATED;
     const ruleName = pickedThreads === null ? STORY_ROUTE_RULE.THREAD_PICK_FAILED : selection.ruleName;
@@ -309,6 +321,7 @@ export async function retrieveStoryRecipeEvents(route, params) {
         cutRuleName,
         pickedThreadCount: pickedThreads?.length ?? 0,
         entityNames: entityNamesInMessage(queryText, nameRules),
+        everydayWords: keptNames.everydayWords,
         failedSearchCount: reads.failedSearches.length,
         searchFailureMessage: searchFailureMessageOf(reads.failedSearches),
         setupFailureMessage: setupFailureMessageOf(reads.failedSearches),
@@ -330,14 +343,14 @@ export async function retrieveStoryRecipeEvents(route, params) {
 export async function findStoryWebEvents({ question, collectionKey, storedEvents, nameRules, settings }) {
     const ebSettings = eventSearchSettings(settings);
     const searchText = entitySearchText({ queryText: question, subject: '', nameRules, storedEvents });
-    const writeName = buildEntityNameWriter(nameRules, storedEvents);
+    const writer = buildEntityNameWriter(nameRules, storedEvents);
     // The story web draws what it finds, so a failed search is logged and finds nothing.
     const searchPiece = piece => searchEventCollection(collectionKey, piece, STORY_POOL_SIZE, ebSettings).catch(error => {
         log.warn(`[VectFox-StoryArc] Query failed (${collectionKey}):`, error);
         return NO_HITS;
     });
-    const poolEvents = withKeptEntityNames(await _queryPool(collectionKey, searchText, STORY_POOL_SIZE, ebSettings, searchPiece), writeName);
-    const { events } = selectStoryRecipeEvents({ shape: 'chain', subject: '', storedEvents: withKeptEntityNames(storedEvents, writeName), poolEvents, pickedThreads: [], blockScale: settings.story_arc_block_scale });
+    const poolEvents = withKeptEntityNames(await _queryPool(collectionKey, searchText, STORY_POOL_SIZE, ebSettings, searchPiece), writer);
+    const { events } = selectStoryRecipeEvents({ shape: 'chain', subject: '', storedEvents: withKeptEntityNames(storedEvents, writer), poolEvents, pickedThreads: [], blockScale: settings.story_arc_block_scale });
     return {
         closestHashes: poolEvents.slice(0, STORY_WEB_CLOSEST_COUNT).map(event => event._hash),
         reachedHashes: events.map(event => event._hash),

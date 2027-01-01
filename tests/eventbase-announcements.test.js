@@ -34,14 +34,14 @@ describe("EventBase's announcements", () => {
         announceEventsRemoved(HARBOR_EVENTS, ['evt-gate']);
         announceEventsRemoved(HARBOR_EVENTS, null);
         announceCollectionInUseChanged({ chatId: null, collectionId: null });
-        announceEntityNamesMerged({ collectionKey: `qdrant:${HARBOR_EVENTS}`, keptName: 'Mara', otherNames: ['Marigold'] });
+        announceEntityNamesMerged({ collectionKey: `qdrant:${HARBOR_EVENTS}`, keptName: 'Mara', otherNames: ['Marigold'], everydayWords: ['the keeper'] });
         announceEntityNameSplit({ collectionKey: `qdrant:${HARBOR_EVENTS}`, keptName: 'Mara', splitName: 'Marigold' });
 
         expect(heard).toEqual({
             runs: [{ collectionId: HARBOR_EVENTS, eventsAdded: 3, windowsProcessed: 2 }],
             removals: [[HARBOR_EVENTS, ['evt-gate']], [HARBOR_EVENTS, null]],
             inUse: [{ chatId: null, collectionId: null }],
-            merges: [{ collectionKey: `qdrant:${HARBOR_EVENTS}`, keptName: 'Mara', otherNames: ['Marigold'] }],
+            merges: [{ collectionKey: `qdrant:${HARBOR_EVENTS}`, keptName: 'Mara', otherNames: ['Marigold'], everydayWords: ['the keeper'] }],
             splits: [{ collectionKey: `qdrant:${HARBOR_EVENTS}`, keptName: 'Mara', splitName: 'Marigold' }],
         });
     });

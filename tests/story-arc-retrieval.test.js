@@ -19,6 +19,8 @@
  *   - every StoryArc turn reports the Route rule that decided it,
  *   - StoryArc mode runs on its own switch and Qdrant, with Agent Mode on or off,
  *   - merged entity names reach the search, the recipe, the cut and the block, and nothing stored changes,
+ *   - an everyday word merged into a person finds their events, which keep the word, and the thread pick, the cut and the
+ *     block are told who it means, while one merged into a place finds only the events that tag it,
  *   - a story web search calls no LLM.
  */
 
@@ -36,8 +38,9 @@ vi.mock('../src/features/vector-backend/index.js', () => ({
 }));
 
 let entityMerges = {};
+let entityWordKinds = {};
 vi.mock('../src/features/collections/index.js', () => ({
-    getCollectionMeta: () => ({ storyEntityMerges: entityMerges }),
+    getCollectionMeta: () => ({ storyEntityMerges: entityMerges, storyEntityWordKinds: entityWordKinds }),
     setCollectionMeta: vi.fn(),
 }));
 
@@ -156,6 +159,7 @@ beforeEach(() => {
     getQueryVectorMock.mockReset().mockResolvedValue([0.1, 0.2, 0.3]);
     connectionQueueRunMock.mockReset().mockImplementation(call => call());
     entityMerges = {};
+    entityWordKinds = {};
     pieceState.split = null;
     baseParams.run = searchRun();
 });
@@ -363,7 +367,7 @@ describe('entity merges', () => {
         const chooseBlockEvents = vi.fn(async () => null);
         await retrieveStoryRecipeEvents({ shape: 'chain', subject: 'Oracle' }, { ...baseParams, keywordQuery: 'How did the Oracle get here?', pickThreads, chooseBlockEvents });
         const [cutEvents, keptNames] = chooseBlockEvents.mock.calls[0];
-        expect(keptNames).toEqual({ question: 'How did the Nora get here?', subject: 'Nora' });
+        expect(keptNames).toEqual({ question: 'How did the Nora get here?', subject: 'Nora', everydayWords: [] });
         expect(cutEvents[0].text).toBe('Nora step 0');
     });
 
@@ -375,7 +379,7 @@ describe('entity merges', () => {
         const chooseBlockEvents = vi.fn(async () => null);
         await retrieveStoryRecipeEvents({ shape: 'chain', subject: '"Oracle"' }, { ...baseParams, keywordQuery: '"How did the Oracle get here?" I ask', chooseBlockEvents });
         const [cutEvents, keptNames] = chooseBlockEvents.mock.calls[0];
-        expect(keptNames).toEqual({ question: '"How did the Nora get here?" I ask', subject: '"Nora"' });
+        expect(keptNames).toEqual({ question: '"How did the Nora get here?" I ask', subject: '"Nora"', everydayWords: [] });
         expect(cutEvents[0].text).toBe('Nora is called "Oracle" 0');
     });
 
@@ -389,6 +393,76 @@ describe('entity merges', () => {
     });
 });
 
+describe('an everyday word merged into a person', () => {
+    const question = 'How did Nora first reach me?';
+    const stored = [
+        event(10, 'The Captain speaks through a servant'),
+        event(20, 'Nora prays', { characters: ['Nora'] }),
+        event(30, 'Tom waits', { characters: ['Tom'] }),
+    ];
+
+    beforeEach(() => {
+        entityMerges = { Nora: ['Captain', 'Norah'] };
+        entityWordKinds = { captain: 'everyday_word', norah: 'name' };
+        listReturns(stored);
+        queryReturns([stored[1]]);
+    });
+
+    it('is searched for, and finds their first event, which keeps the word', async () => {
+        const { events, entityNames, everydayWords } = await retrieveStoryRecipeEvents({ shape: 'first_time', subject: 'Nora' }, { ...baseParams, keywordQuery: question });
+        expect(queryCollectionMock.mock.calls[0][1]).toBe(`${question} Captain`);
+        expect(events.map(({ source_window_start, text }) => [source_window_start, text])).toEqual([[10, 'The Captain speaks through a servant'], [20, 'Nora prays']]);
+        expect(everydayWords).toEqual([{ word: 'Captain', keptName: 'Nora' }]);
+        expect(entityNames).toEqual([]);
+    });
+
+    it('asks about them where the router gives it as the subject', async () => {
+        const { events, entityNames } = await retrieveStoryRecipeEvents({ shape: 'last_time', subject: 'captain' }, { ...baseParams, keywordQuery: 'When did I last see the Captain?' });
+        expect(starts(events)).toEqual([10, 20]);
+        expect(entityNames).toEqual([]);
+    });
+
+    it('goes to the cut and the thread pick with who it means, beside the kept subject and the question as asked', async () => {
+        const many = Array.from({ length: 30 }, (_, i) => event(100 + i, `Captain step ${i}`, { story_links: i ? [{ event_id: `id${99 + i}`, type: 'continues', thread: 'The long road' }] : [] }));
+        listReturns(many);
+        queryReturns(many);
+        const pickThreads = vi.fn(async () => []);
+        const chooseBlockEvents = vi.fn(async () => null);
+        await retrieveStoryRecipeEvents({ shape: 'chain', subject: 'Captain' }, { ...baseParams, keywordQuery: 'How did the Captain get here?', pickThreads, chooseBlockEvents });
+        const asked = { question: 'How did the Captain get here?', subject: 'Nora', everydayWords: [{ word: 'Captain', keptName: 'Nora' }] };
+        expect(pickThreads.mock.calls[0][1]).toEqual(asked);
+        expect(chooseBlockEvents.mock.calls[0][1]).toEqual(asked);
+        expect(chooseBlockEvents.mock.calls[0][0][0].text).toBe('Captain step 0');
+    });
+
+    it('seats the events that hold it when a long block is cut by the fixed rule', async () => {
+        // The story ends on Tom alone: half the seats go to its end, and half to where Nora was last named, by the word.
+        const many = Array.from({ length: 30 }, (_, i) => event(100 + i, i < 15 ? `Captain step ${i}` : `Tom step ${i}`));
+        listReturns(many);
+        queryReturns([...many].reverse());
+        const { events } = await retrieveStoryRecipeEvents({ shape: 'last_time', subject: 'Nora' }, { ...baseParams, keywordQuery: 'When did I last see Nora?', shouldCutByRule: true });
+        expect(starts(events)).toEqual([...starts(many).slice(10, 15), ...starts(many).slice(25)]);
+    });
+});
+
+describe('an everyday word merged into a place', () => {
+    it('finds the events that tag it, and is neither searched for nor told of', async () => {
+        entityMerges = { 'Fern Cottage': ['home'] };
+        entityWordKinds = { home: 'everyday_word' };
+        const stored = [
+            event(10, 'Nora sails home', { locations: ['home'] }),
+            event(20, 'Tom walks home', { locations: ['Old Mill'] }),
+            event(30, 'Fern Cottage burns', { locations: ['Fern Cottage'] }),
+        ];
+        listReturns(stored);
+        queryReturns([stored[2]]);
+        const { events, everydayWords } = await retrieveStoryRecipeEvents({ shape: 'first_time', subject: 'Fern Cottage' }, { ...baseParams, keywordQuery: 'When did we first go to Fern Cottage?' });
+        expect(queryCollectionMock.mock.calls[0][1]).toBe('When did we first go to Fern Cottage?');
+        expect(events.map(({ text, locations }) => [text, locations])).toEqual([['Nora sails home', ['Fern Cottage']], ['Fern Cottage burns', ['Fern Cottage']]]);
+        expect(everydayWords).toEqual([]);
+    });
+});
+
 describe('findStoryWebEvents', () => {
     it('finds the closest events and what they reach along links, with no LLM', async () => {
         const stored = [
@@ -397,7 +471,7 @@ describe('findStoryWebEvents', () => {
             { ...event(30, 'Tom three'), _hash: 30, story_links: [] },
         ];
         queryReturns([stored[1]]);
-        const found = await findStoryWebEvents({ question: 'Where is Nora?', collectionKey: COLLECTION, storedEvents: stored, nameRules: { merges: { Nora: ['Oracle'] }, categories: {} }, settings: baseParams.settings });
+        const found = await findStoryWebEvents({ question: 'Where is Nora?', collectionKey: COLLECTION, storedEvents: stored, nameRules: { merges: { Nora: ['Oracle'] }, categories: {}, wordKinds: {} }, settings: baseParams.settings });
         expect(queryCollectionMock.mock.calls[0][1]).toBe('Where is Nora? Oracle');
         expect(found.closestHashes).toEqual([20]);
         expect(found.reachedHashes.sort()).toEqual([10, 20]);
@@ -418,7 +492,7 @@ describe('a StoryArc search text over the embedding provider\'s piece size', () 
         });
         const stored = [10, 20, 30].map(start => ({ ...event(start), _hash: start, story_links: [] }));
 
-        const found = await findStoryWebEvents({ question: 'Where did Nora go | what did Tom find', collectionKey: COLLECTION, storedEvents: stored, nameRules: { merges: {}, categories: {} }, settings: baseParams.settings });
+        const found = await findStoryWebEvents({ question: 'Where did Nora go | what did Tom find', collectionKey: COLLECTION, storedEvents: stored, nameRules: { merges: {}, categories: {}, wordKinds: {} }, settings: baseParams.settings });
 
         expect(queryCollectionMock.mock.calls.map(call => call[1])).toEqual(['Where did Nora go', 'what did Tom find']);
         expect(found.closestHashes).toEqual([20, 30, 10]);
@@ -517,6 +591,15 @@ describe('retrieveEventsForTurn with StoryArc mode', () => {
             expect(pickCall.reasoningEffort).toBe('low');
             expect(pickCall.sendTemperature).toBe(false);
             expect(pickCall.messages[1].content).toBe("Threads:\nT1 #20 Finding the father\n\nPlayer's question:\nHow did Nora get here?");
+        });
+
+        it('tells the model who an everyday word in a thread\'s name means', async () => {
+            entityMerges = { Nora: ['Captain'] };
+            entityWordKinds = { captain: 'everyday_word' };
+            listReturns([missed[0], event(20, 'second step', { story_links: [threadLink(10, 'Finding the Captain')] }), event(30, 'Nora waits', { characters: ['Nora'], story_links: [] })]);
+            llmReplies({ shape: 'chain', subject: 'Captain' }, { threads: ['T1'] });
+            await retrieveEventsForTurn({ ...baseParams, keywordQuery: 'How did the Captain get here?', settings: storyArcOn });
+            expect(pickCalls()[0][0].messages[1].content).toBe("Threads:\nT1 #20 Finding the Captain\nCaptain usually means Nora here.\n\nPlayer's question:\nHow did the Captain get here?\nIt is about: Nora");
         });
 
         it('stays at low effort with Core\'s thinking switch off, never the switch\'s minimal', async () => {
@@ -681,6 +764,19 @@ describe('retrieveEventsForTurn with StoryArc mode', () => {
             llmReplies({ shape: 'chain', subject: 'Nora' }, { events: [120] });
             await callAgent({ ...storyArcOn, should_disable_thinking: false });
             expect(cutCalls()[0][0].reasoningEffort).toBe('low');
+        });
+
+        it('tells the model who an everyday word in the lines means, and hands it on with the block', async () => {
+            entityMerges = { Nora: ['Captain'] };
+            entityWordKinds = { captain: 'everyday_word' };
+            const lines = hits.map(hit => ({ ...hit, text: hit.text.replace('Nora', 'the Captain') }));
+            listReturns([...lines, event(300, 'Nora waits', { characters: ['Nora'] })]);
+            queryReturns([...lines].reverse());
+            llmReplies({ shape: 'chain', subject: 'Nora' }, { events: [120] });
+            const result = await callAgent(storyArcOn);
+            expect(cutCalls()[0][0].messages[1].content).toContain("- #158: the Captain at 158\nCaptain usually means Nora here.\n\nPlayer's question:");
+            expect(result.events.map(({ text }) => text)).toEqual(['the Captain at 118', 'the Captain at 120', 'the Captain at 122']);
+            expect(result.storyArcEverydayWords).toEqual([{ word: 'Captain', keptName: 'Nora' }]);
         });
 
         it('gives the block cut StoryArc\'s Max tokens', async () => {

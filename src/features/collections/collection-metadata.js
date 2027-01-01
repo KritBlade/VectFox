@@ -36,6 +36,10 @@ const defaultCollectionMeta = {
     storyEntityMerges: {},
     // The category StoryArc's user put a name in, { name in lower case: category } (eventbase/story-arc-entity-core.js).
     storyEntityCategories: {},
+    // What a model said each of StoryArc's names is, { name in lower case: 'name' | 'everyday_word' }, and what the user
+    // said of some, which wins (eventbase/story-arc-entities.js).
+    storyEntityWordKinds: {},
+    storyEntityWordKindsByUser: {},
     // Kept names StoryArc's Entity tab keeps off its list; StoryArc still reads them (eventbase/story-arc-entities.js).
     storyEntityHiddenNames: [],
 };

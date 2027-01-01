@@ -21,7 +21,7 @@ const listeners = { onRunEnded: null, onEventsRemoved: null, onCollectionInUseCh
  * @param {(run: {collectionId: string, eventsAdded: number, windowsProcessed: number}) => void} [set.onRunEnded]
  * @param {(collectionId: string, eventIds: string[]|null) => void} [set.onEventsRemoved]
  * @param {(inUse: {chatId: string|null, collectionId: string|null}) => void} [set.onCollectionInUseChanged]
- * @param {(merge: {collectionKey: string, keptName: string, otherNames: string[]}) => void} [set.onEntityNamesMerged]
+ * @param {(merge: {collectionKey: string, keptName: string, otherNames: string[], everydayWords: string[]}) => void} [set.onEntityNamesMerged]
  * @param {(split: {collectionKey: string, keptName: string, splitName: string}) => void} [set.onEntityNameSplit]
  */
 export function setEventBaseListeners({
@@ -76,8 +76,9 @@ export function announceCollectionInUseChanged(inUse) {
 
 /**
  * StoryArc's Entity tab merged names into one entity, saved in the collection's metadata.
- * @param {{collectionKey: string, keptName: string, otherNames: string[]}} merge - collectionKey: the collection's
- *   registry key; keptName: the name the entity goes by; otherNames: every other name of it now
+ * @param {{collectionKey: string, keptName: string, otherNames: string[], everydayWords: string[]}} merge -
+ *   collectionKey: the collection's registry key; keptName: the name the entity goes by; otherNames and everydayWords:
+ *   every other name of it now, and every everyday word, which finds its events and names no one alone
  */
 export function announceEntityNamesMerged(merge) {
     tell('onEntityNamesMerged', merge);

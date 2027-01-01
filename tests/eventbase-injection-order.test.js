@@ -211,6 +211,21 @@ describe('formatStoryArcForInjection', () => {
         expect(text.split('\n').slice(1)).toEqual(['Oracle is written Nora here, except inside quotation marks.', '- #1: Nora is called "Oracle"']);
     });
 
+    it('says who each everyday word its lines hold means, once, after the names and before the lines', () => {
+        const words = [{ word: 'Captain', keptName: 'Nora' }, { word: 'Papa', keptName: 'Tom' }, { word: 'I', keptName: 'Rowan' }];
+        const { text, includedCount } = formatStoryArcForInjection([
+            line({ summary: 'the Captain sleeps', source_window_end: 2 }),
+            line({ summary: 'the Captain wakes and Bo says "I am late"', source_window_end: 4 }),
+        ], 'chain', [{ name: 'Oracle', keptName: 'Nora' }], words);
+        expect(text.split('\n').slice(1)).toEqual([
+            'Oracle is written Nora here, except inside quotation marks.',
+            'Captain usually means Nora here.',
+            '- #1: the Captain sleeps',
+            '- #3: the Captain wakes and Bo says "I am late"',
+        ]);
+        expect(includedCount).toBe(2);
+    });
+
     it('stays near the size of the normal block at 50 events', () => {
         const summary = '一'.repeat(90);
         const events = Array.from({ length: 50 }, (_, i) => line({ summary, cause: '因'.repeat(20), result: '果'.repeat(20), source_window_end: i * 2 + 1 }));

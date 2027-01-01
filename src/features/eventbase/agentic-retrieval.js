@@ -112,7 +112,7 @@ export async function retrieveEventsForTurn(params) {
  * search, which the turn reports with the yellow toast, as Agent Mode's planner does.
  *
  * @param {object} params - The retrieval params
- * @returns {Promise<{events: object[], debug: object, storyArcShape?: string, storyArcEntityNames?: object[]}>}
+ * @returns {Promise<{events: object[], debug: object, storyArcShape?: string, storyArcEntityNames?: object[], storyArcEverydayWords?: object[]}>}
  */
 async function _retrieveWithStoryArc(params) {
     const { settings } = params;
@@ -139,8 +139,8 @@ async function _retrieveWithStoryArc(params) {
             : {
                 ...params,
                 startedReads,
-                pickThreads: (storedEvents, keptNames) => _pickStoryThreads(storedEvents, { subject: keptNames.subject }, { ...params, keywordQuery: keptNames.question }, linkConnection),
-                chooseBlockEvents: (events, keptNames, lineCount) => _chooseBlockEvents(events, { shape: storyRoute.shape, subject: keptNames.subject }, { ...params, keywordQuery: keptNames.question }, linkConnection, lineCount),
+                pickThreads: (storedEvents, keptNames) => _pickStoryThreads(storedEvents, keptNames, params, linkConnection),
+                chooseBlockEvents: (events, keptNames, lineCount) => _chooseBlockEvents(events, storyRoute.shape, keptNames, params, linkConnection, lineCount),
             });
         // Without links the ordinary turn's block is only the closest hits, so it keeps the pre-search.
         const isBlockKept = recalled.events.length > 0 && !(isOrdinary && recalled.ruleName === STORY_ROUTE_RULE.LINKS_NOT_GENERATED);
@@ -153,6 +153,7 @@ async function _retrieveWithStoryArc(params) {
                 events: recalled.events,
                 storyArcShape: isOrdinary ? storyRoute.shape : recalled.blockShape,
                 storyArcEntityNames: recalled.entityNames,
+                storyArcEverydayWords: recalled.everydayWords,
                 // The block replaces the pre-search's events, so only the recipe's own failed searches cost this turn memory.
                 debug: { ...preSearch.debug, storyArc, failedSearchCount: recalled.failedSearchCount, searchFailureMessage: recalled.searchFailureMessage, setupFailureMessage: recalled.setupFailureMessage },
             };
@@ -632,12 +633,12 @@ function _linkModelForRouter(linkConnection, settings) {
  * gives null, so the recipe runs without a pick; only the run's end throws.
  *
  * @param {object[]} storedEvents
- * @param {{subject: string}} route
+ * @param {import('./story-arc-retrieval.js').KeptNames} keptNames
  * @param {object} params - The retrieval params
  * @param {object} linkConnection - From resolveStoryLinkLlmConfig, which the router has already needed
  * @returns {Promise<string[]|null>} thread names
  */
-async function _pickStoryThreads(storedEvents, route, { settings, keywordQuery, run }, linkConnection) {
+async function _pickStoryThreads(storedEvents, { question, subject, everydayWords }, { settings, run }, linkConnection) {
     const threads = listStoryThreads(storedEvents);
     if (!threads.length) return [];
     const { value } = await _askStoryLlm({
@@ -647,7 +648,7 @@ async function _pickStoryThreads(storedEvents, route, { settings, keywordQuery, 
         nextStep: 'so the recipe runs without it',
         call: {
             systemPrompt: THREAD_PICK_PROMPT,
-            userMessage: buildThreadPickMessage(threads, keywordQuery, route.subject),
+            userMessage: buildThreadPickMessage(threads, question, subject, everydayWords),
             llmConnection: _linkModelAtLowEffort(linkConnection),
             maxTokens: resolveStoryArcMaxTokens(settings),
             contextLabel: 'StoryArc thread pick',
@@ -663,21 +664,22 @@ async function _pickStoryThreads(storedEvents, route, { settings, keywordQuery, 
  * block is cut without it; only the run's end throws.
  *
  * @param {object[]} events - The block
- * @param {{shape: string, subject: string}} route
+ * @param {string} shape - The router's shape
+ * @param {import('./story-arc-retrieval.js').KeptNames} keptNames
  * @param {object} params - The retrieval params
  * @param {object} linkConnection - From resolveStoryLinkLlmConfig, which the router has already needed
  * @param {number} lineCount - The lines the block keeps
  * @returns {Promise<object[]|null>} the chosen events
  */
-async function _chooseBlockEvents(events, route, { settings, keywordQuery, run }, linkConnection, lineCount) {
+async function _chooseBlockEvents(events, shape, { question, subject, everydayWords }, { settings, run }, linkConnection, lineCount) {
     const { value } = await _askStoryLlm({
         settings,
         run,
         label: 'StoryArc\'s block cut',
         nextStep: 'so the block is cut without it',
         call: {
-            systemPrompt: buildBlockCutPrompt(route.shape, lineCount),
-            userMessage: buildBlockCutMessage(events, keywordQuery, route.subject),
+            systemPrompt: buildBlockCutPrompt(shape, lineCount),
+            userMessage: buildBlockCutMessage(events, question, subject, everydayWords),
             llmConnection: _linkModelAtLowEffort(linkConnection),
             maxTokens: resolveStoryArcMaxTokens(settings),
             contextLabel: 'StoryArc block cut',

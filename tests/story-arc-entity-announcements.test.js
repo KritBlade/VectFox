@@ -3,8 +3,8 @@
  *
  * StoryArc's Entity tab tells of each merge and split it saves (src/features/eventbase/story-arc-page.js), on the
  * page's real code and markup: once Merge is confirmed and saved, EventBase's announcements hear the collection, the
- * kept name and every other name of the entity now; once Split is saved, the collection, the kept name and the name
- * split off it. src/index.js passes each on to Entity-Lore (D14 and D17 of InternalProject/Vectfox/plans/entity-lore.md).
+ * kept name, every other name of the entity now and, apart, its everyday words; once Split is saved, the collection,
+ * the kept name and the name split off it. src/index.js passes each on to Entity-Lore (D14 and D17 of InternalProject/Vectfox/plans/entity-lore.md).
  * A merge the user cancels tells nothing.
  *
  * Names are made up and match no story.
@@ -20,6 +20,7 @@ const host = vi.hoisted(() => ({
         { _hash: 2, event_id: 'e2', text: 'Elsie pours tea for Mara at the Lighthouse.', characters: ['Elsie', 'Mara'], locations: ['Lighthouse'], factions: [] },
     ],
     merges: {},
+    wordKinds: {},
     savedMerges: [],
     announced: [],
     isConfirmed: true,
@@ -34,7 +35,7 @@ vi.mock('../src/features/eventbase/story-arc-links.js', () => ({
     readChatStoryEvents: async () => ({ events: host.events, registryKey: 'qdrant:a-collection', problem: '' }),
 }));
 vi.mock('../src/features/eventbase/story-arc-entities.js', () => ({
-    readEntityNameRules: () => ({ merges: host.merges, categories: {} }),
+    readEntityNameRules: () => ({ merges: host.merges, categories: {}, wordKinds: host.wordKinds }),
     saveEntityMerges: (key, merges) => host.savedMerges.push({ key, merges }),
     saveEntityCategories: () => {},
     readHiddenEntityNames: () => [],
@@ -56,22 +57,36 @@ function mergeInto(sourceName, targetName) {
     press('merge-confirm', sourceName);
 }
 
+/** Opens the page on what `host` holds now. */
+async function openPage() {
+    vi.resetModules();
+    document.body.innerHTML = storyArcPageMarkup();
+    const { showStoryArcPage, wireStoryArcPage } = await import('../src/features/eventbase/story-arc-page.js');
+    wireStoryArcPage({});
+    await showStoryArcPage();
+}
+
 describe('StoryArc Entity tab, the announcements of its merges and splits', () => {
     beforeEach(async () => {
-        vi.resetModules();
         vi.stubGlobal('matchMedia', () => ({ matches: false }));
-        Object.assign(host, { merges: { Mara: ['Marigold'] }, savedMerges: [], announced: [], isConfirmed: true });
-        document.body.innerHTML = storyArcPageMarkup();
-        const { showStoryArcPage, wireStoryArcPage } = await import('../src/features/eventbase/story-arc-page.js');
-        wireStoryArcPage({});
-        await showStoryArcPage();
+        Object.assign(host, { merges: { Mara: ['Marigold'] }, wordKinds: {}, savedMerges: [], announced: [], isConfirmed: true });
+        await openPage();
     });
 
     it('tells of the merge once it is saved: the collection, the kept name and every other name of the entity now', async () => {
         mergeInto('Elsie', 'Mara');
 
-        await vi.waitFor(() => expect(host.announced).toEqual([{ merge: { collectionKey: 'qdrant:a-collection', keptName: 'Mara', otherNames: ['Marigold', 'Elsie'] } }]));
+        await vi.waitFor(() => expect(host.announced).toEqual([{ merge: { collectionKey: 'qdrant:a-collection', keptName: 'Mara', otherNames: ['Marigold', 'Elsie'], everydayWords: [] } }]));
         expect(host.savedMerges).toEqual([{ key: 'qdrant:a-collection', merges: { Mara: ['Marigold', 'Elsie'] } }]);
+    });
+
+    it('tells the everyday words of the entity apart from its names', async () => {
+        host.merges = { Mara: ['Marigold', 'the keeper'] };
+        host.wordKinds = { 'the keeper': 'everyday_word' };
+        await openPage();
+        mergeInto('Elsie', 'Mara');
+
+        await vi.waitFor(() => expect(host.announced).toEqual([{ merge: { collectionKey: 'qdrant:a-collection', keptName: 'Mara', otherNames: ['Marigold', 'Elsie'], everydayWords: ['the keeper'] } }]));
     });
 
     it('tells nothing of a merge the user cancels', async () => {

@@ -30,6 +30,7 @@
  */
 
 import { formatLabelledStoryLine, storyLinePosition } from './eventbase-injection.js';
+import { everydayWordNotes } from './story-arc-entity-core.js';
 import {
     ALL_STORY_LINK_TYPES,
     STORY_LINK_TYPE,
@@ -259,11 +260,17 @@ export function listStoryThreads(storedEvents) {
  * @param {{name: string, firstMessage: number}[]} threads - From listStoryThreads
  * @param {string} question
  * @param {string} subject - The router's subject
+ * @param {{word: string, keptName: string}[]} [everydayWords] - From everydayWordsOfPeople
  * @returns {string}
  */
-export function buildThreadPickMessage(threads, question, subject) {
+export function buildThreadPickMessage(threads, question, subject, everydayWords = []) {
     const list = threads.map((thread, index) => `T${index + 1} #${thread.firstMessage} ${thread.name}`).join('\n');
-    return `Threads:\n${list}\n\nPlayer's question:\n${question}${_aboutSubject(question, subject)}`;
+    return `Threads:\n${list}${_notesOn(list, everydayWords)}\n\nPlayer's question:\n${question}${_aboutSubject(question, subject)}`;
+}
+
+/** Who a list means by the everyday words it holds, a line for each, after the list so that it stays a cached prefix. */
+function _notesOn(list, everydayWords) {
+    return everydayWordNotes(list, everydayWords).map(note => `\n${note}`).join('');
 }
 
 /** The subject, as a line after a question that leaves it out. */
@@ -324,16 +331,17 @@ function hashesOfThreads(threadNames, storedEvents) {
 }
 
 /**
- * Whether an event's stored text holds the subject. The stored text carries the
- * summary, cause, result, characters, locations and keywords, so this also finds
- * a name the event's `characters` tag leaves out.
+ * A function that says whether an event names the subject: its stored text holds it, or the merges find it, as where the
+ * text calls a person only by an everyday word. The stored text carries the summary, cause, result, characters, locations
+ * and keywords, so this also finds a name the event's `characters` tag leaves out.
  *
- * @param {object} event
- * @param {string} subject
- * @returns {boolean}
+ * @param {string} subject - '' for none, which no event names
+ * @param {Set<number>} subjectHashes - The events the merges find under the subject (eventsNamingSubject)
+ * @returns {(event: object) => boolean}
  */
-function eventNamesSubject(event, subject) {
-    return String(event.text ?? '').toLowerCase().includes(subject.toLowerCase());
+function subjectMatcher(subject, subjectHashes) {
+    const wanted = subject.toLowerCase();
+    return event => Boolean(wanted) && (subjectHashes.has(event._hash) || String(event.text ?? '').toLowerCase().includes(wanted));
 }
 
 /**
@@ -410,15 +418,17 @@ function selectWithoutLinks({ shape, namedEvents, closestNaming, poolEvents, sea
  * @param {object} params
  * @param {string} params.shape
  * @param {string} params.subject
+ * @param {Set<number>} [params.subjectHashes] - The events the entity merges find under the subject, which their text may not hold
  * @param {object[]} params.storedEvents - Every event in the collection, each with `_hash`
  * @param {object[]} params.poolEvents - Hybrid hits, closest first, each with `_hash`
  * @param {string[]} [params.pickedThreads] - Thread names an LLM picked, whose events take seats first in a thread block
  * @param {number} params.blockScale - The Block size setting, as {@link storyBlockLimits} reads it
  * @returns {{events: object[], blockShape: string, ruleName: string}} events in time order; none when the turn should keep the pre-search
  */
-export function selectStoryRecipeEvents({ shape, subject, storedEvents, poolEvents, pickedThreads = [], blockScale }) {
-    const namedEvents = subject ? storedEvents.filter(event => eventNamesSubject(event, subject)) : [];
-    const closestNaming = namedEvents.length ? poolEvents.filter(event => eventNamesSubject(event, subject)) : [];
+export function selectStoryRecipeEvents({ shape, subject, subjectHashes = new Set(), storedEvents, poolEvents, pickedThreads = [], blockScale }) {
+    const namesSubject = subjectMatcher(subject, subjectHashes);
+    const namedEvents = storedEvents.filter(namesSubject);
+    const closestNaming = poolEvents.filter(namesSubject);
     const { seatCount } = storyBlockLimits(storedEvents.length, blockScale);
     if (!measureStoryLinkCoverage(storedEvents).hasUsableLinks) {
         return selectWithoutLinks({ shape, namedEvents, closestNaming, poolEvents, seatCount });
@@ -542,11 +552,12 @@ function labelBlockLines(events) {
  * @param {object[]} events
  * @param {string} question
  * @param {string} subject - The router's subject
+ * @param {{word: string, keptName: string}[]} [everydayWords] - From everydayWordsOfPeople
  * @returns {string}
  */
-export function buildBlockCutMessage(events, question, subject) {
+export function buildBlockCutMessage(events, question, subject, everydayWords = []) {
     const lines = labelBlockLines(events).map(({ event, label }) => formatLabelledStoryLine(event, label)).join('\n');
-    return `Events:\n${lines}\n\nPlayer's question:\n${question}${_aboutSubject(question, subject)}`;
+    return `Events:\n${lines}${_notesOn(lines, everydayWords)}\n\nPlayer's question:\n${question}${_aboutSubject(question, subject)}`;
 }
 
 /**
@@ -581,11 +592,11 @@ export function readBlockCut(reply, events) {
  * from the block's end, which a walk reached under any name, and half from where it
  * first or last names the subject. Closest to the end asked about first.
  */
-function seatsByTimeRule(shape, events, subject, lineCount) {
+function seatsByTimeRule(shape, events, namesSubject, lineCount) {
     // A last-time block is a first-time block read from the other end.
     const fromAskedEnd = shape === 'first_time' ? inTimelineOrder(events) : inTimelineOrder(events).reverse();
     const endSeats = Math.floor(lineCount / 2);
-    const namingPlace = subject ? fromAskedEnd.findIndex(event => eventNamesSubject(event, subject)) : -1;
+    const namingPlace = fromAskedEnd.findIndex(namesSubject);
     const namingStart = Math.max(namingPlace, endSeats);
     return [...fromAskedEnd.slice(0, endSeats), ...fromAskedEnd.slice(namingStart), ...fromAskedEnd.slice(endSeats, namingStart)].slice(0, lineCount);
 }
@@ -628,6 +639,7 @@ function seatsBesideChosen(chosenEvents, events, storedEvents, lineCount) {
  * @param {object} params
  * @param {string} params.shape - The router's shape, which says what the question asks even when the block has no subject
  * @param {string} params.subject - The router's subject
+ * @param {Set<number>} [params.subjectHashes] - The events the entity merges find under the subject, which their text may not hold
  * @param {object[]} params.events - The block
  * @param {object[]} params.poolEvents - Hybrid hits, closest first
  * @param {object[]|null} params.chosenEvents - The LLM's lines, null when that failed
@@ -635,11 +647,11 @@ function seatsBesideChosen(chosenEvents, events, storedEvents, lineCount) {
  * @param {object[]} params.storedEvents - The collection's events, whose windows give the chat's window order
  * @returns {object[]} events in time order
  */
-export function cutBlockToSeats({ shape, subject, events, poolEvents, chosenEvents, lineCount, storedEvents }) {
+export function cutBlockToSeats({ shape, subject, subjectHashes = new Set(), events, poolEvents, chosenEvents, lineCount, storedEvents }) {
     if (TIME_SHAPES.has(shape)) {
         const seats = chosenEvents?.length
             ? seatsAroundChosen(chosenEvents.slice(0, lineCount), events, lineCount)
-            : seatsByTimeRule(shape, events, subject, lineCount);
+            : seatsByTimeRule(shape, events, subjectMatcher(subject, subjectHashes), lineCount);
         return inTimelineOrder(seats);
     }
     if (chosenEvents) return inTimelineOrder(seatsBesideChosen(chosenEvents.slice(0, lineCount), events, storedEvents, lineCount));

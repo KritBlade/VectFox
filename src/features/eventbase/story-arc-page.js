@@ -18,7 +18,7 @@ import { announceEntityNameSplit, announceEntityNamesMerged } from './eventbase-
 import { readEntityNameRules, readHiddenEntityNames, saveEntityCategories, saveEntityMerges, saveHiddenEntityNames } from './story-arc-entities.js';
 import {
     ALL_ENTITY_CATEGORIES, buildEntityNameWriter, entityNamesLeftAlone, eventsBeforeCategory, filterEntities, isHiddenEntityName, listEntities,
-    mergeEntityNames, separateHiddenEntities, showEntityNameAgain, splitEntityName, withEntityCategory, withKeptEntityNames,
+    mergeEntityNames, separateHiddenEntities, showEntityNameAgain, splitEntityName, withEntityCategory, withKeptEntityNames, wordsMergedInto,
 } from './story-arc-entity-core.js';
 import { ENTITY_CHOSEN_CATEGORY_ID, ENTITY_MERGE_TARGET_ID, ENTITY_SPLIT_NAME_ID, entityListMarkup, hiddenNamesButton } from './story-arc-entity-ui.js';
 import { readChatStoryEvents } from './story-arc-links.js';
@@ -31,7 +31,7 @@ const TOAST_TITLE = 'VectFox StoryArc';
 /** The tab the story web is on. */
 const WEB_TAB = 'linkgraph';
 /** How names read while the page has no events. */
-const NO_NAME_RULES = Object.freeze({ merges: {}, categories: {} });
+const NO_NAME_RULES = Object.freeze({ merges: {}, categories: {}, wordKinds: {} });
 
 const page = {
     isOpen: false,
@@ -152,7 +152,7 @@ async function confirmMerge(sourceName) {
     // A name typed as the one to keep may be hidden; merging into it shows it again, so the merged row stays in view.
     if (isHiddenEntityName(page.hiddenNames, keptName)) applyHiddenNames(showEntityNameAgain(page.hiddenNames, keptName));
     applyMerges(merges);
-    announceEntityNamesMerged({ collectionKey: page.collectionKey, keptName, otherNames: merges[keptName] ?? [] });
+    announceEntityNamesMerged({ collectionKey: page.collectionKey, keptName, ...wordsMergedInto(page.nameRules, keptName) });
 }
 
 /** Open a row's panel in place of any other, or close it when it is the one open. */

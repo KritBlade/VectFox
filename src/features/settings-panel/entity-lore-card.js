@@ -191,7 +191,7 @@ async function runAction({ entityLoreAction: action, name, uid, fixAt }) {
         return;
     }
     if (action === ENTITY_LORE_ACTION.lock || action === ENTITY_LORE_ACTION.unlock) {
-        const row = card.characters?.states?.find(each => each.name === name) ?? { name, otherNames: [] };
+        const row = card.characters?.states?.find(each => each.name === name) ?? { name, otherNames: [], everydayWords: [] };
         showRowMessage((await lockEntityLoreCharacter(row, action === ENTITY_LORE_ACTION.lock)).problem);
         return;
     }

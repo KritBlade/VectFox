@@ -61,7 +61,7 @@ import {
     writeAtEventsOf, writeNowQuestion,
 } from '../src/features/entity-lore/entity-lore-core.js';
 
-const row = (name, eventCount, otherNames = []) => ({ name, otherNames, eventCount });
+const row = (name, eventCount, otherNames = [], everydayWords = []) => ({ name, otherNames, everydayWords, eventCount });
 const emptyRecord = () => readEntityLoreRecord(undefined);
 // An entry of another book the chat loads, as chatExclusions in entity-lore.js reads it.
 const loreEntry = (bookName, uid, title, keys = [], standing = {}) => ({
@@ -241,6 +241,12 @@ describe('exclusionOf', () => {
         expect(exclusionOf(row('Mira', 30), {})).toBeNull();
         expect(exclusionOf(row('Mira', 30), { personaName: '', characterNames: ['  '] })).toBeNull();
     });
+
+    it('excludes no one by an everyday word merged into them, as a book\'s or a card\'s the keeper can be anyone', () => {
+        const oneCalled = word => ({ characterNames: [word], personaName: word, loreEntries: [loreEntry('Harbor Atlas', 1, word)], isInCardDescription: name => name === word });
+        expect(exclusionOf(row('Mira', 30, ['Mirabel'], ['the keeper']), oneCalled('the keeper'))).toBeNull();
+        expect(exclusionOf(row('Mira', 30, ['the keeper']), oneCalled('the keeper'))).toBe(EXCLUSION.chatCharacter);
+    });
 });
 
 describe('entityLoreStates', () => {
@@ -293,7 +299,7 @@ describe('entityLoreStates', () => {
         let record = emptyRecord();
         for (const [uid, name] of ['Mira', 'Corin', 'Tess', 'Bram'].entries()) record = withWrittenEntry(record, name, { uid, writtenAtEvents: 12, content: name });
         record = withSplitName(record, { keptName: 'Mira', splitName: 'Mirabel' }, uids).record;
-        for (const name of ['Corin', 'Tess', 'Bram']) record = withMergedEntry(record, { keptName: name, otherNames: [`${name} Vale`] }, uids).record;
+        for (const name of ['Corin', 'Tess', 'Bram']) record = withMergedEntry(record, { keptName: name, otherNames: [`${name} Vale`], everydayWords: [] }, uids).record;
         record = withCharacterLocked(record, row('Bram', 13), true);
         const bookEntries = [{ uid: 0, content: 'Mira' }, { uid: 1, content: 'Corin' }, { uid: 2, content: 'Tess, changed by hand' }, { uid: 3, content: 'Bram' }];
         const states = entityLoreStates([row('Mira', 13), row('Corin', 13), row('Tess', 13), row('Bram', 13)], { record, ...options, bookEntries });
@@ -316,6 +322,12 @@ describe('entityLoreStates', () => {
             ['Corin', ENTITY_STATE.locked, ['corrie']], ['corrie', ENTITY_STATE.due, ['Corin', 'Corin Vale']], ['Tess', ENTITY_STATE.due, []],
         ]);
         expect(entityLoreStates([row('Corin', 30, ['Corrie'])], { record, ...options })[0]).not.toHaveProperty('keptApartFrom');
+    });
+
+    it('keeps a row apart from the character an everyday word is merged into, by their names alone', () => {
+        const rows = [row('Corin', 30, ['Corin Vale'], ['the keeper']), row('Tess', 12)];
+        const record = { ...emptyRecord(), keptApart: [{ name: 'Tess', from: 'The Keeper' }] };
+        expect(entityLoreStates(rows, { record, ...options }).map(({ name, keptApartFrom }) => [name, keptApartFrom])).toEqual([['Corin', ['Tess']], ['Tess', ['Corin', 'Corin Vale']]]);
     });
 
     it('gives the same states for the same names and counts, and keeps each row as it was', () => {
@@ -533,7 +545,7 @@ describe('entityLoreBlocker', () => {
 
 describe('entryKeysOf', () => {
     it("keys an entry by its kept name and other names, then the keys it had, each once in any case", () => {
-        expect(entryKeysOf(row('Mira', 12, ['Mirabel', 'mira']))).toEqual(['Mira', 'Mirabel']);
+        expect(entryKeysOf(row('Mira', 12, ['Mirabel', 'mira'], ['the keeper']))).toEqual(['Mira', 'Mirabel']);
         expect(entryKeysOf(row('Mira', 12, ['Mirabel']), ['mirabel', 'the lighthouse girl', ' ', 'Corrie', 'MIRA']))
             .toEqual(['Mira', 'Mirabel', 'the lighthouse girl', 'Corrie']);
     });
@@ -548,6 +560,14 @@ describe('a lock (T3)', () => {
         expect(isCharacterLocked(locked, row('Corin', 12))).toBe(false);
         expect(withCharacterLocked(withCharacterLocked(locked, row('Corin', 12), true), row('Mirabel', 12, ['Mira']), false).lockedNames).toEqual(['Corin']);
         expect(emptyRecord().lockedNames).toEqual([]);
+    });
+
+    it('holds for a character by an everyday word merged into them, which an unlock takes out too', () => {
+        const locked = withCharacterLocked(emptyRecord(), row('the keeper', 4), true);
+        const merged = row('Mira', 12, [], ['The Keeper']);
+        expect(isCharacterLocked(locked, merged)).toBe(true);
+        expect(withCharacterLocked(locked, merged, true).lockedNames).toEqual(['Mira']);
+        expect(withCharacterLocked(locked, merged, false).lockedNames).toEqual([]);
     });
 
     it('makes a locked character never due, its entry kept, while one deleted, not named, matched or excluded stays so', () => {
@@ -578,7 +598,7 @@ describe("names merged or split on StoryArc's Entity tab, and a matched name all
     it("moves an entry written under a merged name to the kept name, with the names matched to it, due again", () => {
         let record = written(emptyRecord(), 'Marrow', 4);
         record = withNameCheckAnswer(withNameCheckAnswer(record, 'the ferry witch', { state: RECORD_STATE.sameAs, sameAs: 'Marrow' }), 'Tamsin', { state: RECORD_STATE.notNamed });
-        const merged = withMergedEntry(record, { keptName: 'Tamsin', otherNames: ['Marrow'] }, [4, 7]);
+        const merged = withMergedEntry(record, { keptName: 'Tamsin', otherNames: ['Marrow'], everydayWords: [] }, [4, 7]);
         expect(merged).toEqual({
             record: {
                 bookName: '',
@@ -596,13 +616,20 @@ describe("names merged or split on StoryArc's Entity tab, and a matched name all
 
     it("keeps the kept name's own entry and names another name's, and finds none the book no longer holds", () => {
         const record = written(written(emptyRecord(), 'Tamsin', 2), 'marrow', 4);
-        expect(withMergedEntry(record, { keptName: 'Tamsin', otherNames: ['Marrow'] }, [2, 4])).toEqual({
+        expect(withMergedEntry(record, { keptName: 'Tamsin', otherNames: ['Marrow'], everydayWords: [] }, [2, 4])).toEqual({
             record: { ...record, entries: { ...record.entries, Tamsin: { ...record.entries.Tamsin, namesChangedBy: NAMES_CHANGED_BY.merge } } },
             uid: '2', movedFrom: null, alsoWritten: ['Marrow'],
         });
-        expect(withMergedEntry(record, { keptName: 'Tamsin', otherNames: ['Marrow'] }, [4]).movedFrom).toBe('Marrow');
-        expect(withMergedEntry(record, { keptName: 'Tamsin', otherNames: ['Marrow'] }, [])).toBeNull();
-        expect(withMergedEntry(withNameCheckAnswer(emptyRecord(), 'Marrow', { state: RECORD_STATE.notNamed }), { keptName: 'Tamsin', otherNames: ['Marrow'] }, [4])).toBeNull();
+        expect(withMergedEntry(record, { keptName: 'Tamsin', otherNames: ['Marrow'], everydayWords: [] }, [4]).movedFrom).toBe('Marrow');
+        expect(withMergedEntry(record, { keptName: 'Tamsin', otherNames: ['Marrow'], everydayWords: [] }, [])).toBeNull();
+        expect(withMergedEntry(withNameCheckAnswer(emptyRecord(), 'Marrow', { state: RECORD_STATE.notNamed }), { keptName: 'Tamsin', otherNames: ['Marrow'], everydayWords: [] }, [4])).toBeNull();
+    });
+
+    it("takes the entry written under an everyday word merged in, after the other names' own", () => {
+        const merge = { keptName: 'Tamsin', otherNames: ['Marrow'], everydayWords: ['the keeper'] };
+        const record = written(emptyRecord(), 'the keeper', 4);
+        expect(withMergedEntry(record, merge, [4])).toMatchObject({ uid: '4', movedFrom: 'the keeper', alsoWritten: [] });
+        expect(withMergedEntry(written(record, 'Marrow', 5), merge, [4, 5])).toMatchObject({ uid: '5', movedFrom: 'Marrow', alsoWritten: ['the keeper'] });
     });
 
     it("marks the kept name's entry to be written afresh once a name is split off, which a later merge leaves so", () => {
@@ -610,7 +637,7 @@ describe("names merged or split on StoryArc's Entity tab, and a matched name all
         const split = withSplitName(record, { keptName: 'Tamsin', splitName: 'Marrow' }, [2]);
         expect(split).toEqual({ record: { ...record, entries: { Tamsin: { ...record.entries.Tamsin, namesChangedBy: NAMES_CHANGED_BY.split } } }, uid: '2', title: 'Tamsin' });
         expect(record.entries.Tamsin.namesChangedBy).toBeUndefined();
-        const mergedAgain = withMergedEntry(split.record, { keptName: 'Tamsin', otherNames: ['Marrow'] }, [2]);
+        const mergedAgain = withMergedEntry(split.record, { keptName: 'Tamsin', otherNames: ['Marrow'], everydayWords: [] }, [2]);
         expect(recordOfName(mergedAgain.record, 'Tamsin').namesChangedBy).toBe(NAMES_CHANGED_BY.split);
     });
 
@@ -629,7 +656,7 @@ describe("names merged or split on StoryArc's Entity tab, and a matched name all
             record: { ...record, entries: { Tamsin: { ...record.entries.Tamsin, namesChangedBy: NAMES_CHANGED_BY.allowAgain } }, keptApart: [{ name: 'MARROW', from: 'Tamsin' }] },
             keptApartFrom: 'Tamsin', matchedEntryUid: '2', lorebookEntry: null, isNamedByUser: false,
         });
-        const mergedAgain = withMergedEntry(allowed.record, { keptName: 'Tamsin', otherNames: ['Corin'] }, [2]);
+        const mergedAgain = withMergedEntry(allowed.record, { keptName: 'Tamsin', otherNames: ['Corin'], everydayWords: [] }, [2]);
         expect(recordOfName(mergedAgain.record, 'Tamsin').namesChangedBy).toBe(NAMES_CHANGED_BY.allowAgain);
         expect(withNameAllowedAgain(record, 'Marrow', [])).toEqual({
             record: { ...record, entries: { Tamsin: record.entries.Tamsin }, keptApart: [{ name: 'Marrow', from: 'tamsin' }] }, keptApartFrom: 'tamsin', matchedEntryUid: null,

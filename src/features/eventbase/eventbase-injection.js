@@ -8,6 +8,8 @@
  * ============================================================================
  */
 
+import { everydayWordNotes } from './story-arc-entity-core.js';
+
 // ---------------------------------------------------------------------------
 // JSON format
 // ---------------------------------------------------------------------------
@@ -287,9 +289,10 @@ export function isStoryArcBlock(text) {
  * @param {object[]} events - In time order
  * @param {string} shape - The question shape the router chose
  * @param {{name: string, keptName: string}[]} [entityNames] - Other names the player used, which the lines write as the kept name, but where they quote them
+ * @param {{word: string, keptName: string}[]} [everydayWords] - From everydayWordsOfPeople: the lines keep these, so the block says who they mean by each one they hold
  * @returns {{text: string, includedCount: number, requestedCount: number}}
  */
-export function formatStoryArcForInjection(events, shape, entityNames = []) {
+export function formatStoryArcForInjection(events, shape, entityNames = [], everydayWords = []) {
     if (!events?.length) {
         return { text: '', includedCount: 0, requestedCount: 0 };
     }
@@ -299,6 +302,7 @@ export function formatStoryArcForInjection(events, shape, entityNames = []) {
         text: [
             STORY_ARC_HEADER_BY_SHAPE[shape] ?? STORY_ARC_HEADER_BY_SHAPE.chain,
             ...entityNames.map(({ name, keptName }) => `${name} is written ${keptName} here, except inside quotation marks.`),
+            ...everydayWordNotes(lines.join('\n'), everydayWords),
             ...lines,
         ].join('\n'),
         includedCount: lines.length,

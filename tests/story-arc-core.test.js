@@ -2,7 +2,9 @@
  * Tests for StoryArc mode's pure logic (src/features/eventbase/story-arc-core.js):
  * reading the router's reply, whether a shape has a recipe, which events each recipe
  * selects, with and without links, which Route rule decided that, and how a long
- * block is cut.
+ * block is cut. An event the entity merges find under the subject counts as naming
+ * it, whatever its text holds, and a model is told who the everyday words it reads
+ * mean.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -203,6 +205,11 @@ describe('buildThreadPickMessage', () => {
     it('adds nothing when there is no subject', () => {
         expect(buildThreadPickMessage(threads, 'How did it end?', '')).not.toContain('It is about');
     });
+
+    it('says who the list means by the everyday words it holds, after the list', () => {
+        const words = [{ word: 'Captain', keptName: 'Nora' }, { word: 'the duel', keptName: 'Bo' }];
+        expect(buildThreadPickMessage(threads, 'How did the Captain win?', 'Nora', words)).toBe("Threads:\nT1 #50 The duel\nT2 #100 The ledger\nthe duel usually means Bo here.\n\nPlayer's question:\nHow did the Captain win?\nIt is about: Nora");
+    });
 });
 
 describe('readThreadPick', () => {
@@ -374,6 +381,17 @@ describe('selectStoryRecipeEvents without links', () => {
     it('matches the whole stored text, ignoring case', () => {
         const stored = [event(1, 'A meeting\nCHARS: Nora, Bo'), event(2, 'Nothing here')];
         expect(starts(select('first_time', 'nora', stored, []).events)).toEqual([1]);
+    });
+
+    it('counts an event the merges find under the subject, whatever its text holds', () => {
+        const stored = [event(1, 'the Captain sails'), event(2, 'Nora prays'), event(3, 'Bo waits')];
+        const selectWith = (shape, subject, pool = []) => selectStoryRecipeEvents({ shape, subject, subjectHashes: new Set([1, 50]), storedEvents: stored, poolEvents: pool, blockScale: BLOCK_SCALE });
+        expect(starts(selectWith('first_time', 'Nora').events)).toEqual([1, 2]);
+        expect(starts(selectWith('last_time', 'Nora').events)).toEqual([1, 2]);
+        expect(starts(selectWith('first_time', 'Nora', [event(40, 'Bo sings'), event(50, 'the Captain returns')]).events)).toEqual([1, 2, 50]);
+        // A subject the text names nowhere is still found.
+        expect(selectWith('first_time', 'Zed')).toMatchObject({ events: [stored[0]], blockShape: 'first_time' });
+        expect(selectWith('first_time', '', [stored[2]])).toMatchObject({ events: [stored[2]], ruleName: STORY_ROUTE_RULE.FIRST_TIME_SUBJECT_NOT_FOUND });
     });
 
     it('matches a name inside a Chinese sentence', () => {
@@ -659,6 +677,11 @@ describe('the block cut', () => {
             expect(buildBlockCutMessage(shared, 'Why?', '')).toBe("Events:\n- #10a: one\n- #10b: two\n- #30: three\n\nPlayer's question:\nWhy?");
         });
 
+        it('says who the lines mean by the everyday words they hold, after the lines', () => {
+            const words = [{ word: 'Captain', keptName: 'Nora' }, { word: 'step', keptName: 'Bo' }];
+            expect(buildBlockCutMessage(events, 'How did it go?', '', words)).toBe("Events:\n- #10: Why it began. A first step How it ended.\n- #30: A later step\nstep usually means Bo here.\n\nPlayer's question:\nHow did it go?");
+        });
+
         it('adds the subject only when the question leaves it out', () => {
             expect(buildBlockCutMessage(events, 'How did you win?', 'Nora')).toContain("Player's question:\nHow did you win?\nIt is about: Nora");
             expect(buildBlockCutMessage(events, 'How did Nora win?', 'Nora')).not.toContain('It is about');
@@ -773,6 +796,12 @@ describe('the block cut', () => {
 
         it('takes half its line count from the block\'s start and half from where it first names the subject when the LLM failed', () => {
             expect(starts(cut(null, 'Nora', block, 10))).toEqual([...starts(block).slice(0, 5), ...starts(block).slice(20, 25)]);
+        });
+
+        it('counts a line the merges find under the subject as naming it when the LLM failed', () => {
+            const cutWith = (subject, subjectHashes) => cutBlockToSeats({ shape: 'first_time', subject, subjectHashes, events: block, poolEvents: pool, chosenEvents: null, lineCount: 20 });
+            expect(starts(cutWith('Zed', new Set([130])))).toEqual([...starts(block).slice(0, 10), ...starts(block).slice(15, 25)]);
+            expect(starts(cutWith('', new Set([130])))).toEqual(firstTwenty);
         });
 
         it('seats the LLM\'s lines, then the block\'s lines in their scene, closest first', () => {

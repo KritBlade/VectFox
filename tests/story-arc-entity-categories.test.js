@@ -19,7 +19,7 @@ const host = vi.hoisted(() => ({
         { _hash: 2, event_id: 'e2', text: 'Mara joins the Tidewatch at Vell Harbor.', characters: ['Mara'], locations: ['Vell Harbor'], concepts: ['Tidewatch'], schema_version: 1.4 },
         { _hash: 3, event_id: 'e3', text: 'The Tidewatch sails from Vell Harbor.', characters: [], locations: ['Vell Harbor'], concepts: ['Tidewatch'], schema_version: 1.4 },
     ],
-    nameRules: { merges: {}, categories: {} },
+    nameRules: { merges: {}, categories: {}, wordKinds: {} },
     savedCategories: [],
 }));
 

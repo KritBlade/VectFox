@@ -19,7 +19,7 @@ import { ENTITY_CATEGORIES } from '../src/features/eventbase/story-arc-entity-co
 import { estimateStoryLinkPass } from '../src/features/eventbase/story-arc-links-core.js';
 import { ENTITY_ROWS_PER_PAGE, entityListMarkup, hiddenNamesButton } from '../src/features/eventbase/story-arc-entity-ui.js';
 
-const rowOf = (name, others = {}) => ({ name, otherNames: [], eventCount: 1, category: 'people', isCategoryChosen: false, ...others });
+const rowOf = (name, others = {}) => ({ name, otherNames: [], everydayWords: [], eventCount: 1, category: 'people', isCategoryChosen: false, ...others });
 const rowsOf = count => Array.from({ length: count }, (_, place) => rowOf(`Name ${place}`, { eventCount: count - place }));
 const listParams = { pageIndex: 0, openPanel: null, nameChoices: [] };
 
@@ -145,6 +145,15 @@ describe('entityListMarkup', () => {
     it('shows other names as written', () => {
         const merged = [rowOf('Rose', { otherNames: ['Rosie', 'Rosa'] })];
         expect(entityListMarkup({ ...listParams, rows: merged }).list).toContain('Rosie · Rosa');
+    });
+
+    it('treats an everyday word merged in as one of the row\'s words: shown, offered to split off, and marked on the count', () => {
+        expect(entityListMarkup({ ...listParams, rows: [rowOf('Rose', { otherNames: ['Rosie'], everydayWords: ['the baker'] })] }).list).toContain('Rosie · the baker');
+        const { list } = entityListMarkup({ ...listParams, rows: [rowOf('Rose', { everydayWords: ['the baker'] })], openPanel: { panel: 'split', name: 'Rose' } });
+        expect(list).toContain('data-entity-action="split"');
+        expect(list).toContain('value="the baker"');
+        expect(list).toContain('vfx-pill is-accent');
+        expect(entityListMarkup({ ...listParams, rows: [rowOf('Rose')] }).list).not.toContain('is-accent');
     });
 
     it('opens the Merge panel under its row, offering other names', () => {
