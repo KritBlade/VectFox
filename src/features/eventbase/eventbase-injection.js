@@ -286,7 +286,7 @@ export function isStoryArcBlock(text) {
  *
  * @param {object[]} events - In time order
  * @param {string} shape - The question shape the router chose
- * @param {{name: string, keptName: string}[]} [entityNames] - Other names the player used, which the lines write as the kept name
+ * @param {{name: string, keptName: string}[]} [entityNames] - Other names the player used, which the lines write as the kept name, but where they quote them
  * @returns {{text: string, includedCount: number, requestedCount: number}}
  */
 export function formatStoryArcForInjection(events, shape, entityNames = []) {
@@ -298,7 +298,7 @@ export function formatStoryArcForInjection(events, shape, entityNames = []) {
     return {
         text: [
             STORY_ARC_HEADER_BY_SHAPE[shape] ?? STORY_ARC_HEADER_BY_SHAPE.chain,
-            ...entityNames.map(({ name, keptName }) => `${name} is written ${keptName} here.`),
+            ...entityNames.map(({ name, keptName }) => `${name} is written ${keptName} here, except inside quotation marks.`),
             ...lines,
         ].join('\n'),
         includedCount: lines.length,

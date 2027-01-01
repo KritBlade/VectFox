@@ -3,6 +3,8 @@
  *
  * Guards that:
  *   - events read with the kept name, and the stored events stay as they are,
+ *   - a name inside quotation marks stays as the event wrote it, so "she now calls him 「主人」" keeps its meaning with
+ *     主人 merged, while the player's message is written inside them too,
  *   - a short name inside a different person's name is left alone, while a full name holding it as a part and a one-off spelling are rewritten,
  *   - the search asks for the other names of anyone the question names, except the rare ones,
  *   - the entity list counts a merged entity once and never loses one that no tag names,
@@ -130,6 +132,42 @@ describe('buildEntityNameWriter', () => {
     });
 });
 
+describe('buildEntityNameWriter, a name inside quotation marks', () => {
+    const writeName = buildEntityNameWriter({ Rose: ['Master', '主人', '石頭'] });
+
+    it.each([
+        ['「」', '石頭要她稱自己為「主人」，主人 很高興', 'Rose要她稱自己為「主人」，Rose 很高興'],
+        ['『』', '石頭要她稱自己為『主人』', 'Rose要她稱自己為『主人』'],
+        ['“”', 'She calls him “Master” now, and Master agrees', 'She calls him “Master” now, and Rose agrees'],
+        ['""', 'She calls him "Master" now, and Master agrees', 'She calls him "Master" now, and Rose agrees'],
+    ])('stays as the event wrote it, in %s', (_marks, stored, written) => {
+        expect(writeName(stored)).toBe(written);
+    });
+
+    it('stays in a longer quotation, and between two of them it is written', () => {
+        expect(writeName('"Good morning, Master," she said. Master said "Master who?"')).toBe('"Good morning, Master," she said. Rose said "Master who?"');
+    });
+
+    it('stays to the end of a quotation that holds others', () => {
+        expect(writeName('「a『Master』b「Master」Master」 Master')).toBe('「a『Master』b「Master」Master」 Rose');
+    });
+
+    it('is written where a mark has no partner on its line', () => {
+        expect(writeName('「unclosed Master\nRESULT: Master said 「Master」')).toBe('「unclosed Rose\nRESULT: Rose said 「Master」');
+        expect(writeName('closed Master」 and "Master')).toBe('closed Rose」 and "Rose');
+        expect(writeName('unclosed "Master\nRESULT: Master said "Master"')).toBe('unclosed "Rose\nRESULT: Rose said "Master"');
+    });
+
+    it('does not take a name that holds the marks itself for a quoted one', () => {
+        expect(buildEntityNameWriter({ '「鐵」石頭': ['石頭'] })('「鐵」石頭 又名 石頭')).toBe('「鐵」石頭 又名 「鐵」石頭');
+        expect(buildEntityNameWriter({ Rose: ['「鐵」'] })('「鐵」來了')).toBe('Rose來了');
+    });
+
+    it('is written in a player\'s message, which is mostly speech', () => {
+        expect(writeName('"Where is Master?" I ask', { shouldWriteQuotedNames: true })).toBe('"Where is Rose?" I ask');
+    });
+});
+
 describe('entityNamesLeftAlone', () => {
     it('names the longer names that stay their own', () => {
         const events = Array.from({ length: 3 }, () => ({ characters: ['大石頭', '石頭·霜', 'Tom'] }));
@@ -155,6 +193,23 @@ describe('withKeptEntityNames', () => {
         expect(written.event_id).toBe('Rosie-1');
         expect(stored[0].text).toBe('Rosie wins');
         expect(stored[0].story_links[0].thread).toBe('Rosie trains');
+    });
+
+    it('leaves what each field quotes as the event wrote it', () => {
+        const [written] = withKeptEntityNames([{
+            text: 'Rosie is called "Rosie"',
+            summary: 'Rosie asks to be called "Rosie"',
+            result: 'Tom calls Rosie "Rosie"',
+            characters: ['Rosie'],
+            story_links: [{ event_id: 'x', type: 'continues', thread: 'Why Rosie is "Rosie"' }],
+        }], buildEntityNameWriter({ Rose: ['Rosie'] }));
+        expect(written).toEqual({
+            text: 'Rose is called "Rosie"',
+            summary: 'Rose asks to be called "Rosie"',
+            result: 'Tom calls Rose "Rosie"',
+            characters: ['Rose'],
+            story_links: [{ event_id: 'x', type: 'continues', thread: 'Why Rose is "Rosie"' }],
+        });
     });
 });
 

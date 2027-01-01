@@ -135,6 +135,10 @@ This tab needs you from time to time. StoryArc follows a person by their name, a
 
 Merge them, and StoryArc reads them as 1 person. A question with any of the names searches with all of them, and the events go to the AI under the 1 name you kept.
 
+Words inside quotation marks are the exception. They stay exactly as the event wrote them, because that's what someone said. So when an event says she now calls Rudeus "Master", the AI still reads "Master", even with Master merged into Rudeus. It works for "", “”, 「」 and 『』.
+
+Only merge what is really that person's name. A word anyone can be called by, like Master, boss or I, turns into that 1 person everywhere outside quotation marks, the shop's own master included.
+
 Here's the Entity tab on a Mushoku Tensei chat. "Rudeus" and "Rudeus Greyrat" are still 2 rows, and the **Merge into another name** panel is open under "Rudeus Greyrat", with "Rudeus" typed in as the name to keep. Pressing **Merge** there would make them 1:
 
 ![The Entity tab, with the Merge panel open under "Rudeus Greyrat"](../../image/story-arc-entity.webp)

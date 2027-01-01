@@ -367,6 +367,18 @@ describe('entity merges', () => {
         expect(cutEvents[0].text).toBe('Nora step 0');
     });
 
+    it('writes the kept name inside the quotation marks of the player\'s message, and not inside an event\'s', async () => {
+        entityMerges = { Nora: ['Oracle'] };
+        const many = Array.from({ length: 30 }, (_, i) => event(100 + i, `Oracle is called "Oracle" ${i}`));
+        listReturns(many);
+        queryReturns(many);
+        const chooseBlockEvents = vi.fn(async () => null);
+        await retrieveStoryRecipeEvents({ shape: 'chain', subject: '"Oracle"' }, { ...baseParams, keywordQuery: '"How did the Oracle get here?" I ask', chooseBlockEvents });
+        const [cutEvents, keptNames] = chooseBlockEvents.mock.calls[0];
+        expect(keptNames).toEqual({ question: '"How did the Nora get here?" I ask', subject: '"Nora"' });
+        expect(cutEvents[0].text).toBe('Nora is called "Oracle" 0');
+    });
+
     it('still reports a failed listing', async () => {
         entityMerges = { Nora: ['Oracle'] };
         listChunksMock.mockRejectedValue(new Error('gone'));

@@ -12,6 +12,8 @@
  * Khmer or Burmese name where the runtime's word splitter starts and ends a word, and a
  * Korean name where it starts a word with only particles after it, so a merged 家 is
  * never found inside 家族, a merged Zoë inside Zoëlla, nor a merged 바다 inside 앞바다.
+ * A name inside quotation marks stays as the event wrote it: it is what someone said, or
+ * the word itself, as in: she now calls him "Master".
  *
  * Pure: no host imports.
  * ============================================================================
@@ -133,6 +135,41 @@ export function holdsName(text, name) {
     return false;
 }
 
+/** The quotation marks an event quotes speech or a word with: the closing mark of each opening mark. */
+const CLOSING_MARK_BY_OPENING_MARK = new Map([['「', '」'], ['『', '』'], ['“', '”'], ['"', '"']]);
+
+/**
+ * Where the quotation mark at `start` is closed on its line, past the same marks nested in it.
+ *
+ * @param {string} text
+ * @param {number} start
+ * @returns {number} -1 when the character there opens no quotation, or nothing closes it
+ */
+function closingMarkPlace(text, start) {
+    const openingMark = text[start];
+    const closingMark = CLOSING_MARK_BY_OPENING_MARK.get(openingMark);
+    if (!closingMark) return -1;
+    let openCount = 1;
+    for (let place = start + 1; place < text.length && text[place] !== '\n'; place += 1) {
+        if (text[place] === closingMark) openCount -= 1;
+        else if (text[place] === openingMark) openCount += 1;
+        if (openCount === 0) return place;
+    }
+    return -1;
+}
+
+/** Where a text's quotations open and close, the outermost ones. A mark with no partner on its line quotes nothing. */
+function quotationsOf(text) {
+    const quotations = [];
+    for (let start = 0; start < text.length; start += 1) {
+        const end = closingMarkPlace(text, start);
+        if (end < 0) continue;
+        quotations.push({ start, end });
+        start = end;
+    }
+    return quotations;
+}
+
 /** The kept name of every other name, keyed in lower case. */
 function keptNameByOtherName(merges) {
     return new Map(Object.entries(merges).flatMap(([kept, others]) => others.map(other => [other.toLowerCase(), kept])));
@@ -198,11 +235,14 @@ export function entityNamesLeftAlone(merges, storedEvents) {
 
 /**
  * A function that writes every other name as its kept name, where the name stands as a
- * word (standsAsWord). The longest name wins where names overlap.
+ * word (standsAsWord). The longest name wins where names overlap. A name inside quotation
+ * marks stays as written, unless `shouldWriteQuotedNames` is set, as for a player's message,
+ * which is mostly speech. A name that holds the marks itself, such as 「鐵」石頭, is not inside
+ * them.
  *
  * @param {Record<string, string[]>} merges
  * @param {object[]} [storedEvents] - Their `characters` tags say which longer names are other people (entityNamesLeftAlone)
- * @returns {(text: string) => string}
+ * @returns {(text: string, options?: {shouldWriteQuotedNames?: boolean}) => string}
  */
 export function buildEntityNameWriter(merges, storedEvents = []) {
     if (!hasEntityMerges(merges)) return text => text;
@@ -211,14 +251,21 @@ export function buildEntityNameWriter(merges, storedEvents = []) {
         .sort((a, b) => b.length - a.length)
         .map(asPattern);
     const pattern = new RegExp(alternatives.join('|'), 'giu');
-    return text => text.replace(pattern, (match, start) => {
-        const keptName = keptByOther.get(match.toLowerCase());
-        return keptName && standsAsWord(text, start, match) ? keptName : match;
-    });
+    return (text, { shouldWriteQuotedNames = false } = {}) => {
+        let quotations = shouldWriteQuotedNames ? [] : null;
+        const isQuoted = (place) => {
+            quotations ??= quotationsOf(text);
+            return quotations.some(({ start, end }) => place > start && place < end);
+        };
+        return text.replace(pattern, (match, start) => {
+            const keptName = keptByOther.get(match.toLowerCase());
+            return keptName && standsAsWord(text, start, match) && !isQuoted(start) ? keptName : match;
+        });
+    };
 }
 
 /**
- * Events as StoryArc reads them, with kept names. The events given stay as they are.
+ * Events as StoryArc reads them, with kept names, but for what they quote. The events given stay as they are.
  *
  * @param {object[]} events
  * @param {(text: string) => string} writeName - From buildEntityNameWriter
