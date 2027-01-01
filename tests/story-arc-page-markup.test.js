@@ -8,15 +8,18 @@
  *   - only the DNA's own classes, state classes and Font Awesome icons are used,
  *   - the entity list pages, opens one panel under its row, draws each row with its category's icon, and escapes names,
  *   - the Entity tab offers every category of ENTITY_CATEGORIES, All first and chosen,
- *   - the list says which events' concepts it leaves out, and the messages to read again for the story's own.
+ *   - the list says which events' concepts it leaves out, and the messages to read again for the story's own,
+ *   - Regenerate links' question says what each choice sends, costs and replaces, and offers the names' choice by
+ *     whether any waits to be sorted.
  */
 
 import { describe, it, expect } from 'vitest';
 import {
-    STORY_ARC_ELEMENT_ID, linkEstimateText, linkPassChoices, storyArcPageMarkup, storyLinkPill, storyLinkStatusMarkup,
+    STORY_ARC_ELEMENT_ID, linkEstimateText, linkPassQuestionOf, storyArcPageMarkup, storyLinkPill, storyLinkStatusMarkup,
 } from '../src/features/eventbase/story-arc-page-markup.js';
 import { ENTITY_CATEGORIES } from '../src/features/eventbase/story-arc-entity-core.js';
 import { estimateStoryLinkPass } from '../src/features/eventbase/story-arc-links-core.js';
+import { estimateNameCheck } from '../src/features/eventbase/story-arc-name-check-core.js';
 import { ENTITY_ROWS_PER_PAGE, entityListMarkup, hiddenNamesButton } from '../src/features/eventbase/story-arc-entity-ui.js';
 
 const rowOf = (name, others = {}) => ({ name, otherNames: [], everydayWords: [], eventCount: 1, category: 'people', isCategoryChosen: false, ...others });
@@ -283,29 +286,101 @@ describe('the links line and pill: how far the collection in use is linked', () 
     });
 });
 
-describe("Regenerate links' choices", () => {
+describe("Regenerate links' question", () => {
+    const PRICE = { input: 0.000000125, output: 0.0000005 };
+    /** A pass as describeStoryLinkPass gives it: so many events, decided or not, and the names to sort, if any. */
+    const passOf = ({ decidedCount, undecidedCount, nameCheck = null }) => ({
+        collectionName: 'Harbor Keeper',
+        coverage: { decidedCount, totalCount: decidedCount + undecidedCount },
+        allEstimate: estimateStoryLinkPass(decidedCount + undecidedCount, PRICE, 5),
+        undecidedEstimate: estimateStoryLinkPass(undecidedCount, PRICE, 5),
+        nameCheck,
+        model: 'openai/gpt-6-luna',
+    });
+    const namesToSort = (nameCount, isAgain = false) => ({ isAgain, estimate: estimateNameCheck(nameCount, PRICE, { maxTokens: 9000, parallelCalls: 5 }) });
+    const choicesOf = pass => linkPassQuestionOf(passOf(pass)).choices;
+    /** The question as the popup reads, a line for each. */
+    const textOf = pass => linkPassQuestionOf(passOf(pass)).lines
+        .map(({ text, name, parts }) => parts?.map(part => part.text ?? part.name).join('') ?? [text, name].filter(Boolean).join(' '));
+
     it('offers Link with none decided', () => {
-        expect(linkPassChoices({ undecidedCount: 12, decidedCount: 0, totalCount: 12 })).toEqual([{ text: 'Link 12 events', value: 'undecided' }]);
+        expect(choicesOf({ decidedCount: 0, undecidedCount: 12 })).toEqual([{ text: 'Link 12 events', value: 'undecided' }]);
     });
 
     it('offers Catch up beside Relink all with some decided', () => {
-        expect(linkPassChoices({ undecidedCount: 4, decidedCount: 11, totalCount: 15 })).toEqual([
+        expect(choicesOf({ decidedCount: 11, undecidedCount: 4 })).toEqual([
             { text: 'Catch up 4 events', value: 'undecided' },
             { text: 'Relink all 15 events', value: 'all' },
         ]);
     });
 
     it('offers Relink all alone with every one decided', () => {
-        expect(linkPassChoices({ undecidedCount: 0, decidedCount: 11, totalCount: 11 })).toEqual([{ text: 'Relink all 11 events', value: 'all' }]);
+        expect(choicesOf({ decidedCount: 11, undecidedCount: 0 })).toEqual([{ text: 'Relink all 11 events', value: 'all' }]);
     });
 
     // A turn synced with StoryArc mode off leaves one new event for Catch up.
     it('counts one event as one', () => {
-        expect(linkPassChoices({ undecidedCount: 1, decidedCount: 2, totalCount: 3 })).toEqual([
+        expect(choicesOf({ decidedCount: 2, undecidedCount: 1 })).toEqual([
             { text: 'Catch up 1 event', value: 'undecided' },
             { text: 'Relink all 3 events', value: 'all' },
         ]);
-        expect(linkPassChoices({ undecidedCount: 1, decidedCount: 0, totalCount: 1 })).toEqual([{ text: 'Link 1 event', value: 'undecided' }]);
+        expect(choicesOf({ decidedCount: 0, undecidedCount: 1 })).toEqual([{ text: 'Link 1 event', value: 'undecided' }]);
+    });
+
+    it('offers names waiting to be sorted after the links that wait too', () => {
+        expect(choicesOf({ decidedCount: 11, undecidedCount: 4, nameCheck: namesToSort(30) }).map(({ value }) => value)).toEqual(['undecided', 'all', 'names']);
+        expect(choicesOf({ decidedCount: 0, undecidedCount: 4, nameCheck: namesToSort(30) })).toEqual([
+            { text: 'Link 4 events', value: 'undecided' },
+            { text: 'Sort names only', value: 'names' },
+        ]);
+    });
+
+    // The first choice is the popup's main button: with every event decided, pressing it must not relink a whole chat.
+    it('offers names waiting to be sorted first with every event decided', () => {
+        expect(choicesOf({ decidedCount: 1350, undecidedCount: 0, nameCheck: namesToSort(487) })).toEqual([
+            { text: 'Sort names only', value: 'names' },
+            { text: 'Relink all 1350 events', value: 'all' },
+        ]);
+    });
+
+    it('offers to sort the names again last, once every one is sorted', () => {
+        expect(choicesOf({ decidedCount: 11, undecidedCount: 0, nameCheck: namesToSort(487, true) })).toEqual([
+            { text: 'Relink all 11 events', value: 'all' },
+            { text: 'Sort names again', value: 'names-again' },
+        ]);
+        expect(choicesOf({ decidedCount: 11, undecidedCount: 4, nameCheck: namesToSort(487, true) }).map(({ value }) => value)).toEqual(['undecided', 'all', 'names-again']);
+    });
+
+    it('says what goes to which model, and what each choice costs and replaces', () => {
+        expect(textOf({ decidedCount: 11, undecidedCount: 4, nameCheck: namesToSort(487) })).toEqual([
+            'Regenerate StoryArc links?',
+            'Collection: Harbor Keeper',
+            "Each event's text goes to openai/gpt-6-luna once, along with up to 13 earlier events.",
+            'Events with no decision yet: 4 events: under $0.01, about 1 minute, about 7k input and 1k output tokens',
+            'All events, replacing their links: 15 events: about $0.01, about 1 minute, about 27k input and 5k output tokens',
+            'Names to sort first, whichever you press: 487 names: about $0.02, about 1 minute, about 60k input and 15k output tokens',
+            'Sorting tells a name, like Rose, from a word anyone or any place can be called by, like Master or kitchen. Each name goes to the model once, with part of one event.',
+            'Estimated from one chat on GPT-6 Luna, and a model that thinks more costs more. You can stop at any time, and what is finished is kept.',
+        ]);
+    });
+
+    it('names only the events there are', () => {
+        const noneDecided = textOf({ decidedCount: 0, undecidedCount: 12 }).join('\n');
+        expect(noneDecided).toContain('Events with no decision yet: 12 events');
+        expect(noneDecided).not.toContain('All events');
+        const allDecided = textOf({ decidedCount: 12, undecidedCount: 0 }).join('\n');
+        expect(allDecided).toContain('All events, replacing their links: 12 events');
+        expect(allDecided).not.toContain('no decision yet');
+    });
+
+    it('says nothing of names with none to ask about', () => {
+        expect(textOf({ decidedCount: 0, undecidedCount: 12 }).join('\n')).not.toMatch(/name/i);
+    });
+
+    it('says that sorting again replaces the answers, and counts one name as one', () => {
+        const text = textOf({ decidedCount: 12, undecidedCount: 0, nameCheck: namesToSort(1, true) });
+        expect(text).toContain('Every name sorted again, replacing the answers it has but keeping yours: 1 name: under $0.01, about 1 minute, about 100 input and 100 output tokens');
+        expect(text.join('\n')).not.toContain('Names to sort first');
     });
 });
 

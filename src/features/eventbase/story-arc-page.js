@@ -110,15 +110,30 @@ function showCategory(category) {
     page.openPanel = null;
 }
 
+/** Write the events' lines on the web again, as names read now. */
+function paintWebLines() {
+    if (!page.web) return;
+    const { nodes } = buildStoryWeb(readableEvents());
+    page.web.setLines(new Map(nodes.map(node => [node.id, node.line])));
+}
+
 /** Show a saved change to how names read wherever names are shown, with the panel that made it closed. */
 function showNameRules(nameRules) {
     page.nameRules = nameRules;
     page.openPanel = null;
     paintEntityTab();
-    if (page.web) {
-        const { nodes } = buildStoryWeb(readableEvents());
-        page.web.setLines(new Map(nodes.map(node => [node.id, node.line])));
-    }
+    paintWebLines();
+}
+
+/**
+ * Show how names read after a name check, when the page is open. A panel open under a row stays, with what is typed in
+ * it, and the list changes once it closes.
+ */
+export function showSortedNames() {
+    if (!page.isOpen || !page.collectionKey) return;
+    page.nameRules = readEntityNameRules([page.collectionKey]);
+    if (!page.openPanel) paintEntityTab();
+    paintWebLines();
 }
 
 function applyMerges(merges) {

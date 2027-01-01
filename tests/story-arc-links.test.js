@@ -10,6 +10,8 @@
  *   - a new event is linked only when that spends nothing unasked for,
  *   - after a stretch is read again, every new event is linked and each event whose links went into it is decided
  *     again, the new events among its candidates, each step on the panel with its own count,
+ *   - a pass sorts the names no check has sorted yet before it links any event, and a failed sorting holds up no link,
+ *     while new events' names are sorted after their links, in a collection that has had a check,
  *   - a links file reads and writes a collection's links with no LLM call,
  *   - deleting a collection's links leaves its events undecided, with no LLM call,
  *   - a link write waits while a text edit of the collection's events holds it, as that edit writes the whole point.
@@ -17,9 +19,13 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+// What is saved with a collection, by its registry key: here, what its names were sorted as.
+const savedMeta = vi.hoisted(() => ({ byKey: {} }));
 const fetchPortableChunksMock = vi.fn();
 vi.mock('../src/features/collections/index.js', () => ({
     fetchPortableChunks: (...args) => fetchPortableChunksMock(...args),
+    getCollectionMeta: key => savedMeta.byKey[key] ?? {},
+    setCollectionMeta: (key, fields) => { savedMeta.byKey[key] = { ...savedMeta.byKey[key], ...fields }; },
 }));
 
 const queryCollectionMock = vi.fn();
@@ -29,8 +35,10 @@ vi.mock('../src/features/vector-backend/index.js', () => ({
     updateChunkMetadata: (...args) => updateChunkMetadataMock(...args),
 }));
 
-// The EventBase search reads a collection's backend from its id; the real module reaches SillyTavern host modules.
+// The EventBase search reads a collection's backend from its id, and the name check saves under its registry key; the real
+// module reaches SillyTavern host modules.
 vi.mock('../src/shared/collection-ids.js', () => ({
+    buildRegistryKey: id => `qdrant:${id}`,
     resolveBackendForCollection: (id) => ({ backend: id.includes(':') ? id.split(':')[0] : null, collectionId: id }),
 }));
 
@@ -47,6 +55,7 @@ const callLlmForJsonMock = vi.fn();
 const resolveLinkConfigMock = vi.fn();
 vi.mock('../src/features/eventbase/agentic-retrieval.js', () => ({
     callLlmForJson: (...args) => callLlmForJsonMock(...args),
+    linkModelAtLowEffort: linkConnection => ({ ...linkConnection, isAtLowEffort: true }),
     resolveStoryLinkLlmConfig: (...args) => resolveLinkConfigMock(...args),
 }));
 
@@ -83,7 +92,7 @@ vi.mock('../src/shared/progress-tracker.js', () => ({ progressTracker: progressM
 
 const logWarnMock = vi.fn();
 vi.mock('../src/sillytavern/log.js', () => ({
-    log: { warn: (...args) => logWarnMock(...args), lifecycle: vi.fn(), domain: vi.fn(), error: vi.fn() },
+    log: { warn: (...args) => logWarnMock(...args), lifecycle: vi.fn(), verbose: vi.fn(), domain: vi.fn(), error: vi.fn() },
 }));
 
 const {
@@ -120,9 +129,19 @@ const chunk = (hash, start, extra = {}) => ({
     metadata: { eventbase: true, source_window_start: start, event_id: `id${hash}`, ...extra },
 });
 const writtenLinks = () => Object.fromEntries(updateChunkMetadataMock.mock.calls.map(([, hash, metadata]) => [hash, metadata.story_links]));
+const isNameCheck = call => call.contextLabel === 'StoryArc name check';
+/** The stand-in model where a name check is asked too: every name is a name but "Master", and no event has a link. */
+const answerNamesAndLinks = async call => (isNameCheck(call)
+    ? { tags: [...call.userMessage.matchAll(/^(\d+)\. \w+: "(.*?)"\./gm)].map(([, number, tag]) => ({ number, tag, answer: tag === 'Master' ? 'everyday_word' : 'name' })) }
+    : { links: [] });
+/** What each call was for, in the order the model got them. */
+const callsInOrder = () => callLlmForJsonMock.mock.calls.map(([call]) => (isNameCheck(call) ? 'names' : 'links'));
+const savedKinds = () => savedMeta.byKey[`qdrant:${COLLECTION}`]?.storyEntityWordKinds;
+const saveKinds = (storyEntityWordKinds) => { savedMeta.byKey[`qdrant:${COLLECTION}`] = { storyEntityWordKinds }; };
 
 beforeEach(() => {
     vi.clearAllMocks();
+    savedMeta.byKey = {};
     connection.queue = new CallQueue();
     fetchPortableChunksMock.mockReset();
     queryCollectionMock.mockReset();
@@ -303,6 +322,7 @@ describe('runStoryLinkPass', () => {
         expect(writtenLinks()).toEqual({ 1: [], 2: [{ event_id: 'id1', type: 'continues', thread: 'A' }] });
         expect(result).toEqual({ decidedCount: 2, failedCount: 0, isStopped: true });
         expect(progressMock.addError).not.toHaveBeenCalled();
+        expect(logWarnMock).not.toHaveBeenCalled();
         expect(progressMock.complete).toHaveBeenCalledWith(false, expect.stringContaining('Stopped by you: 2 of 4 events decided'));
     });
 
@@ -347,7 +367,132 @@ describe('runStoryLinkPass', () => {
     });
 });
 
+describe('runStoryLinkPass, the names first', () => {
+    const named = [chunk(1, 10, { characters: ['Ilse', 'Master'] }), chunk(2, 20, { characters: ['Ilse'] }), chunk(3, 30)];
+    const runPass = (options = {}) => runStoryLinkPass({ collectionId: COLLECTION, settings, shouldRelinkDecided: true, parallelCalls: 3, ...options });
+    /** So many events, each with a person of its own. */
+    const manyNamed = count => Array.from({ length: count }, (_, i) => chunk(i + 1, i * 10, { characters: [`Person ${i}`] }));
+
+    beforeEach(() => {
+        fetchPortableChunksMock.mockResolvedValue(named);
+        callLlmForJsonMock.mockImplementation(answerNamesAndLinks);
+    });
+
+    it('sorts the names before it links any event, tells its caller in between, and sums up both', async () => {
+        const onNamesSorted = vi.fn(() => expect(callsInOrder()).toEqual(['names']));
+        const result = await runPass({ onNamesSorted });
+        expect(callsInOrder()).toEqual(['names', 'links', 'links']);
+        expect(onNamesSorted).toHaveBeenCalledTimes(1);
+        expect(savedKinds()).toEqual({ ilse: 'name', master: 'everyday_word' });
+        expect(Object.keys(writtenLinks())).toEqual(['1', '2', '3']);
+        expect(result).toEqual({ decidedCount: 3, failedCount: 0, isStopped: false });
+        expect(progressMock.complete.mock.calls).toEqual([[true, '2 of 2 names sorted, 1 of them everyday words. 3 of 3 events decided, 0 with links, 0 failed']]);
+    });
+
+    it('shows each step on the panel with its own count, and keeps the Stop button on both', async () => {
+        await runPass();
+        expect(progressMock.show.mock.calls.map(([title, count, label]) => [title, count, label])).toEqual([
+            ['Linking story events', 0, 'Events'], ['Sorting names', 2, 'Names'], ['Linking story events', 3, 'Events'],
+        ]);
+        const lastShow = progressMock.show.mock.invocationCallOrder.at(-1);
+        expect(progressMock.setCancelHandler.mock.invocationCallOrder.at(-1)).toBeGreaterThan(lastShow);
+    });
+
+    it('asks about no name that has its answer, and tells its caller nothing', async () => {
+        saveKinds({ ilse: 'name', master: 'name' });
+        const onNamesSorted = vi.fn();
+        await runPass({ onNamesSorted });
+        expect(callsInOrder()).toEqual(['links', 'links']);
+        expect(onNamesSorted).not.toHaveBeenCalled();
+        expect(savedKinds()).toEqual({ ilse: 'name', master: 'name' });
+        expect(progressMock.complete.mock.calls[0][1]).toBe('3 of 3 events decided, 0 with links, 0 failed');
+    });
+
+    it('sorts names though no event is left to link', async () => {
+        fetchPortableChunksMock.mockResolvedValue(named.map(each => ({ ...each, metadata: { ...each.metadata, story_links: [] } })));
+        await runPass({ shouldRelinkDecided: false });
+        expect(callsInOrder()).toEqual(['names']);
+        expect(savedKinds()).toEqual({ ilse: 'name', master: 'everyday_word' });
+    });
+
+    it('links every event though the names could not be sorted, and says so', async () => {
+        callLlmForJsonMock.mockImplementation(async (call) => {
+            if (isNameCheck(call)) throw new Error('a blip');
+            return { links: [] };
+        });
+        const result = await runPass();
+        expect(callsInOrder()).toEqual(['names', 'names', 'links', 'links']);
+        expect(result).toEqual({ decidedCount: 3, failedCount: 0, isStopped: false });
+        expect(savedKinds()).toBeUndefined();
+        // Told as it fails, and again on the links' own count, which clears the panel.
+        expect(progressMock.addError.mock.calls).toEqual([['2 names not sorted: a blip'], ['2 names not sorted: a blip']]);
+        expect(progressMock.addError.mock.invocationCallOrder[1]).toBeGreaterThan(progressMock.show.mock.invocationCallOrder.at(-1));
+        expect(progressMock.complete.mock.calls).toEqual([[false, '0 of 2 names sorted, 0 of them everyday words, 2 failed. 3 of 3 events decided, 0 with links, 0 failed. Press the button again to retry those.']]);
+    });
+
+    // A model that links well can be too weak for the sorting, and its chat must still get its links.
+    it('links every event though every name check failed until the checks gave up', async () => {
+        fetchPortableChunksMock.mockResolvedValue(manyNamed(200));
+        callLlmForJsonMock.mockImplementation(async (call) => {
+            if (isNameCheck(call)) return { answer: 'I cannot sort these.' };
+            return { links: [] };
+        });
+        const result = await runPass({ settings: { ...settings, story_arc_max_tokens: 1000 } });
+        const nameCalls = callsInOrder().filter(each => each === 'names').length;
+        expect(nameCalls).toBeGreaterThanOrEqual(20);
+        expect(nameCalls).toBeLessThan(32);
+        expect(result).toEqual({ decidedCount: 200, failedCount: 0, isStopped: false });
+        expect(progressMock.complete.mock.calls[0][0]).toBe(false);
+        expect(progressMock.complete.mock.calls[0][1]).toContain('200 of 200 events decided');
+        expect(progressMock.complete.mock.calls[0][1]).not.toContain('Stopped');
+    });
+
+    it('links nothing when the model is invalid, telling it once', async () => {
+        callLlmForJsonMock.mockRejectedValue(Object.assign(new Error('no such model'), { code: 'invalid_model_config' }));
+        const result = await runPass();
+        expect(callsInOrder()).toEqual(['names']);
+        expect(notifyInvalidModelMock).toHaveBeenCalledTimes(1);
+        expect(updateChunkMetadataMock).not.toHaveBeenCalled();
+        expect(result).toEqual({ decidedCount: 0, failedCount: 0, isStopped: true });
+        expect(progressMock.complete.mock.calls).toEqual([[false, expect.stringContaining('Stopped: no such model')]]);
+    });
+
+    it('links nothing once stopped while the names are sorted, and keeps the answers of the calls sent', async () => {
+        callLlmForJsonMock.mockImplementation(async (call) => {
+            progressMock.setCancelHandler.mock.lastCall[0]();
+            return answerNamesAndLinks(call);
+        });
+        const result = await runPass();
+        expect(callsInOrder()).toEqual(['names']);
+        expect(savedKinds()).toEqual({ ilse: 'name', master: 'everyday_word' });
+        expect(updateChunkMetadataMock).not.toHaveBeenCalled();
+        expect(result).toEqual({ decidedCount: 0, failedCount: 0, isStopped: true });
+        expect(progressMock.complete.mock.calls).toEqual([[false, 'Stopped by you: 2 of 2 names sorted, 1 of them everyday words. 0 of 3 events decided, 0 with links, 0 failed. Press the button again to link the rest.']]);
+    });
+
+    it('asks nothing once stopped while the events are read', async () => {
+        fetchPortableChunksMock.mockImplementation(async () => {
+            progressMock.setCancelHandler.mock.lastCall[0]();
+            return named;
+        });
+        const result = await runPass();
+        expect(callLlmForJsonMock).not.toHaveBeenCalled();
+        expect(result).toEqual({ decidedCount: 0, failedCount: 0, isStopped: true });
+    });
+});
+
 describe('describeStoryLinkPass', () => {
+    it('gives the cost of the names to sort, by the chat\'s own answers', async () => {
+        listStoryEventsMock.mockResolvedValue([stored(1, 10, { characters: ['Ilse', 'Master'] })]);
+        expect((await describeStoryLinkPass(settings)).nameCheck).toMatchObject({ isAgain: false, estimate: { nameCount: 2 } });
+        saveKinds({ ilse: 'name' });
+        expect((await describeStoryLinkPass(settings)).nameCheck).toMatchObject({ isAgain: false, estimate: { nameCount: 1, costUsd: expect.any(Number) } });
+        saveKinds({ ilse: 'name', master: 'everyday_word' });
+        expect((await describeStoryLinkPass(settings)).nameCheck).toMatchObject({ isAgain: true, estimate: { nameCount: 2 } });
+        listStoryEventsMock.mockResolvedValue([stored(1, 10)]);
+        expect((await describeStoryLinkPass(settings)).nameCheck).toBeNull();
+    });
+
     it('gives the cost of all events and of the undecided ones', async () => {
         listStoryEventsMock.mockResolvedValue([stored(1, 10, { story_links: [] }), stored(2, 20), stored(3, 30)]);
         const pass = await describeStoryLinkPass(settings);
@@ -541,6 +686,45 @@ describe('linkNewStoryEvents', () => {
         expect(notifyInvalidModelMock).toHaveBeenCalledWith('no such model');
     });
 
+    it('sorts the new events\' new names after their links, in a collection that has had a check', async () => {
+        saveKinds({ ilse: 'name' });
+        listStoryEventsMock.mockResolvedValue([...decidedOlder, stored(3, 30, { characters: ['Ilse', 'Odile', 'Master'] })]);
+        queryCollectionMock.mockResolvedValue({ hashes: [1] });
+        callLlmForJsonMock.mockImplementation(answerNamesAndLinks);
+        await run(['id3']);
+        expect(callsInOrder()).toEqual(['links', 'names']);
+        expect(savedKinds()).toEqual({ ilse: 'name', odile: 'name', master: 'everyday_word' });
+        expect(progressMock.show).not.toHaveBeenCalled();
+    });
+
+    it('sorts them where no link pass has run too, as Sort names only leaves a collection', async () => {
+        saveKinds({ ilse: 'name' });
+        listStoryEventsMock.mockResolvedValue([stored(1, 10), stored(2, 20), stored(3, 30, { characters: ['Odile'] })]);
+        callLlmForJsonMock.mockImplementation(answerNamesAndLinks);
+        await run(['id3']);
+        expect(callsInOrder()).toEqual(['names']);
+        expect(savedKinds()).toEqual({ ilse: 'name', odile: 'name' });
+        expect(updateChunkMetadataMock).not.toHaveBeenCalled();
+    });
+
+    it('sorts no name in a collection that never had a check', async () => {
+        listStoryEventsMock.mockResolvedValue([...decidedOlder, stored(3, 30, { characters: ['Odile'] })]);
+        queryCollectionMock.mockResolvedValue({ hashes: [1] });
+        callLlmForJsonMock.mockImplementation(answerNamesAndLinks);
+        await run(['id3']);
+        expect(callsInOrder()).toEqual(['links']);
+    });
+
+    it('sorts no name once an invalid model ended the links', async () => {
+        saveKinds({ ilse: 'name' });
+        listStoryEventsMock.mockResolvedValue([...decidedOlder, stored(3, 30, { characters: ['Odile'] })]);
+        queryCollectionMock.mockResolvedValue({ hashes: [1] });
+        callLlmForJsonMock.mockRejectedValue(Object.assign(new Error('no such model'), { code: 'invalid_model_config' }));
+        await run(['id3']);
+        expect(callsInOrder()).toEqual(['links']);
+        expect(notifyInvalidModelMock).toHaveBeenCalledTimes(1);
+    });
+
     it('warns when the link model is not set, and when listing throws', async () => {
         resolveLinkConfigMock.mockReturnValueOnce({ ok: false, reason: 'missing_model' });
         await run(['id1']);
@@ -624,6 +808,29 @@ describe('linkEventsReadAgain', () => {
         expect(tallies.newEvents.stopReason).toBe('No such model');
         expect(tallies.movedLinks).toMatchObject({ total: 1, finishedCount: 0 });
         expect(progressMock.show).toHaveBeenCalledTimes(1);
+    });
+
+    it('sorts the new events\' new names last, and not those of the events whose links moved', async () => {
+        saveKinds({ ilse: 'name' });
+        fetchPortableChunksMock.mockResolvedValue([
+            chunk(1, 10, { story_links: [], characters: ['Bram'] }), chunk(2, 20, { characters: ['Ilse', 'Odile'] }), chunk(3, 30), chunk(4, 40, { characters: ['Corin'] }),
+        ]);
+        callLlmForJsonMock.mockImplementation(answerNamesAndLinks);
+        await readAgainLinks();
+        expect(callsInOrder()).toEqual(['links', 'links', 'links', 'names']);
+        expect(savedKinds()).toEqual({ ilse: 'name', odile: 'name' });
+    });
+
+    it('sorts no name once the reading is stopped', async () => {
+        saveKinds({ ilse: 'name' });
+        fetchPortableChunksMock.mockResolvedValue([chunk(1, 10, { story_links: [] }), chunk(2, 20, { characters: ['Odile'] })]);
+        const reading = new AbortController();
+        callLlmForJsonMock.mockImplementation(async () => {
+            reading.abort();
+            return { links: [] };
+        });
+        await readAgainLinks({ signal: reading.signal });
+        expect(callsInOrder()).toEqual(['links']);
     });
 
     it('throws before reading anything when the link model is not ready', async () => {

@@ -26,7 +26,7 @@ export { setEventBaseListeners } from './eventbase-announcements.js';
 export {
     askWhichChatCollection, branchParentChatId, chatOwnCollections, collectionInUse, followCollectionInUse,
     isOtherChatsCollection, lockCollectionToOpenChat, noticeBranchWithoutCollection, openChatCollectionInUse,
-    otherChatsCollectionsText, showNoCollectionInUse, useChatCollection,
+    otherChatsCollectionsText, useChatCollection,
 } from './eventbase-chat-collections.js';
 export { describeCompaction } from './eventbase-compaction-core.js';
 export { compactCollection, planCollectionCompaction } from './eventbase-compaction.js';
@@ -62,21 +62,20 @@ export {
     buildEntityNameWriter, eventsNamingEntity, everydayWordNotes, everydayWordsOfPeople, filterEntities, holdsName, listEntities, withKeptEntityNames,
 } from './story-arc-entity-core.js';
 export { readStoryLanguage } from './story-language.js';
-export { STORY_LINKS_FILE_TYPE, describeStoryLinkCoverage, describeStoryLinksImport, inTimelineOrder, linkParallelCallsOf, timelineValueOf } from './story-arc-links-core.js';
+export { STORY_LINKS_FILE_TYPE, describeStoryLinkCoverage, describeStoryLinksImport, inTimelineOrder, timelineValueOf } from './story-arc-links-core.js';
 export {
     buildCollectionLinksFile,
     deleteStoryLinks,
-    describeStoryLinkPass,
     planStoryLinksDelete,
     planStoryLinksImport,
     readChatStoryEvents,
     readCollectionLinkCoverage,
     readStoryLinkCoverage,
-    runStoryLinkPass,
     writeImportedStoryLinks,
 } from './story-arc-links.js';
-export { linkEstimateText, linkPassChoices, storyArcPageMarkup, storyLinkPill, storyLinkStatusMarkup } from './story-arc-page-markup.js';
+export { storyArcPageMarkup, storyLinkPill, storyLinkStatusMarkup } from './story-arc-page-markup.js';
 export { hideStoryArcPage, showStoryArcPage, wireStoryArcPage } from './story-arc-page.js';
+export { regenerateStoryLinks } from './story-arc-regenerate-links.js';
 export {
     buildSummarizerInjection,
     refreshWorldInfoEntryDepthCache,

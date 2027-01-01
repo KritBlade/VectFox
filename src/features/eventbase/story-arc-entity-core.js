@@ -52,8 +52,8 @@ const PEOPLE = 'people';
 /** The category each tag is read for. */
 const CATEGORY_BY_TAG = new Map(Object.entries(ENTITY_CATEGORIES).map(([category, { tag }]) => [tag, category]));
 
-/** The word kind of an everyday word, in EntityNameRules. */
-const EVERYDAY_WORD = 'everyday_word';
+/** What a word is, in EntityNameRules. */
+export const WORD_KINDS = Object.freeze({ name: 'name', everydayWord: 'everyday_word' });
 
 /** The event fields that can hold a name, which a reader or an LLM sees. */
 const NAME_FIELDS = ['text', 'summary', 'cause', 'result', 'characters', 'locations', 'items', 'concepts', 'keywords', 'open_threads'];
@@ -146,19 +146,28 @@ function standsAsWord(text, start, name) {
 }
 
 /**
- * Whether a text holds a name as a word (standsAsWord): a Latin name only as a whole word, in any case.
+ * Where a text first holds a name as a word (standsAsWord): a Latin name only as a whole word, in any case.
+ *
+ * @param {string} text
+ * @param {string} name
+ * @returns {number} -1 when it holds none
+ */
+export function placeOfName(text, name) {
+    if (isLatinName(name)) return text.search(new RegExp(asPattern(name), 'iu'));
+    for (let start = text.indexOf(name); start >= 0; start = text.indexOf(name, start + 1)) {
+        if (standsAsWord(text, start, name)) return start;
+    }
+    return -1;
+}
+
+/**
+ * Whether a text holds a name as a word (placeOfName).
  *
  * @param {string} text
  * @param {string} name
  * @returns {boolean}
  */
-export function holdsName(text, name) {
-    if (isLatinName(name)) return new RegExp(asPattern(name), 'iu').test(text);
-    for (let start = text.indexOf(name); start >= 0; start = text.indexOf(name, start + 1)) {
-        if (standsAsWord(text, start, name)) return true;
-    }
-    return false;
-}
+export const holdsName = (text, name) => placeOfName(text, name) >= 0;
 
 /** The quotation marks an event quotes speech or a word with: the closing mark of each opening mark. */
 const CLOSING_MARK_BY_OPENING_MARK = new Map([['「', '」'], ['『', '』'], ['“', '”'], ['"', '"']]);
@@ -223,8 +232,15 @@ function marksOf(event, name) {
 /** Whether an event is from before its tag of a category held what the category lists (firstSchemaVersion). */
 const isBeforeCategory = (event, category) => (Number(event.schema_version) || 0) < ENTITY_CATEGORIES[category].firstSchemaVersion;
 
-/** The names an event tags under one category, trimmed, as it writes them: none that it marks with one of the category's left-out marks. */
-function taggedNames(event, category) {
+/**
+ * The names an event tags under one category, trimmed, as it writes them: none that it marks with one of the category's
+ * left-out marks.
+ *
+ * @param {object} event
+ * @param {string} category - A category of ENTITY_CATEGORIES
+ * @returns {string[]}
+ */
+export function taggedNames(event, category) {
     const { tag, leftOutMarks } = ENTITY_CATEGORIES[category];
     const tags = Array.isArray(event[tag]) && !isBeforeCategory(event, category) ? event[tag] : [];
     return tags
@@ -242,7 +258,7 @@ function taggedNames(event, category) {
 function nameRulesLookup({ merges, categories, wordKinds }) {
     const keptByName = keptNameByName(merges);
     const chosenByName = new Map(Object.entries(categories));
-    const everydayWords = new Set(Object.entries(wordKinds).filter(([, kind]) => kind === EVERYDAY_WORD).map(([word]) => word));
+    const everydayWords = new Set(Object.entries(wordKinds).filter(([, kind]) => kind === WORD_KINDS.everydayWord).map(([word]) => word));
     return {
         isEverydayWord: name => everydayWords.has(name.toLowerCase()),
         isMergedEverydayWord: name => everydayWords.has(name.toLowerCase()) && keptByName.has(name.toLowerCase()),

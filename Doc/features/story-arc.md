@@ -61,7 +61,9 @@ Every event gets links to the earlier events it belongs with, or none when it st
 
 The link model writes them. Once a collection has had its links written, its new events get linked as they're read, as you play. A collection that has none yet, like a chat you already had before turning StoryArc on, waits for **Regenerate links** on the StoryArc page. It shows the cost first, then links the whole chat once.
 
-My chat has 1,822 events, and that cost about $0.70 on GPT-6 Luna and took 16 to 24 minutes. **Events at once** sets how many events the link model decides at the same time, from 1 to 8, 3 by default. More is faster, but risks your provider's rate limits.
+Before the first event, it also sorts your story's names, so StoryArc knows that Rudeus is a name and "Master" is a word anyone can be called by. [Everyday words](#everyday-words) explains what that's for. A chat of 1,355 events had 487 names to sort, 60 to a call, and that cost about $0.015 and took half a minute.
+
+My chat has 1,822 events, and linking them cost about $0.70 on GPT-6 Luna and took 16 to 24 minutes. **Events at once** sets how many events the link model decides at the same time, from 1 to 8, 3 by default. More is faster, but risks your provider's rate limits.
 
 Use a link model that thinks. A cheap one links too loosely to help.
 
@@ -89,7 +91,7 @@ Most of the time, a reply costs about $0.0005 on GPT-6 Luna. Almost all of your 
 | The first or last time something happened (`first_time`, `last_time`) | The same, plus the cut | about $0.0028 |
 | How, why, or a bigger plot (`chain`, `why`, `bigger_plot`) | The same, plus the thread pick before the cut | about $0.0052 |
 
-Each call on its own: the router about $0.0001, linking a new event about $0.0004 (Regenerate links cost $0.70 for 1,822 events), the cut about $0.0023, and the thread pick about $0.0024.
+Each call on its own: the router about $0.0001, linking a new event about $0.0004 (Regenerate links cost $0.70 for 1,822 events), the cut about $0.0023, and the thread pick about $0.0024. When a new event brings a name your story didn't have yet, 1 more call sorts it, about $0.0002.
 
 - **The wait:** a question about the past waits about 13 to 20 seconds on my chat, 17 on average. A normal turn waits about 2 seconds more than without StoryArc.
 - **The tokens:** the longer the thread, the more goes into the prompt. A thread across 500+ replies can send 8,000+ tokens. On a story of 2,500+ messages, that's tiny next to the story, but it's not free.
@@ -109,7 +111,7 @@ It has 3 tabs: **Main** for the switch and the settings, **LinkGraph** to see yo
 ![The StoryArc mode card](../../image/story-arc.webp)
 
 - **Enable StoryArc mode**: the switch. It adds 1 small LLM call per message, on the link model, and needs Qdrant. While it's on, Agent Mode doesn't run. StoryArc answers questions about the past way better, and running both would only cost more.
-- **Regenerate links**, and **Events at once**, above. The line under it says how many of this chat's events the link model has decided, and how many of them got links. Once every event is decided, the line turns green and the links are done, even if some events got no link. The **Database Browser** shows the same count under each chat's collection, and can export each chat's links to a file and import them back, so you never pay to link the same chat twice.
+- **Regenerate links**, and **Events at once**, above. Its question also offers **Sort names only**, which links nothing. Once every name is sorted, that button reads **Sort names again**, for when you changed to a better link model. The line under it says how many of this chat's events the link model has decided, and how many of them got links. Once every event is decided, the line turns green and the links are done, even if some events got no link. The **Database Browser** shows the same count under each chat's collection, and can export each chat's links to a file and import them back, so you never pay to link the same chat twice.
 - **Block size**, above.
 - **Max tokens**: the most each call on the link model may write, thinking included, from 1,000 to 32,000, 9,000 by default. Raise it when a thinking model runs out of tokens before its answer.
 - **API connection**: the link model, which writes the links, routes each message, picks threads and cuts the blocks.
@@ -139,9 +141,9 @@ This tab needs you from time to time. StoryArc follows a person by their name, a
 
 Merge them, and StoryArc reads them as 1 person. A question with any of the names searches with all of them, and the events go to the AI under the 1 name you kept.
 
-Words inside quotation marks are the exception. They stay exactly as the event wrote them, because that's what someone said. So when an event says she now calls Rudeus "Master", the AI still reads "Master", even with Master merged into Rudeus. It works for "", “”, 「」 and 『』.
+Words inside quotation marks are the exception. They stay exactly as the event wrote them, because that's what someone said. So when an event says she now calls Rudeus "Rudy", the AI still reads "Rudy", even with Rudy merged into Rudeus. It works for "", “”, 「」 and 『』.
 
-Only merge what is really that person's name. A word anyone can be called by, like Master, boss or I, turns into that 1 person everywhere outside quotation marks, the shop's own master included.
+What about a word anyone can be called by, like Master, boss or I? You can merge those too. They work in their own way, in [Everyday words](#everyday-words) below.
 
 Here's the Entity tab on a Mushoku Tensei chat. "Rudeus" and "Rudeus Greyrat" are still 2 rows, and the **Merge into another name** panel is open under "Rudeus Greyrat", with "Rudeus" typed in as the name to keep. Pressing **Merge** there would make them 1:
 
@@ -158,6 +160,27 @@ Merged the wrong name? **Split a name off** takes it back out. **Hide this name 
 Nothing stored changes. A merge only changes how StoryArc reads the events, so it's free, and you can always split it again. Your merges and hidden names are kept with the chat's collection, so its export in the Database Browser carries them, and its import puts them back as they are. When a collection with the same ID is already here, the import first lists everything it replaces, your merges and hidden names included. A file from VectFox 3.6 or earlier has none, so the collection keeps yours.
 
 Check the list now and then, and every time someone in your story picks up a new name or title. With Entity-Lore on, a merge also gives that person 1 entry, written from the events of every name. [Entity-Lore](entity-lore.md#keeping-it-up-to-date) explains when it writes again.
+
+#### Everyday words
+
+Think of the word "Mom". In your house, everybody knows who that is. Next door, it's somebody else.
+
+Your story has words like that too: Master, boss, I, home, kitchen. You can't just leave them alone, because some events never say Rudeus. They say "Master opens the door", and without a merge, StoryArc misses that event when you ask about him. But it can't write Rudeus over every "Master" either, because the shop has a master too, and he is NOT Rudeus.
+
+So StoryArc keeps the 2 apart:
+
+- **A name**, like Rudeus or Rudy. Merge it, and the events read with the name you kept.
+- **An everyday word**, like Master. Merge it, and it only helps to FIND the events. The text stays exactly as written, and the AI is told "Master usually means Rudeus here."
+
+That way Rudeus gets all of his events, and the shop's master stays the shop's master. The worst that can happen is that an event about that shop counts as his.
+
+A place works the same, with 1 difference. A story says "home" about everybody's home. So with "home" merged into Rudeus's house, StoryArc only takes the events tagged as happening at home, not every event with the word in it.
+
+And when is a place a name? When you know where it is from the name alone. "School garden" and "Rudeus's room" are names. "Hallway" isn't, because it could be any hallway.
+
+You don't sort any of this by hand. The link model does it, once for each name, when you press **Regenerate links**, and then for every new name as you play. There's no word list behind it. It goes by what the word means in its own language, so a story in Spanish or Chinese works the same as one in English.
+
+Until that's done, every word you merge reads as a name. So for a chat you already had, press **Regenerate links** and pick **Sort names only**. It also fixes the merges you made before.
 
 ## When a step breaks
 

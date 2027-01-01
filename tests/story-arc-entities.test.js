@@ -2,7 +2,8 @@
  * How StoryArc's Entity tab saves and reads what it knows of a collection's names (src/features/eventbase/
  * story-arc-entities.js), on the real collection metadata: the merges and the categories go in the collection's own
  * metadata, a collection saved before any of them was there reads as having none, and with more than one collection
- * read, a later one's kept name, category or word kind wins. What the user said a name is wins over what any check said.
+ * read, a later one's kept name, category or word kind wins. What the user said a name is wins over what any check said,
+ * and a check's answers go in beside the earlier ones.
  * Entity-Lore gets the rows left once the names the tab hides and the everyday words are out.
  *
  * Names are made up and match no story.
@@ -19,7 +20,9 @@ vi.mock('../src/features/collections/index.js', async () => {
 });
 
 import { extension_settings } from '../../../../extensions.js';
-import { readEntityNameRules, saveEntityCategories, saveEntityMerges, saveHiddenEntityNames, shownEntityRows } from '../src/features/eventbase/story-arc-entities.js';
+import {
+    hasCheckedNames, readEntityNameRules, readWordKindsByUser, saveCheckedWordKinds, saveEntityCategories, saveEntityMerges, saveHiddenEntityNames, shownEntityRows,
+} from '../src/features/eventbase/story-arc-entities.js';
 
 const HARBOR = 'qdrant:vf_eventbase_qdrant_wren_harbor';
 const LIGHTHOUSE = 'qdrant:vf_eventbase_qdrant_wren_lighthouse';
@@ -67,6 +70,33 @@ describe('readEntityNameRules', () => {
 
     it('reads no collection as no rules', () => {
         expect(readEntityNameRules([])).toEqual({ merges: {}, categories: {}, wordKinds: {} });
+    });
+});
+
+describe('what a name check said', () => {
+    it('is saved beside what earlier checks said, in place of their answer for the same name', () => {
+        saveCheckedWordKinds(HARBOR, { keeper: 'name', orrin: 'name' });
+        saveCheckedWordKinds(HARBOR, { keeper: 'everyday_word', dawn: 'everyday_word' });
+        expect(readEntityNameRules([HARBOR]).wordKinds).toEqual({ keeper: 'everyday_word', orrin: 'name', dawn: 'everyday_word' });
+        expect(readEntityNameRules([LIGHTHOUSE]).wordKinds).toEqual({});
+    });
+
+    it('leaves what the user said, which still wins', () => {
+        extension_settings.vectfox.collections[HARBOR] = { storyEntityWordKindsByUser: { keeper: 'name' } };
+        saveCheckedWordKinds(HARBOR, { keeper: 'everyday_word' });
+        expect(readWordKindsByUser(HARBOR)).toEqual({ keeper: 'name' });
+        expect(readEntityNameRules([HARBOR]).wordKinds).toEqual({ keeper: 'name' });
+    });
+
+    it('tells a collection that had a check from one that had none, whatever the user said there', () => {
+        expect(hasCheckedNames(HARBOR)).toBe(false);
+        extension_settings.vectfox.collections[HARBOR] = { storyEntityWordKindsByUser: { keeper: 'name' } };
+        expect(hasCheckedNames(HARBOR)).toBe(false);
+        saveCheckedWordKinds(HARBOR, {});
+        expect(hasCheckedNames(HARBOR)).toBe(false);
+        saveCheckedWordKinds(HARBOR, { orrin: 'name' });
+        expect(hasCheckedNames(HARBOR)).toBe(true);
+        expect(readWordKindsByUser(LIGHTHOUSE)).toEqual({});
     });
 });
 

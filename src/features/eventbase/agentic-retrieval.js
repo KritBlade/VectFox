@@ -609,11 +609,14 @@ function _linkModelAtEffort(linkConnection, reasoningEffort) {
 }
 
 /**
- * The link model for the thread pick and the cut, at low effort whatever Core's thinking
- * switch says. Low effort finds about as much as more thought in much less time, and with no
- * reasoning the cut keeps far fewer lines.
+ * The link model for the thread pick, the cut and the name check, at low effort whatever
+ * Core's thinking switch says. Low effort finds about as much as more thought in much less
+ * time, and with no reasoning the cut keeps far fewer lines.
+ *
+ * @param {object} linkConnection - From resolveStoryLinkLlmConfig
+ * @returns {object} a new connection
  */
-function _linkModelAtLowEffort(linkConnection) {
+export function linkModelAtLowEffort(linkConnection) {
     return _linkModelAtEffort(linkConnection, 'low');
 }
 
@@ -649,7 +652,7 @@ async function _pickStoryThreads(storedEvents, { question, subject, everydayWord
         call: {
             systemPrompt: THREAD_PICK_PROMPT,
             userMessage: buildThreadPickMessage(threads, question, subject, everydayWords),
-            llmConnection: _linkModelAtLowEffort(linkConnection),
+            llmConnection: linkModelAtLowEffort(linkConnection),
             maxTokens: resolveStoryArcMaxTokens(settings),
             contextLabel: 'StoryArc thread pick',
         },
@@ -680,7 +683,7 @@ async function _chooseBlockEvents(events, shape, { question, subject, everydayWo
         call: {
             systemPrompt: buildBlockCutPrompt(shape, lineCount),
             userMessage: buildBlockCutMessage(events, question, subject, everydayWords),
-            llmConnection: _linkModelAtLowEffort(linkConnection),
+            llmConnection: linkModelAtLowEffort(linkConnection),
             maxTokens: resolveStoryArcMaxTokens(settings),
             contextLabel: 'StoryArc block cut',
         },

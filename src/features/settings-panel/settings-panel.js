@@ -22,8 +22,8 @@ import {
 import { resetBackendHealth } from '../vector-backend/index.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import {
-    describeStoryLinkPass, hideStoryArcPage, linkEstimateText, linkParallelCallsOf, linkPassChoices, openContentVectorizer, readStoryLinkCoverage, runStoryLinkPass,
-    showNoCollectionInUse, showStoryArcPage, storyArcPageMarkup, storyLinkPill, storyLinkStatusMarkup, wireStoryArcPage,
+    hideStoryArcPage, openContentVectorizer, readStoryLinkCoverage, regenerateStoryLinks, showStoryArcPage, storyArcPageMarkup, storyLinkPill,
+    storyLinkStatusMarkup, wireStoryArcPage,
 } from '../eventbase/index.js';
 import { getHealthPillHtml, refreshHealthPill } from '../diagnostics/index.js';
 import { keyCallsAtOnceOf, pickTimeoutSecondsOf } from '../lorebase/index.js';
@@ -174,36 +174,6 @@ async function refreshStoryLinkStatus(settings) {
     }
     const pill = storyLinkPill(coverage);
     $pill.removeClass(LINK_PILL_STATUS_CLASSES).addClass(`is-${pill.status}`).text(pill.text).show();
-}
-
-/** Show a link pass's cost, and run it if the player accepts, with as many events at once as the card's slider says. */
-async function _runStoryLinkButton(settings) {
-    const parallelCalls = linkParallelCallsOf($('#VectFox_story_arc_link_parallel_calls').val());
-    const pass = await describeStoryLinkPass(settings, parallelCalls);
-    if (pass.noneInUse) {
-        showNoCollectionInUse(pass.noneInUse, 'Regenerate links sent nothing');
-        return;
-    }
-    if (pass.problem) {
-        toastr.warning(pass.problem, 'VectFox StoryArc');
-        return;
-    }
-    const { collectionId, collectionName, coverage, allEstimate, undecidedEstimate, model } = pass;
-    const hasUndecided = undecidedEstimate.eventCount > 0;
-    const hasDecided = coverage.decidedCount > 0;
-    const { choicePopup } = await import('../../sillytavern/popup.js');
-    const choice = await choicePopup([
-        { icon: 'fa-diagram-project', text: 'Regenerate StoryArc links?' },
-        { text: 'Collection:', name: collectionName },
-        { parts: [{ text: "Each event's text goes to " }, { name: model }, { text: ' once, along with up to 13 earlier events.' }] },
-        ...(hasUndecided ? [{ text: 'Events with no decision yet:', name: linkEstimateText(undecidedEstimate) }] : []),
-        ...(hasDecided ? [{ text: 'All events, replacing their links:', name: linkEstimateText(allEstimate) }] : []),
-        { text: 'Estimated from one chat on GPT-6 Luna, and a model that thinks more costs more. You can stop at any time, and finished events keep their links.' },
-    ], {
-        choices: linkPassChoices({ undecidedCount: undecidedEstimate.eventCount, decidedCount: coverage.decidedCount, totalCount: allEstimate.eventCount }),
-    });
-    if (!choice) return;
-    await runStoryLinkPass({ collectionId, settings, shouldRelinkDecided: choice === 'all', parallelCalls });
 }
 
 /**
@@ -746,10 +716,10 @@ function bindSettingsEvents(settings, callbacks) {
     $('#VectFox_story_arc_regenerate_links').on('click', async function() {
         const $button = $(this).prop('disabled', true);
         try {
-            await _runStoryLinkButton(settings);
+            await regenerateStoryLinks(settings, $('#VectFox_story_arc_link_parallel_calls').val());
         } catch (err) {
-            log.error('VectFox StoryArc: link pass failed:', err);
-            toastr.error(`Link pass failed: ${err.message}`, 'VectFox StoryArc');
+            log.error('VectFox StoryArc: Regenerate links failed:', err);
+            toastr.error(`Regenerate links failed: ${err.message}`, 'VectFox StoryArc');
         } finally {
             $button.prop('disabled', false);
             refreshStoryLinkStatus(settings);

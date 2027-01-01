@@ -144,32 +144,79 @@ export function storyLinkPill(coverage) {
     return { status: LINK_STATE_STATUS[storyLinkState(coverage)], text: `${coverage.decidedCount} of ${counted(coverage.totalCount, 'event')} decided` };
 }
 
-/**
- * Regenerate links' choices, by how far the collection is linked: Link with none decided, Catch up for the events not
- * decided beside Relink all with some, Relink all with every one.
- * @param {{undecidedCount: number, decidedCount: number, totalCount: number}} counts
- * @returns {Array<{text: string, value: 'undecided'|'all'}>} 'undecided' links the events not decided, 'all' every one
- */
-export function linkPassChoices({ undecidedCount, decidedCount, totalCount }) {
-    return [
-        ...(undecidedCount > 0 ? [{ text: `${decidedCount > 0 ? 'Catch up' : 'Link'} ${counted(undecidedCount, 'event')}`, value: 'undecided' }] : []),
-        ...(decidedCount > 0 || undecidedCount === 0 ? [{ text: `Relink all ${counted(totalCount, 'event')}`, value: 'all' }] : []),
-    ];
+/** A token count as an estimate shows it: from 950 in thousands, as "27k", and below that to the hundred, as "300", a few as "100". */
+export const tokenCountText = count => (count >= 950 ? `${Math.round(count / 1000)}k` : String(Math.max(1, Math.round(count / 100)) * 100));
+
+/** A cost to the cent, and one that rounds to none as under a cent. */
+function priceText(costUsd) {
+    if (costUsd === null) return 'price unknown';
+    return costUsd < 0.005 ? 'under $0.01' : `about $${costUsd.toFixed(2)}`;
 }
 
-/** A token count as an estimate shows it: from 950 in thousands, as "27k", and below that to the hundred, as "300". */
-export const tokenCountText = count => (count >= 950 ? `${Math.round(count / 1000)}k` : String(Math.round(count / 100) * 100));
+/** What a job on the link model would likely cost, after what it asks about. */
+function estimateText(asked, { inputTokens, outputTokens, minutes, costUsd }) {
+    return `${asked}: ${priceText(costUsd)}, about ${counted(minutes, 'minute')}, `
+        + `about ${tokenCountText(inputTokens)} input and ${tokenCountText(outputTokens)} output tokens`;
+}
 
 /**
- * One line of what a link pass would likely cost, for Regenerate links' dialog.
+ * One line of what a link pass would likely cost.
  * @param {{eventCount: number, inputTokens: number, outputTokens: number, minutes: number, costUsd: number|null}} estimate
  *   - estimateStoryLinkPass's answer
  * @returns {string}
  */
-export function linkEstimateText({ eventCount, inputTokens, outputTokens, minutes, costUsd }) {
-    const cost = costUsd === null ? 'price unknown' : `about $${costUsd.toFixed(2)}`;
-    return `${counted(eventCount, 'event')}: ${cost}, about ${counted(minutes, 'minute')}, `
-        + `about ${tokenCountText(inputTokens)} input and ${tokenCountText(outputTokens)} output tokens`;
+export const linkEstimateText = estimate => estimateText(counted(estimate.eventCount, 'event'), estimate);
+
+/** The names' choice of Regenerate links, by whether they have their answers already: what its button says, and what runs. */
+const NAME_CHOICE = Object.freeze({
+    first: Object.freeze({ text: 'Sort names only', value: 'names' }),
+    again: Object.freeze({ text: 'Sort names again', value: 'names-again' }),
+});
+
+/**
+ * Regenerate links' choices. Links go by how far the collection is linked: Link with none decided, Catch up for the
+ * events not decided beside Relink all with some, Relink all with every one. Names go after them, but for names waiting
+ * in a collection with every event decided, where the small job is offered before the large one.
+ */
+function linkPassChoices({ coverage, undecidedEstimate, allEstimate, nameCheck }) {
+    const undecidedCount = undecidedEstimate.eventCount;
+    const isSomeDecided = coverage.decidedCount > 0;
+    const linkChoices = [
+        ...(undecidedCount > 0 ? [{ text: `${isSomeDecided ? 'Catch up' : 'Link'} ${counted(undecidedCount, 'event')}`, value: 'undecided' }] : []),
+        ...(isSomeDecided || undecidedCount === 0 ? [{ text: `Relink all ${counted(allEstimate.eventCount, 'event')}`, value: 'all' }] : []),
+    ];
+    if (!nameCheck) return linkChoices;
+    if (nameCheck.isAgain) return [...linkChoices, NAME_CHOICE.again];
+    return undecidedCount > 0 ? [...linkChoices, NAME_CHOICE.first] : [NAME_CHOICE.first, ...linkChoices];
+}
+
+/**
+ * What Regenerate links asks before it sends anything: the collection, what goes to which model, what each choice would
+ * likely cost, and what it replaces.
+ *
+ * @param {object} pass - describeStoryLinkPass's answer
+ * @returns {{lines: object[], choices: {text: string, value: 'undecided'|'all'|'names'|'names-again'}[]}} for
+ *   choicePopup: 'undecided' links the events not decided and 'all' every one, both after the names with no answer yet
+ *   are sorted; 'names' sorts those alone, and 'names-again' every name but those the user sorted
+ */
+export function linkPassQuestionOf(pass) {
+    const { collectionName, coverage, allEstimate, undecidedEstimate, nameCheck, model } = pass;
+    const nameCost = nameCheck ? estimateText(counted(nameCheck.estimate.nameCount, 'name'), nameCheck.estimate) : '';
+    return {
+        lines: [
+            { icon: 'fa-diagram-project', text: 'Regenerate StoryArc links?' },
+            { text: 'Collection:', name: collectionName },
+            { parts: [{ text: "Each event's text goes to " }, { name: model }, { text: ' once, along with up to 13 earlier events.' }] },
+            ...(undecidedEstimate.eventCount > 0 ? [{ text: 'Events with no decision yet:', name: linkEstimateText(undecidedEstimate) }] : []),
+            ...(coverage.decidedCount > 0 ? [{ text: 'All events, replacing their links:', name: linkEstimateText(allEstimate) }] : []),
+            ...(nameCheck ? [
+                { text: nameCheck.isAgain ? 'Every name sorted again, replacing the answers it has but keeping yours:' : 'Names to sort first, whichever you press:', name: nameCost },
+                { text: 'Sorting tells a name, like Rose, from a word anyone or any place can be called by, like Master or kitchen. Each name goes to the model once, with part of one event.' },
+            ] : []),
+            { text: 'Estimated from one chat on GPT-6 Luna, and a model that thinks more costs more. You can stop at any time, and what is finished is kept.' },
+        ],
+        choices: linkPassChoices(pass),
+    };
 }
 
 function blockSizeCard() {

@@ -31,6 +31,37 @@ export function readEntityNameRules(collectionKeys) {
 }
 
 /**
+ * What the user said some names are, apart from what a check said.
+ *
+ * @param {string} collectionKey - Registry key
+ * @returns {Record<string, 'name'|'everyday_word'>} keyed as EntityNameRules keys them
+ */
+export function readWordKindsByUser(collectionKey) {
+    return getCollectionMeta(collectionKey).storyEntityWordKindsByUser ?? {};
+}
+
+/**
+ * Whether a name check has answered for any of a collection's names, so its new ones may be asked about unprompted.
+ *
+ * @param {string} collectionKey - Registry key
+ * @returns {boolean}
+ */
+export function hasCheckedNames(collectionKey) {
+    return Object.keys(getCollectionMeta(collectionKey).storyEntityWordKinds ?? {}).length > 0;
+}
+
+/**
+ * Save what a name check said of some names, in place of what an earlier one said of them, and beside the rest. What the
+ * user said stays.
+ *
+ * @param {string} collectionKey - Registry key
+ * @param {Record<string, 'name'|'everyday_word'>} wordKinds - Keyed as EntityNameRules keys them
+ */
+export function saveCheckedWordKinds(collectionKey, wordKinds) {
+    setCollectionMeta(collectionKey, { storyEntityWordKinds: { ...getCollectionMeta(collectionKey).storyEntityWordKinds, ...wordKinds } });
+}
+
+/**
  * @param {string} collectionKey - Registry key
  * @param {Record<string, string[]>} merges
  */
