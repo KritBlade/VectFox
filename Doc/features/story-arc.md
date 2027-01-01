@@ -111,7 +111,7 @@ It has 3 tabs: **Main** for the switch and the settings, **LinkGraph** to see yo
 ![The StoryArc mode card](../../image/story-arc.webp)
 
 - **Enable StoryArc mode**: the switch. It adds 1 small LLM call per message, on the link model, and needs Qdrant. While it's on, Agent Mode doesn't run. StoryArc answers questions about the past way better, and running both would only cost more.
-- **Regenerate links**, and **Events at once**, above. Its question also offers **Sort names only**, which links nothing. Once every name is sorted, that button reads **Sort names again**, for when you changed to a better link model. The line under it says how many of this chat's events the link model has decided, and how many of them got links. Once every event is decided, the line turns green and the links are done, even if some events got no link. The **Database Browser** shows the same count under each chat's collection, and can export each chat's links to a file and import them back, so you never pay to link the same chat twice.
+- **Regenerate links**, and **Events at once**, above. Its question also offers **Sort names only**, which links nothing. Once every name is sorted, that button reads **Sort names again**, for when you changed to a better link model. The words you switched yourself, on the **Entity** tab, stay as you set them. The line under the button says how many of this chat's events the link model has decided, and how many of them got links. Once every event is decided, the line turns green and the links are done, even if some events got no link. The **Database Browser** shows the same count under each chat's collection, and can export each chat's links to a file and import them back, so you never pay to link the same chat twice.
 - **Block size**, above.
 - **Max tokens**: the most each call on the link model may write, thinking included, from 1,000 to 32,000, 9,000 by default. Raise it when a thinking model runs out of tokens before its answer.
 - **API connection**: the link model, which writes the links, routes each message, picks threads and cuts the blocks.
@@ -155,7 +155,9 @@ To merge:
 2. Pick or type the name to keep, like "Rudeus", and press **Merge**.
 3. The row of the name you kept now says **Also known as**, with the other names, and counts the events of all of them.
 
-Merged the wrong name? **Split a name off** takes it back out. **Hide this name from the list** keeps a name you already checked off the list, and StoryArc still reads it. [Entity-Lore](entity-lore.md#who-gets-an-entry) leaves it out too. **Show hidden** lists those names, and **Show again** puts one back. [Start over](vectorizing.md), which reads the chat's events again, shows every hidden name again and keeps your merges. **Regenerate links** changes neither.
+Merged the wrong name? **Split a name off** lists every name merged into that row, and **Split** takes one back out.
+
+**Hide this name from the list** keeps a name you already checked off the list, and StoryArc still reads it. [Entity-Lore](entity-lore.md#who-gets-an-entry) leaves it out too. **Show hidden** lists those names, and **Show again** puts one back. [Start over](vectorizing.md), which reads the chat's events again, shows every hidden name again and keeps your merges. **Regenerate links** changes neither of them.
 
 Nothing stored changes. A merge only changes how StoryArc reads the events, so it's free, and you can always split it again. Your merges and hidden names are kept with the chat's collection, so its export in the Database Browser carries them, and its import puts them back as they are. When a collection with the same ID is already here, the import first lists everything it replaces, your merges and hidden names included. A file from VectFox 3.6 or earlier has none, so the collection keeps yours.
 
@@ -180,7 +182,19 @@ And when is a place a name? When you know where it is from the name alone. "Scho
 
 You don't sort any of this by hand. The link model does it, once for each name, when you press **Regenerate links**, and then for every new name as you play. There's no word list behind it. It goes by what the word means in its own language, so a story in Spanish or Chinese works the same as one in English.
 
-Until that's done, every word you merge reads as a name. So for a chat you already had, press **Regenerate links** and pick **Sort names only**. It also fixes the merges you made before.
+Until that's done, every word you merge reads as a name, and the **Entity** tab says so above the list. So for a chat you already had, press **Regenerate links** and pick **Sort names only**. It also fixes the merges you made before.
+
+Once your names are sorted, the everyday words leave the list. They're not characters or places of your story, so they'd only be in your way there. **Show everyday words** opens a list of their own. Here it is on the same Mushoku Tensei chat, with the **Merge into another name** panel open under "Master", and "Rudeus" typed in as the name to keep:
+
+![The list of everyday words on the Entity tab, with the Merge panel open under "Master"](../../image/story-arc-everyday-words.webp)
+
+Merge the words that mostly mean 1 person or 1 place in your story. The row you merged "Master" into then says **Everyday words: Master**, right under **Also known as**. Leave the rest alone. Nobody is called "hallway", so there's nothing to merge.
+
+The model can get a word wrong. Say your story has a dog, and his name is Boss. Press **This is a name** beside "Boss", and he's back on the list with everybody else.
+
+It works the other way too. **This is an everyday word**, on a name's row, takes that name off the list. And for a word you already merged, **Split a name off** has the same button beside each word.
+
+Your word wins. When you sort the names again, VectFox keeps what you said.
 
 ## When a step breaks
 

@@ -51,12 +51,12 @@ import {
     isHiddenEntityName,
     listEntities,
     mergeEntityNames,
-    separateHiddenEntities,
+    separateEntityRows,
     showEntityNameAgain,
     splitEntityName,
     withEntityCategory,
     withKeptEntityNames,
-    wordsMergedInto,
+    wordsByKind,
 } from '../src/features/eventbase/story-arc-entity-core.js';
 
 /** How names read with these merges, and with no name put in a category unless one is given. */
@@ -573,12 +573,12 @@ describe('an entity kept under an everyday word', () => {
     it('finds events by its tag and its other names, which are written as it', () => {
         expect(eventsNamingEntity(events, rules, 'the yard', 'locations')).toEqual([events[0], events[1]]);
         expect(textWriterOf(rules, events)('Mira walks to School_Yard')).toBe('Mira walks to the yard');
-        expect(listEntities(events, rules, 'locations')[0]).toEqual({ name: 'the yard', otherNames: ['School_Yard'], everydayWords: [], isEverydayWord: false, eventCount: 2, category: 'locations', isCategoryChosen: false });
+        expect(listEntities(events, rules, 'locations')[0]).toEqual({ name: 'the yard', otherNames: ['School_Yard'], everydayWords: [], isEverydayWord: true, eventCount: 2, category: 'locations', isCategoryChosen: false });
     });
 
-    it('is an everyday word once none of its words is a name', () => {
+    it('has no other name once none of its words is one', () => {
         const noName = { ...rules, wordKinds: everydayWords('the yard', 'School_Yard') };
-        expect(listEntities(events, noName, 'locations')[0]).toMatchObject({ name: 'the yard', everydayWords: ['School_Yard'], isEverydayWord: true });
+        expect(listEntities(events, noName, 'locations')[0]).toMatchObject({ name: 'the yard', otherNames: [], everydayWords: ['School_Yard'], isEverydayWord: true });
         expect(textWriterOf(noName, events)('Mira walks to School_Yard')).toBe('Mira walks to School_Yard');
     });
 });
@@ -672,11 +672,11 @@ describe('the longer names a place, a concept and a person leave alone', () => {
     });
 });
 
-describe('wordsMergedInto', () => {
-    it('gives the names and the everyday words of a merge apart, and none for a name no merge keeps', () => {
-        const rules = rulesOf({ Rowan: ['Captain', 'Ro'] }, {}, everydayWords('captain'));
-        expect(wordsMergedInto(rules, 'Rowan')).toEqual({ otherNames: ['Ro'], everydayWords: ['Captain'] });
-        expect(wordsMergedInto(rules, 'constructor')).toEqual({ otherNames: [], everydayWords: [] });
+describe('wordsByKind', () => {
+    it('tells words apart in any case, each list in the order given, and takes one with no answer for a name', () => {
+        const rules = rulesOf({}, {}, { ...everydayWords('captain', 'i'), ro: 'name' });
+        expect(wordsByKind(rules, ['Captain', 'Ro', 'I', 'Mira', 'constructor'])).toEqual({ names: ['Ro', 'Mira', 'constructor'], everydayWords: ['Captain', 'I'] });
+        expect(wordsByKind(rules, [])).toEqual({ names: [], everydayWords: [] });
     });
 });
 
@@ -809,7 +809,11 @@ describe('mergeEntityNames', () => {
     });
 
     it('resolves a kept name typed in another case to its entity', () => {
-        expect(mergeEntityNames({ Rose: ['Rosie'] }, 'Rosa', 'rose')).toEqual({ isMerged: true, merges: { Rose: ['Rosie', 'Rosa'] }, keptName: 'Rose' });
+        expect(mergeEntityNames({ Rose: ['Rosie'] }, 'Rosa', 'rose')).toEqual({ isMerged: true, merges: { Rose: ['Rosie', 'Rosa'] }, keptName: 'Rose', mergedWords: ['Rosa'] });
+    });
+
+    it('tells every word the merge adds, the source\'s own other names included, and none the target had', () => {
+        expect(mergeEntityNames({ Rose: ['Rosie'], Rosa: ['Rosalind', 'Ros'] }, 'ros', 'Rose').mergedWords).toEqual(['Rosa', 'Rosalind', 'Ros']);
     });
 
     it('refuses an empty target', () => {
@@ -835,17 +839,30 @@ describe('mergeEntityNames, the kept name', () => {
     });
 });
 
-describe('separateHiddenEntities', () => {
-    const rows = [{ name: 'Rose' }, { name: 'Waitress' }, { name: 'Tom' }];
+describe('separateEntityRows', () => {
+    const [rose, waitress, tom] = ['Rose', 'Waitress', 'Tom'].map(name => personRow(name, 1));
+    const captain = { ...personRow('the captain', 1), isEverydayWord: true };
+    const namesOfLists = lists => Object.fromEntries(Object.entries(lists).map(([list, rows]) => [list, rows.map(row => row.name)]));
 
     it('splits the rows by their name in any case, in the order given', () => {
-        const { shownRows, hiddenRows } = separateHiddenEntities(rows, ['waitress']);
-        expect(shownRows.map(row => row.name)).toEqual(['Rose', 'Tom']);
-        expect(hiddenRows.map(row => row.name)).toEqual(['Waitress']);
+        expect(namesOfLists(separateEntityRows([rose, waitress, captain, tom], ['waitress'])))
+            .toEqual({ shownRows: ['Rose', 'Tom'], everydayWordRows: ['the captain'], hiddenRows: ['Waitress'] });
     });
 
     it('shows every row with nothing hidden, and ignores a hidden name no row has', () => {
-        expect(separateHiddenEntities(rows, ['Nobody'])).toEqual({ shownRows: rows, hiddenRows: [] });
+        expect(separateEntityRows([rose, tom], ['Nobody'])).toEqual({ shownRows: [rose, tom], everydayWordRows: [], hiddenRows: [] });
+    });
+
+    it('lists a hidden everyday word among the everyday words alone', () => {
+        expect(namesOfLists(separateEntityRows([rose, captain], ['The Captain']))).toEqual({ shownRows: ['Rose'], everydayWordRows: ['the captain'], hiddenRows: [] });
+    });
+
+    it('takes an entity kept under an everyday word for a name while one of its words is one', () => {
+        const withAName = { ...captain, otherNames: ['Rowan'] };
+        const withoutOne = { ...captain, everydayWords: ['the boss'] };
+        expect(separateEntityRows([withAName], [])).toEqual({ shownRows: [withAName], everydayWordRows: [], hiddenRows: [] });
+        expect(separateEntityRows([withAName], ['the captain'])).toEqual({ shownRows: [], everydayWordRows: [], hiddenRows: [withAName] });
+        expect(separateEntityRows([withoutOne], [])).toEqual({ shownRows: [], everydayWordRows: [withoutOne], hiddenRows: [] });
     });
 });
 

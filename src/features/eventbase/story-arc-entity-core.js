@@ -55,6 +55,21 @@ const CATEGORY_BY_TAG = new Map(Object.entries(ENTITY_CATEGORIES).map(([category
 /** What a word is, in EntityNameRules. */
 export const WORD_KINDS = Object.freeze({ name: 'name', everydayWord: 'everyday_word' });
 
+/** Whether the rules call a word an everyday word, in any case. */
+const isEverydayWord = ({ wordKinds }, word) => wordKinds[word.toLowerCase()] === WORD_KINDS.everydayWord;
+
+/**
+ * Words told apart by what the rules call each.
+ *
+ * @param {EntityNameRules} nameRules
+ * @param {string[]} words
+ * @returns {{names: string[], everydayWords: string[]}}
+ */
+export function wordsByKind(nameRules, words) {
+    const isEveryday = word => isEverydayWord(nameRules, word);
+    return { names: words.filter(word => !isEveryday(word)), everydayWords: words.filter(isEveryday) };
+}
+
 /** The event fields that can hold a name, which a reader or an LLM sees. */
 const NAME_FIELDS = ['text', 'summary', 'cause', 'result', 'characters', 'locations', 'items', 'concepts', 'keywords', 'open_threads'];
 
@@ -255,13 +270,12 @@ export function taggedNames(event, category) {
  *
  * @param {EntityNameRules} nameRules
  */
-function nameRulesLookup({ merges, categories, wordKinds }) {
-    const keptByName = keptNameByName(merges);
-    const chosenByName = new Map(Object.entries(categories));
-    const everydayWords = new Set(Object.entries(wordKinds).filter(([, kind]) => kind === WORD_KINDS.everydayWord).map(([word]) => word));
+function nameRulesLookup(nameRules) {
+    const keptByName = keptNameByName(nameRules.merges);
+    const chosenByName = new Map(Object.entries(nameRules.categories));
     return {
-        isEverydayWord: name => everydayWords.has(name.toLowerCase()),
-        isMergedEverydayWord: name => everydayWords.has(name.toLowerCase()) && keptByName.has(name.toLowerCase()),
+        isEverydayWord: name => isEverydayWord(nameRules, name),
+        isMergedEverydayWord: name => isEverydayWord(nameRules, name) && keptByName.has(name.toLowerCase()),
         keptNameOf: name => keptByName.get(name.toLowerCase()) ?? name,
         chosenCategoryOf: (keptName) => {
             const category = chosenByName.get(keptName.toLowerCase());
@@ -354,8 +368,7 @@ function readingOf(storedEvents, nameRules) {
     const categoryOf = categoryFinder(storedEvents, lookup);
     const mergedEntities = Object.entries(nameRules.merges).map(([keptName, others]) => ({
         keptName,
-        names: [keptName, ...others].filter(word => !lookup.isEverydayWord(word)),
-        everydayWords: [keptName, ...others].filter(lookup.isEverydayWord),
+        ...wordsByKind(nameRules, [keptName, ...others]),
         category: categoryOf(keptName),
         isCategoryChosen: lookup.chosenCategoryOf(keptName) !== null,
     }));
@@ -569,9 +582,8 @@ export function entitySearchText({ queryText, subject, nameRules, storedEvents }
  * @returns {{name: string, keptName: string}[]}
  */
 export function entityNamesInMessage(message, nameRules) {
-    const { isEverydayWord } = nameRulesLookup(nameRules);
     return Object.entries(nameRules.merges).flatMap(([keptName, others]) => others
-        .filter(name => !isEverydayWord(name) && holdsName(message, name))
+        .filter(name => !isEverydayWord(nameRules, name) && holdsName(message, name))
         .map(name => ({ name, keptName })));
 }
 
@@ -618,7 +630,7 @@ export function everydayWordNotes(text, everydayWords) {
  * @param {string} category - A category of ENTITY_CATEGORIES, or ALL_ENTITY_CATEGORIES
  * @returns {{name: string, otherNames: string[], everydayWords: string[], isEverydayWord: boolean, eventCount: number,
  *   category: string, isCategoryChosen: boolean}[]} otherNames: the names merged into it; everydayWords: the everyday
- *   words merged into it; isEverydayWord: no word of it is a name; category: the one listed, and for All the one the
+ *   words merged into it; isEverydayWord: the name it goes by is one; category: the one listed, and for All the one the
  *   name goes by (categoryFinder); isCategoryChosen: the user put the name in it
  */
 export function listEntities(storedEvents, nameRules, category) {
@@ -639,7 +651,7 @@ export function listEntities(storedEvents, nameRules, category) {
                 name,
                 otherNames: entity ? mergedInto(entity, entity.names) : [],
                 everydayWords: entity ? mergedInto(entity, entity.everydayWords) : [],
-                isEverydayWord: entity ? !entity.names.length : lookup.isEverydayWord(name),
+                isEverydayWord: lookup.isEverydayWord(name),
                 eventCount,
                 category: category === ALL_ENTITY_CATEGORIES ? categoryOf(name) : category,
                 isCategoryChosen: lookup.chosenCategoryOf(name) !== null,
@@ -733,18 +745,20 @@ export function showEntityNameAgain(hiddenNames, name) {
 }
 
 /**
- * Rows split by whether the Entity tab hides their name. Hiding keeps a name off that
- * list and Entity-Lore's (shownEntityRows): StoryArc still reads every hidden name, in
- * the search, the router and the block.
+ * Rows by the list of the Entity tab each is on. A row of everyday words alone stands for no one and nothing, whether
+ * the user hid it or not. The rows shown are Entity-Lore's too (shownEntityRows). StoryArc reads the words of every row,
+ * in the search, the router and the block.
  *
- * @param {{name: string}[]} rows
+ * @param {{name: string, otherNames: string[], isEverydayWord: boolean}[]} rows - From listEntities, or rows that carry what its rows say
  * @param {string[]} hiddenNames - Kept names
- * @returns {{shownRows: object[], hiddenRows: object[]}}
+ * @returns {{shownRows: object[], everydayWordRows: object[], hiddenRows: object[]}}
  */
-export function separateHiddenEntities(rows, hiddenNames) {
-    const isHidden = row => isHiddenEntityName(hiddenNames, row.name);
+export function separateEntityRows(rows, hiddenNames) {
+    const isOfEverydayWords = row => row.isEverydayWord && !row.otherNames.length;
+    const isHidden = row => !isOfEverydayWords(row) && isHiddenEntityName(hiddenNames, row.name);
     return {
-        shownRows: rows.filter(row => !isHidden(row)),
+        shownRows: rows.filter(row => !isOfEverydayWords(row) && !isHidden(row)),
+        everydayWordRows: rows.filter(isOfEverydayWords),
         hiddenRows: rows.filter(isHidden),
     };
 }
@@ -763,19 +777,6 @@ export function withEntityCategory(categories, name, category) {
 }
 
 /**
- * The names and the everyday words merged into a kept name.
- *
- * @param {EntityNameRules} nameRules
- * @param {string} keptName
- * @returns {{otherNames: string[], everydayWords: string[]}}
- */
-export function wordsMergedInto(nameRules, keptName) {
-    const { isEverydayWord } = nameRulesLookup(nameRules);
-    const words = otherNamesOf(nameRules.merges, keptName);
-    return { otherNames: words.filter(word => !isEverydayWord(word)), everydayWords: words.filter(isEverydayWord) };
-}
-
-/**
  * Merge one name into another: the target stays the kept name, and the source's name
  * and its own other names become other names of it. A name already in an entity, as
  * its kept name or an other name and in any case, means that entity.
@@ -783,8 +784,8 @@ export function wordsMergedInto(nameRules, keptName) {
  * @param {Record<string, string[]>} merges
  * @param {string} sourceName
  * @param {string} targetName
- * @returns {{isMerged: boolean, merges: Record<string, string[]>, keptName?: string, reason?: string}} merges is a
- *          new object, and keptName the name the merged entity goes by
+ * @returns {{isMerged: boolean, merges: Record<string, string[]>, keptName?: string, mergedWords?: string[], reason?: string}}
+ *          merges is a new object, keptName the name the merged entity goes by, and mergedWords every word this merge adds to it
  */
 export function mergeEntityNames(merges, sourceName, targetName) {
     const keptByName = keptNameByName(merges);
@@ -794,7 +795,8 @@ export function mergeEntityNames(merges, sourceName, targetName) {
     if (!source || !target) return { isMerged: false, merges, reason: 'Choose a name to merge into.' };
     if (isSameName(source, target)) return { isMerged: false, merges, reason: `"${sourceName.trim()}" and "${targetName.trim()}" are already one entity.` };
     const { [source]: _mergedAway, ...rest } = merges;
-    return { isMerged: true, merges: { ...rest, [target]: [...otherNamesOf(merges, target), source, ...otherNamesOf(merges, source)] }, keptName: target };
+    const mergedWords = [source, ...otherNamesOf(merges, source)];
+    return { isMerged: true, merges: { ...rest, [target]: [...otherNamesOf(merges, target), ...mergedWords] }, keptName: target, mergedWords };
 }
 
 /**

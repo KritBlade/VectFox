@@ -36,13 +36,15 @@ vi.mock('../src/features/eventbase/story-arc-entities.js', () => ({
     readEntityNameRules: () => ({ merges: {}, categories: {}, wordKinds: {} }),
     saveEntityMerges: (key, merges) => host.savedMerges.push(merges),
     saveEntityCategories: () => {},
+    hasCheckedNames: () => true,
+    saveWordKindByUser: () => {},
     readHiddenEntityNames: () => host.storedHiddenNames,
     saveHiddenEntityNames: (key, names) => host.savedHiddenNames.push({ key, names }),
 }));
 vi.mock('../src/features/eventbase/story-arc-retrieval.js', () => ({ findStoryWebEvents: async () => ({}) }));
 
 const rowNames = () => [...document.querySelectorAll('#VectFox_story_arc_entity_list .vfx-row-name')].map(name => name.textContent);
-const toggleText = () => document.getElementById('VectFox_story_arc_entity_hidden_toggle').textContent.trim();
+const toggleText = () => document.getElementById('VectFox_story_arc_entity_list_buttons').textContent.trim();
 const actionsOf = action => [...document.querySelectorAll(`#VectFox_story_arc_entity_list [data-entity-action="${action}"]`)];
 
 /** List one category's names, or 'all'. */
@@ -83,7 +85,7 @@ describe('StoryArc Entity tab, hidden names', () => {
         expect(toggleText()).toBe('');
 
         showCategory('all');
-        press('toggle-hidden');
+        press('show-list');
         expect(rowNames()).toEqual(['Lighthouse']);
         showCategory('people');
         expect(rowNames()).toEqual(['Mara', 'Elsie', 'Tobin']);
@@ -104,7 +106,7 @@ describe('StoryArc Entity tab, hidden names', () => {
 
     it('Show hidden lists only the hidden names, each with Show again and no other action, and says StoryArc still reads them', () => {
         press('hide', 'Elsie');
-        press('toggle-hidden');
+        press('show-list');
 
         expect(rowNames()).toEqual(['Elsie']);
         expect(actionsOf('unhide').map(button => button.dataset.name)).toEqual(['Elsie']);
@@ -113,13 +115,13 @@ describe('StoryArc Entity tab, hidden names', () => {
         expect(document.getElementById('VectFox_story_arc_entity_list').textContent).toContain('StoryArc still reads them in every search.');
         expect(toggleText()).toBe('Back to names');
 
-        press('toggle-hidden');
+        press('show-list');
         expect(rowNames()).toEqual(['Mara', 'Tobin']);
     });
 
     it('Show again puts the name back, saves that, and leaves the hidden list once none is left', () => {
         press('hide', 'Elsie');
-        press('toggle-hidden');
+        press('show-list');
         press('unhide', 'Elsie');
 
         expect(host.savedHiddenNames.at(-1).names).toEqual([]);
@@ -130,7 +132,7 @@ describe('StoryArc Entity tab, hidden names', () => {
     it('brings back a row hidden with its Merge panel open without the panel, as Show hidden closes panels', () => {
         press('merge', 'Elsie');
         press('hide', 'Elsie');
-        press('toggle-hidden');
+        press('show-list');
         press('unhide', 'Elsie');
 
         expect(document.getElementById('VectFox_story_arc_entity_merge_target')).toBeNull();

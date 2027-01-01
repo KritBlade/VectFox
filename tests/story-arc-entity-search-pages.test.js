@@ -29,6 +29,8 @@ vi.mock('../src/features/eventbase/story-arc-entities.js', () => ({
     readEntityNameRules: () => ({ merges: {}, categories: {}, wordKinds: {} }),
     saveEntityMerges: () => {},
     saveEntityCategories: () => {},
+    hasCheckedNames: () => true,
+    saveWordKindByUser: () => {},
     readHiddenEntityNames: () => [],
     saveHiddenEntityNames: () => {},
 }));

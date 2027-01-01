@@ -111,8 +111,8 @@ describe("a character's row (§3's table)", () => {
     });
 
     it("shows the everyday words merged into a character after their other names, or alone", () => {
-        expect(subsOf(rowOf(ENTITY_STATE.waiting, { otherNames: ['Tam'], everydayWords: ['the keeper'] }))).toEqual(['Also known as: Tam · the keeper']);
-        expect(subsOf(rowOf(ENTITY_STATE.waiting, { everydayWords: ['the keeper'] }))).toEqual(['Also known as: the keeper']);
+        expect(subsOf(rowOf(ENTITY_STATE.waiting, { otherNames: ['Tam'], everydayWords: ['the keeper'] }))).toEqual(['Also known as: Tam', 'Everyday words: the keeper']);
+        expect(subsOf(rowOf(ENTITY_STATE.waiting, { everydayWords: ['the keeper'] }))).toEqual(['Everyday words: the keeper']);
     });
 
     it('names the entry of another book a name is in, by its title or its uid, whether excluded by its name or linked by the name check (E2, E3)', () => {

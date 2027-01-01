@@ -20,11 +20,13 @@ import {
 import { ENTITY_CATEGORIES } from '../src/features/eventbase/story-arc-entity-core.js';
 import { estimateStoryLinkPass } from '../src/features/eventbase/story-arc-links-core.js';
 import { estimateNameCheck } from '../src/features/eventbase/story-arc-name-check-core.js';
-import { ENTITY_ROWS_PER_PAGE, entityListMarkup, hiddenNamesButton } from '../src/features/eventbase/story-arc-entity-ui.js';
+import { ENTITY_LIST, ENTITY_ROWS_PER_PAGE, entityListButtons, entityListMarkup } from '../src/features/eventbase/story-arc-entity-ui.js';
 
-const rowOf = (name, others = {}) => ({ name, otherNames: [], everydayWords: [], eventCount: 1, category: 'people', isCategoryChosen: false, ...others });
+const rowOf = (name, others = {}) => ({ name, otherNames: [], everydayWords: [], isEverydayWord: false, eventCount: 1, category: 'people', isCategoryChosen: false, ...others });
 const rowsOf = count => Array.from({ length: count }, (_, place) => rowOf(`Name ${place}`, { eventCount: count - place }));
 const listParams = { pageIndex: 0, openPanel: null, nameChoices: [] };
+/** The actions of a list's buttons, in order, each with the word or list it is for. */
+const actionsIn = list => [...list.matchAll(/data-entity-action="([^"]*)"(?: data-name="([^"]*)")?(?: data-word="([^"]*)")?/g)].map(([, action, name, word]) => [action, name, word].filter(Boolean).join(' '));
 
 describe('storyArcPageMarkup', () => {
     const markup = storyArcPageMarkup();
@@ -150,13 +152,22 @@ describe('entityListMarkup', () => {
         expect(entityListMarkup({ ...listParams, rows: merged }).list).toContain('Rosie · Rosa');
     });
 
-    it('treats an everyday word merged in as one of the row\'s words: shown, offered to split off, and marked on the count', () => {
-        expect(entityListMarkup({ ...listParams, rows: [rowOf('Rose', { otherNames: ['Rosie'], everydayWords: ['the baker'] })] }).list).toContain('Rosie · the baker');
-        const { list } = entityListMarkup({ ...listParams, rows: [rowOf('Rose', { everydayWords: ['the baker'] })], openPanel: { panel: 'split', name: 'Rose' } });
-        expect(list).toContain('data-entity-action="split"');
-        expect(list).toContain('value="the baker"');
-        expect(list).toContain('vfx-pill is-accent');
+    it('shows the everyday words merged into a row on a line of their own, and marks the count for them too', () => {
+        const linesOf = row => [...entityListMarkup({ ...listParams, rows: [row] }).list.matchAll(/<div class="vfx-row-sub">(.*?)<\/div>/g)].map(([, line]) => line.replace(/<[^>]*>/g, ''));
+        expect(linesOf(rowOf('Rose', { otherNames: ['Rosie', 'Rosa'], everydayWords: ['the baker', 'I'] }))).toEqual(['Also known as: Rosie · Rosa', 'Everyday words: the baker · I']);
+        expect(linesOf(rowOf('Rose', { everydayWords: ['the baker'] }))).toEqual(['Everyday words: the baker']);
+        expect(linesOf(rowOf('Rose'))).toEqual([]);
+        expect(entityListMarkup({ ...listParams, rows: [rowOf('Rose', { everydayWords: ['the baker'] })] }).list).toContain('vfx-pill is-accent');
         expect(entityListMarkup({ ...listParams, rows: [rowOf('Rose')] }).list).not.toContain('is-accent');
+    });
+
+    it('offers on a name to call it an everyday word, and on an everyday word that keeps a name to call it a name, marked', () => {
+        const ofName = entityListMarkup({ ...listParams, rows: [rowOf('Rose')] }).list;
+        expect(actionsIn(ofName)).toEqual(['merge Rose', 'category Rose', 'mark-everyday-word Rose', 'hide Rose']);
+        expect(ofName).not.toContain('>Everyday word<');
+        const ofWord = entityListMarkup({ ...listParams, rows: [rowOf('the baker', { otherNames: ['Rose'], isEverydayWord: true })] }).list;
+        expect(actionsIn(ofWord)).toEqual(['merge the baker', 'split the baker', 'category the baker', 'mark-name the baker', 'hide the baker']);
+        expect(ofWord).toContain('>Everyday word<');
     });
 
     it('opens the Merge panel under its row, offering other names', () => {
@@ -167,11 +178,20 @@ describe('entityListMarkup', () => {
         expect(list).not.toContain('<option value="Name 0">');
     });
 
-    it('opens the Split panel with the row\'s other names', () => {
-        const merged = [rowOf('Rose', { otherNames: ['Rosie'] })];
+    it('opens the Split panel with each merged word: what it is, its Split, and the switch of its kind', () => {
+        const merged = [rowOf('Rose', { otherNames: ['Rosie'], everydayWords: ['the baker'] })];
         const { list } = entityListMarkup({ ...listParams, rows: merged, openPanel: { panel: 'split', name: 'Rose' } });
-        expect(list).toContain('data-entity-action="split-confirm"');
-        expect(list).toContain('value="Rosie"');
+        const panel = list.slice(list.indexOf('vfx-record'));
+        expect(actionsIn(panel)).toEqual(['close-panel', 'split-confirm Rose Rosie', 'mark-everyday-word Rosie', 'split-confirm Rose the baker', 'mark-name the baker']);
+        expect(panel.match(/>Everyday word</g)).toHaveLength(1);
+        expect(panel.indexOf('>the baker<')).toBeLessThan(panel.indexOf('>Everyday word<'));
+        expect(panel.indexOf('>Everyday word<')).toBeGreaterThan(panel.indexOf('>Rosie<'));
+    });
+
+    it('says in the Merge panel what merging does: to a name, and to an everyday word', () => {
+        const hintOf = row => entityListMarkup({ ...listParams, rows: [row], openPanel: { panel: 'merge', name: row.name } }).list.match(/>(Pick or type the name to keep\.[^<]*)</)[1];
+        expect(hintOf(rowOf('Rose'))).toBe('Pick or type the name to keep. This name then reads as that one.');
+        expect(hintOf(rowOf('the baker', { isEverydayWord: true }))).toBe('Pick or type the name to keep. It gets this word&#39;s events, and the text stays as written.');
     });
 
     it('opens the Change category panel on the category the row goes by: its own choice, or its events\' tags', () => {
@@ -197,12 +217,35 @@ describe('entityListMarkup', () => {
 
     it('lists hidden names with Show again only, under a notice, and opens no panel', () => {
         const merged = [rowOf('Rose', { otherNames: ['Rosie'] })];
-        const { list } = entityListMarkup({ ...listParams, rows: merged, isShowingHidden: true, openPanel: { panel: 'merge', name: 'Rose' } });
+        const { list } = entityListMarkup({ ...listParams, rows: merged, listShown: ENTITY_LIST.hidden, openPanel: { panel: 'merge', name: 'Rose' } });
         expect(list).toContain('data-entity-action="unhide"');
         expect(list).toContain('Show again');
         expect(list).toContain('StoryArc still reads them in every search.');
         expect(list).toContain('Rosie');
-        for (const action of ['merge', 'split', 'category', 'hide', 'merge-confirm']) expect(list).not.toContain(`data-entity-action="${action}"`);
+        expect(actionsIn(list)).toEqual(['unhide Rose']);
+    });
+
+    it('lists everyday words with Merge, Split for one that keeps others, and This is a name, under a notice, and opens their panels', () => {
+        const rows = [rowOf('the captain', { everydayWords: ['the boss'], isEverydayWord: true }), rowOf('kitchen', { category: 'locations', isEverydayWord: true })];
+        const { list } = entityListMarkup({ ...listParams, rows, listShown: ENTITY_LIST.everydayWords });
+        expect(actionsIn(list)).toEqual(['merge the captain', 'split the captain', 'mark-name the captain', 'merge kitchen', 'mark-name kitchen']);
+        expect(list).toContain('Words anyone or any place can be called by.');
+        expect(list).toContain('<span data-i18n="This is a name">');
+        // Every word of this list is one, so no row says it.
+        expect(list).not.toContain('>Everyday word<');
+
+        const open = entityListMarkup({ ...listParams, rows, listShown: ENTITY_LIST.everydayWords, openPanel: { panel: 'merge', name: 'kitchen' }, nameChoices: ['Rose'] }).list;
+        expect(open).toContain('<option value="Rose">');
+        expect(open).toContain('data-entity-action="merge-confirm"');
+    });
+
+    it('says how to tell names from everyday words while no check has run, above a list of names alone', () => {
+        const toldIn = params => entityListMarkup({ ...listParams, rows: rowsOf(1), ...params }).list.includes('pick Sort names only.');
+        expect(toldIn({ areNamesSorted: false })).toBe(true);
+        expect(toldIn({ areNamesSorted: true })).toBe(false);
+        expect(toldIn({})).toBe(false);
+        expect(toldIn({ areNamesSorted: false, rows: [] })).toBe(false);
+        for (const listShown of [ENTITY_LIST.hidden, ENTITY_LIST.everydayWords]) expect(toldIn({ areNamesSorted: false, listShown })).toBe(false);
     });
 
     it('says which events\' concepts are left out as themes, and the messages to read again, on an empty list too', () => {
@@ -210,23 +253,27 @@ describe('entityListMarkup', () => {
         const noticeIn = params => entityListMarkup({ ...listParams, rows: [], ...params }).list;
         expect(noticeIn({ themeEvents })).toContain('2 events from an older VectFox are left out, as concepts were themes then, such as trust. To add the story&#39;s own terms, read messages 2 to 13 again in Vectorize Content.');
         expect(noticeIn({ themeEvents: [themeEvents[0]], rows: rowsOf(1) })).toContain('1 event from an older VectFox is left out');
+        expect(noticeIn({ themeEvents, rows: rowsOf(1), areNamesSorted: false })).toMatch(/pick Sort names only\..*2 events from an older VectFox/);
         expect(noticeIn({ themeEvents: [{ source_window_start: null }] })).toContain('read their messages again in Vectorize Content.');
         expect(noticeIn({})).not.toContain('Vectorize Content');
-        expect(noticeIn({ themeEvents, isShowingHidden: true })).not.toContain('Vectorize Content');
+        for (const listShown of [ENTITY_LIST.hidden, ENTITY_LIST.everydayWords]) expect(noticeIn({ themeEvents, listShown })).not.toContain('Vectorize Content');
     });
 });
 
-describe('hiddenNamesButton', () => {
-    it('is not there while the category hides no name', () => {
-        expect(hiddenNamesButton({ isShowingHidden: false, hasHiddenNames: false })).toBe('');
+describe('entityListButtons', () => {
+    const buttonsOf = params => [...entityListButtons(params).matchAll(/data-entity-action="show-list" data-list="([^"]*)".*?<span[^>]*>([^<]*)<\/span>/g)].map(([, list, text]) => `${text}: ${list}`);
+
+    it('opens from the names each list the category has rows for', () => {
+        expect(buttonsOf({ listShown: ENTITY_LIST.names, hasEverydayWords: false, hasHiddenNames: false })).toEqual([]);
+        expect(buttonsOf({ listShown: ENTITY_LIST.names, hasEverydayWords: false, hasHiddenNames: true })).toEqual(['Show hidden: hidden']);
+        expect(buttonsOf({ listShown: ENTITY_LIST.names, hasEverydayWords: true, hasHiddenNames: false })).toEqual(['Show everyday words: everyday-words']);
+        expect(buttonsOf({ listShown: ENTITY_LIST.names, hasEverydayWords: true, hasHiddenNames: true })).toEqual(['Show everyday words: everyday-words', 'Show hidden: hidden']);
     });
 
-    it('says Show hidden on the list, and Back to names on the hidden list, both as the one toggle', () => {
-        const toList = hiddenNamesButton({ isShowingHidden: false, hasHiddenNames: true });
-        const back = hiddenNamesButton({ isShowingHidden: true, hasHiddenNames: true });
-        expect(toList).toContain('Show hidden');
-        expect(back).toContain('Back to names');
-        for (const markup of [toList, back]) expect(markup).toContain('data-entity-action="toggle-hidden"');
+    it('goes back to the names from either of them, and nowhere else', () => {
+        for (const listShown of [ENTITY_LIST.hidden, ENTITY_LIST.everydayWords]) {
+            expect(buttonsOf({ listShown, hasEverydayWords: true, hasHiddenNames: true })).toEqual(['Back to names: names']);
+        }
     });
 });
 

@@ -262,9 +262,9 @@ function linkLines(row) {
 }
 
 function characterRow(row) {
-    const mergedWords = [...row.otherNames, ...row.everydayWords];
     const sub = [
-        mergedWords.length ? { text: 'Also known as', name: mergedWords.join(' · ') } : null,
+        { text: 'Also known as', name: row.otherNames.join(' · ') },
+        { text: 'Everyday words', name: row.everydayWords.join(' · ') },
         row.keptApartFrom?.length ? { text: 'Kept apart from', name: row.keptApartFrom.join(' · ') } : null,
         row.lorebookEntry ? lorebookEntryLine(row.lorebookEntry) : null,
         ...(row.state === ENTITY_STATE.inLorebook ? linkLines(row) : []),

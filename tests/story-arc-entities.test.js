@@ -21,7 +21,8 @@ vi.mock('../src/features/collections/index.js', async () => {
 
 import { extension_settings } from '../../../../extensions.js';
 import {
-    hasCheckedNames, readEntityNameRules, readWordKindsByUser, saveCheckedWordKinds, saveEntityCategories, saveEntityMerges, saveHiddenEntityNames, shownEntityRows,
+    hasCheckedNames, readEntityNameRules, readWordKindsByUser, saveCheckedWordKinds, saveEntityCategories, saveEntityMerges, saveHiddenEntityNames, saveWordKindByUser,
+    shownEntityRows,
 } from '../src/features/eventbase/story-arc-entities.js';
 
 const HARBOR = 'qdrant:vf_eventbase_qdrant_wren_harbor';
@@ -100,12 +101,27 @@ describe('what a name check said', () => {
     });
 });
 
+describe('what the user said a name is', () => {
+    it('is saved for the name in any case, beside what they said of others, and wins over a check before and after it', () => {
+        saveCheckedWordKinds(HARBOR, { keeper: 'everyday_word', dawn: 'name' });
+        saveWordKindByUser(HARBOR, 'Keeper', 'name');
+        saveWordKindByUser(HARBOR, 'Dawn', 'everyday_word');
+        expect(readWordKindsByUser(HARBOR)).toEqual({ keeper: 'name', dawn: 'everyday_word' });
+        saveCheckedWordKinds(HARBOR, { keeper: 'everyday_word' });
+        expect(readEntityNameRules([HARBOR]).wordKinds).toEqual({ keeper: 'name', dawn: 'everyday_word' });
+
+        saveWordKindByUser(HARBOR, 'KEEPER', 'everyday_word');
+        expect(readWordKindsByUser(HARBOR)).toEqual({ keeper: 'everyday_word', dawn: 'everyday_word' });
+        expect(readWordKindsByUser(LIGHTHOUSE)).toEqual({});
+    });
+});
+
 describe('shownEntityRows', () => {
     it('leaves out the rows of hidden names, in any case, and of everyday words', () => {
         const rows = [
-            { name: 'Orrin', isEverydayWord: false },
-            { name: 'the guard', isEverydayWord: true },
-            { name: 'Vell', isEverydayWord: false },
+            { name: 'Orrin', otherNames: [], isEverydayWord: false },
+            { name: 'the guard', otherNames: [], isEverydayWord: true },
+            { name: 'Vell', otherNames: [], isEverydayWord: false },
         ];
         saveHiddenEntityNames(HARBOR, ['vell']);
         expect(shownEntityRows(HARBOR, rows)).toEqual([rows[0]]);

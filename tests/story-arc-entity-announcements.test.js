@@ -38,6 +38,8 @@ vi.mock('../src/features/eventbase/story-arc-entities.js', () => ({
     readEntityNameRules: () => ({ merges: host.merges, categories: {}, wordKinds: host.wordKinds }),
     saveEntityMerges: (key, merges) => host.savedMerges.push({ key, merges }),
     saveEntityCategories: () => {},
+    hasCheckedNames: () => true,
+    saveWordKindByUser: () => {},
     readHiddenEntityNames: () => [],
     saveHiddenEntityNames: () => {},
 }));
@@ -100,7 +102,6 @@ describe('StoryArc Entity tab, the announcements of its merges and splits', () =
 
     it('tells of a split once it is saved: the collection, the kept name and the name split off it', async () => {
         press('split', 'Mara');
-        document.getElementById('VectFox_story_arc_entity_split_name').value = 'Marigold';
         press('split-confirm', 'Mara');
 
         await vi.waitFor(() => expect(host.announced).toEqual([{ split: { collectionKey: 'qdrant:a-collection', keptName: 'Mara', splitName: 'Marigold' } }]));
