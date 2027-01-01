@@ -145,7 +145,7 @@ const KOREAN_PARTICLES_ONLY = new RegExp(`^(?:${[...KOREAN_PARTICLES].sort((a, b
  * word that looks like it with a particle, as 나 in 나이. A Latin name's pattern already
  * keeps to whole words, and a name in another script counts wherever it is found: Arabic
  * and Hebrew join articles and conjunctions to the front of a word, and Greek and Russian
- * change a name's ending.
+ * change a name's ending. The writer is stricter with such a name (asWrittenPattern).
  */
 function standsAsWord(text, start, name) {
     if (UNSPACED_SCRIPT.test(name)) {
@@ -159,6 +159,19 @@ function standsAsWord(text, start, name) {
     }
     return true;
 }
+
+/** Whether a name is in a script standsAsWord has no rule for, such as Russian, Greek, Arabic, Hebrew or Hindi. */
+const isOfOtherScript = name => !isLatinName(name) && !UNSPACED_SCRIPT.test(name) && !HANGUL.test(name);
+/**
+ * A letter or accent mark that makes a word of such a script longer. One of an unspaced script or of Korean does not,
+ * as in Ян的剑 or Ян이.
+ */
+const LETTER_OF_THE_WORD = `(?!${UNSPACED_SCRIPT.source}|${HANGUL.source})[\\p{L}\\p{M}]`;
+/**
+ * A name as the writer finds it: as asPattern does, but one of such a script only as a whole word, since a longer word
+ * that holds it can be another: Ян is in Янтарь, and in Яна, which is his name in another case or hers.
+ */
+const asWrittenPattern = name => (isOfOtherScript(name) ? `(?<!${LETTER_OF_THE_WORD})${asPattern(name)}(?!${LETTER_OF_THE_WORD})` : asPattern(name));
 
 /**
  * Where a text first holds a name as a word (standsAsWord): a Latin name only as a whole word, in any case.
@@ -183,6 +196,28 @@ export function placeOfName(text, name) {
  * @returns {boolean}
  */
 export const holdsName = (text, name) => placeOfName(text, name) >= 0;
+
+/** An everyday word of another script this long or shorter is a pronoun more often than a noun. */
+const SHORT_WORD_LENGTH = 2;
+
+/**
+ * Whether a text holds an everyday word as a word: as it holds a name, but for a script standsAsWord has no rule for.
+ * There a word is found in any case, as it starts with a capital letter only where a sentence does. A short one counts
+ * only as a whole word, since я is in меня and он in она. In a script with capital letters, such as Russian or Greek,
+ * a longer one must start a word, as those change a word's ending and join nothing to its front, and вор is in говорит.
+ *
+ * @param {string} text
+ * @param {string} word
+ * @returns {boolean}
+ */
+function holdsEverydayWord(text, word) {
+    if (!isOfOtherScript(word)) return holdsName(text, word);
+    const isShort = word.length <= SHORT_WORD_LENGTH;
+    const hasCapitals = word.toLowerCase() !== word.toUpperCase();
+    const startOfWord = isShort || hasCapitals ? `(?<!${LETTER_OF_THE_WORD})` : '';
+    const endOfWord = isShort ? `(?!${LETTER_OF_THE_WORD})` : '';
+    return new RegExp(startOfWord + asPattern(word) + endOfWord, 'iu').test(text);
+}
 
 /** The quotation marks an event quotes speech or a word with: the closing mark of each opening mark. */
 const CLOSING_MARK_BY_OPENING_MARK = new Map([['「', '」'], ['『', '』'], ['“', '”'], ['"', '"']]);
@@ -389,10 +424,11 @@ const isTagOfEntity = ({ category, isCategoryChosen }, tagCategory) => isCategor
  */
 function eventsOfEntity(storedEvents, entity) {
     const { names, everydayWords, category } = entity;
-    const wordsInText = category === PEOPLE ? [...names, ...everydayWords] : names;
+    const wordsInText = category === PEOPLE ? everydayWords : [];
+    const holdsOne = text => names.some(name => holdsName(text, name)) || wordsInText.some(word => holdsEverydayWord(text, word));
     const tagCategories = everydayWords.length ? Object.keys(ENTITY_CATEGORIES).filter(each => isTagOfEntity(entity, each)) : [];
     const isTagged = event => tagCategories.some(each => taggedNames(event, each).some(tag => everydayWords.some(word => isSameName(word, tag))));
-    return storedEvents.filter(event => wordsInText.some(word => holdsName(String(event.text ?? ''), word)) || isTagged(event));
+    return storedEvents.filter(event => holdsOne(String(event.text ?? '')) || isTagged(event));
 }
 
 /**
@@ -452,9 +488,9 @@ export function entityNamesLeftAlone(nameRules, storedEvents) {
     return [...new Set([...wordsKeptWhole, ...ownEntities])];
 }
 
-/** One pattern for every name given, the longest name first, so it wins where names overlap. */
-function asAnyNamePattern(names) {
-    return new RegExp([...new Set(names)].sort((a, b) => b.length - a.length).map(asPattern).join('|'), 'giu');
+/** One pattern for every name given, each as `patternOf` has it, the longest first, so it wins where names overlap. */
+function asAnyNamePattern(names, patternOf) {
+    return new RegExp([...new Set(names)].sort((a, b) => b.length - a.length).map(patternOf).join('|'), 'giu');
 }
 
 /**
@@ -469,7 +505,7 @@ function asAnyNamePattern(names) {
 
 /**
  * A writer of every other name as its kept name, where the name stands as a
- * word (standsAsWord). The longest name wins where names overlap. A kept name already in
+ * word (standsAsWord, asWrittenPattern). The longest name wins where names overlap. A kept name already in
  * the text stays whole, as does a name of entityNamesLeftAlone: with Rose and Lady Rose
  * merged into Rose Smith, neither is written inside Lady Rose Smith. A name inside quotation
  * marks stays as written, unless `shouldWriteQuotedNames` is set, as for a player's message,
@@ -501,8 +537,8 @@ export function buildEntityNameWriter(nameRules, storedEvents = []) {
 
 /** The function that writes each other name of a text as its kept name, but inside one of the whole names (buildEntityNameWriter). */
 function otherNamesWriter(keptByOther, wholeNameList) {
-    const otherNamePattern = asAnyNamePattern([...keptByOther.keys()]);
-    const wholeNamePattern = asAnyNamePattern(wholeNameList);
+    const otherNamePattern = asAnyNamePattern([...keptByOther.keys()], asWrittenPattern);
+    const wholeNamePattern = asAnyNamePattern(wholeNameList, asPattern);
     return (text, { shouldWriteQuotedNames = false } = {}) => {
         let quotations = shouldWriteQuotedNames ? [] : null;
         const isQuoted = (place) => {
@@ -561,12 +597,13 @@ export function withKeptEntityNames(events, writer) {
  * @returns {string}
  */
 export function entitySearchText({ queryText, subject, nameRules, storedEvents }) {
-    const isInQuestion = name => holdsName(queryText, name);
+    const holdsWord = (text, word) => (isEverydayWord(nameRules, word) ? holdsEverydayWord(text, word) : holdsName(text, word));
+    const isInQuestion = word => holdsWord(queryText, word);
     const isSubject = name => Boolean(subject) && isSameName(subject, name);
     const addedNames = readingOf(storedEvents, nameRules).mergedEntities.flatMap(({ names, everydayWords, category }) => {
         const searchedWords = category === PEOPLE ? [...names, ...everydayWords] : names;
         if (!searchedWords.some(isInQuestion) && ![...names, ...everydayWords].some(isSubject)) return [];
-        const counts = searchedWords.map(word => storedEvents.filter(event => holdsName(String(event.text ?? ''), word)).length);
+        const counts = searchedWords.map(word => storedEvents.filter(event => holdsWord(String(event.text ?? ''), word)).length);
         const total = counts.reduce((sum, count) => sum + count, 0);
         return searchedWords.filter((word, place) => !isInQuestion(word) && counts[place] / Math.max(total, 1) >= SEARCHED_NAME_SHARE);
     });
@@ -612,7 +649,7 @@ export function everydayWordsOfPeople(storedEvents, nameRules) {
 export function everydayWordNotes(text, everydayWords) {
     const unquotedText = withoutQuotations(text);
     return everydayWords
-        .filter(({ word }) => holdsName(unquotedText, word))
+        .filter(({ word }) => holdsEverydayWord(unquotedText, word))
         .map(({ word, keptName }) => `${word} usually means ${keptName} here.`);
 }
 

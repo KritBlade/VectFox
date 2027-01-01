@@ -143,6 +143,8 @@ Merge them, and StoryArc reads them as 1 person. A question with any of the name
 
 Words inside quotation marks are the exception. They stay exactly as the event wrote them, because that's what someone said. So when an event says she now calls Rudeus "Rudy", the AI still reads "Rudy", even with Rudy merged into Rudeus. It works for "", “”, 「」 and 『』.
 
+Some languages change a name inside a sentence. In Russian, "I'm waiting for Ян" says Яна, and in Arabic the word "and" sticks to the front of a name. StoryArc still finds those events, but it leaves that word as the event wrote it. Яна is also a girl's name, and you don't want her to turn into him.
+
 What about a word anyone can be called by, like Master, boss or I? You can merge those too. They work in their own way, in [Everyday words](#everyday-words) below.
 
 Here's the Entity tab on a Mushoku Tensei chat. "Rudeus" and "Rudeus Greyrat" are still 2 rows, and the **Merge into another name** panel is open under "Rudeus Greyrat", with "Rudeus" typed in as the name to keep. Pressing **Merge** there would make them 1:

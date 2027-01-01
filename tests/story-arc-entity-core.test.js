@@ -20,6 +20,10 @@
  *   - a Chinese, Japanese, Thai, Lao, Khmer or Burmese name counts only where it stands as a word, so a merged 家 never rewrites or counts 家族,
  *   - a Latin-script name, accented or not, counts only as a whole word, so a merged Zoë never rewrites Zoëlla,
  *   - a Korean name counts only where it starts a word with only particles after it, so a merged 바다 never rewrites 앞바다,
+ *   - a name in another script, such as Russian, Greek, Arabic, Hebrew or Hindi, is found inside a longer word, and
+ *     written over only as a whole word, so a merged Кит never rewrites Китай,
+ *   - an everyday word in such a script is found in any case, and not in the middle of a word it is no part of, as
+ *     вор is in говорит,
  *   - a merged everyday word, such as Captain or home, finds its entity's events and is never written over in a text: a
  *     person's wherever the text holds it, a place's or a concept's only where an event tags it,
  *   - a tag or a question's subject that is an everyday word alone reads as its entity's kept name,
@@ -180,6 +184,41 @@ describe('buildEntityNameWriter', () => {
     it('still reads a one-syllable Korean name inside a word that looks like it with a particle', () => {
         // I too, a country, age: 나이 reads as 나 with the particle 이
         expect(textWriterOf(rulesOf({ Self: ['나'] }))('나도 나라 나이')).toBe('Self도 나라 Self이');
+    });
+
+    it('takes a Chinese or Korean name that touches a Latin letter, as no space parts them', () => {
+        // at Mira's home | Sea TV
+        expect(textWriterOf(rulesOf({ Home: ['家'], Sea: ['바다'] }))('在Mira家, 바다TV')).toBe('在MiraHome, SeaTV');
+    });
+
+    it.each([
+        // the whale sees China, "the whale", a tunic, no whale, WHALE!
+        ['Russian', 'Кит', 'Кит видит Китай. «Кит», китель, нет Кита, КИТ!', 'Whale видит Китай. «Whale», китель, нет Кита, Whale!'],
+        // light and a luminary, the light
+        ['Greek', 'Φως', 'Φως και Φωστήρας, το Φως.', 'Whale και Φωστήρας, το Whale.'],
+        // the moon came, and the moon with it, its moon, and a moon
+        ['Arabic', 'قمر', 'وصل قمر، وقمر معه، قمره وقمرٌ', 'وصل Whale، وقمر معه، قمره وقمرٌ'],
+        // the moon came, and the moon with it, a monthly
+        ['Hebrew', 'ירח', 'ירח הגיע, וירח איתו, ירחון', 'Whale הגיע, וירח איתו, ירחון'],
+        // the lotus said, Kamala came, the lotus.
+        ['Hindi', 'कमल', 'कमल ने कहा, कमला आई, कमल।', 'Whale ने कहा, कमला आई, Whale।'],
+    ])('writes a %s name only where it is a whole word, no letter or accent mark touching it', (_script, name, stored, written) => {
+        expect(textWriterOf(rulesOf({ Whale: [name] }))(stored)).toBe(written);
+    });
+
+    it('writes such a name next to a script with no spaces, and before a Korean particle', () => {
+        expect(textWriterOf(rulesOf({ Whale: ['Кит'] }))('Кит的劍, 見Кит, Китの剣, Кит이 왔다')).toBe('Whale的劍, 見Whale, Whaleの剣, Whale이 왔다');
+    });
+
+    it('writes the shorter of two such names where the longer one goes on past its end', () => {
+        const writeName = textWriterOf(rulesOf({ Whale: ['Кит', 'Кит Бел'] }));
+        expect(writeName('Кит Белый спит, Кит Бел спит')).toBe('Whale Белый спит, Whale спит');
+    });
+
+    it('leaves a kept name of such a script whole, with an ending on it too', () => {
+        const writeName = textWriterOf(rulesOf({ 'قمر الليل': ['قمر'], 'Кит Белый': ['Кит'] }));
+        expect(writeName('قمر الليل وقمر الليلي، قمر')).toBe('قمر الليل وقمر الليلي، قمر الليل');
+        expect(writeName('قمر الليلي، Кит Белый, Кит')).toBe('قمر الليلي، Кит Белый, Кит Белый');
     });
 });
 
@@ -490,6 +529,13 @@ describe('an everyday word merged into a person', () => {
         expect(eventsNamingEntity(events, rules, 'captain', 'people')).toHaveLength(4);
     });
 
+    it('is found in no longer word of a script whose names keep to words', () => {
+        // the hero of the story enters, holding the word for master, and then the master comes: in Chinese, in Korean
+        const held = ['主人公登場', '주인공이 나온다', '主人來了', '주인이 왔다'].map(text => ({ text, characters: [] }));
+        const masters = rulesOf({ 'Rowan Vale': ['主人', '주인'] }, {}, everydayWords('主人', '주인'));
+        expect(eventsNamingEntity(held, masters, 'Rowan Vale', 'people')).toEqual(held.slice(2));
+    });
+
     it('finds an event that tags it and does not hold it in its text', () => {
         const tagged = [...events, { text: 'He rows home', characters: ['Captain'] }];
         expect(eventsNamingEntity(tagged, rules, 'Rowan Vale', 'people')).toContain(tagged.at(-1));
@@ -510,6 +556,48 @@ describe('an everyday word merged into a person', () => {
 
     it('is no name the block says it writes otherwise', () => {
         expect(entityNamesInMessage('Captain Rowan', rules)).toEqual([{ name: 'Rowan', keptName: 'Rowan Vale' }]);
+    });
+});
+
+describe('an everyday word merged into a person, in a script with no rule of its own for names', () => {
+    const eventsWith = texts => texts.map(text => ({ text, characters: ['Mira'] }));
+    const textsFound = (word, texts) => {
+        const rules = rulesOf({ 'Rowan Vale': [word] }, {}, everydayWords(word.toLowerCase()));
+        return eventsNamingEntity(eventsWith(texts), rules, 'Rowan Vale', 'people').map(event => event.text);
+    };
+
+    it.each([
+        // the master came in | she calls the master | MASTER | without a master (one word)
+        ['Russian', 'Хозяин', ['Хозяин вошёл', 'Она зовёт хозяина', 'ХОЗЯИН!'], ['бесхозяин', 'хозяйка вошла']],
+        ['Russian, in small letters', 'хозяин', ['Хозяин вошёл', 'Хозяину пора'], ['бесхозяин']],
+        // the thief runs | she says (вор stands inside говорит)
+        ['Russian, inside other words', 'вор', ['Вор бежит', 'поймали вора'], ['она говорит', 'забор, двор']],
+        ['Greek', 'ο αφέντης', ['Ο αφέντης μπήκε', 'Μπήκε ο αφέντης'], ['ο αφέντη']],
+        // the master came | and the master | my master
+        ['Arabic', 'السيد', ['وصل السيد', 'والسيد معه'], ['سيدي هنا']],
+        ['Hebrew', 'אדון', ['אדון הגיע', 'האדון הגיע'], ['אדמה']],
+        ['Hindi', 'स्वामी', ['स्वामी आए', 'महास्वामी आए'], ['स्वाद']],
+    ])('is found in any case and with what its language joins to it: %s', (_script, word, held, notHeld) => {
+        expect(textsFound(word, [...held, ...notHeld])).toEqual(held);
+    });
+
+    it.each([
+        // I left, and I stayed | they wait for me, an apple, poison
+        ['я', ['Я ушёл', 'а я остался', '你好я'], ['меня ждут', 'Яблоко', 'яд']],
+        ['он', ['Он ушёл'], ['она ушла', 'звон', 'они']],
+        ['هو', ['هو هنا'], ['هواء بارد', 'جمهور']],
+        ['वह', ['वह आया'], ['वहाँ जाओ']],
+    ])('counts only as a whole word when it is as short as a pronoun: %s', (word, held, notHeld) => {
+        expect(textsFound(word, [...held, ...notHeld])).toEqual(held);
+    });
+
+    it('is told of, and asks for his names, by the same rule', () => {
+        const people = [{ word: 'Хозяин', keptName: 'Rowan Vale' }, { word: 'я', keptName: 'Rowan Vale' }];
+        expect(everydayWordNotes('Мира ждёт хозяина, меня ждут', people)).toEqual(['Хозяин usually means Rowan Vale here.']);
+        const rules = rulesOf({ 'Rowan Vale': ['Хозяин', 'я'] }, {}, everydayWords('хозяин', 'я'));
+        const events = eventsWith(['Rowan Vale спит', 'Хозяин спит', 'меня ждут']);
+        expect(entitySearchText({ queryText: 'Кто ждёт хозяина?', subject: '', nameRules: rules, storedEvents: events })).toBe('Кто ждёт хозяина? Rowan Vale');
+        expect(entitySearchText({ queryText: 'Кто ждёт меня?', subject: '', nameRules: rules, storedEvents: events })).toBe('Кто ждёт меня?');
     });
 });
 
@@ -728,6 +816,15 @@ describe('listEntities, a person known only by a title', () => {
 });
 
 describe('eventsNamingEntity', () => {
+    it('finds a name of a script with no rule of its own inside a longer word, as it can carry an ending or a joined word', () => {
+        // no whale, and the moon with it, China is far, no yak: a name of two letters too
+        const events = ['нет Кита', 'وقمر معه', 'Китай далеко', 'нет Яка'].map(text => ({ text, characters: [] }));
+        const rules = rulesOf({ Whale: ['Кит', 'قمر', 'Як'] });
+        expect(eventsNamingEntity(events, rules, 'Whale', 'people')).toEqual(events);
+        expect(withKeptEntityNames(events, buildEntityNameWriter(rules, events))).toEqual(events);
+        expect(entitySearchText({ queryText: 'Кто видел Яка?', subject: '', nameRules: rules, storedEvents: [{ text: 'Whale' }] })).toBe('Кто видел Яка? Whale');
+    });
+
     const events = [
         { text: 'Rose', characters: ['Rose', 'Tom'], locations: ['Bay'] },
         { text: 'Rosa', characters: ['Rosa'] },
