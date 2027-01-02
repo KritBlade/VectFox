@@ -507,7 +507,8 @@ function asAnyNamePattern(names, patternOf) {
  * A writer of every other name as its kept name, where the name stands as a
  * word (standsAsWord, asWrittenPattern). The longest name wins where names overlap. A kept name already in
  * the text stays whole, as does a name of entityNamesLeftAlone: with Rose and Lady Rose
- * merged into Rose Smith, neither is written inside Lady Rose Smith. A name inside quotation
+ * merged into Rose Smith, neither is written inside Lady Rose Smith. Two that overlap both
+ * stay whole, as Rose Smith and Smith Hall do in Rose Smith Hall. A name inside quotation
  * marks stays as written, unless `shouldWriteQuotedNames` is set, as for a player's message,
  * which is mostly speech. A name that holds the marks itself, such as 「鐵」石頭, is not inside
  * them.
@@ -538,7 +539,9 @@ export function buildEntityNameWriter(nameRules, storedEvents = []) {
 /** The function that writes each other name of a text as its kept name, but inside one of the whole names (buildEntityNameWriter). */
 function otherNamesWriter(keptByOther, wholeNameList) {
     const otherNamePattern = asAnyNamePattern([...keptByOther.keys()], asWrittenPattern);
-    const wholeNamePattern = asAnyNamePattern(wholeNameList, asPattern);
+    const anyWholeName = asAnyNamePattern(wholeNameList, asPattern);
+    // Found by looking ahead, which takes up no text, so a whole name that overlaps the one before it is found too.
+    const wholeNamePattern = new RegExp(`(?=(${anyWholeName.source}))`, anyWholeName.flags);
     return (text, { shouldWriteQuotedNames = false } = {}) => {
         let quotations = shouldWriteQuotedNames ? [] : null;
         const isQuoted = (place) => {
@@ -548,7 +551,7 @@ function otherNamesWriter(keptByOther, wholeNameList) {
         let wholeNames = null;
         // A match that holds all of such a name, as Rose Smith-san holds Rose Smith, is no part of it, so it is written.
         const isPartOfWholeName = (start, end) => {
-            wholeNames ??= [...text.matchAll(wholeNamePattern)].map(({ index, 0: name }) => ({ start: index, end: index + name.length }));
+            wholeNames ??= [...text.matchAll(wholeNamePattern)].map(({ index, 1: name }) => ({ start: index, end: index + name.length }));
             return wholeNames.some(whole => start < whole.end && end > whole.start && (start > whole.start || end < whole.end));
         };
         return text.replace(otherNamePattern, (match, start) => {

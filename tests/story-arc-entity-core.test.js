@@ -6,6 +6,7 @@
  *   - a name inside quotation marks stays as the event wrote it, so "she now calls him 「主人」" keeps its meaning with
  *     主人 merged, while the player's message is written inside them too,
  *   - a short name inside a different person's name is left alone, while a full name holding it as a part and a one-off spelling are rewritten,
+ *   - a kept name already in a text stays whole, also where another name that stays whole overlaps it,
  *   - the search asks for the other names of anyone the question names, except the rare ones,
  *   - the entity list counts a merged entity once and never loses one that no tag names,
  *   - each category lists the names its own tag holds, and All lists each name of them all once, by the category most of
@@ -143,6 +144,18 @@ describe('buildEntityNameWriter', () => {
         expect(writeName('Lady Rose Smith met Lady Rose')).toBe('Lady Rose Smith met Rose Smith');
         expect(writeName('Rose Smith-san met Smith-san')).toBe('Rose Smith-san met Rose Smith');
         expect(textWriterOf(rulesOf({ 大石頭: ['石頭同學'] }))('大石頭同學 見 石頭同學')).toBe('大石頭同學 見 大石頭');
+    });
+
+    it.each([
+        ['another kept name', rulesOf({ 'Rose Smith': ['Rose'], 'Smith Hall': ['Hall'] }), 'Rose Smith Hall met Hall', 'Rose Smith Hall met Smith Hall'],
+        ['an everyday word', rulesOf({ 'Elena Vale': ['Elena', 'Vale'] }, {}, { 'queen elena': 'everyday_word' }), 'Queen Elena Vale met Vale', 'Queen Elena Vale met Elena Vale'],
+        ['its own merged title that several events tag', rulesOf({ '石頭·霜': ['石頭', '女王石頭'] }), '女王石頭·霜 見 女王石頭', '女王石頭·霜 見 石頭·霜'],
+        ['a different person\'s longer name', rulesOf({ '石頭·霜': ['石頭', '霜'] }), '女王石頭·霜 見 霜', '女王石頭·霜 見 石頭·霜'],
+    ])('leaves a kept name whole where %s overlaps it', (_overlapping, rules, stored, written) => {
+        const events = Array.from({ length: 3 }, () => ({ characters: ['女王石頭'] }));
+        const writeName = textWriterOf(rules, events);
+        expect(writeName(stored)).toBe(written);
+        expect(writeName(written)).toBe(written);
     });
 
     it('takes an other name that holds the whole kept name', () => {
